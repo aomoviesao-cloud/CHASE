@@ -149,7 +149,7 @@ bool LogisticsSim::removeCheckpoint(CheckpointId id) {
 
 bool LogisticsSim::setZoneModifier(const std::string& zoneId, double modifier) {
     for (auto& z : threat_.zones()) {
-        if (z.id == zoneId) {
+        if (sameId(z.id, zoneId)) {
             z.modifier = std::max(0.0, modifier);
             threat_.rebuild();
             return true;

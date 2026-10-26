@@ -91,6 +91,26 @@ TEST(graph_rejects_bad_edges) {
     CHECK(g.addNode({"a", "dup", NodeKind::Junction, {}, 0.0, "", ""}) == kInvalidNode);
 }
 
+// Papyrus strings are case-insensitive: "sanctuary" typed in the console can reach
+// the plugin as "Sanctuary" if the game already holds that string.
+TEST(node_and_zone_ids_ignore_case) {
+    RoadGraph g = makeGraph();
+    CHECK(g.find("Sanctuary") == g.find("sanctuary"));
+    CHECK(g.find("DEPOT") == g.find("depot"));
+    CHECK(g.find("Sanctuary") != kInvalidNode);
+    CHECK(g.node(g.find("BRIDGE")).id == "bridge");  // stored id keeps its spelling
+    CHECK(g.addNode({"A", "dup", NodeKind::Junction, {}, 0.0, "", ""}) == kInvalidNode);
+    CHECK(g.addEdge("Sanctuary", "N1", RoadKind::Street) != kInvalidEdge);
+
+    Balance b;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    CHECK(sim.dispatch(order("Sanctuary", "Depot", someCargo())));
+    CHECK(sim.addCheckpoint("Bridge", 1.0).has_value());
+    CHECK(sim.setZoneModifier("Bridge_Raiders", 0.0));
+}
+
 TEST(route_without_risk_takes_the_short_road) {
     RoadGraph g = makeGraph();
     Balance b;

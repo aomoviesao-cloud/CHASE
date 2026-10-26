@@ -6,10 +6,21 @@
 
 namespace dplc {
 
+std::string idKey(std::string_view id) {
+    std::string key(id);
+    for (char& ch : key)
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    return key;
+}
+
+bool sameId(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && idKey(a) == idKey(b);
+}
+
 NodeIndex RoadGraph::addNode(RoadNode node) {
-    if (node.id.empty() || byId_.count(node.id)) return kInvalidNode;
+    if (node.id.empty() || byId_.count(idKey(node.id))) return kInvalidNode;
     const auto index = static_cast<NodeIndex>(nodes_.size());
-    byId_.emplace(node.id, index);
+    byId_.emplace(idKey(node.id), index);
     nodes_.push_back(std::move(node));
     adjacency_.emplace_back();
     return index;
@@ -36,7 +47,7 @@ EdgeIndex RoadGraph::addEdge(const std::string& aId, const std::string& bId, Roa
 }
 
 NodeIndex RoadGraph::find(const std::string& id) const {
-    auto it = byId_.find(id);
+    auto it = byId_.find(idKey(id));
     return it == byId_.end() ? kInvalidNode : it->second;
 }
 

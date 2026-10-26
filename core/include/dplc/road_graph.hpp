@@ -5,6 +5,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -59,6 +60,7 @@ public:
     const RoadEdge& edge(EdgeIndex i) const { return edges_.at(i); }
     const std::vector<EdgeIndex>& edgesAt(NodeIndex n) const { return adjacency_.at(n); }
 
+    // Ids match ignoring ASCII case (see sameId).
     NodeIndex find(const std::string& id) const;
 
     // Position along an edge, t in [0,1] measured from `from`.
@@ -83,7 +85,12 @@ private:
     std::vector<RoadNode> nodes_;
     std::vector<RoadEdge> edges_;
     std::vector<std::vector<EdgeIndex>> adjacency_;
-    std::unordered_map<std::string, NodeIndex> byId_;
+    std::unordered_map<std::string, NodeIndex> byId_;  // keyed by idKey()
 };
+
+// Node and zone ids are matched ignoring ASCII case. Papyrus strings are
+// case-insensitive, so "sanctuary" from a script can arrive as "Sanctuary".
+std::string idKey(std::string_view id);
+bool sameId(std::string_view a, std::string_view b);
 
 }  // namespace dplc
