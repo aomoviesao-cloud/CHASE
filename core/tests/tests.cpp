@@ -398,6 +398,41 @@ TEST(save_load_roundtrip_is_deterministic) {
     CHECK(sameState(a, restored));
 }
 
+// The plugin pumps the sim with the game clock. Time that passes between loading
+// a save and the first pump (e.g. sleeping right after loading) must still be
+// simulated, exactly as if the game had never been reloaded.
+TEST(advance_to_game_time_survives_a_reload) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+
+    LogisticsSim fresh(g, b, 7);
+    CHECK(fresh.advanceTo(1000.0) == 0.0);  // a new sim adopts the game clock
+    CHECK_NEAR(fresh.now(), 1000.0, 1e-12);
+
+    LogisticsSim a(g, b, 7);
+    a.threat().zones().push_back(raiderZone());
+    a.threat().rebuild();
+    a.advanceTo(1000.0);
+    a.dispatch(order("sanctuary", "depot", someCargo()));
+    CHECK_NEAR(a.advanceTo(1002.0), 2.0, 1e-12);
+
+    ByteWriter w;
+    a.save(w);
+    LogisticsSim reloaded(g, b, 555);
+    reloaded.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(reloaded.load(r));
+
+    // The player sleeps 3 hours, then the first pump after the load arrives.
+    CHECK_NEAR(reloaded.advanceTo(1005.0), 3.0, 1e-12);
+    a.advanceTo(1005.0);
+    CHECK(sameState(a, reloaded));
+
+    CHECK(reloaded.advanceTo(1004.0) == 0.0);  // the clock never runs backwards
+    CHECK_NEAR(reloaded.now(), 1005.0, 1e-12);
+}
+
 TEST(load_cancels_caravans_on_removed_roads) {
     RoadGraph g = makeGraph();
     Balance b;

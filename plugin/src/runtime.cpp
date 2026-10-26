@@ -110,18 +110,10 @@ bool Runtime::LoadData() {
 
 void Runtime::AdvanceToGameDays(double gameDays) {
     if (!sim_) return;
-    if (lastGameDays_ < 0.0) {
-        // First tick after load: if this is a brand new sim, align its clock.
-        if (sim_->now() <= 0.0) sim_->setNow(gameDays * 24.0);
-        lastGameDays_ = gameDays;
-        return;
-    }
-    const double deltaHours = (gameDays - lastGameDays_) * 24.0;
-    lastGameDays_ = gameDays;
-    if (deltaHours > 0.0) {
-        sim_->advance(deltaHours);
+    // The sim's clock is the game clock in hours and lives in the co-save, so time
+    // passed since loading a save (e.g. sleeping before the first tick) is not lost.
+    if (sim_->advanceTo(gameDays * 24.0) > 0.0)
         for (auto& e : sim_->drainEvents()) pending_.push_back(std::move(e));
-    }
 }
 
 void Runtime::Save(std::vector<std::uint8_t>& out) {
@@ -138,14 +130,12 @@ bool Runtime::Load(const std::vector<std::uint8_t>& in) {
     const bool ok = sim_->load(r);
     if (!ok) Log("Co-save record rejected (corrupt or from a newer version). Starting fresh.");
     for (auto& e : sim_->drainEvents()) pending_.push_back(std::move(e));
-    ResetClock();
     return ok;
 }
 
 void Runtime::Revert() {
     pending_.clear();
     lastLoot_.clear();
-    ResetClock();
     if (sim_) {
         std::vector<std::uint8_t> none;  // loading nothing fails and leaves a clean, empty sim
         ByteReader r(none);

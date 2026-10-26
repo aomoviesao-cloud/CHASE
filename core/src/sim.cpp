@@ -192,6 +192,18 @@ void LogisticsSim::advance(GameHours delta) {
     }
 }
 
+GameHours LogisticsSim::advanceTo(GameHours gameTime) {
+    if (!(gameTime > 0.0)) return 0.0;  // also rejects NaN
+    if (now_ <= 0.0) {
+        now_ = gameTime;
+        return 0.0;
+    }
+    const GameHours delta = gameTime - now_;
+    if (!(delta > 0.0)) return 0.0;
+    advance(delta);
+    return delta;
+}
+
 void LogisticsSim::stepCaravan(Caravan& c, double dt) {
     if (c.state == CaravanState::Relieved) return;  // the 3D layer owns it
 

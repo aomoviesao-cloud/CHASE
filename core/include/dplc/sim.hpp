@@ -126,6 +126,11 @@ public:
     // Used once when a game is first started with the mod, so time starts at the
     // game's own clock.
     void setNow(GameHours t) { now_ = t; }
+    // Advances to an absolute game time (the game's own clock, in hours). A new
+    // sim (now() <= 0) adopts the time without simulating; an earlier time does
+    // nothing. Returns the hours simulated. now() is saved, so this works the
+    // same right after loading a save.
+    GameHours advanceTo(GameHours gameTime);
 
     ThreatMap& threat() { return threat_; }
     const ThreatMap& threat() const { return threat_; }

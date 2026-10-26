@@ -30,9 +30,8 @@ public:
     Balance& BalanceData() { return balance_; }
     LogisticsSim& Sim() { return *sim_; }
 
-    // Game clock bookkeeping: Papyrus sends GameDaysPassed, we advance by the delta.
+    // Papyrus sends GameDaysPassed; the sim advances to that time.
     void AdvanceToGameDays(double gameDays);
-    void ResetClock() { lastGameDays_ = -1.0; }
 
     // Events drained from the sim and waiting for Papyrus to read them.
     std::vector<SimEvent>& Pending() { return pending_; }
@@ -55,7 +54,6 @@ private:
     std::unique_ptr<LogisticsSim> sim_;
     std::vector<SimEvent> pending_;
     Cargo lastLoot_;
-    double lastGameDays_ = -1.0;
 };
 
 void Log(const std::string& msg);
