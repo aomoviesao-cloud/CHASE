@@ -4,8 +4,9 @@ Scriptname DPLC:Controller extends Quest
  on the raiders who took it. Attach to the DPLC_Controller quest (Start Game Enabled).}
 
 Group Markers
-    ObjectReference Property SOSMarker Auto Const Mandatory
-    {Persistent XMarker in a holding cell. Quest objective 10 points at the alias that holds it.}
+    Static Property XMarkerHeading Auto Const Mandatory
+    {Vanilla marker base (Auto-Fill). The SOS marker is placed from it at the first
+     SOS and reused; quest objective 10 points at the alias that holds it.}
     ReferenceAlias Property SOSAlias Auto Const Mandatory
     Explosion Property RedFlareExplosion Auto Const
     {Optional. Red flare burst at the ambush: "ambush in progress".}
@@ -49,6 +50,7 @@ int EVENT_DELIVERED = 4 Const
 int EVENT_CANCELLED = 5 Const
 
 ; The one ambush currently marked on the map (Phase 1 tracks the latest SOS).
+ObjectReference SOSMarker  ; placed at the first SOS, then moved for every later one
 int ActiveSOS = 0
 string ActiveSOSFaction = ""
 bool ActiveSOSEngaged = false
@@ -148,16 +150,24 @@ Function OnAmbush(int i, int aiConvoy)
         Debug.Notification(DPLC:Plugin.EventMessage(i))
         return
     endif
+    ; SetPosition never changes cells, so first bring the marker into the Commonwealth
+    ; next to a persistent vanilla reference (placing it there the first time).
+    ObjectReference anchor = Game.GetFormFromFile(WorldAnchorID, "Fallout4.esm") as ObjectReference
+    if !anchor
+        Debug.Trace("DPLC: world anchor not found; SOS marker not placed")
+        Debug.Notification(DPLC:Plugin.EventMessage(i))
+        return
+    endif
+
     CleanupSpawns()
     ActiveSOS = aiConvoy
     ActiveSOSFaction = DPLC:Plugin.EventFaction(i)
     ActiveSOSEngaged = false
 
-    ; The marker lives in a holding cell and SetPosition never changes cells, so first
-    ; bring it into the Commonwealth next to a persistent vanilla reference.
-    ObjectReference anchor = Game.GetFormFromFile(WorldAnchorID, "Fallout4.esm") as ObjectReference
-    if anchor
+    if SOSMarker
         SOSMarker.MoveTo(anchor)
+    else
+        SOSMarker = anchor.PlaceAtMe(XMarkerHeading, 1, true)
     endif
     SOSMarker.SetPosition(pos[0], pos[1], pos[2])
     SOSAlias.ForceRefTo(SOSMarker)

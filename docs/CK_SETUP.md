@@ -6,7 +6,7 @@
 ทำทีละส่วน ทดสอบในเกมให้ผ่านก่อน แล้วค่อยไปส่วนถัดไป:
 
 - **ส่วน A: quest `DPLC_Controller`** (เอกสารนี้) ทำให้ระบบทำงานเองโดยไม่ต้องพิมพ์ Tick
-  และมี SOS พร้อมจุดหมายบนแผนที่
+  และมี SOS พร้อมจุดหมายบนแผนที่ งานใน CK มีแค่สร้าง quest ไม่ต้องสร้าง cell
 - ส่วน B: กล่อง convoy (ConvoyCrate) ที่สร้างได้ใน workshop
 - ส่วน C: terminal ของ C.H.A.S.E. ใช้ข้อความจาก `docs/CHASE_TERMINAL.md` ตามต้นฉบับทุกตัวอักษร
 - ส่วน D: เก็บพิกัดจริงของถนนในเกม และใส่ `form` ใน `roads.json`
@@ -35,28 +35,14 @@
 5. กด **OK** รอโหลด 1–5 นาที
 6. ถ้ามีหน้าต่าง Warnings เด้งขึ้นมา กด **Yes to All**
 
-## A1. Holding cell และ marker ของ SOS
+## A1. (ไม่ต้องทำแล้ว)
 
-marker นี้จะถูก script ย้ายไปที่จุดซุ่มโจมตีตอนเกิด SOS
+เดิมขั้นนี้คือสร้าง holding cell และ marker ของ SOS ใน CK ตอนนี้ script
+`DPLC:Controller` สร้าง marker เองตอนเกิด SOS ครั้งแรก (จาก `XMarkerHeading`
+ของเกม ข้าง `SanctuaryWorkshopREF`) จึงไม่ต้องสร้าง cell เลย
 
-1. หาหน้าต่าง **Cell View** (ปกติอยู่มุมซ้ายล่าง)
-2. ช่อง **World Space** ด้านบน เลือก **Interiors**
-3. คลิกขวาที่รายการ cell ด้านล่าง → **New**
-   - ถ้าไม่มีเมนู New ให้ใช้เมนู **World → Cells...** แล้วกดปุ่ม **New** แทน
-4. ในหน้าต่าง cell ใหม่:
-   - **ID:** `DPLCHoldingCell`
-   - **Name:** เว้นว่าง
-   - กด **OK**
-5. ใน Cell View ดับเบิลคลิก **DPLCHoldingCell** ช่อง Render Window จะว่างหรือดำ เป็นเรื่องปกติ
-6. หาหน้าต่าง **Object Window** → ต้นไม้ด้านซ้าย **WorldObjects → Static**
-7. ช่อง **Filter** พิมพ์ `XMarkerHeading`
-8. **ลาก** `XMarkerHeading` จากรายการไปปล่อยใน **Render Window**
-9. ใน Cell View ฝั่งขวา (รายการ object ใน cell) ดับเบิลคลิกแถว `XMarkerHeading`
-   ที่เพิ่งวาง หน้าต่าง **Reference** จะเปิดขึ้นมา
-10. ตั้งค่า:
-    - **Reference Editor ID:** `DPLC_SOSMarkerRef`
-    - ติ๊ก **Persistent Reference**
-    - กด **OK**
+**ห้ามแตะ cell ของเกม** ใน Cell View หรือหน้าต่าง Cell (World → Cells) ถ้าเผลอเปิด
+ให้ปิดด้วย Cancel หรือ X
 
 ## A2. Quest `DPLC_Controller`
 
@@ -99,12 +85,11 @@ marker นี้จะถูก script ย้ายไปที่จุดซ�
 2. กด **Add** → พิมพ์ `DPLC:Controller` ในช่องค้นหา → เลือก → **OK**
 3. เลือก `DPLC:Controller` ในรายการ → กด **Properties**
 4. กด **Auto-Fill All** ค่าเหล่านี้จะถูกเติมให้เอง:
-   `LvlRaider`, `LvlGunner`, `ActorTypeHuman`, `ActorTypeSuperMutant`
+   `XMarkerHeading`, `LvlRaider`, `LvlGunner`, `ActorTypeHuman`, `ActorTypeSuperMutant`
 5. ใส่ค่าที่เหลือด้วยมือ คลิกชื่อ property แล้วเลือกค่าทางขวา:
 
    | Property | ค่า |
    |---|---|
-   | `SOSMarker` | **Pick Reference** → Cell `DPLCHoldingCell` → Ref `DPLC_SOSMarkerRef` |
    | `SOSAlias` | Quest `DPLC_Controller`, Alias `SOSTarget` |
    | `LvlSuperMutant` | `LvlSupermutantMixed` |
    | `LvlBrahmin` | `EncBrahminPack` |

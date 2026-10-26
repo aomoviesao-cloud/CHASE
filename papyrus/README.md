@@ -24,20 +24,20 @@
 
 Click-by-click walkthrough (Thai): `docs/CK_SETUP.md`.
 
-The SOS marker sits in the holding cell; `DPLC:Controller` moves it into the
-Commonwealth next to `SanctuaryWorkshopREF` (0x000250FE) before `SetPosition`,
-because `SetPosition` never changes cells.
+No holding cell is needed: at the first SOS `DPLC:Controller` places its own
+marker from the vanilla `XMarkerHeading` next to `SanctuaryWorkshopREF`
+(0x000250FE, persistent, Commonwealth), then moves it there before every
+`SetPosition`, because `SetPosition` never changes cells.
 
 1. **New plugin** `DPLC.esp` (ESL-flag it if you stay under 4096 records).
    Masters: `Fallout4.esm` only. No vanilla records are edited.
-2. **Holding cell** `DPLCHoldingCell` with one persistent `XMarkerHeading`
-   (`DPLC_SOSMarkerRef`).
+2. (No holding cell; see above.)
 3. **Quest `DPLC_Controller`**
    - Start Game Enabled, Run Once off, priority 50.
    - Alias `SOSTarget` (Optional, Allow Disabled) — left empty, filled by script.
    - Objective 10: "Answer the convoy's distress call" → target alias `SOSTarget`.
    - Attach `DPLC:Controller`, fill properties:
-     - `SOSMarker` = `DPLC_SOSMarkerRef`, `SOSAlias` = `SOSTarget`
+     - `XMarkerHeading` = `XMarkerHeading` (Auto-Fill), `SOSAlias` = `SOSTarget`
      - `LvlRaider` = `LvlRaider`, `LvlGunner` = `LvlGunner` (Auto-Fill)
      - `LvlSuperMutant` = `LvlSupermutantMixed`, `LvlBrahmin` = `EncBrahminPack`
        (Fallout4.esm has no `LvlSuperMutant` / `LvlBrahmin`)
