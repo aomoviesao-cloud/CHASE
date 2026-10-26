@@ -21,9 +21,10 @@ in-game text are in English.
   CHASE_TERMINAL.md (holotape text).
 
 Current step: **TESTING.md Level 2** — console tests (`cgf "DPLC:Debug..."`).
-Passed so far (2026-10-26): Status, ShowThreat, ShowChokepoints, SendTestConvoy,
-Tick (departed), Status (progress up). Still to do: deliver/raid after 12h,
-`DPLC:Plugin.AddCheckpoint`, the save/load test and the forced ambush.
+Passed so far (2026-10-26): Status, ShowThreat, ShowChokepoints, SendTestConvoy
+(WPN 4), Tick (departed, then an SOS near The Castle after 12h), Status
+(progress up), AddCheckpoint (Lexington - Corvega Overpass 4 -> 3). Still to do:
+the save/load test with a manual save after Tick, and the forced ambush.
 Level 1 passed: F4SE loads DPLC.dll and DPLC.log shows the expected lines. The owner installs the mod through Vortex
 (`Vortex.exe --game fallout4 --install-archive <zip>`; auto enable + deploy on).
 The Creation Kit is installed; `xmake dplc-papyrus` extracts its Base.zip into

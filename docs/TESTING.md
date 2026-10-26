@@ -59,11 +59,13 @@ version and the crash log (Buffout 4 / Crash Logger).
 | Wait 3 hours (`T`), then `cgf "DPLC:Debug.Tick"` | Notifications: departed / maybe an SOS |
 | `cgf "DPLC:Debug.Status"` | Convoy progress % has gone up |
 | Wait 12 more hours, `cgf "DPLC:Debug.Tick"` | Delivered or RAIDED |
-| `cgf "DPLC:Plugin.AddCheckpoint" "corvega_bridge" 1.0`, then ShowThreat | Corvega roads drop below [4] |
+| `cgf "DPLC:Plugin.AddCheckpoint" "corvega_bridge" 1.0` (shows nothing), then ShowThreat | Lexington - Corvega Overpass drops from [4] to [3]. Roads that leave the checkpoint's range (`checkpointRange`, 8192 units) or run through the Corvega lair keep [4] with the placeholder positions |
 
-**Save/load test:** send a convoy, wait 2 hours, `Tick`, **save**, quit to
-desktop, reload, `cgf "DPLC:Debug.Status"`. The convoy must still be there at
-the same progress.
+**Save/load test:** send a convoy, wait 2 hours, `Tick`, `Status` and note the
+progress %, then make a **manual save** (Esc > Save; autosaves are taken when a
+wait *starts*, so they hold the old progress), quit to desktop, start the game
+again, load that save, `cgf "DPLC:Debug.Status"`. The convoy must still be there
+at the same progress.
 
 **Force an ambush:** in `balance.json` set every `ambushPerHour` value to `50`,
 then `cgf "DPLC:Terminal.ReloadData"`. Any convoy on a dangerous road gets
