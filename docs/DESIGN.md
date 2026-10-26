@@ -104,7 +104,7 @@ max, then subtract checkpoint cover:
 ```
 raw    = max over zones of  strength * falloff(distance / radius)
 cover  = sum over checkpoints within range of checkpoint.strength
-threat = clamp(raw - cover, 0, 5)       // shown as the CHASE INDEX 1–5
+threat = clamp(raw - cover, 0, 5)       // shown as the C.H.A.S.E. Threat Index
 ```
 
 `falloff` is 1.0 inside 50% radius, linear to 0 at the edge.

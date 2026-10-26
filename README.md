@@ -16,11 +16,11 @@ would like you to know the acronym spelling his name is a coincidence.
 
 - **Road network, not straight lines.** Convoys path-find over junctions, bridges
   and roads, and planners avoid dangerous roads when a detour is worth it.
-- **Threat (CHASE INDEX 0–5)** per road segment from hostile influence zones
+- **Threat (C.H.A.S.E. Threat Index 0–5)** per road segment from hostile influence zones
   around places like Corvega, Lexington and Quincy.
 - **Real cargo.** Ammo, weapons, armor, aid and materials with real weights and
   Brahmin / robot carry limits. Losses in transit on dangerous roads.
-- **Ambush + SOS.** Map marker, flare and radio call; how long the convoy holds
+- **Ambush + SOS.** Map marker, red flare and radio call (green flare when the attack is beaten off); how long the convoy holds
   depends on the escort's real gear.
 - **Raided gear is used against you.** Stolen weapons and armor show up equipped
   on the lair's residents. Kill them to get it back.

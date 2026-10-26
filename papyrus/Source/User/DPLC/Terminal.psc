@@ -30,7 +30,11 @@ Function EstablishCheckpointHere(float afRadius = 3000.0) global
     endif
     int id = DPLC:Native.AddCheckpoint(node, 1.0)
     if id > 0
-        Debug.MessageBox("Checkpoint established at " + DPLC:Native.NodeName(node) + ".\n\nFour men on the right bridge are worth a battalion in the wrong valley.")
+        string verdict = "Chokepoint secured. We own this mile."
+        if Utility.RandomInt(0, 1) == 1
+            verdict = "A proper post. Watch the Threat Index drop."
+        endif
+        Debug.MessageBox("Checkpoint established at " + DPLC:Native.NodeName(node) + ".\n\n" + verdict)
     else
         Debug.MessageBox("C.H.A.S.E.: " + DPLC:Native.NodeName(node) + " is already held.")
     endif

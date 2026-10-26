@@ -16,7 +16,7 @@ using CheckpointId = std::uint32_t;
 inline constexpr NodeIndex kInvalidNode = 0xFFFFFFFFu;
 inline constexpr EdgeIndex kInvalidEdge = 0xFFFFFFFFu;
 
-// Threat is shown to the player as the "CHASE INDEX" 0..5.
+// Threat is shown to the player as the "C.H.A.S.E. Threat Index" 0..5.
 inline constexpr int kMaxThreat = 5;
 inline constexpr int kThreatLevels = kMaxThreat + 1;
 

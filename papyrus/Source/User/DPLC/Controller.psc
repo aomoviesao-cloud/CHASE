@@ -7,8 +7,11 @@ Group Markers
     ObjectReference Property SOSMarker Auto Const Mandatory
     {Persistent XMarker in a holding cell. Quest objective 10 points at the alias that holds it.}
     ReferenceAlias Property SOSAlias Auto Const Mandatory
-    Explosion Property FlareExplosion Auto Const
-    {Optional. Red flare burst placed at the ambush when the player is close enough to see it.}
+    Explosion Property RedFlareExplosion Auto Const
+    {Optional. Red flare burst at the ambush: "ambush in progress".}
+    Explosion Property GreenFlareExplosion Auto Const
+    {Optional. Green flare burst when the convoy repels the attack: "route secure".
+     Make it by duplicating the red flare explosion and recolouring its light and particles.}
     Sound Property RadioSOSSound Auto Const
 EndGroup
 
@@ -94,6 +97,7 @@ Function ProcessEvents()
         elseif type == EVENT_REPELLED
             Debug.Notification("Convoy #" + convoy + " repelled the attack and is moving again.")
             if convoy == ActiveSOS
+                FireFlare(GreenFlareExplosion)
                 ClearSOS(true)
             endif
         elseif type == EVENT_RAIDED
@@ -157,9 +161,13 @@ Function OnAmbush(int i, int aiConvoy)
     endif
     Debug.MessageBox(DPLC:Native.EventMessage(i))
 
-    Actor player = Game.GetPlayer()
-    if FlareExplosion && player.GetDistance(SOSMarker) < FlareVisibleDistance
-        SOSMarker.PlaceAtMe(FlareExplosion)
+    FireFlare(RedFlareExplosion)
+EndFunction
+
+; Flares are only fired where the player could actually see them.
+Function FireFlare(Explosion akFlare)
+    if akFlare && Game.GetPlayer().GetDistance(SOSMarker) < FlareVisibleDistance
+        SOSMarker.PlaceAtMe(akFlare)
     endif
 EndFunction
 

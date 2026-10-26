@@ -301,25 +301,25 @@ std::vector<std::int32_t> LastLootCounts(std::monostate) {
 RE::BSFixedString ThreatReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? threatReport(rt.Sim(), rt.Graph()).c_str() : "C.H.A.S.E. OFFLINE";
+    return rt.Loaded() ? threatReport(rt.Sim(), rt.Graph()).c_str() : "Uplink dead. Blame the Pentagon.";
 }
 
 RE::BSFixedString ConvoyReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? convoyReport(rt.Sim(), rt.Graph()).c_str() : "C.H.A.S.E. OFFLINE";
+    return rt.Loaded() ? convoyReport(rt.Sim(), rt.Graph()).c_str() : "Uplink dead. Blame the Pentagon.";
 }
 
 RE::BSFixedString StatsReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? statsReport(rt.Sim()).c_str() : "C.H.A.S.E. OFFLINE";
+    return rt.Loaded() ? statsReport(rt.Sim()).c_str() : "Uplink dead. Blame the Pentagon.";
 }
 
 RE::BSFixedString ChokepointReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? chokepointReport(rt.Graph()).c_str() : "C.H.A.S.E. OFFLINE";
+    return rt.Loaded() ? chokepointReport(rt.Graph()).c_str() : "Uplink dead. Blame the Pentagon.";
 }
 
 }  // namespace

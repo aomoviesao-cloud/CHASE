@@ -28,7 +28,9 @@
        `LvlSuperMutant` = `LvlSuperMutant`, `LvlBrahmin` = `LvlBrahmin`
      - `LvlConvoyGuard` = a Minutemen leveled actor (e.g. `LvlMinutemen`)
      - `ActorTypeHuman`, `ActorTypeSuperMutant` = the vanilla keywords
-     - `FlareExplosion` = optional (a flare-gun explosion)
+     - `RedFlareExplosion` = optional (the vanilla flare-gun explosion)
+     - `GreenFlareExplosion` = optional (a duplicate of it with green light
+       and particles; fired when a convoy repels an ambush)
 4. **Convoy crate**: duplicate a footlocker, attach `DPLC:ConvoyCrate`, set
    `OriginNode` / `DestinationNode` to ids from `Data/DPLC/roads.json`. Make it
    buildable in workshop mode with a constructible object recipe.

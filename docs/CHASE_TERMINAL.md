@@ -1,30 +1,12 @@
 # C.H.A.S.E. terminal text
 
-Body text for the terminal / holotape entries, authored in the Creation Kit.
-Live data (threat, convoys, stats) comes from `DPLC:Terminal` message boxes, because
-FO4 terminal pages cannot display dynamic strings.
+Final copy for the holotape, written by a human writer for this mod.
+Terminal pages: max 40 characters per line. Short system lines: max 60.
+These pages are authored in the Creation Kit. The short system lines at the end
+are used by the plugin and scripts (see `core/src/report.cpp`,
+`papyrus/Source/User/DPLC/ConvoyCrate.psc`, `Terminal.psc`).
 
-Lines are kept under 40 characters to fit the terminal without wrapping.
-
-## Boot screen
-
-```
-ROBCO INDUSTRIES (TM) TERMLINK PROTOCOL
-U.S. ARMY LOGISTICS COMMAND - ALASKAN FRONT
-
-PROGRAM: C.H.A.S.E.
-(Convoy Handling And Supply Execution)
-FIELD MANUAL FM 77-1, REVISION 9
-AUTHOR: GEN. CONSTANTINE CHASE
-REVISIONS 2-9: GEN. CONSTANTINE CHASE
-
-> CHAIN OF COMMAND ............ NO SIGNAL
-> LAST CONTACT ................ 10.23.2077
-> ASSIGNING COMMAND TO NEAREST OFFICER...
-> DONE. WELCOME, GENERAL.
-```
-
-## Main menu → fragment
+## Menu item to fragment
 
 | Menu item | Fragment calls |
 |---|---|
@@ -38,113 +20,215 @@ REVISIONS 2-9: GEN. CONSTANTINE CHASE
 | Distress Signals | (static page) |
 | Field Notes - CLASSIFIED | (static page) |
 
-## A Word From The General
+## Text
 
 ```
-Soldier.
-
-If you are reading this, you have been
-entrusted with the doctrine that is winning
-the Alaskan War. My doctrine.
-
-Historians will say wars are won by brave
-men. They are wrong. Wars are won by brave
-men who have ammunition. And ammunition
-goes where I tell it to go.
-
+=== BOOT SCREEN ===
+U.S. ARMY LOGISTICS COMMAND
+PROGRAM: C.H.A.S.E. v8.0
+(Convoy Handling And Supply Execution)
+MANUAL: FM 77-1 (8th Revision)
+AUTHOR: Gen. Constantine Chase, USA
+SCANNING COMMAND HIERARCHY...
+ERROR: Gen. Chase unavailable.
+ERROR: Pentagon uplink silent.
+PROTOCOL 99 ENGAGED:
+Assigning command to nearest officer.
+Study this manual. If you find an
+error, you are mistaken.
+=== A WORD FROM THE GENERAL ===
+I am General Constantine Chase.
+You are holding the eighth revision of
+FM 77-1. I rewrote all eight myself,
+because the first seven were typed by
+subordinates who misunderstood commas.
 The name of this program is an acronym.
 That it spells my name is a coincidence
 I have chosen not to correct.
-
-Study this manual. If you find an error,
-you are mistaken.
-
-- Gen. Constantine Chase
-```
-
-## Supply Routes
-
-```
-Supplies do not teleport. Only the enemy
-believes in miracles, and the enemy is
-losing.
-
-Every convoy travels by road. Roads have
-bridges. Bridges have chokepoints.
-Chokepoints have ambushes.
-
-A convoy sent in a straight line through
-hostile territory is not a convoy.
-It is a donation.
-
-Plan your routes. Then let me check them.
-(In my absence, check them twice.)
-```
-
-## Threat Assessment
-
-```
-Each road segment is rated on the CHASE
-INDEX of Hostile Activity:
-
-1 - Secure. Send the cooks.
-2 - Patrolled. Send the cooks with rifles.
-3 - Contested. Expect losses in transit.
-4 - Hostile. Expect losses of the convoy.
-5 - Lethal. Even I would hesitate.
-
-    (I would not hesitate.)
-
-NOTE: Every rifle you lose is a rifle
-pointed back at you. Captured cargo WILL
-be used by the enemy. Retrieve it.
-```
-
-## Checkpoints
-
-```
-Four men on the right bridge are worth a
-battalion in the wrong valley.
-
+Glory boys think wars are won by nerve.
+They are wrong. Wars are won by crates.
+I did not drive the Red Chinese out of
+Anchorage with speeches. I buried them
+under five million rounds of 5.56mm
+delivered on schedule at forty below.
+A rifle without ammunition is a club.
+I do not command cavemen.
+Read these pages. Obey my doctrine.
+If your lines hold, you may credit my
+manual. If they fail, you skipped a
+chapter. Dismissed.
+=== SUPPLY ROUTES ===
+Junior officers draw straight lines on
+maps and call it strategy. I call it
+a court-martial offense.
+Convoys do not teleport. Your trucks,
+pack mules, and cargo automatons must
+march down actual paved roads.
+A convoy sent in a straight line
+through hostile territory is not a
+convoy. It is a donation.
+Scout the asphalt before you dispatch.
+Clear the ruins overlooking the grade.
+Take the longer highway around enemy
+pockets rather than the short trail
+through their crosshairs.
+A late truck annoys me. A burning truck
+comes out of your efficiency rating.
+=== THREAT ASSESSMENT ===
+Every route is graded by the C.H.A.S.E.
+Threat Index, a five-point scale of my
+own devising:
+INDEX 1: Pacified. Suitable for mules.
+INDEX 2: Light probes. Arm the drivers.
+INDEX 3: Contested. Escorts mandatory.
+INDEX 4: Ambush corridor. Heavy armor.
+INDEX 5: Unsecured kill zone. Hold all
+traffic until infantry clears the road.
+Understand what happens when a convoy
+falls. The enemy does not bury your
+cargo out of respect. They pry open
+your crates and shoot you with your
+own rifles.
+Arming the enemy with U.S. property is
+treason. Doing it by accident is worse.
+=== CHECKPOINTS ===
+Roads are won at their joints. Bridges,
+narrows, and crossroads decide who owns
+the mile on either side.
+Establish armed checkpoints at these
+chokepoints. A garrisoned post projects
+firepower down the asphalt and lowers
+the Threat Index of the entire route.
+Four men on the right bridge are worth
+a battalion in the wrong valley.
 I said that at the Yukon Briefing.
 It received eleven minutes of applause.
 I counted.
-
-Establish checkpoints at bridges and
-crossroads. Each one lowers the threat
-rating of the roads it watches.
-```
-
-## Distress Signals
-
-```
-RED FLARE ......... Convoy under attack
-GREEN FLARE ....... Enemy repelled
-RADIO SOS ......... Convoy cannot hold
-
-When a convoy calls for help, answer.
-The men in that convoy are carrying
-your bullets.
-```
-
-## Field Notes - CLASSIFIED
-
-```
-ENTRY 114
-Requested a larger portrait for the mess
-hall. The current one fails to capture
-the jaw.
-
-ENTRY 115
-Sent a copy of FM 77-1 to the President.
-Second copy to the Smithsonian. Third copy
-for my personal library, signed.
-
-ENTRY 116
-Talk of the bombs again in Washington.
-If it happens, this manual must survive.
-Someone will need to know how it's done.
-
-Ideally, they will also know who did it
-first.
+=== DISTRESS SIGNALS ===
+When a convoy is hit, it will signal
+according to my standardized protocol:
+RED FLARE: Ambush in progress. Escorts
+engaged. Move to support immediately.
+GREEN FLARE: Hostiles repelled. Route
+secure. Resume normal breathing.
+RADIO SOS: Perimeter failing. Escorts
+cannot hold. Intervene at full speed
+or your cargo changes allegiance.
+Ignore a flare under my command and I
+will put you on the next mule train.
+=== FIELD NOTES - CLASSIFIED ===
+ENTRY 01 - 01.29.2077
+Anchorage is ours. General Jingwei was
+the second-best logistician in Alaska,
+and he fought like a glory boy: with a
+sword in his hand and an empty depot.
+The troops executed my plan admirably.
+ENTRY 02 - 02.14.2077
+Inspected the new mess-hall portrait at
+Fort Richardson. Unacceptable. Ordered
+a larger canvas to capture the jaw.
+The artist also made my collar stars
+two millimeters too small. He now
+paints mileage signs in Nome.
+ENTRY 03 - 03.08.2077
+Mailed signed copies of FM 77-1 to the
+President and the Smithsonian. The
+curator wrote back asking which glass
+case I preferred. I told him the middle
+of the rotunda. Washington has still
+not replied. The postal trucks clearly
+do not use my routing tables.
+ENTRY 04 - 04.19.2077
+Liberty Prime remains in a Virginia
+basement. My concept, ruined by soft
+engineers who missed my deadline over
+power couplings. Just as well. A forty-
+foot robot is merely a forty-foot mouth
+for my supply lines to feed.
+ENTRY 05 - 05.12.2077
+Visited Virtual Strategic Solutions to
+inspect my Anchorage simulation. It
+proves I planned every battle before a
+single shot was fired. I ordered twelve
+patches to my avatar. The coders failed
+to capture my posture.
+ENTRY 06 - 06.03.2077
+Finished Revision 7. Incorporated the
+winter diesel formula from Nenana. A
+second lieutenant once claimed he found
+a decimal error in my original table.
+(A typographical smudge.) I had him
+transferred to Adak weather station and
+corrected the smudge myself.
+ENTRY 07 - 07.15.2077
+Another Senate inquiry into Chase R&D.
+Cowards in wool suits asking about side
+effects. Psycho won the Chugach ridge.
+Every compound was issued under strict
+medical supervision. Mine. If a few men
+forgot to sleep for a week, they had
+nothing worth dreaming about in Alaska.
+ENTRY 08 - 08.22.2077
+General Waithe lost three food trucks
+outside Chicago today. The press calls
+it a failure of Army logistics. False.
+Waithe ran an Index 4 road unescorted
+to save twenty minutes. That is not my
+doctrine. That is Waithe being Waithe.
+ENTRY 09 - 09.18.2077
+The Joint Chiefs cancelled the autumn
+appropriations meeting. Half the top
+brass have vanished on "inspection
+tours" with their families. Nobody took
+me into their confidence. Fools. When
+the shooting starts, who do they think
+will route the ammunition?
+ENTRY 10 - 10.04.2077
+Started the eighth revision tonight.
+Kept thinking of the Tanana bridge in
+'74. Six rifles held off a regiment
+because one kid in a half-track drove
+through mortar fire with thirty crates
+of .308. Never got his name. The smoke
+was too thick. Good driver.
+ENTRY 11 - 10.19.2077
+Removed the Pentagon authorization lock
+from this holotape. If central command
+goes dark, C.H.A.S.E. will hand the
+network to the nearest surviving line
+officer. Whoever you are, keep the
+roads open. Civilization is just a
+truck that arrives on time.
+ENTRY 12 - 10.23.2077
+0915 hours. Pacific tracking boards are
+lit from Kamchatka to the pole. So this
+is it. God help the boys on the cold
+roads with the heavy packs. They never
+let me down.
+Ensure my portrait is moved to the
+sub-basement first. Dismissed.
+=== SHORT SYSTEM LINES ===
+Road Danger Verdicts (CHASE INDEX 0-5)
+INDEX 0: "A parade ground. Try not to get lost."
+INDEX 1: "Pacified road. Complacency kills."
+INDEX 2: "Light contact. Keep rifles off safe."
+INDEX 3: "Contested grade. Double the escorts."
+INDEX 4: "Ambush corridor. Put armor on point."
+INDEX 5: "Kill zone. Even I would hesitate."
+Logistics Efficiency Verdicts
+HIGH: "Adequate. Worthy of my eighth revision."
+MEDIUM: "Sloppy math. Tighten your escorts."
+LOW: "Every lost rifle points back at you."
+Dispatch Errors
+UNKNOWN ROAD: "If it is not on my map, it is mud."
+SAME PLACE: "You are marching in a circle, soldier."
+NO ROUTE: "Convoys require roads, not prayers."
+OVERLOADED: "A broken axle wins no battles."
+NO CARRIERS: "Assign a carrier or walk it yourself."
+EMPTY CRATE: "Mules do not carry ambition."
+Checkpoint Established
+VARIANT 1: "Chokepoint secured. We own this mile."
+VARIANT 2: "A proper post. Watch the Threat Index drop."
+Plugin Offline
+OFFLINE: "Uplink dead. Blame the Pentagon."
 ```

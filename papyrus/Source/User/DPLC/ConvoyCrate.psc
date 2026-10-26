@@ -47,17 +47,17 @@ EndFunction
 
 string Function ErrorText(int aiError)
     if aiError == -1
-        return "C.H.A.S.E.: Unknown road node. Check the crate's node ids."
+        return "If it is not on my map, it is mud.\n\n(Unknown road node. Check the crate's node ids.)"
     elseif aiError == -2
-        return "C.H.A.S.E.: Origin and destination are the same. That is not logistics. That is storage."
+        return "You are marching in a circle, soldier."
     elseif aiError == -3
-        return "C.H.A.S.E.: No road connects these points."
+        return "Convoys require roads, not prayers."
     elseif aiError == -4
-        return "C.H.A.S.E.: Overloaded. Add a carrier or lighten the load."
+        return "A broken axle wins no battles.\n\n(Overloaded. Add a carrier or lighten the load.)"
     elseif aiError == -5
-        return "C.H.A.S.E.: No carriers assigned."
+        return "Assign a carrier or walk it yourself."
     elseif aiError == -6
-        return "C.H.A.S.E.: Nothing to ship."
+        return "Mules do not carry ambition."
     endif
-    return "C.H.A.S.E. is offline. See F4SE/DPLC.log."
+    return "Uplink dead. Blame the Pentagon.\n\n(See F4SE/DPLC.log.)"
 EndFunction

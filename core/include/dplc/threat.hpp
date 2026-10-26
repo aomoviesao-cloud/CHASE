@@ -45,7 +45,7 @@ public:
     ThreatSample samplePoint(Vec2 p) const;
     double edgeThreat(EdgeIndex e) const { return edgeThreat_.at(e).value; }
     const ThreatSample& edgeSample(EdgeIndex e) const { return edgeThreat_.at(e); }
-    // Integer CHASE INDEX shown to the player.
+    // Integer C.H.A.S.E. Threat Index shown to the player.
     int edgeIndex(EdgeIndex e) const;
 
     // Influence falloff: full strength inside half the radius, linear to zero at the edge.

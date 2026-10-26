@@ -41,12 +41,12 @@ const char* stateName(CaravanState s) {
 
 const char* chaseQuip(int level) {
     static const char* quips[] = {
-        "All roads secure. As planned.",
-        "Send the cooks.",
-        "Send the cooks with rifles.",
-        "Expect losses in transit.",
-        "Expect losses of the convoy.",
-        "Even I would hesitate.",
+        "A parade ground. Try not to get lost.",
+        "Pacified road. Complacency kills.",
+        "Light contact. Keep rifles off safe.",
+        "Contested grade. Double the escorts.",
+        "Ambush corridor. Put armor on point.",
+        "Kill zone. Even I would hesitate.",
     };
     return quips[std::clamp(level, 0, kMaxThreat)];
 }
@@ -74,7 +74,7 @@ std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::s
         return a.value != b.value ? a.value > b.value : a.edge < b.edge;
     });
 
-    std::string out = "CHASE INDEX OF HOSTILE ACTIVITY\n";
+    std::string out = "C.H.A.S.E. THREAT INDEX\n";
     if (rows.empty()) return out + chaseQuip(0) + "\n";
 
     std::size_t shown = 0;
@@ -90,7 +90,7 @@ std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::s
         const int zone = sim.threat().edgeSample(r.edge).zoneIndex;
         if (zone >= 0) out += fit("    " + titleCase(sim.threat().zones()[zone].faction), kTerminalWidth) + "\n";
     }
-    out += "\nWorst road: " + std::string(chaseQuip(rows.front().level)) + "\n";
+    out += "\nWorst road:\n" + std::string(chaseQuip(rows.front().level)) + "\n";
     return out;
 }
 
@@ -138,8 +138,8 @@ std::string statsReport(const LogisticsSim& sim) {
     if (total > 0) {
         const double eff = 100.0 * s.weightDelivered / total;
         out += "Efficiency ........... " + fmt("%.0f%%", eff) + "\n\n";
-        if (eff >= 95) out += "Acceptable. Almost Alaskan.\n";
-        else if (eff >= 75) out += "Adequate. I expected adequate.\n";
+        if (eff >= 95) out += "Adequate. Worthy of my eighth revision.\n";
+        else if (eff >= 75) out += "Sloppy math. Tighten your escorts.\n";
         else out += "Every lost rifle points back at you.\n";
     }
     return out;

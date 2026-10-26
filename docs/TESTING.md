@@ -51,7 +51,7 @@ version and the crash log (Buffout 4 / Crash Logger).
 | Command | Expected |
 |---|---|
 | `cgf "DPLC:Debug.Status"` | "No convoys on the road." and an empty summary |
-| `cgf "DPLC:Terminal.ShowThreat"` | CHASE INDEX list, Quincy roads at [5] |
+| `cgf "DPLC:Terminal.ShowThreat"` | Threat Index list, Quincy roads at [5] |
 | `cgf "DPLC:Terminal.ShowChokepoints"` | Sanctuary Bridge, Corvega Overpass ... |
 | `cgf "DPLC:Debug.SendTestConvoy" "sanctuary" "castle"` | "Test convoy #1 sent" + route status |
 | Wait 3 hours (`T`), then `cgf "DPLC:Debug.Tick"` | Notifications: departed / maybe an SOS |
