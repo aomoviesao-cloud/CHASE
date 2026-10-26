@@ -20,7 +20,7 @@ Event OnActivate(ObjectReference akActionRef)
     endif
 EndEvent
 
-; Returns the convoy id, or a negative error code from DPLC:Native.Dispatch.
+; Returns the convoy id, or a negative error code from DPLC:Plugin.Dispatch.
 int Function DispatchContents()
     Form[] items = GetInventoryItems()
     if !items || items.Length == 0
@@ -35,10 +35,10 @@ int Function DispatchContents()
         i += 1
     endwhile
 
-    int id = DPLC:Native.Dispatch("Supply run", OriginNode, DestinationNode, Carrier, CarrierCount, BaseEscortPower, items, counts)
+    int id = DPLC:Plugin.Dispatch("Supply run", OriginNode, DestinationNode, Carrier, CarrierCount, BaseEscortPower, items, counts)
     if id > 0
         RemoveAllItems()  ; the cargo is now on the road (owned by the simulation)
-        Debug.Notification("Convoy #" + id + " departs for " + DPLC:Native.NodeName(DestinationNode) + ".")
+        Debug.Notification("Convoy #" + id + " departs for " + DPLC:Plugin.NodeName(DestinationNode) + ".")
     else
         Debug.MessageBox(ErrorText(id))
     endif

@@ -44,9 +44,10 @@ version and the crash log (Buffout 4 / Crash Logger).
 
 ## Level 2 — Console smoke test (scripts compiled, still no ESP)
 
-1. Compile the `.psc` files in `papyrus/Source/User/DPLC/` (Creation Kit or
-   Caprica, with F4SE script sources installed) and install the `.pex` files to
-   `Data/Scripts/DPLC/`.
+1. Compile the `.psc` files in `papyrus/Source/User/DPLC/` (Creation Kit
+   compiler + F4SE script sources): in `plugin/`, run
+   `xmake dplc-papyrus --game="<Fallout 4 folder>"`, then `xmake dplc-package`.
+   The archive now also holds `Scripts/DPLC/*.pex`; reinstall it in Vortex/MO2.
 2. In game, open the console (`~`) and run:
 
 | Command | Expected |
@@ -58,7 +59,7 @@ version and the crash log (Buffout 4 / Crash Logger).
 | Wait 3 hours (`T`), then `cgf "DPLC:Debug.Tick"` | Notifications: departed / maybe an SOS |
 | `cgf "DPLC:Debug.Status"` | Convoy progress % has gone up |
 | Wait 12 more hours, `cgf "DPLC:Debug.Tick"` | Delivered or RAIDED |
-| `cgf "DPLC:Native.AddCheckpoint" "corvega_bridge" 1.0`, then ShowThreat | Corvega roads drop below [4] |
+| `cgf "DPLC:Plugin.AddCheckpoint" "corvega_bridge" 1.0`, then ShowThreat | Corvega roads drop below [4] |
 
 **Save/load test:** send a convoy, wait 2 hours, `Tick`, **save**, quit to
 desktop, reload, `cgf "DPLC:Debug.Status"`. The convoy must still be there at

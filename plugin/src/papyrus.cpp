@@ -1,4 +1,4 @@
-// Papyrus natives for DPLC:Native (papyrus/Source/User/DPLC/Native.psc).
+// Papyrus natives for DPLC:Plugin (papyrus/Source/User/DPLC/Plugin.psc).
 // Every function takes the runtime mutex, does a small amount of work and returns.
 // Nothing here loops over the whole network on Papyrus' behalf.
 
@@ -21,7 +21,7 @@ namespace dplc::plugin {
 namespace {
 
 using namespace std::literals;
-constexpr auto kScript = "DPLC:Native"sv;
+constexpr auto kScript = "DPLC:Plugin"sv;
 
 // "Fallout4.esm|0x0001F278" -> form
 RE::TESForm* ResolveFormString(const std::string& s) {

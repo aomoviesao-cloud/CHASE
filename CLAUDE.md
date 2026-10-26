@@ -12,8 +12,9 @@ in-game text are in English.
 - `plugin/` — F4SE DLL on libxse CommonLibF4 (git submodule `plugin/lib/commonlibf4`,
   built with xmake). Co-save, Papyrus natives. **Compiles (AE 1.11.x); loads in
   game (Level 1 passed 2026-10-26 on 1.11.240, F4SE 0.7.9).**
-- `papyrus/` — Controller, ConvoyCrate, Terminal, Debug scripts. **Never compiled
-  yet.** Needs F4SE script sources.
+- `papyrus/` — Controller, ConvoyCrate, Terminal, Debug, Plugin (natives) scripts.
+  **All compile** (CK PapyrusCompiler 2.8 + F4SE sources). The natives script is
+  `DPLC:Plugin` because `Native` is a Papyrus keyword.
 - `data/DPLC/` — roads/zones/balance JSON. **Road positions are placeholders**
   until captured in game with `player.getpos`.
 - `docs/` — DESIGN.md (architecture, phases), TESTING.md (4 test levels),
@@ -23,7 +24,8 @@ Current step: **TESTING.md Level 2** — compile the Papyrus scripts and run the
 console tests (`cgf "DPLC:Debug..."`). Level 1 passed: F4SE loads DPLC.dll and
 DPLC.log shows the expected lines. The owner installs the mod through Vortex
 (`Vortex.exe --game fallout4 --install-archive <zip>`; auto enable + deploy on).
-F4SE script sources are installed; vanilla Base sources need the Creation Kit.
+The Creation Kit is installed; `xmake dplc-papyrus` extracts its Base.zip into
+`out/papyrus-src/` (never into the game folder).
 
 ## Commands
 
@@ -33,6 +35,7 @@ core/build/Release/dplc_core_tests    # must stay green
 core/build/Release/dplc_cli data/DPLC # validate data after editing JSON
 git submodule update --init --recursive
 cd plugin && xmake build              # -> plugin/build/windows/x64/releasedbg/DPLC.dll
+xmake dplc-papyrus --game="D:\SteamLibrary\steamapps\common\Fallout 4"  # -> out/papyrus/Scripts
 xmake dplc-package                    # -> out/dist/DPLC-<version>.zip for Vortex/MO2
 ```
 

@@ -1,4 +1,4 @@
-Scriptname DPLC:Native Native Hidden
+Scriptname DPLC:Plugin Native Hidden
 {Native functions provided by DPLC.dll (F4SE). Global only; never attach this script.}
 
 ; ---------------------------------------------------------------- lifecycle

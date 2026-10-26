@@ -1,10 +1,10 @@
 # DPLC F4SE plugin
 
 Thin game layer around `core/`. It owns the co-save record, binds the
-`DPLC:Native` Papyrus functions and reads `Data/DPLC/*.json`.
+`DPLC:Plugin` Papyrus functions and reads `Data/DPLC/*.json`.
 
 > **Status:** compiles against [libxse CommonLibF4](https://github.com/libxse/commonlibf4)
-> for **Anniversary Edition (1.11.x)**. Not yet tested in game (TESTING.md Level 1).
+> for **Anniversary Edition (1.11.x)**. Loads in game (TESTING.md Level 1 passed).
 > Old-Gen (1.10.163) and Next-Gen (1.10.980+) builds are planned for later.
 
 ## Requirements
@@ -35,7 +35,8 @@ xmake dplc-package          # add --no-pdb to leave the .pdb out
 ```
 
 Writes `out/dist/DPLC-<version>.zip` with the Data-folder layout
-(`F4SE/Plugins/DPLC.dll`, `DPLC.pdb`, `DPLC/*.json`). Drop it into Vortex or MO2
+(`F4SE/Plugins/DPLC.dll`, `DPLC.pdb`, `DPLC/*.json`, and `Scripts/DPLC/*.pex`
+once `xmake dplc-papyrus` has run; see `papyrus/README.md`). Drop it into Vortex or MO2
 as a new mod. The `.pdb` lets crash loggers show DPLC function names.
 
 Optional: set `XSE_FO4_MODS_PATH` to your mod manager's mods folder, then

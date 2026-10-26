@@ -1,12 +1,20 @@
 # Papyrus scripts and Creation Kit setup
 
-> **Status:** written, not yet compiled. Compile in the Creation Kit (or with
-> Caprica / the CK's PapyrusCompiler) with **F4SE's script sources** installed,
-> since `ConvoyCrate` uses `GetInventoryItems()`. Send compiler errors back.
+> **Status:** all five scripts compile with the CK's PapyrusCompiler 2.8 against
+> F4SE's script sources (`ConvoyCrate` uses `GetInventoryItems()`) and the
+> vanilla Base sources. From `plugin/`:
+>
+> ```
+> xmake dplc-papyrus --game="D:\SteamLibrary\steamapps\common\Fallout 4"
+> ```
+>
+> Output goes to `out/papyrus/Scripts/DPLC/*.pex`; `xmake dplc-package` adds it to
+> the mod archive. The natives script is `DPLC:Plugin`, not `DPLC:Native`:
+> `Native` is a Papyrus keyword and cannot be a script name.
 
 | Script | Attach to | Purpose |
 |---|---|---|
-| `DPLC:Native` | nothing (global natives) | Bridge to `DPLC.dll` |
+| `DPLC:Plugin` | nothing (global natives) | Bridge to `DPLC.dll` |
 | `DPLC:Controller` | quest `DPLC_Controller` | Ticks the sim, SOS, 3D ambush, raided gear |
 | `DPLC:ConvoyCrate` | a container in each settlement | Ships its contents as a convoy |
 | `DPLC:Terminal` | terminal fragments | C.H.A.S.E. reports, checkpoints |

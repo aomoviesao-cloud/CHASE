@@ -68,13 +68,73 @@ task("dplc-package")
         for _, f in ipairs({ "roads.json", "zones.json", "balance.json" }) do
             os.cp(path.join(repo, "data", "DPLC", f), path.join(stage, "DPLC") .. "/")
         end
+        local roots = { "F4SE", "DPLC" }
+        local pex = path.join(repo, "out", "papyrus", "Scripts")
+        if os.isdir(pex) then
+            os.cp(pex, stage)
+            table.insert(roots, "Scripts")
+        else
+            cprint("${yellow}no compiled scripts${clear} (run `xmake dplc-papyrus` first)")
+        end
 
         local zip = path.join(dist, "DPLC-" .. project.version() .. ".zip")
         os.tryrm(zip)
         -- Windows 10+ ships bsdtar, which writes zip files with -a.
-        os.execv("tar", { "-a", "-c", "-f", zip, "-C", stage, "F4SE", "DPLC" })
+        local argv = { "-a", "-c", "-f", zip, "-C", stage }
+        table.join2(argv, roots)
+        os.execv("tar", argv)
         cprint("${bright green}packed${clear} %s", zip)
         for _, f in ipairs(os.files(path.join(stage, "**"))) do
             print("  " .. path.relative(f, stage))
         end
+    end)
+
+-- `xmake dplc-papyrus --game="<Fallout 4 folder>"` (or set XSE_FO4_GAME_PATH):
+-- compiles papyrus/Source/User/DPLC/*.psc with the Creation Kit's PapyrusCompiler.
+-- Imports: our sources, F4SE's sources (Data/Scripts/Source), vanilla Base sources
+-- extracted from the CK's Base.zip into out/papyrus-src/Base (never into the game).
+-- Output: out/papyrus/Scripts/DPLC/*.pex
+task("dplc-papyrus")
+    set_menu({
+        usage = "xmake dplc-papyrus [options]",
+        description = "Compile the DPLC Papyrus scripts.",
+        options = {
+            { "g", "game", "kv", nil, "Fallout 4 install folder (default: XSE_FO4_GAME_PATH)." }
+        }
+    })
+    on_run(function()
+        import("core.base.option")
+        import("utils.archive")
+
+        local game = option.get("game") or os.getenv("XSE_FO4_GAME_PATH")
+        if not game then
+            raise("Pass --game=\"<Fallout 4 folder>\" or set XSE_FO4_GAME_PATH.")
+        end
+        local compiler = path.join(game, "Papyrus Compiler", "PapyrusCompiler.exe")
+        if not os.isfile(compiler) then
+            raise("%s not found. Install the Fallout 4 Creation Kit.", compiler)
+        end
+
+        local repo = path.directory(os.projectdir())
+        local user = path.join(repo, "papyrus", "Source", "User")
+        local f4se = path.join(game, "Data", "Scripts", "Source")
+        local base = path.join(repo, "out", "papyrus-src", "Base")
+        if not os.isfile(path.join(base, "Institute_Papyrus_Flags.flg")) then
+            local zip = path.join(f4se, "Base", "Base.zip")
+            if not os.isfile(zip) then
+                raise("%s not found. Install the Fallout 4 Creation Kit.", zip)
+            end
+            print("extracting %s -> %s", zip, base)
+            archive.extract(zip, base)
+        end
+
+        local out = path.join(repo, "out", "papyrus", "Scripts")
+        os.mkdir(out)
+        os.execv(compiler, {
+            user, "-all",
+            "-f=Institute_Papyrus_Flags.flg",
+            "-i=" .. table.concat({ user, f4se, base }, ";"),
+            "-o=" .. out
+        })
+        cprint("${bright green}compiled${clear} -> %s", out)
     end)

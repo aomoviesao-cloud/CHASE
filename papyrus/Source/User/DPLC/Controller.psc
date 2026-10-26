@@ -66,7 +66,7 @@ Event Actor.OnPlayerLoadGame(Actor akSender)
 EndEvent
 
 Function Boot()
-    if !DPLC:Native.Initialize()
+    if !DPLC:Plugin.Initialize()
         Debug.Trace("DPLC: C.H.A.S.E. failed to initialize. See F4SE/DPLC.log")
         return
     endif
@@ -77,7 +77,7 @@ Event OnTimer(int aiTimerID)
     if aiTimerID != TickTimer
         return
     endif
-    DPLC:Native.Advance(Utility.GetCurrentGameTime())
+    DPLC:Plugin.Advance(Utility.GetCurrentGameTime())
     ProcessEvents()
     UpdateActiveSOS()
     CheckLairs()
@@ -87,11 +87,11 @@ EndEvent
 ; ---------------------------------------------------------------- events
 
 Function ProcessEvents()
-    int count = DPLC:Native.EventCount()
+    int count = DPLC:Plugin.EventCount()
     int i = 0
     while i < count
-        int type = DPLC:Native.EventType(i)
-        int convoy = DPLC:Native.EventCaravan(i)
+        int type = DPLC:Plugin.EventType(i)
+        int convoy = DPLC:Plugin.EventCaravan(i)
         if type == EVENT_AMBUSH
             OnAmbush(i, convoy)
         elseif type == EVENT_REPELLED
@@ -101,27 +101,27 @@ Function ProcessEvents()
                 ClearSOS(true)
             endif
         elseif type == EVENT_RAIDED
-            string who = DPLC:Native.EventFaction(i)
+            string who = DPLC:Plugin.EventFaction(i)
             Debug.Notification("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
             if convoy == ActiveSOS
                 ClearSOS(false)
             endif
         elseif type == EVENT_DELIVERED
-            GiveToNode(DPLC:Native.EventNodeId(i), DPLC:Native.EventItems(i), DPLC:Native.EventCounts(i))
-            Debug.Notification("Convoy #" + convoy + " delivered to " + DPLC:Native.NodeName(DPLC:Native.EventNodeId(i)) + ".")
+            GiveToNode(DPLC:Plugin.EventNodeId(i), DPLC:Plugin.EventItems(i), DPLC:Plugin.EventCounts(i))
+            Debug.Notification("Convoy #" + convoy + " delivered to " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + ".")
         elseif type == EVENT_CANCELLED
-            GiveToNode(DPLC:Native.EventNodeId(i), DPLC:Native.EventItems(i), DPLC:Native.EventCounts(i))
+            GiveToNode(DPLC:Plugin.EventNodeId(i), DPLC:Plugin.EventItems(i), DPLC:Plugin.EventCounts(i))
             Debug.Notification("Convoy #" + convoy + " returned its cargo.")
         endif
         i += 1
     endwhile
     if count > 0
-        DPLC:Native.ClearEvents(count)
+        DPLC:Plugin.ClearEvents(count)
     endif
 EndFunction
 
 Function GiveToNode(string asNode, Form[] akItems, int[] aiCounts)
-    ObjectReference target = DPLC:Native.NodeForm(asNode) as ObjectReference
+    ObjectReference target = DPLC:Plugin.NodeForm(asNode) as ObjectReference
     if !target
         Debug.Trace("DPLC: node " + asNode + " has no container/workshop form; cargo dropped")
         return
@@ -138,18 +138,18 @@ EndFunction
 ; ---------------------------------------------------------------- SOS
 
 Function OnAmbush(int i, int aiConvoy)
-    float[] pos = DPLC:Native.EventPosition(i)
+    float[] pos = DPLC:Plugin.EventPosition(i)
     if pos.Length < 3
         return
     endif
     if ActiveSOS != 0 && ActiveSOSEngaged
         ; The player is already fighting another ambush: just report this one.
-        Debug.Notification(DPLC:Native.EventMessage(i))
+        Debug.Notification(DPLC:Plugin.EventMessage(i))
         return
     endif
     CleanupSpawns()
     ActiveSOS = aiConvoy
-    ActiveSOSFaction = DPLC:Native.EventFaction(i)
+    ActiveSOSFaction = DPLC:Plugin.EventFaction(i)
     ActiveSOSEngaged = false
 
     SOSMarker.SetPosition(pos[0], pos[1], pos[2])
@@ -159,7 +159,7 @@ Function OnAmbush(int i, int aiConvoy)
     if RadioSOSSound
         RadioSOSSound.Play(Game.GetPlayer())
     endif
-    Debug.MessageBox(DPLC:Native.EventMessage(i))
+    Debug.MessageBox(DPLC:Plugin.EventMessage(i))
 
     FireFlare(RedFlareExplosion)
 EndFunction
@@ -179,7 +179,7 @@ Function UpdateActiveSOS()
     Actor player = Game.GetPlayer()
 
     if !ActiveSOSEngaged
-        if player.GetDistance(SOSMarker) <= EngageDistance && DPLC:Native.PlayerEngaged(ActiveSOS)
+        if player.GetDistance(SOSMarker) <= EngageDistance && DPLC:Plugin.PlayerEngaged(ActiveSOS)
             ActiveSOSEngaged = true
             SpawnFight()
         endif
@@ -196,7 +196,7 @@ Function UpdateActiveSOS()
         k += 1
     endwhile
     if !brahminAlive
-        DPLC:Native.ResolveByPlayer(ActiveSOS, false, 0.0)
+        DPLC:Plugin.ResolveByPlayer(ActiveSOS, false, 0.0)
         return  ; the Raided event clears the SOS
     endif
 
@@ -226,7 +226,7 @@ Function UpdateActiveSOS()
         if guards > 0
             survival = 0.7 + 0.3 * (guardsAlive as float / guards as float)
         endif
-        DPLC:Native.ResolveByPlayer(ActiveSOS, true, survival)
+        DPLC:Plugin.ResolveByPlayer(ActiveSOS, true, survival)
     endif
 EndFunction
 
@@ -294,17 +294,17 @@ EndFunction
 ; the actual weapons and armor. The rest goes into the lair's boss container.
 Function CheckLairs()
     Actor player = Game.GetPlayer()
-    string lair = DPLC:Native.LairWithLootNear(player.GetPositionX(), player.GetPositionY(), LairScanRadius)
+    string lair = DPLC:Plugin.LairWithLootNear(player.GetPositionX(), player.GetPositionY(), LairScanRadius)
     if lair == ""
         return
     endif
-    ObjectReference chest = DPLC:Native.NodeForm(lair) as ObjectReference
+    ObjectReference chest = DPLC:Plugin.NodeForm(lair) as ObjectReference
     if !chest || !chest.Is3DLoaded()
         return  ; wait until the cell is actually loaded
     endif
 
-    Form[] items = DPLC:Native.TakeLootItems(lair)
-    int[] counts = DPLC:Native.LastLootCounts()
+    Form[] items = DPLC:Plugin.TakeLootItems(lair)
+    int[] counts = DPLC:Plugin.LastLootCounts()
 
     ObjectReference[] found = chest.FindAllReferencesWithKeyword(ActorTypeHuman, 3000.0)
     ObjectReference[] mutants = chest.FindAllReferencesWithKeyword(ActorTypeSuperMutant, 3000.0)
