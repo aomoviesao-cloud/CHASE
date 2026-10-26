@@ -22,7 +22,11 @@ in-game text are in English.
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the
 CK following `docs/CK_SETUP.md` (Thai, one part at a time: A Controller quest,
-B crate, C terminal, D real road coordinates). Part A guide is written.
+B crate, C terminal, D real road coordinates). Part A is done in the CK
+(2026-10-26): `DPLC.esp` = one new QUST, master Fallout4.esm only; backup in
+`esp/` (see `esp/README.md`). Next: enable it in Vortex and run the CK_SETUP A4
+in-game check. The CK UI differs from older guides: new cells are made by
+right-clicking the list in World > Cells; properties use Filter + Pick Object.
 Level 2 passed in game (2026-10-26): Status, ShowThreat, ShowChokepoints,
 SendTestConvoy, Tick, AddCheckpoint, save/load with a manual save (16% before and
 after), forced ambush (SOS, one convoy repelled, one RAIDED with cargo at the
