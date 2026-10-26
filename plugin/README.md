@@ -28,6 +28,16 @@ xmake build
 Output: `build/windows/x64/releasedbg/DPLC.dll` → goes to `Data/F4SE/Plugins/DPLC.dll`.
 The core sources from `../core` are compiled into the DLL.
 
+## Mod archive (Vortex / MO2)
+
+```powershell
+xmake dplc-package          # add --no-pdb to leave the .pdb out
+```
+
+Writes `out/dist/DPLC-<version>.zip` with the Data-folder layout
+(`F4SE/Plugins/DPLC.dll`, `DPLC.pdb`, `DPLC/*.json`). Drop it into Vortex or MO2
+as a new mod. The `.pdb` lets crash loggers show DPLC function names.
+
 Optional: set `XSE_FO4_MODS_PATH` to your mod manager's mods folder, then
 `xmake install` copies the DLL (and `.pdb`) to `<mods>/DPLC/F4SE/Plugins/`.
 

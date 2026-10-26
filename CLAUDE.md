@@ -30,6 +30,7 @@ core/build/Release/dplc_core_tests    # must stay green
 core/build/Release/dplc_cli data/DPLC # validate data after editing JSON
 git submodule update --init --recursive
 cd plugin && xmake build              # -> plugin/build/windows/x64/releasedbg/DPLC.dll
+xmake dplc-package                    # -> out/dist/DPLC-<version>.zip for Vortex/MO2
 ```
 
 On the owner's Windows machine: VS 2022 Build Tools (MSVC 14.44, CMake 3.31) and

@@ -23,6 +23,7 @@ target("dplc_core")
     add_includedirs("../third_party")
 
 target("DPLC")
+    set_kind("shared")  -- the plugin rule sets this too; tasks read it before rules load
     add_rules("commonlibf4.plugin", {
         name = "DPLC",
         author = "aomzamoodkung",
@@ -33,3 +34,47 @@ target("DPLC")
     add_headerfiles("src/*.hpp")
     add_includedirs("src")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+
+-- `xmake dplc-package` (after `xmake build`): mod archive for Vortex / MO2 whose
+-- root is the game's Data folder. Output: out/dist/DPLC-<version>.zip
+task("dplc-package")
+    set_menu({
+        usage = "xmake dplc-package [options]",
+        description = "Pack DPLC.dll and Data/DPLC/*.json into a mod archive.",
+        options = {
+            { nil, "no-pdb", "k", nil, "Leave DPLC.pdb out of the archive." }
+        }
+    })
+    on_run(function()
+        import("core.base.option")
+        import("core.project.config")
+        import("core.project.project")
+        config.load()
+
+        local target = project.target("DPLC")
+        local dll = target:targetfile()
+        if not os.isfile(dll) then
+            raise("%s not found. Run `xmake build` first.", dll)
+        end
+
+        local repo = path.directory(os.projectdir())
+        local dist = path.join(repo, "out", "dist")
+        local stage = path.join(dist, "DPLC")
+        os.tryrm(stage)
+        os.cp(dll, path.join(stage, "F4SE", "Plugins") .. "/")
+        if not option.get("no-pdb") then
+            os.cp(target:symbolfile(), path.join(stage, "F4SE", "Plugins") .. "/")
+        end
+        for _, f in ipairs({ "roads.json", "zones.json", "balance.json" }) do
+            os.cp(path.join(repo, "data", "DPLC", f), path.join(stage, "DPLC") .. "/")
+        end
+
+        local zip = path.join(dist, "DPLC-" .. project.version() .. ".zip")
+        os.tryrm(zip)
+        -- Windows 10+ ships bsdtar, which writes zip files with -a.
+        os.execv("tar", { "-a", "-c", "-f", zip, "-C", stage, "F4SE", "DPLC" })
+        cprint("${bright green}packed${clear} %s", zip)
+        for _, f in ipairs(os.files(path.join(stage, "**"))) do
+            print("  " .. path.relative(f, stage))
+        end
+    end)

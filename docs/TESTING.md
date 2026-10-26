@@ -21,7 +21,8 @@ Use `dplc_cli` every time you edit `roads.json`, `zones.json` or `balance.json`.
 ## Level 1 — The DLL loads (no ESP, no Creation Kit)
 
 1. Build `DPLC.dll` (see `plugin/README.md`).
-2. Install (a new MO2/Vortex mod is easiest):
+2. Install (a new MO2/Vortex mod is easiest; `xmake dplc-package` in `plugin/`
+   builds `out/dist/DPLC-<version>.zip` with exactly these files):
    ```
    Data/F4SE/Plugins/DPLC.dll
    Data/DPLC/roads.json
