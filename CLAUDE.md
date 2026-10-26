@@ -20,7 +20,9 @@ in-game text are in English.
 - `docs/` — DESIGN.md (architecture, phases), TESTING.md (4 test levels),
   CHASE_TERMINAL.md (holotape text).
 
-Current step: **TESTING.md Level 3** — Creation Kit setup (`papyrus/README.md`).
+Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the
+CK following `docs/CK_SETUP.md` (Thai, one part at a time: A Controller quest,
+B crate, C terminal, D real road coordinates). Part A guide is written.
 Level 2 passed in game (2026-10-26): Status, ShowThreat, ShowChokepoints,
 SendTestConvoy, Tick, AddCheckpoint, save/load with a manual save (16% before and
 after), forced ambush (SOS, one convoy repelled, one RAIDED with cargo at the

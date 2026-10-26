@@ -22,6 +22,12 @@
 
 ## Creation Kit checklist (Phase 1)
 
+Click-by-click walkthrough (Thai): `docs/CK_SETUP.md`.
+
+The SOS marker sits in the holding cell; `DPLC:Controller` moves it into the
+Commonwealth next to `SanctuaryWorkshopREF` (0x000250FE) before `SetPosition`,
+because `SetPosition` never changes cells.
+
 1. **New plugin** `DPLC.esp` (ESL-flag it if you stay under 4096 records).
    Masters: `Fallout4.esm` only. No vanilla records are edited.
 2. **Holding cell** `DPLCHoldingCell` with one persistent `XMarkerHeading`
@@ -32,11 +38,12 @@
    - Objective 10: "Answer the convoy's distress call" → target alias `SOSTarget`.
    - Attach `DPLC:Controller`, fill properties:
      - `SOSMarker` = `DPLC_SOSMarkerRef`, `SOSAlias` = `SOSTarget`
-     - `LvlRaider` = `LvlRaider`, `LvlGunner` = `LvlGunner`,
-       `LvlSuperMutant` = `LvlSuperMutant`, `LvlBrahmin` = `LvlBrahmin`
-     - `LvlConvoyGuard` = a Minutemen leveled actor (e.g. `LvlMinutemen`)
-     - `ActorTypeHuman`, `ActorTypeSuperMutant` = the vanilla keywords
-     - `RedFlareExplosion` = optional (the vanilla flare-gun explosion)
+     - `LvlRaider` = `LvlRaider`, `LvlGunner` = `LvlGunner` (Auto-Fill)
+     - `LvlSuperMutant` = `LvlSupermutantMixed`, `LvlBrahmin` = `EncBrahminPack`
+       (Fallout4.esm has no `LvlSuperMutant` / `LvlBrahmin`)
+     - `LvlConvoyGuard` = `LvlMinuteman`
+     - `ActorTypeHuman`, `ActorTypeSuperMutant` = the vanilla keywords (Auto-Fill)
+     - `RedFlareExplosion` = optional (`FlareGunExplosionNEW`)
      - `GreenFlareExplosion` = optional (a duplicate of it with green light
        and particles; fired when a convoy repels an ambush)
 4. **Convoy crate**: duplicate a footlocker, attach `DPLC:ConvoyCrate`, set

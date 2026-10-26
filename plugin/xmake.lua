@@ -72,6 +72,9 @@ task("dplc-package")
         local pex = path.join(repo, "out", "papyrus", "Scripts")
         if os.isdir(pex) then
             os.cp(pex, stage)
+            -- Sources too, so the Creation Kit can show and edit the scripts.
+            os.cp(path.join(repo, "papyrus", "Source", "User", "DPLC", "*.psc"),
+                  path.join(stage, "Scripts", "Source", "User", "DPLC") .. "/")
             table.insert(roots, "Scripts")
         else
             cprint("${yellow}no compiled scripts${clear} (run `xmake dplc-papyrus` first)")

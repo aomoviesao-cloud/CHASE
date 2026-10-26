@@ -40,6 +40,7 @@ EndGroup
 
 int Property SOS_OBJECTIVE = 10 AutoReadOnly
 int TickTimer = 1 Const
+int WorldAnchorID = 0x000250FE Const  ; SanctuaryWorkshopREF, persistent, in the Commonwealth
 
 int EVENT_AMBUSH = 1 Const
 int EVENT_REPELLED = 2 Const
@@ -152,6 +153,12 @@ Function OnAmbush(int i, int aiConvoy)
     ActiveSOSFaction = DPLC:Plugin.EventFaction(i)
     ActiveSOSEngaged = false
 
+    ; The marker lives in a holding cell and SetPosition never changes cells, so first
+    ; bring it into the Commonwealth next to a persistent vanilla reference.
+    ObjectReference anchor = Game.GetFormFromFile(WorldAnchorID, "Fallout4.esm") as ObjectReference
+    if anchor
+        SOSMarker.MoveTo(anchor)
+    endif
     SOSMarker.SetPosition(pos[0], pos[1], pos[2])
     SOSAlias.ForceRefTo(SOSMarker)
     SetObjectiveDisplayed(SOS_OBJECTIVE, true, true)
