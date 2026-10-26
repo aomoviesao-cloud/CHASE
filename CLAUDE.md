@@ -10,8 +10,8 @@ in-game text are in English.
   cargo, caravans, ambush/SOS, raids → loot ledger, checkpoints, save format,
   JSON config, terminal reports. 19 unit tests, ASan/UBSan clean.
 - `plugin/` — F4SE DLL on libxse CommonLibF4 (git submodule `plugin/lib/commonlibf4`,
-  built with xmake). Co-save, Papyrus natives. **Compiles (AE 1.11.x), not yet
-  tested in game.**
+  built with xmake). Co-save, Papyrus natives. **Compiles (AE 1.11.x); loads in
+  game (Level 1 passed 2026-10-26 on 1.11.240, F4SE 0.7.9).**
 - `papyrus/` — Controller, ConvoyCrate, Terminal, Debug scripts. **Never compiled
   yet.** Needs F4SE script sources.
 - `data/DPLC/` — roads/zones/balance JSON. **Road positions are placeholders**
@@ -19,8 +19,11 @@ in-game text are in English.
 - `docs/` — DESIGN.md (architecture, phases), TESTING.md (4 test levels),
   CHASE_TERMINAL.md (holotape text).
 
-Current step: **TESTING.md Level 1** — build `DPLC.dll` on Windows and confirm it
-loads (DPLC.log). Then Level 2 (console tests with `cgf "DPLC:Debug..."`).
+Current step: **TESTING.md Level 2** — compile the Papyrus scripts and run the
+console tests (`cgf "DPLC:Debug..."`). Level 1 passed: F4SE loads DPLC.dll and
+DPLC.log shows the expected lines. The owner installs the mod through Vortex
+(`Vortex.exe --game fallout4 --install-archive <zip>`; auto enable + deploy on).
+F4SE script sources are installed; vanilla Base sources need the Creation Kit.
 
 ## Commands
 
