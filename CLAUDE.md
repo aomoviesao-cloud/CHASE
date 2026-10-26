@@ -20,9 +20,11 @@ in-game text are in English.
 - `docs/` — DESIGN.md (architecture, phases), TESTING.md (4 test levels),
   CHASE_TERMINAL.md (holotape text).
 
-Current step: **TESTING.md Level 2** — compile the Papyrus scripts and run the
-console tests (`cgf "DPLC:Debug..."`). Level 1 passed: F4SE loads DPLC.dll and
-DPLC.log shows the expected lines. The owner installs the mod through Vortex
+Current step: **TESTING.md Level 2** — console tests (`cgf "DPLC:Debug..."`).
+Passed so far (2026-10-26): Status, ShowThreat, ShowChokepoints, SendTestConvoy,
+Tick (departed), Status (progress up). Still to do: deliver/raid after 12h,
+`DPLC:Plugin.AddCheckpoint`, the save/load test and the forced ambush.
+Level 1 passed: F4SE loads DPLC.dll and DPLC.log shows the expected lines. The owner installs the mod through Vortex
 (`Vortex.exe --game fallout4 --install-archive <zip>`; auto enable + deploy on).
 The Creation Kit is installed; `xmake dplc-papyrus` extracts its Base.zip into
 `out/papyrus-src/` (never into the game folder).

@@ -54,7 +54,7 @@ Function SendTestConvoy(string asFrom = "sanctuary", string asTo = "castle") glo
     Form[] items = new Form[0]
     int[] counts = new int[0]
     AddTestItem(items, counts, 0x0001F276, 300)  ; 10mm rounds
-    AddTestItem(items, counts, 0x0004822B, 4)    ; 10mm pistol
+    AddTestItem(items, counts, 0x00004822, 4)    ; 10mm pistol (WEAP "10mm")
     AddTestItem(items, counts, 0x00023736, 10)   ; Stimpak
 
     int id = DPLC:Plugin.Dispatch("Test convoy", asFrom, asTo, 0, 1, 10.0, items, counts)
