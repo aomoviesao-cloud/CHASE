@@ -25,7 +25,9 @@ Level 2 passed in game (2026-10-26): Status, ShowThreat, ShowChokepoints,
 SendTestConvoy, Tick, AddCheckpoint, save/load with a manual save (16% before and
 after), forced ambush (SOS, one convoy repelled, one RAIDED with cargo at the
 Corvega lair). Found and fixed on the way: the first pump after loading a save
-dropped the hours passed since the load (now `LogisticsSim::advanceTo`).
+dropped the hours passed since the load (now `LogisticsSim::advanceTo`; verified
+in game: load, wait 3h, first Tick shows events). Saves made with the old DLL
+catch up the lost hours once on their first tick after loading.
 Level 1 passed: F4SE loads DPLC.dll and DPLC.log shows the expected lines. The owner installs the mod through Vortex
 (`Vortex.exe --game fallout4 --install-archive <zip>`; auto enable + deploy on).
 The Creation Kit is installed; `xmake dplc-papyrus` extracts its Base.zip into
