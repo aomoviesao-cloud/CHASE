@@ -1,0 +1,539 @@
+#include <cstdio>
+
+#include "dplc/config.hpp"
+#include "dplc/report.hpp"
+#include "dplc/sim.hpp"
+#include "test_main.hpp"
+
+using namespace dplc;
+
+namespace {
+
+// Test map (world units):
+//
+//   N1 (20000,20000) ─────────────── N2 (60000,20000)      safe northern detour
+//   │                                 │
+//   S (0,0) ── A (20000,0) ── B bridge (40000,0) ── C (60000,0) ── D (80000,0)
+//                              │
+//                         lair (40000,-10000)   raiders zone centred on B
+RoadGraph makeGraph() {
+    RoadGraph g;
+    g.addNode({"sanctuary", "Sanctuary", NodeKind::Settlement, {0, 0}, 0.0, "", ""});
+    g.addNode({"a", "Junction A", NodeKind::Junction, {20000, 0}, 0.0, "", ""});
+    g.addNode({"bridge", "Old Bridge", NodeKind::Bridge, {40000, 0}, 0.0, "", ""});
+    g.addNode({"c", "Junction C", NodeKind::Junction, {60000, 0}, 0.0, "", ""});
+    g.addNode({"depot", "Depot", NodeKind::Settlement, {80000, 0}, 0.0, "", ""});
+    g.addNode({"n1", "North 1", NodeKind::Junction, {20000, 20000}, 0.0, "", ""});
+    g.addNode({"n2", "North 2", NodeKind::Junction, {60000, 20000}, 0.0, "", ""});
+    g.addNode({"lair", "Raider Camp", NodeKind::Lair, {40000, -10000}, 0.0, "", "raiders"});
+    g.addEdge("sanctuary", "a", RoadKind::Street);
+    g.addEdge("a", "bridge", RoadKind::Street);
+    g.addEdge("bridge", "c", RoadKind::Street);
+    g.addEdge("c", "depot", RoadKind::Street);
+    g.addEdge("a", "n1", RoadKind::Street);
+    g.addEdge("n1", "n2", RoadKind::Street);
+    g.addEdge("n2", "c", RoadKind::Street);
+    g.addEdge("bridge", "lair", RoadKind::Dirt);
+    return g;
+}
+
+InfluenceZone raiderZone() {
+    InfluenceZone z;
+    z.id = "bridge_raiders";
+    z.faction = "raiders";
+    z.center = {40000, 0};
+    z.radius = 15000;
+    z.strength = 4.0;
+    return z;
+}
+
+Cargo someCargo(std::uint32_t ammo = 500, std::uint32_t rifles = 4) {
+    Cargo c;
+    c.add({0x0001F278, CargoCategory::Ammo, 0.1f, ammo});      // ammo
+    c.add({0x0004F46A, CargoCategory::Weapons, 10.0f, rifles}); // rifles
+    return c;
+}
+
+DispatchOrder order(const std::string& from, const std::string& to, Cargo cargo) {
+    DispatchOrder o;
+    o.label = "test";
+    o.originId = from;
+    o.destinationId = to;
+    o.carrier = CarrierKind::Brahmin;
+    o.carrierCount = 1;
+    o.escortPower = 5.0;
+    o.cargo = std::move(cargo);
+    return o;
+}
+
+bool sameState(const LogisticsSim& a, const LogisticsSim& b) {
+    if (a.caravans().size() != b.caravans().size()) return false;
+    if (std::fabs(a.now() - b.now()) > 1e-9) return false;
+    for (std::size_t i = 0; i < a.caravans().size(); ++i) {
+        const auto& x = a.caravans()[i];
+        const auto& y = b.caravans()[i];
+        if (x.id != y.id || x.stepIndex != y.stepIndex || std::fabs(x.progress - y.progress) > 1e-6 ||
+            x.state != y.state || x.cargo.totalCount() != y.cargo.totalCount())
+            return false;
+    }
+    return a.stats().delivered == b.stats().delivered && a.stats().raided == b.stats().raided &&
+           a.loot().size() == b.loot().size();
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ graph
+
+TEST(graph_rejects_bad_edges) {
+    RoadGraph g = makeGraph();
+    CHECK(g.addEdge("a", "nowhere", RoadKind::Street) == kInvalidEdge);
+    CHECK(g.addEdge("a", "a", RoadKind::Street) == kInvalidEdge);
+    CHECK(g.addNode({"a", "dup", NodeKind::Junction, {}, 0.0, "", ""}) == kInvalidNode);
+}
+
+TEST(route_without_risk_takes_the_short_road) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    auto speed = [&](RoadKind r) { return b.speed(r); };
+    auto route = g.findRoute(g.find("sanctuary"), g.find("depot"), speed, nullptr);
+    CHECK(route.has_value());
+    CHECK(route->steps.size() == 4);
+    CHECK_NEAR(route->totalLength, 80000.0, 1e-6);
+}
+
+TEST(route_avoids_danger_when_detour_is_worth_it) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.6;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+
+    auto safe = sim.planRoute("sanctuary", "depot", CarrierKind::Brahmin);
+    CHECK(safe.has_value());
+    bool usesBridge = false;
+    for (const auto& s : safe->steps) usesBridge |= g.node(s.to).id == "bridge";
+    CHECK(!usesBridge);
+
+    b.riskAversion = 0.0;  // reckless commander
+    auto reckless = sim.planRoute("sanctuary", "depot", CarrierKind::Brahmin);
+    usesBridge = false;
+    for (const auto& s : reckless->steps) usesBridge |= g.node(s.to).id == "bridge";
+    CHECK(usesBridge);
+}
+
+TEST(articulation_points_find_true_chokepoints) {
+    RoadGraph g = makeGraph();
+    auto cuts = g.articulationPoints();
+    // The bridge is NOT a chokepoint for the main road (northern detour exists),
+    // but it is the only way to the lair. Sanctuary->a and c->depot are cut nodes.
+    auto has = [&](const char* id) {
+        for (auto n : cuts)
+            if (g.node(n).id == id) return true;
+        return false;
+    };
+    CHECK(has("a"));
+    CHECK(has("c"));
+    CHECK(has("bridge"));  // cut vertex because of the lair spur
+    CHECK(!has("n1"));
+    CHECK(!has("sanctuary"));
+
+    RoadGraph line;
+    line.addNode({"x", "", NodeKind::Junction, {0, 0}, 0.0, "", ""});
+    line.addNode({"y", "", NodeKind::Bridge, {1, 0}, 0.0, "", ""});
+    line.addNode({"z", "", NodeKind::Junction, {2, 0}, 0.0, "", ""});
+    line.addEdge("x", "y", RoadKind::Street);
+    line.addEdge("y", "z", RoadKind::Street);
+    auto lineCuts = line.articulationPoints();
+    CHECK(lineCuts.size() == 1 && line.node(lineCuts[0]).id == "y");
+}
+
+// ------------------------------------------------------------------ threat
+
+TEST(falloff_shape) {
+    CHECK_NEAR(ThreatMap::falloff(0, 100), 1.0, 1e-12);
+    CHECK_NEAR(ThreatMap::falloff(50, 100), 1.0, 1e-12);
+    CHECK_NEAR(ThreatMap::falloff(75, 100), 0.5, 1e-12);
+    CHECK_NEAR(ThreatMap::falloff(100, 100), 0.0, 1e-12);
+    CHECK_NEAR(ThreatMap::falloff(500, 100), 0.0, 1e-12);
+}
+
+TEST(checkpoint_lowers_threat) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+
+    EdgeIndex abEdge = kInvalidEdge;
+    for (EdgeIndex e : g.edgesAt(g.find("a")))
+        if (g.edge(e).other(g.find("a")) == g.find("bridge")) abEdge = e;
+    const double before = sim.threat().edgeThreat(abEdge);
+    CHECK_NEAR(before, 4.0, 1e-9);
+    CHECK(sim.threat().edgeIndex(abEdge) == 4);
+
+    auto cp = sim.addCheckpoint("bridge", 1.0);
+    CHECK(cp.has_value());
+    CHECK(!sim.addCheckpoint("bridge", 1.0).has_value());  // one per node
+    const double after = sim.threat().edgeThreat(abEdge);
+    CHECK(after < before);
+
+    CHECK(sim.removeCheckpoint(*cp));
+    CHECK_NEAR(sim.threat().edgeThreat(abEdge), before, 1e-9);
+}
+
+TEST(zone_modifier_clears_threat) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    CHECK(sim.setZoneModifier("bridge_raiders", 0.0));
+    for (EdgeIndex e = 0; e < g.edgeCount(); ++e) CHECK_NEAR(sim.threat().edgeThreat(e), 0.0, 1e-12);
+    CHECK(!sim.setZoneModifier("nope", 0.5));
+}
+
+// ------------------------------------------------------------------ sim
+
+TEST(dispatch_validation) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b);
+    CHECK(sim.dispatch(order("sanctuary", "mars", someCargo())).error == DispatchError::UnknownNode);
+    CHECK(sim.dispatch(order("depot", "depot", someCargo())).error == DispatchError::SameNode);
+    CHECK(sim.dispatch(order("sanctuary", "depot", Cargo{})).error == DispatchError::EmptyCargo);
+    // 30 rifles = 300 weight > one brahmin (250)
+    CHECK(sim.dispatch(order("sanctuary", "depot", someCargo(0, 30))).error == DispatchError::OverCapacity);
+    auto two = order("sanctuary", "depot", someCargo(0, 30));
+    two.carrierCount = 2;
+    CHECK(sim.dispatch(two));
+}
+
+TEST(safe_road_delivers_everything_on_time) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b);
+    auto r = sim.dispatch(order("sanctuary", "depot", someCargo()));
+    CHECK(r);
+    CHECK_NEAR(r.plannedHours, 80000.0 / 13500.0, 1e-9);
+
+    sim.advance(r.plannedHours - 0.1);
+    CHECK(sim.caravans().size() == 1);
+    sim.advance(0.2);
+    CHECK(sim.caravans().empty());
+
+    auto events = sim.drainEvents();
+    bool delivered = false;
+    for (const auto& e : events) {
+        if (e.type == EventType::Delivered) {
+            delivered = true;
+            CHECK(e.cargo.countOf(CargoCategory::Ammo) == 500);
+            CHECK(e.cargo.countOf(CargoCategory::Weapons) == 4);
+            CHECK(g.node(e.node).id == "depot");
+            CHECK_NEAR(e.time, r.plannedHours, 1e-6);
+        }
+        CHECK(e.type != EventType::AmbushStarted);
+    }
+    CHECK(delivered);
+    CHECK(sim.stats().delivered == 1);
+}
+
+TEST(dangerous_road_causes_ambushes_and_raids_feed_the_lair) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;  // force the bridge road
+    int ambushes = 0, raids = 0, delivered = 0;
+    std::uint32_t lootedRifles = 0;
+
+    for (std::uint64_t seed = 1; seed <= 200; ++seed) {
+        LogisticsSim sim(g, b, seed);
+        sim.threat().zones().push_back(raiderZone());
+        sim.threat().rebuild();
+        auto o = order("sanctuary", "depot", someCargo());
+        o.escortPower = 0.0;  // undefended
+        CHECK(sim.dispatch(o));
+        sim.advance(48.0);
+        CHECK(sim.caravans().empty());
+        for (const auto& e : sim.drainEvents()) {
+            if (e.type == EventType::AmbushStarted) {
+                ++ambushes;
+                CHECK(e.faction == "raiders");
+                CHECK(e.holdHours >= b.minHoldHours && e.holdHours <= b.maxHoldHours);
+            }
+            if (e.type == EventType::Raided) {
+                ++raids;
+                CHECK(g.node(e.node).id == "lair");
+            }
+            if (e.type == EventType::Delivered) ++delivered;
+        }
+        if (!sim.loot().empty()) {
+            Cargo taken = sim.takeLoot(g.find("lair"));
+            lootedRifles += taken.countOf(CargoCategory::Weapons);
+            CHECK(sim.loot().empty());
+        }
+    }
+    std::printf("    (200 undefended runs: %d ambushes, %d raids, %d delivered, %u rifles looted)\n",
+                ambushes, raids, delivered, lootedRifles);
+    CHECK(ambushes > 50);
+    CHECK(raids > 20);
+    CHECK(lootedRifles > 0);
+    CHECK(ambushes + 0 >= raids);
+}
+
+TEST(escorts_win_more_often) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    auto raidRate = [&](double escort) {
+        int raids = 0, ambushes = 0;
+        for (std::uint64_t seed = 1; seed <= 300; ++seed) {
+            LogisticsSim sim(g, b, seed);
+            sim.threat().zones().push_back(raiderZone());
+            sim.threat().rebuild();
+            auto o = order("sanctuary", "depot", someCargo());
+            o.escortPower = escort;
+            sim.dispatch(o);
+            sim.advance(48.0);
+            for (const auto& e : sim.drainEvents()) {
+                raids += e.type == EventType::Raided;
+                ambushes += e.type == EventType::AmbushStarted;
+            }
+        }
+        return ambushes ? static_cast<double>(raids) / ambushes : 0.0;
+    };
+    const double weak = raidRate(0.0);
+    const double strong = raidRate(120.0);
+    std::printf("    (raid rate per ambush: undefended %.2f, heavy escort %.2f)\n", weak, strong);
+    CHECK(strong < weak);
+}
+
+TEST(player_can_take_over_a_fight) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    b.ambushPerHour = {1000, 1000, 1000, 1000, 1000, 1000};  // guaranteed ambush
+    LogisticsSim sim(g, b, 7);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    auto r = sim.dispatch(order("sanctuary", "depot", someCargo(100, 10)));
+    sim.advance(2.0);
+    const Caravan* c = sim.caravan(r.id);
+    CHECK(c && c->state == CaravanState::UnderAttack);
+
+    CHECK(sim.playerEngaged(r.id));
+    sim.advance(10.0);  // the 3D layer owns it; time passing must not resolve it
+    c = sim.caravan(r.id);
+    CHECK(c && c->state == CaravanState::Relieved);
+
+    CHECK(sim.resolveByPlayer(r.id, true, 0.5));
+    c = sim.caravan(r.id);
+    CHECK(c && c->state == CaravanState::EnRoute);
+    CHECK(c->cargo.countOf(CargoCategory::Weapons) <= 10);
+}
+
+TEST(sleeping_equals_playing) {
+    // Advancing 24h at once must give the same result as many small advances.
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    LogisticsSim a(g, b, 42), c(g, b, 42);
+    for (auto* s : {&a, &c}) {
+        s->threat().zones().push_back(raiderZone());
+        s->threat().rebuild();
+        s->dispatch(order("sanctuary", "depot", someCargo()));
+        s->dispatch(order("depot", "sanctuary", someCargo(200, 2)));
+    }
+    a.advance(24.0);
+    for (int i = 0; i < 96; ++i) c.advance(0.25);
+    CHECK(sameState(a, c));
+}
+
+TEST(save_load_roundtrip_is_deterministic) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    LogisticsSim a(g, b, 99);
+    a.threat().zones().push_back(raiderZone());
+    a.threat().rebuild();
+    a.addCheckpoint("c", 0.5);
+    a.setZoneModifier("bridge_raiders", 0.8);
+    a.dispatch(order("sanctuary", "depot", someCargo()));
+    a.dispatch(order("depot", "sanctuary", someCargo(300, 1)));
+    a.advance(1.7);
+
+    ByteWriter w;
+    a.save(w);
+
+    LogisticsSim restored(g, b, 12345);
+    restored.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(r.atEnd());
+    CHECK(sameState(a, restored));
+    CHECK(restored.threat().checkpoints().size() == 1);
+    CHECK_NEAR(restored.threat().zones()[0].modifier, 0.8, 1e-12);
+
+    a.advance(30.0);
+    restored.advance(30.0);
+    CHECK(sameState(a, restored));
+}
+
+TEST(load_cancels_caravans_on_removed_roads) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim a(g, b, 5);
+    a.dispatch(order("sanctuary", "depot", someCargo()));
+    a.advance(0.5);
+    ByteWriter w;
+    a.save(w);
+
+    // A mod update removed the depot.
+    RoadGraph g2;
+    g2.addNode({"sanctuary", "", NodeKind::Settlement, {0, 0}, 0.0, "", ""});
+    g2.addNode({"a", "", NodeKind::Junction, {20000, 0}, 0.0, "", ""});
+    g2.addEdge("sanctuary", "a", RoadKind::Street);
+    LogisticsSim restored(g2, b);
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(restored.caravans().empty());
+    bool cancelled = false;
+    for (const auto& e : restored.drainEvents()) cancelled |= e.type == EventType::Cancelled;
+    CHECK(cancelled);
+}
+
+TEST(corrupt_save_fails_cleanly) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim a(g, b);
+    a.dispatch(order("sanctuary", "depot", someCargo()));
+    ByteWriter w;
+    a.save(w);
+    auto bytes = w.data();
+
+    // Truncated at every length: never crash, always reject.
+    for (std::size_t len = 0; len + 1 < bytes.size(); ++len) {
+        LogisticsSim s(g, b);
+        ByteReader r(bytes.data(), len);
+        CHECK(!s.load(r));
+        CHECK(s.caravans().empty());
+    }
+    // Future version is refused.
+    auto future = bytes;
+    future[4] = 99;
+    LogisticsSim s(g, b);
+    ByteReader r(future);
+    CHECK(!s.load(r));
+}
+
+TEST(loot_expires) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    b.ambushPerHour = {1000, 1000, 1000, 1000, 1000, 1000};
+    b.lootExpiryDays = 1.0;
+    LogisticsSim sim(g, b, 3);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    auto r = sim.dispatch(order("sanctuary", "depot", someCargo()));
+    sim.advance(2.0);
+    CHECK(sim.resolveByPlayer(r.id, false, 0.0));
+    CHECK(sim.loot().size() == 1);
+    sim.advance(25.0);
+    CHECK(sim.loot().empty());
+    bool expired = false;
+    for (const auto& e : sim.drainEvents()) expired |= e.type == EventType::LootExpired;
+    CHECK(expired);
+}
+
+// ------------------------------------------------------------------ config
+
+TEST(config_loads_and_reports_bad_entries) {
+    const std::string roads = R"({
+        // comments are allowed
+        "nodes": [
+            {"id": "s", "name": "Sanctuary", "kind": "settlement", "pos": [0, 0]},
+            {"id": "b", "kind": "bridge", "pos": [100, 0]},
+            {"id": "l", "kind": "lair", "pos": [200, 0], "faction": "raiders"},
+            {"id": "bad", "kind": "volcano", "pos": [1, 1]},
+            {"id": "s", "pos": [5, 5]}
+        ],
+        "edges": [
+            {"a": "s", "b": "b", "road": "highway"},
+            {"a": "b", "b": "l", "road": "dirt", "length": 500},
+            {"a": "b", "b": "ghost"}
+        ]
+    })";
+    RoadGraph g;
+    ConfigReport rep;
+    CHECK(loadRoads(roads, g, rep));
+    CHECK(g.nodeCount() == 3);
+    CHECK(g.edgeCount() == 2);
+    CHECK(rep.errors.size() == 3);  // volcano, duplicate, ghost edge
+    CHECK_NEAR(g.edge(1).length, 500.0, 1e-9);
+
+    std::vector<InfluenceZone> zones;
+    ConfigReport zrep;
+    CHECK(loadZones(R"({"zones":[{"id":"z","faction":"gunners","center":[0,0],"radius":5000,"strength":3},
+                                  {"id":"bad","faction":"x","center":[0,0],"strength":9}]})",
+                    zones, zrep));
+    CHECK(zones.size() == 1);
+    CHECK(zrep.errors.size() == 1);
+
+    Balance bal;
+    ConfigReport brep;
+    CHECK(loadBalance(R"({"riskAversion": 1.5, "ambushPerHour": [0,1,2], "robot": {"capacity": 500}})",
+                      bal, brep));
+    CHECK_NEAR(bal.riskAversion, 1.5, 1e-12);
+    CHECK_NEAR(bal.robot.capacity, 500.0, 1e-12);
+    CHECK_NEAR(bal.ambushPerHour[5], 0.35, 1e-12);  // bad table ignored
+    CHECK(brep.warnings.size() == 1);
+
+    RoadGraph g2;
+    ConfigReport bad;
+    CHECK(!loadRoads("{not json", g2, bad));
+    CHECK(!bad.ok());
+}
+
+// ------------------------------------------------------------------ reports
+
+TEST(reports_fit_the_terminal) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    LogisticsSim sim(g, b, 11);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.dispatch(order("sanctuary", "depot", someCargo()));
+    sim.advance(1.0);
+    for (const std::string& text : {threatReport(sim, g), convoyReport(sim, g), statsReport(sim),
+                                    chokepointReport(g)}) {
+        CHECK(!text.empty());
+        std::size_t start = 0;
+        while (start < text.size()) {
+            std::size_t end = text.find('\n', start);
+            if (end == std::string::npos) end = text.size();
+            CHECK(end - start <= kTerminalWidth);
+            start = end + 1;
+        }
+    }
+    CHECK(threatReport(sim, g).find("Raiders") != std::string::npos);
+    CHECK(chokepointReport(g).find("[BRIDGE] Old Bridge") != std::string::npos);
+    CHECK(fit("abcdef", 4) == "abc.");
+}
+
+int main() {
+    int failedTests = 0;
+    for (const auto& t : dplc_test::registry()) {
+        const int before = dplc_test::failures();
+        std::printf("[ RUN  ] %s\n", t.name);
+        t.fn();
+        if (dplc_test::failures() != before) {
+            ++failedTests;
+            std::printf("[ FAIL ] %s\n", t.name);
+        } else {
+            std::printf("[  OK  ] %s\n", t.name);
+        }
+    }
+    std::printf("\n%zu tests, %d failed\n", dplc_test::registry().size(), failedTests);
+    return failedTests == 0 ? 0 : 1;
+}

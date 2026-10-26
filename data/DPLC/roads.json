@@ -1,0 +1,47 @@
+{
+  // ===================================================================
+  // PLACEHOLDER NETWORK. Positions are rough guesses, NOT game coordinates.
+  // Before release, stand at each junction in game and run:
+  //     player.getpos x   /   player.getpos y   /   player.getpos z
+  // and replace "pos" with [x, y, z]. "form" must point to the settlement
+  // workshop (or, for lairs, the boss container) as "Plugin.esm|0xFORMID".
+  // ===================================================================
+  "nodes": [
+    {"id": "sanctuary",        "name": "Sanctuary Hills",        "kind": "settlement", "pos": [-80000, 90000, 0]},
+    {"id": "sanctuary_bridge", "name": "Sanctuary Bridge",       "kind": "bridge",     "pos": [-78000, 84000, 0]},
+    {"id": "red_rocket",       "name": "Red Rocket Truck Stop",  "kind": "settlement", "pos": [-76000, 78000, 0]},
+    {"id": "concord",          "name": "Concord",                "kind": "junction",   "pos": [-60000, 74000, 0]},
+    {"id": "concord_east",     "name": "Concord East Road",      "kind": "junction",   "pos": [-48000, 72000, 0]},
+    {"id": "lexington_n",      "name": "Lexington North",        "kind": "junction",   "pos": [-30000, 70000, 0]},
+    {"id": "lexington",        "name": "Lexington",              "kind": "junction",   "pos": [-24000, 62000, 0]},
+    {"id": "corvega_bridge",   "name": "Corvega Overpass",       "kind": "bridge",     "pos": [-20000, 54000, 0]},
+    {"id": "corvega_lair",     "name": "Corvega Assembly Plant", "kind": "lair",       "pos": [-14000, 52000, 0], "faction": "raiders"},
+    {"id": "starlight",        "name": "Starlight Drive-In",     "kind": "settlement", "pos": [-38000, 50000, 0]},
+    {"id": "starlight_jct",    "name": "Starlight Junction",     "kind": "junction",   "pos": [-30000, 52000, 0]},
+    {"id": "abernathy",        "name": "Abernathy Farm",         "kind": "settlement", "pos": [-70000, 64000, 0]},
+    {"id": "south_road",       "name": "Old South Road",         "kind": "junction",   "pos": [-46000, 40000, 0]},
+    {"id": "quincy",           "name": "Quincy",                 "kind": "junction",   "pos": [40000, -80000, 0]},
+    {"id": "quincy_lair",      "name": "Quincy Gunner Camp",     "kind": "lair",       "pos": [42000, -76000, 0], "faction": "gunners"},
+    {"id": "castle",           "name": "The Castle",             "kind": "settlement", "pos": [50000, -30000, 0]}
+  ],
+  "edges": [
+    {"a": "sanctuary",        "b": "sanctuary_bridge", "road": "street"},
+    {"a": "sanctuary_bridge", "b": "red_rocket",       "road": "street"},
+    {"a": "red_rocket",       "b": "concord",          "road": "highway"},
+    {"a": "red_rocket",       "b": "abernathy",        "road": "dirt"},
+    {"a": "abernathy",        "b": "south_road",       "road": "dirt"},
+    {"a": "concord",          "b": "concord_east",     "road": "street"},
+    {"a": "concord_east",     "b": "lexington_n",      "road": "highway"},
+    {"a": "lexington_n",      "b": "lexington",        "road": "street"},
+    {"a": "lexington",        "b": "corvega_bridge",   "road": "highway"},
+    {"a": "corvega_bridge",   "b": "corvega_lair",     "road": "street"},
+    {"a": "lexington",        "b": "starlight_jct",    "road": "street"},
+    {"a": "starlight_jct",    "b": "starlight",        "road": "dirt"},
+    {"a": "starlight",        "b": "south_road",       "road": "dirt"},
+    {"a": "concord_east",     "b": "starlight",        "road": "dirt"},
+    {"a": "corvega_bridge",   "b": "castle",           "road": "highway"},
+    {"a": "south_road",       "b": "quincy",           "road": "highway"},
+    {"a": "quincy",           "b": "quincy_lair",      "road": "street"},
+    {"a": "quincy",           "b": "castle",           "road": "highway"}
+  ]
+}

@@ -1,0 +1,67 @@
+#include "dplc/threat.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace dplc {
+
+double ThreatMap::falloff(double dist, double radius) {
+    if (radius <= 0.0) return 0.0;
+    const double r = dist / radius;
+    if (r <= 0.5) return 1.0;
+    if (r >= 1.0) return 0.0;
+    return (1.0 - r) / 0.5;
+}
+
+double ThreatMap::coverAt(Vec2 p) const {
+    double cover = 0.0;
+    for (const auto& cp : checkpoints_) {
+        if (cp.node == kInvalidNode || cp.node >= graph_.nodeCount()) continue;
+        const double d = distance(p, graph_.node(cp.node).pos);
+        cover += balance_.checkpointCover * std::clamp(cp.strength, 0.0, 1.0) *
+                 falloff(d, balance_.checkpointRange);
+    }
+    return cover;
+}
+
+ThreatSample ThreatMap::samplePoint(Vec2 p) const {
+    ThreatSample s;
+    double raw = 0.0;
+    for (std::size_t i = 0; i < zones_.size(); ++i) {
+        const auto& z = zones_[i];
+        const double v = std::max(0.0, z.strength * z.modifier) *
+                         falloff(distance(p, z.center), z.radius);
+        if (v > raw) {
+            raw = v;
+            s.zoneIndex = static_cast<int>(i);
+        }
+    }
+    s.value = std::clamp(raw - coverAt(p), 0.0, static_cast<double>(kMaxThreat));
+    return s;
+}
+
+void ThreatMap::rebuild() {
+    edgeThreat_.assign(graph_.edgeCount(), {});
+    for (EdgeIndex e = 0; e < graph_.edgeCount(); ++e) {
+        const RoadEdge& edge = graph_.edge(e);
+        const Vec2 a = graph_.node(edge.a).pos;
+        const Vec2 b = graph_.node(edge.b).pos;
+        // Long roads get more samples so a lair in the middle is not missed.
+        const int samples = std::clamp(static_cast<int>(edge.length / 2048.0), 2, 16);
+        ThreatSample worst;
+        for (int i = 0; i <= samples; ++i) {
+            const ThreatSample s = samplePoint(lerp(a, b, static_cast<double>(i) / samples));
+            if (s.value > worst.value ||
+                (s.value == worst.value && worst.zoneIndex < 0 && s.zoneIndex >= 0))
+                worst = s;
+        }
+        edgeThreat_[e] = worst;
+    }
+}
+
+int ThreatMap::edgeIndex(EdgeIndex e) const {
+    const double v = edgeThreat(e);
+    return std::clamp(static_cast<int>(std::ceil(v - 1e-9)), 0, kMaxThreat);
+}
+
+}  // namespace dplc

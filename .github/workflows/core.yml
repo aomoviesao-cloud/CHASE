@@ -1,0 +1,19 @@
+name: core
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined"
+      - name: Build
+        run: cmake --build core/build -j
+      - name: Unit tests
+        run: ./core/build/dplc_core_tests
+      - name: Validate data files
+        run: ./core/build/dplc_cli data/DPLC

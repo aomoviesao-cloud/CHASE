@@ -1,0 +1,89 @@
+#pragma once
+// The physical road network: junctions, bridges, settlements, lairs and the roads
+// between them. Caravans only ever move along these edges.
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "dplc/types.hpp"
+
+namespace dplc {
+
+struct RoadNode {
+    std::string id;       // stable id used in data files and saves
+    std::string name;     // display name for the terminal
+    NodeKind kind = NodeKind::Junction;
+    Vec2 pos;
+    double z = 0.0;       // height, only used by the game layer for markers
+    std::string form;     // optional "Plugin.esm|0xFORMID" for the game layer
+    std::string faction;  // for lairs: owning hostile faction id
+};
+
+struct RoadEdge {
+    NodeIndex a = kInvalidNode;
+    NodeIndex b = kInvalidNode;
+    RoadKind road = RoadKind::Street;
+    double length = 0.0;  // world units
+
+    NodeIndex other(NodeIndex n) const { return n == a ? b : a; }
+};
+
+// One hop of a route: which edge, traversed from which node.
+struct RouteStep {
+    EdgeIndex edge = kInvalidEdge;
+    NodeIndex from = kInvalidNode;
+    NodeIndex to = kInvalidNode;
+};
+
+struct Route {
+    std::vector<RouteStep> steps;
+    double totalLength = 0.0;
+    double cost = 0.0;
+    bool empty() const { return steps.empty(); }
+};
+
+class RoadGraph {
+public:
+    NodeIndex addNode(RoadNode node);
+    // Returns kInvalidEdge if either node id is unknown or the edge is a self-loop.
+    // length <= 0 means "use the straight-line distance between the nodes".
+    EdgeIndex addEdge(const std::string& aId, const std::string& bId, RoadKind road,
+                      double length = 0.0);
+
+    std::size_t nodeCount() const { return nodes_.size(); }
+    std::size_t edgeCount() const { return edges_.size(); }
+    const RoadNode& node(NodeIndex i) const { return nodes_.at(i); }
+    const RoadEdge& edge(EdgeIndex i) const { return edges_.at(i); }
+    const std::vector<EdgeIndex>& edgesAt(NodeIndex n) const { return adjacency_.at(n); }
+
+    NodeIndex find(const std::string& id) const;
+
+    // Position along an edge, t in [0,1] measured from `from`.
+    Vec2 pointOnEdge(EdgeIndex e, NodeIndex from, double t) const;
+
+    // A* search. edgeCost(edge, hoursToTraverse) returns the cost of using that
+    // edge; it must be >= hoursToTraverse for the heuristic to stay admissible.
+    // `speedForRoad` returns world units per game hour for a road kind.
+    using EdgeCostFn = std::function<double(EdgeIndex, double hours)>;
+    using SpeedFn = std::function<double(RoadKind)>;
+    std::optional<Route> findRoute(NodeIndex start, NodeIndex goal, const SpeedFn& speedForRoad,
+                                   const EdgeCostFn& edgeCost) const;
+
+    // Nodes whose removal disconnects part of the network (true chokepoints).
+    std::vector<NodeIndex> articulationPoints() const;
+
+    // Nearest node of a given kind (and optionally faction) to a point.
+    NodeIndex nearestNode(Vec2 p, std::optional<NodeKind> kind = std::nullopt,
+                          const std::string& faction = {}) const;
+
+private:
+    std::vector<RoadNode> nodes_;
+    std::vector<RoadEdge> edges_;
+    std::vector<std::vector<EdgeIndex>> adjacency_;
+    std::unordered_map<std::string, NodeIndex> byId_;
+};
+
+}  // namespace dplc

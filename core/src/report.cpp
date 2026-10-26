@@ -1,0 +1,175 @@
+#include "dplc/report.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cctype>
+#include <cstdio>
+#include <vector>
+
+namespace dplc {
+
+namespace {
+
+std::string fmt(const char* f, double v) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, f, v);
+    return buf;
+}
+
+std::string titleCase(std::string s) {
+    bool up = true;
+    for (auto& ch : s) {
+        if (ch == '_' || ch == '-') {
+            ch = ' ';
+            up = true;
+        } else if (up) {
+            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            up = false;
+        }
+    }
+    return s;
+}
+
+const char* stateName(CaravanState s) {
+    switch (s) {
+        case CaravanState::EnRoute: return "EN ROUTE";
+        case CaravanState::UnderAttack: return "UNDER FIRE";
+        case CaravanState::Relieved: return "ENGAGED";
+    }
+    return "?";
+}
+
+const char* chaseQuip(int level) {
+    static const char* quips[] = {
+        "All roads secure. As planned.",
+        "Send the cooks.",
+        "Send the cooks with rifles.",
+        "Expect losses in transit.",
+        "Expect losses of the convoy.",
+        "Even I would hesitate.",
+    };
+    return quips[std::clamp(level, 0, kMaxThreat)];
+}
+
+}  // namespace
+
+std::string fit(const std::string& s, std::size_t width) {
+    if (s.size() <= width) return s;
+    if (width == 0) return {};
+    return s.substr(0, width - 1) + ".";
+}
+
+std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines) {
+    struct Row {
+        int level;
+        double value;
+        EdgeIndex edge;
+    };
+    std::vector<Row> rows;
+    for (EdgeIndex e = 0; e < graph.edgeCount(); ++e) {
+        const int level = sim.threat().edgeIndex(e);
+        if (level > 0) rows.push_back({level, sim.threat().edgeThreat(e), e});
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return a.value != b.value ? a.value > b.value : a.edge < b.edge;
+    });
+
+    std::string out = "CHASE INDEX OF HOSTILE ACTIVITY\n";
+    if (rows.empty()) return out + chaseQuip(0) + "\n";
+
+    std::size_t shown = 0;
+    for (const auto& r : rows) {
+        if (shown++ >= maxLines) {
+            out += fit("...and " + std::to_string(rows.size() - maxLines) + " more roads", kTerminalWidth) + "\n";
+            break;
+        }
+        const RoadEdge& edge = graph.edge(r.edge);
+        std::string line = "[" + std::to_string(r.level) + "] " + graph.node(edge.a).name + " - " +
+                           graph.node(edge.b).name;
+        out += fit(line, kTerminalWidth) + "\n";
+        const int zone = sim.threat().edgeSample(r.edge).zoneIndex;
+        if (zone >= 0) out += fit("    " + titleCase(sim.threat().zones()[zone].faction), kTerminalWidth) + "\n";
+    }
+    out += "\nWorst road: " + std::string(chaseQuip(rows.front().level)) + "\n";
+    return out;
+}
+
+std::string convoyReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines) {
+    std::string out = "CONVOY STATUS\n";
+    if (sim.caravans().empty()) return out + "No convoys on the road.\nIdle mules win no wars.\n";
+    std::size_t shown = 0;
+    for (const auto& c : sim.caravans()) {
+        if (shown++ >= maxLines) {
+            out += "...\n";
+            break;
+        }
+        double done = 0.0;
+        for (std::size_t i = 0; i < c.route.steps.size() && i < c.stepIndex; ++i)
+            done += graph.edge(c.route.steps[i].edge).length;
+        done += c.progress;
+        const double pct = c.route.totalLength > 0 ? 100.0 * done / c.route.totalLength : 100.0;
+
+        out += fit("#" + std::to_string(c.id) + " " + graph.node(c.origin).name + " > " +
+                       graph.node(c.destination).name,
+                   kTerminalWidth) + "\n";
+        std::string status = std::string("    ") + stateName(c.state) + " " + fmt("%.0f%%", pct);
+        if (c.state == CaravanState::UnderAttack)
+            status += " HOLD " + fmt("%.1fh", std::max(0.0, c.attackDeadline - sim.now()));
+        out += fit(status, kTerminalWidth) + "\n";
+        out += fit("    AMMO " + std::to_string(c.cargo.countOf(CargoCategory::Ammo)) + " WPN " +
+                       std::to_string(c.cargo.countOf(CargoCategory::Weapons)) + " AID " +
+                       std::to_string(c.cargo.countOf(CargoCategory::Aid)),
+                   kTerminalWidth) + "\n";
+    }
+    return out;
+}
+
+std::string statsReport(const LogisticsSim& sim) {
+    const SimStats& s = sim.stats();
+    std::string out = "LOGISTICS SUMMARY\n";
+    out += "Convoys dispatched ... " + std::to_string(s.dispatched) + "\n";
+    out += "Delivered ............ " + std::to_string(s.delivered) + "\n";
+    out += "Ambushed ............. " + std::to_string(s.ambushes) + "\n";
+    out += "Lost to raiders ...... " + std::to_string(s.raided) + "\n";
+    out += "Weight delivered ..... " + fmt("%.0f", s.weightDelivered) + "\n";
+    out += "Lost in transit ...... " + fmt("%.0f", s.weightLostAttrition) + "\n";
+    out += "Lost to raids ........ " + fmt("%.0f", s.weightLostRaids) + "\n";
+    const double total = s.weightDelivered + s.weightLostAttrition + s.weightLostRaids;
+    if (total > 0) {
+        const double eff = 100.0 * s.weightDelivered / total;
+        out += "Efficiency ........... " + fmt("%.0f%%", eff) + "\n\n";
+        if (eff >= 95) out += "Acceptable. Almost Alaskan.\n";
+        else if (eff >= 75) out += "Adequate. I expected adequate.\n";
+        else out += "Every lost rifle points back at you.\n";
+    }
+    return out;
+}
+
+std::string chokepointReport(const RoadGraph& graph, std::size_t maxLines) {
+    std::string out = "STRATEGIC CHOKEPOINTS\n";
+    auto cuts = graph.articulationPoints();
+    if (cuts.empty()) return out + "None. Every road has a detour.\n";
+    // Bridges first: they are the ones worth a checkpoint.
+    std::stable_sort(cuts.begin(), cuts.end(), [&](NodeIndex a, NodeIndex b) {
+        return (graph.node(a).kind == NodeKind::Bridge) > (graph.node(b).kind == NodeKind::Bridge);
+    });
+    std::size_t shown = 0;
+    for (NodeIndex n : cuts) {
+        if (shown++ >= maxLines) break;
+        const RoadNode& node = graph.node(n);
+        out += fit(std::string(node.kind == NodeKind::Bridge ? "[BRIDGE] " : "[ROAD]   ") + node.name,
+                   kTerminalWidth) + "\n";
+    }
+    out += "\nFour men on the right bridge are\nworth a battalion in the wrong valley.\n";
+    return out;
+}
+
+std::string sosMessage(const SimEvent& e, const RoadGraph& graph) {
+    std::string where = e.node != kInvalidNode && e.node < graph.nodeCount() ? graph.node(e.node).name
+                                                                            : std::string("the road");
+    std::string who = e.faction.empty() ? std::string("Hostiles") : titleCase(e.faction);
+    return "SOS: Convoy #" + std::to_string(e.caravan) + " ambushed near " + where + " by " + who +
+           ". Can hold about " + fmt("%.1f", e.holdHours) + " hours.";
+}
+
+}  // namespace dplc

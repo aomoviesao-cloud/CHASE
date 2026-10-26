@@ -1,0 +1,342 @@
+Scriptname DPLC:Controller extends Quest
+{Phase 1 game layer. One timer pumps the C++ simulation and reacts to its events:
+ SOS flares and map markers, deliveries into workshops, and raided gear showing up
+ on the raiders who took it. Attach to the DPLC_Controller quest (Start Game Enabled).}
+
+Group Markers
+    ObjectReference Property SOSMarker Auto Const Mandatory
+    {Persistent XMarker in a holding cell. Quest objective 10 points at the alias that holds it.}
+    ReferenceAlias Property SOSAlias Auto Const Mandatory
+    Explosion Property FlareExplosion Auto Const
+    {Optional. Red flare burst placed at the ambush when the player is close enough to see it.}
+    Sound Property RadioSOSSound Auto Const
+EndGroup
+
+Group Ambush
+    ActorBase Property LvlRaider Auto Const Mandatory
+    ActorBase Property LvlGunner Auto Const Mandatory
+    ActorBase Property LvlSuperMutant Auto Const Mandatory
+    ActorBase Property LvlConvoyGuard Auto Const Mandatory
+    {Minutemen-style guard used to show the convoy in 3D.}
+    ActorBase Property LvlBrahmin Auto Const Mandatory
+    int Property AttackersMin = 3 Auto Const
+    int Property AttackersMax = 6 Auto Const
+    float Property EngageDistance = 4000.0 Auto Const
+EndGroup
+
+Group Loot
+    Keyword Property ActorTypeHuman Auto Const Mandatory
+    Keyword Property ActorTypeSuperMutant Auto Const Mandatory
+    float Property LairScanRadius = 6000.0 Auto Const
+EndGroup
+
+Group Tuning
+    float Property TickSeconds = 5.0 Auto Const
+    float Property FlareVisibleDistance = 12000.0 Auto Const
+EndGroup
+
+int Property SOS_OBJECTIVE = 10 AutoReadOnly
+int TickTimer = 1 Const
+
+int EVENT_AMBUSH = 1 Const
+int EVENT_REPELLED = 2 Const
+int EVENT_RAIDED = 3 Const
+int EVENT_DELIVERED = 4 Const
+int EVENT_CANCELLED = 5 Const
+
+; The one ambush currently marked on the map (Phase 1 tracks the latest SOS).
+int ActiveSOS = 0
+string ActiveSOSFaction = ""
+bool ActiveSOSEngaged = false
+Actor[] SpawnedAttackers
+Actor[] SpawnedConvoy
+
+; ---------------------------------------------------------------- startup
+
+Event OnQuestInit()
+    RegisterForRemoteEvent(Game.GetPlayer(), "OnPlayerLoadGame")
+    Boot()
+EndEvent
+
+Event Actor.OnPlayerLoadGame(Actor akSender)
+    Boot()
+EndEvent
+
+Function Boot()
+    if !DPLC:Native.Initialize()
+        Debug.Trace("DPLC: C.H.A.S.E. failed to initialize. See F4SE/DPLC.log")
+        return
+    endif
+    StartTimer(TickSeconds, TickTimer)
+EndFunction
+
+Event OnTimer(int aiTimerID)
+    if aiTimerID != TickTimer
+        return
+    endif
+    DPLC:Native.Advance(Utility.GetCurrentGameTime())
+    ProcessEvents()
+    UpdateActiveSOS()
+    CheckLairs()
+    StartTimer(TickSeconds, TickTimer)
+EndEvent
+
+; ---------------------------------------------------------------- events
+
+Function ProcessEvents()
+    int count = DPLC:Native.EventCount()
+    int i = 0
+    while i < count
+        int type = DPLC:Native.EventType(i)
+        int convoy = DPLC:Native.EventCaravan(i)
+        if type == EVENT_AMBUSH
+            OnAmbush(i, convoy)
+        elseif type == EVENT_REPELLED
+            Debug.Notification("Convoy #" + convoy + " repelled the attack and is moving again.")
+            if convoy == ActiveSOS
+                ClearSOS(true)
+            endif
+        elseif type == EVENT_RAIDED
+            string who = DPLC:Native.EventFaction(i)
+            Debug.Notification("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
+            if convoy == ActiveSOS
+                ClearSOS(false)
+            endif
+        elseif type == EVENT_DELIVERED
+            GiveToNode(DPLC:Native.EventNodeId(i), DPLC:Native.EventItems(i), DPLC:Native.EventCounts(i))
+            Debug.Notification("Convoy #" + convoy + " delivered to " + DPLC:Native.NodeName(DPLC:Native.EventNodeId(i)) + ".")
+        elseif type == EVENT_CANCELLED
+            GiveToNode(DPLC:Native.EventNodeId(i), DPLC:Native.EventItems(i), DPLC:Native.EventCounts(i))
+            Debug.Notification("Convoy #" + convoy + " returned its cargo.")
+        endif
+        i += 1
+    endwhile
+    if count > 0
+        DPLC:Native.ClearEvents(count)
+    endif
+EndFunction
+
+Function GiveToNode(string asNode, Form[] akItems, int[] aiCounts)
+    ObjectReference target = DPLC:Native.NodeForm(asNode) as ObjectReference
+    if !target
+        Debug.Trace("DPLC: node " + asNode + " has no container/workshop form; cargo dropped")
+        return
+    endif
+    int j = 0
+    while j < akItems.Length && j < aiCounts.Length
+        if akItems[j] && aiCounts[j] > 0
+            target.AddItem(akItems[j], aiCounts[j], true)
+        endif
+        j += 1
+    endwhile
+EndFunction
+
+; ---------------------------------------------------------------- SOS
+
+Function OnAmbush(int i, int aiConvoy)
+    float[] pos = DPLC:Native.EventPosition(i)
+    if pos.Length < 3
+        return
+    endif
+    if ActiveSOS != 0 && ActiveSOSEngaged
+        ; The player is already fighting another ambush: just report this one.
+        Debug.Notification(DPLC:Native.EventMessage(i))
+        return
+    endif
+    CleanupSpawns()
+    ActiveSOS = aiConvoy
+    ActiveSOSFaction = DPLC:Native.EventFaction(i)
+    ActiveSOSEngaged = false
+
+    SOSMarker.SetPosition(pos[0], pos[1], pos[2])
+    SOSAlias.ForceRefTo(SOSMarker)
+    SetObjectiveDisplayed(SOS_OBJECTIVE, true, true)
+
+    if RadioSOSSound
+        RadioSOSSound.Play(Game.GetPlayer())
+    endif
+    Debug.MessageBox(DPLC:Native.EventMessage(i))
+
+    Actor player = Game.GetPlayer()
+    if FlareExplosion && player.GetDistance(SOSMarker) < FlareVisibleDistance
+        SOSMarker.PlaceAtMe(FlareExplosion)
+    endif
+EndFunction
+
+; Spawns the 3D fight when the player arrives, then watches for its end.
+Function UpdateActiveSOS()
+    if ActiveSOS == 0
+        return
+    endif
+    Actor player = Game.GetPlayer()
+
+    if !ActiveSOSEngaged
+        if player.GetDistance(SOSMarker) <= EngageDistance && DPLC:Native.PlayerEngaged(ActiveSOS)
+            ActiveSOSEngaged = true
+            SpawnFight()
+        endif
+        return
+    endif
+
+    ; Engaged: decide the outcome from the living actors.
+    bool brahminAlive = false
+    int k = 0
+    while k < SpawnedConvoy.Length
+        if SpawnedConvoy[k] && !SpawnedConvoy[k].IsDead() && SpawnedConvoy[k].GetActorBase() == LvlBrahmin
+            brahminAlive = true
+        endif
+        k += 1
+    endwhile
+    if !brahminAlive
+        DPLC:Native.ResolveByPlayer(ActiveSOS, false, 0.0)
+        return  ; the Raided event clears the SOS
+    endif
+
+    int alive = 0
+    k = 0
+    while k < SpawnedAttackers.Length
+        if SpawnedAttackers[k] && !SpawnedAttackers[k].IsDead()
+            alive += 1
+        endif
+        k += 1
+    endwhile
+    if alive == 0
+        ; Survival scales with how many guards made it.
+        int guardsAlive = 0
+        int guards = 0
+        k = 0
+        while k < SpawnedConvoy.Length
+            if SpawnedConvoy[k] && SpawnedConvoy[k].GetActorBase() == LvlConvoyGuard
+                guards += 1
+                if !SpawnedConvoy[k].IsDead()
+                    guardsAlive += 1
+                endif
+            endif
+            k += 1
+        endwhile
+        float survival = 1.0
+        if guards > 0
+            survival = 0.7 + 0.3 * (guardsAlive as float / guards as float)
+        endif
+        DPLC:Native.ResolveByPlayer(ActiveSOS, true, survival)
+    endif
+EndFunction
+
+Function SpawnFight()
+    SpawnedAttackers = new Actor[0]
+    SpawnedConvoy = new Actor[0]
+
+    SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlBrahmin))
+    SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
+    SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
+
+    ActorBase attacker = LvlRaider
+    if ActiveSOSFaction == "gunners"
+        attacker = LvlGunner
+    elseif ActiveSOSFaction == "supermutants"
+        attacker = LvlSuperMutant
+    endif
+    int n = Utility.RandomInt(AttackersMin, AttackersMax)
+    int k = 0
+    while k < n
+        ; Spread attackers around the convoy so they come from cover, not on top of it.
+        Actor a = SOSMarker.PlaceActorAtMe(attacker)
+        if a
+            float angle = Utility.RandomFloat(0.0, 360.0)
+            float dist = Utility.RandomFloat(1200.0, 2200.0)
+            a.MoveTo(SOSMarker, dist * Math.Cos(angle), dist * Math.Sin(angle), 0.0)
+            SpawnedAttackers.Add(a)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function ClearSOS(bool abWon)
+    SetObjectiveDisplayed(SOS_OBJECTIVE, false)
+    SOSAlias.Clear()
+    ActiveSOS = 0
+    ActiveSOSFaction = ""
+    ActiveSOSEngaged = false
+    CleanupSpawns()
+EndFunction
+
+Function CleanupSpawns()
+    ; Dead or alive, spawned actors are released so they never bloat the save.
+    int k = 0
+    while k < SpawnedAttackers.Length
+        if SpawnedAttackers[k]
+            SpawnedAttackers[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while k < SpawnedConvoy.Length
+        if SpawnedConvoy[k]
+            SpawnedConvoy[k].Delete()
+        endif
+        k += 1
+    endwhile
+    SpawnedAttackers = new Actor[0]
+    SpawnedConvoy = new Actor[0]
+EndFunction
+
+; ---------------------------------------------------------------- raided gear
+
+; When the player approaches a lair holding stolen cargo, its residents pick up
+; the actual weapons and armor. The rest goes into the lair's boss container.
+Function CheckLairs()
+    Actor player = Game.GetPlayer()
+    string lair = DPLC:Native.LairWithLootNear(player.GetPositionX(), player.GetPositionY(), LairScanRadius)
+    if lair == ""
+        return
+    endif
+    ObjectReference chest = DPLC:Native.NodeForm(lair) as ObjectReference
+    if !chest || !chest.Is3DLoaded()
+        return  ; wait until the cell is actually loaded
+    endif
+
+    Form[] items = DPLC:Native.TakeLootItems(lair)
+    int[] counts = DPLC:Native.LastLootCounts()
+
+    ObjectReference[] found = chest.FindAllReferencesWithKeyword(ActorTypeHuman, 3000.0)
+    ObjectReference[] mutants = chest.FindAllReferencesWithKeyword(ActorTypeSuperMutant, 3000.0)
+    int m = 0
+    while m < mutants.Length
+        found.Add(mutants[m])
+        m += 1
+    endwhile
+
+    Actor[] residents = new Actor[0]
+    int r = 0
+    while r < found.Length
+        Actor a = found[r] as Actor
+        if a && !a.IsDead() && a.IsHostileToActor(player)
+            residents.Add(a)
+        endif
+        r += 1
+    endwhile
+
+    int next = 0
+    int i = 0
+    while i < items.Length && i < counts.Length
+        Form item = items[i]
+        int left = counts[i]
+        if item && left > 0
+            bool wearable = (item as Weapon) || (item as Armor)
+            while wearable && left > 0 && residents.Length > 0 && next < residents.Length * 2
+                Actor who = residents[next % residents.Length]
+                who.AddItem(item, 1, true)
+                who.EquipItem(item, false, true)
+                left -= 1
+                next += 1
+            endwhile
+            if left > 0
+                chest.AddItem(item, left, true)
+            endif
+        endif
+        i += 1
+    endwhile
+    if residents.Length > 0
+        Debug.Notification("They're using your stolen gear.")
+    endif
+EndFunction

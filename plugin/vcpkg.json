@@ -1,0 +1,8 @@
+{
+  "name": "dplc",
+  "version-string": "0.1.0",
+  "description": "Dynamic Faction Patrol & Logistics Commander F4SE plugin",
+  "dependencies": [
+    "commonlibf4"
+  ]
+}

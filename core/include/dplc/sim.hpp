@@ -1,0 +1,198 @@
+#pragma once
+// LogisticsSim: the Phase 1 strategic layer. Moves caravans along roads, applies
+// attrition, rolls ambushes, resolves fights the player doesn't attend, and keeps
+// track of raided cargo so the lair that took it can use it.
+//
+// The game layer drives it with advance(deltaGameHours) and drains events.
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "dplc/balance.hpp"
+#include "dplc/cargo.hpp"
+#include "dplc/rng.hpp"
+#include "dplc/road_graph.hpp"
+#include "dplc/serializer.hpp"
+#include "dplc/threat.hpp"
+
+namespace dplc {
+
+enum class CaravanState : std::uint8_t {
+    EnRoute,
+    UnderAttack,  // SOS sent, waiting for the deadline or the player
+    Relieved,     // the player arrived; the 3D layer owns the fight now
+};
+
+struct Caravan {
+    CaravanId id = 0;
+    std::string label;
+    NodeIndex origin = kInvalidNode;
+    NodeIndex destination = kInvalidNode;
+    Route route;
+    std::size_t stepIndex = 0;
+    double progress = 0.0;  // world units along the current step
+
+    CarrierKind carrier = CarrierKind::Brahmin;
+    std::uint32_t carrierCount = 1;
+    double escortPower = 0.0;  // computed by the game layer from real gear
+    Cargo cargo;
+
+    CaravanState state = CaravanState::EnRoute;
+    GameHours departedAt = 0.0;
+    GameHours attackDeadline = 0.0;
+    int attackerZone = -1;
+    double attackPower = 0.0;
+    double winChance = 0.0;
+
+    double lostToAttrition = 0.0;  // weight
+
+    bool arrived() const { return stepIndex >= route.steps.size(); }
+};
+
+struct DispatchOrder {
+    std::string label;
+    std::string originId;
+    std::string destinationId;
+    CarrierKind carrier = CarrierKind::Brahmin;
+    std::uint32_t carrierCount = 1;
+    double escortPower = 0.0;
+    Cargo cargo;
+};
+
+enum class DispatchError : std::uint8_t {
+    None,
+    UnknownNode,
+    SameNode,
+    NoRoute,
+    OverCapacity,
+    NoCarriers,
+    EmptyCargo,
+};
+
+struct DispatchResult {
+    DispatchError error = DispatchError::None;
+    CaravanId id = 0;
+    double plannedHours = 0.0;
+    explicit operator bool() const { return error == DispatchError::None; }
+};
+
+enum class EventType : std::uint8_t {
+    Departed,
+    AmbushStarted,  // the SOS: flare + radio
+    AmbushRepelled,
+    Raided,
+    Delivered,
+    Cancelled,
+    LootExpired,
+};
+
+struct SimEvent {
+    EventType type = EventType::Departed;
+    CaravanId caravan = 0;
+    GameHours time = 0.0;
+    Vec2 pos;
+    NodeIndex node = kInvalidNode;  // destination, lair, or origin depending on type
+    std::string faction;
+    double holdHours = 0.0;  // AmbushStarted: how long the caravan can hold
+    double winChance = 0.0;  // AmbushStarted
+    Cargo cargo;             // Delivered / Raided / Cancelled / LootExpired
+};
+
+struct LootEntry {
+    NodeIndex lair = kInvalidNode;  // kInvalidNode if the faction has no lair node
+    std::string faction;
+    Vec2 pos;
+    Cargo cargo;
+    GameHours created = 0.0;
+    GameHours expires = 0.0;
+};
+
+struct SimStats {
+    std::uint32_t dispatched = 0;
+    std::uint32_t delivered = 0;
+    std::uint32_t raided = 0;
+    std::uint32_t ambushes = 0;
+    double weightDelivered = 0.0;
+    double weightLostAttrition = 0.0;
+    double weightLostRaids = 0.0;
+};
+
+class LogisticsSim {
+public:
+    LogisticsSim(const RoadGraph& graph, const Balance& balance, std::uint64_t seed = 1);
+
+    GameHours now() const { return now_; }
+    // Used once when a game is first started with the mod, so time starts at the
+    // game's own clock.
+    void setNow(GameHours t) { now_ = t; }
+
+    ThreatMap& threat() { return threat_; }
+    const ThreatMap& threat() const { return threat_; }
+
+    // ----- player commands -----
+    DispatchResult dispatch(const DispatchOrder& order);
+    bool cancel(CaravanId id);
+    // The player reached the ambush; the 3D layer takes over the fight.
+    bool playerEngaged(CaravanId id);
+    // The 3D fight is over. survival = fraction of cargo that made it.
+    bool resolveByPlayer(CaravanId id, bool won, double survival);
+
+    std::optional<CheckpointId> addCheckpoint(const std::string& nodeId, double strength = 1.0);
+    bool removeCheckpoint(CheckpointId id);
+    // E.g. a lair was cleared: setZoneModifier("corvega", 0.3). 1.0 restores.
+    bool setZoneModifier(const std::string& zoneId, double modifier);
+
+    // ----- simulation -----
+    void advance(GameHours delta);
+    std::vector<SimEvent> drainEvents();
+
+    // Raided cargo held at a lair; removed from the ledger when taken, because the
+    // game layer then places it on real NPCs / in the boss chest.
+    Cargo takeLoot(NodeIndex lair);
+    const std::vector<LootEntry>& loot() const { return loot_; }
+
+    const std::vector<Caravan>& caravans() const { return caravans_; }
+    const Caravan* caravan(CaravanId id) const;
+    const SimStats& stats() const { return stats_; }
+
+    // Route preview for the terminal, without dispatching.
+    std::optional<Route> planRoute(const std::string& originId, const std::string& destId,
+                                   CarrierKind carrier) const;
+
+    // ----- persistence -----
+    static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
+    static constexpr std::uint32_t kSaveVersion = 1;
+    void save(ByteWriter& w) const;
+    // On failure the simulation is left empty but valid and false is returned.
+    bool load(ByteReader& r);
+
+private:
+    Caravan* findCaravan(CaravanId id);
+    void stepCaravan(Caravan& c, double dt);
+    void startAmbush(Caravan& c, GameHours when);
+    void resolveAmbush(Caravan& c, bool won, double survival, GameHours when);
+    void raid(Caravan& c, GameHours when);
+    void deliver(Caravan& c, GameHours when);
+    void applyAttrition(Caravan& c, double rate, double dt);
+    Vec2 caravanPos(const Caravan& c) const;
+    double rateAt(const std::array<double, kThreatLevels>& table, double threat) const;
+    void removeFinished();
+    void emit(SimEvent e) { events_.push_back(std::move(e)); }
+    void reset();
+
+    const RoadGraph& graph_;
+    const Balance& balance_;
+    ThreatMap threat_;
+    Rng rng_;
+    GameHours now_ = 0.0;
+    CaravanId nextCaravanId_ = 1;
+    CheckpointId nextCheckpointId_ = 1;
+    std::vector<Caravan> caravans_;
+    std::vector<CaravanId> finished_;
+    std::vector<LootEntry> loot_;
+    std::vector<SimEvent> events_;
+    SimStats stats_;
+};
+
+}  // namespace dplc

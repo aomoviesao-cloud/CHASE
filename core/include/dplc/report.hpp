@@ -1,0 +1,22 @@
+#pragma once
+// Text reports for the C.H.A.S.E. terminal. Lines are kept within the RobCo
+// terminal width so they display without wrapping. Written in Gen. Chase's voice.
+
+#include <string>
+
+#include "dplc/sim.hpp"
+
+namespace dplc {
+
+inline constexpr std::size_t kTerminalWidth = 40;
+
+std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines = 12);
+std::string convoyReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines = 12);
+std::string statsReport(const LogisticsSim& sim);
+std::string chokepointReport(const RoadGraph& graph, std::size_t maxLines = 12);
+std::string sosMessage(const SimEvent& e, const RoadGraph& graph);
+
+// Fits a string into `width` columns, cutting with "." if needed.
+std::string fit(const std::string& s, std::size_t width);
+
+}  // namespace dplc

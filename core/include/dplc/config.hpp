@@ -1,0 +1,26 @@
+#pragma once
+// Loads Data/DPLC/*.json. Errors are collected, not thrown, so one bad entry in a
+// user-edited file is reported in the log and skipped instead of stopping the mod.
+
+#include <string>
+#include <vector>
+
+#include "dplc/balance.hpp"
+#include "dplc/road_graph.hpp"
+#include "dplc/threat.hpp"
+
+namespace dplc {
+
+struct ConfigReport {
+    std::vector<std::string> errors;
+    std::vector<std::string> warnings;
+    bool ok() const { return errors.empty(); }
+};
+
+// Each function returns false only if the text is not valid JSON or has the wrong
+// top-level shape. Individual bad entries are skipped and reported.
+bool loadRoads(const std::string& jsonText, RoadGraph& out, ConfigReport& report);
+bool loadZones(const std::string& jsonText, std::vector<InfluenceZone>& out, ConfigReport& report);
+bool loadBalance(const std::string& jsonText, Balance& out, ConfigReport& report);
+
+}  // namespace dplc

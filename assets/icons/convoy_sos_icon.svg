@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <g fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <!-- ground -->
+    <path d="M16 230 H240"/>
+    <path d="M30 242 H60 M100 242 H140 M190 242 H226" stroke-width="4"/>
+    <!-- covered cargo -->
+    <path d="M48 204 V160 Q48 140 68 140 H124 Q144 140 144 160 V204"/>
+    <path d="M80 141 V204 M112 141 V204" stroke-width="4"/>
+    <!-- cab -->
+    <path d="M144 204 V166 H170 L186 184 H198 V204"/>
+    <path d="M151 173 H167 L176 184 H151 Z" stroke-width="4"/>
+    <!-- chassis -->
+    <path d="M40 204 H206"/>
+    <!-- wheels -->
+    <circle cx="76" cy="214" r="13"/>
+    <circle cx="172" cy="214" r="13"/>
+    <!-- radio antenna + waves -->
+    <path d="M158 166 L150 110"/>
+    <path d="M140 98 Q150 88 160 98" stroke-width="5"/>
+    <path d="M132 90 Q150 72 168 90" stroke-width="5"/>
+    <!-- flare trail -->
+    <path d="M204 194 Q238 140 214 72" stroke-width="5" stroke-dasharray="6 9"/>
+    <!-- flare burst -->
+    <path d="M212 40 V30 M212 76 V86 M194 58 H184 M230 58 H240 M199 45 L192 38 M225 45 L232 38 M199 71 L192 78 M225 71 L232 78" stroke-width="5"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="212" cy="58" r="8"/>
+    <circle cx="76" cy="214" r="4"/>
+    <circle cx="172" cy="214" r="4"/>
+  </g>
+</svg>

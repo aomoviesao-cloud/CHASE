@@ -1,0 +1,365 @@
+// Papyrus natives for DPLC:Native (papyrus/Source/User/DPLC/Native.psc).
+// Every function takes the runtime mutex, does a small amount of work and returns.
+// Nothing here loops over the whole network on Papyrus' behalf.
+//
+// STATUS: not yet compiled; see plugin/README.md.
+
+#include "papyrus.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "F4SE/F4SE.h"
+#include "RE/Fallout.h"
+
+#include "dplc/report.hpp"
+#include "runtime.hpp"
+
+namespace dplc::plugin {
+
+namespace {
+
+using namespace std::literals;
+constexpr auto kScript = "DPLC:Native"sv;
+
+// "Fallout4.esm|0x0001F278" -> form
+RE::TESForm* ResolveFormString(const std::string& s) {
+    const auto bar = s.find('|');
+    if (bar == std::string::npos) return nullptr;
+    std::string_view file(s.data(), bar);
+    std::string_view hex(s.data() + bar + 1, s.size() - bar - 1);
+    if (hex.starts_with("0x") || hex.starts_with("0X")) hex.remove_prefix(2);
+    std::uint32_t id = 0;
+    if (std::from_chars(hex.data(), hex.data() + hex.size(), id, 16).ec != std::errc{}) return nullptr;
+    auto* handler = RE::TESDataHandler::GetSingleton();
+    return handler ? handler->LookupForm(id & 0x00FFFFFF, file) : nullptr;
+}
+
+CargoCategory CategoryOf(RE::TESForm* form) {
+    if (form->Is(RE::ENUM_FORM_ID::kAMMO)) return CargoCategory::Ammo;
+    if (form->Is(RE::ENUM_FORM_ID::kWEAP)) return CargoCategory::Weapons;
+    if (form->Is(RE::ENUM_FORM_ID::kARMO)) return CargoCategory::Armor;
+    if (form->Is(RE::ENUM_FORM_ID::kALCH)) return CargoCategory::Aid;
+    return CargoCategory::Materials;
+}
+
+float WeightOf(RE::TESForm* form) {
+    if (auto* w = form->As<RE::TESWeightForm>()) return w->weight;
+    return 0.0f;
+}
+
+const SimEvent* EventAt(std::int32_t i) {
+    auto& pending = Runtime::Get().Pending();
+    if (i < 0 || static_cast<std::size_t>(i) >= pending.size()) return nullptr;
+    return &pending[static_cast<std::size_t>(i)];
+}
+
+// ------------------------------------------------------------- lifecycle
+
+bool Initialize(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() || rt.LoadData();
+}
+
+bool ReloadData(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.LoadData();
+}
+
+void Advance(std::monostate, float a_gameDaysPassed) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    rt.AdvanceToGameDays(a_gameDaysPassed);
+}
+
+// ------------------------------------------------------------- commands
+
+// Returns caravan id (> 0) or a negative DispatchError code.
+std::int32_t Dispatch(std::monostate, RE::BSFixedString a_label, RE::BSFixedString a_origin,
+                      RE::BSFixedString a_destination, std::int32_t a_carrier,
+                      std::int32_t a_carrierCount, float a_escortPower,
+                      std::vector<RE::TESForm*> a_items, std::vector<std::int32_t> a_counts) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -100;
+
+    DispatchOrder order;
+    order.label = a_label.c_str();
+    order.originId = a_origin.c_str();
+    order.destinationId = a_destination.c_str();
+    order.carrier = a_carrier == 1 ? CarrierKind::Robot : CarrierKind::Brahmin;
+    order.carrierCount = static_cast<std::uint32_t>(std::max(0, a_carrierCount));
+    order.escortPower = a_escortPower;
+    for (std::size_t i = 0; i < a_items.size() && i < a_counts.size(); ++i) {
+        RE::TESForm* form = a_items[i];
+        if (!form || a_counts[i] <= 0) continue;
+        order.cargo.add({form->GetFormID(), CategoryOf(form), WeightOf(form),
+                         static_cast<std::uint32_t>(a_counts[i])});
+    }
+
+    const auto result = rt.Sim().dispatch(order);
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    if (!result) return -static_cast<std::int32_t>(result.error);
+    return static_cast<std::int32_t>(result.id);
+}
+
+bool CancelConvoy(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const bool ok = rt.Sim().cancel(static_cast<CaravanId>(a_id));
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    return ok;
+}
+
+bool PlayerEngaged(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().playerEngaged(static_cast<CaravanId>(a_id));
+}
+
+bool ResolveByPlayer(std::monostate, std::int32_t a_id, bool a_won, float a_survival) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const bool ok = rt.Sim().resolveByPlayer(static_cast<CaravanId>(a_id), a_won, a_survival);
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    return ok;
+}
+
+std::int32_t AddCheckpoint(std::monostate, RE::BSFixedString a_node, float a_strength) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    auto id = rt.Sim().addCheckpoint(a_node.c_str(), a_strength);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+bool RemoveCheckpoint(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().removeCheckpoint(static_cast<CheckpointId>(a_id));
+}
+
+bool SetZoneModifier(std::monostate, RE::BSFixedString a_zone, float a_modifier) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().setZoneModifier(a_zone.c_str(), a_modifier);
+}
+
+// ------------------------------------------------------------- events
+
+std::int32_t EventCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return static_cast<std::int32_t>(rt.Pending().size());
+}
+
+// Removes only the first `a_count` events: anything that arrived while Papyrus was
+// reading them stays queued for the next pass.
+void ClearEvents(std::monostate, std::int32_t a_count) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    auto& pending = rt.Pending();
+    const auto n = std::min<std::size_t>(pending.size(), static_cast<std::size_t>(std::max(0, a_count)));
+    pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(n));
+}
+
+std::int32_t EventType_(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? static_cast<std::int32_t>(e->type) : -1;
+}
+
+std::int32_t EventCaravan(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? static_cast<std::int32_t>(e->caravan) : 0;
+}
+
+std::vector<float> EventPosition(std::monostate, std::int32_t i) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* e = EventAt(i);
+    if (!e) return {};
+    double z = 0.0;
+    if (e->node != kInvalidNode && e->node < rt.Graph().nodeCount()) z = rt.Graph().node(e->node).z;
+    return {static_cast<float>(e->pos.x), static_cast<float>(e->pos.y), static_cast<float>(z)};
+}
+
+RE::BSFixedString EventNodeId(std::monostate, std::int32_t i) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* e = EventAt(i);
+    if (!e || e->node == kInvalidNode || e->node >= rt.Graph().nodeCount()) return "";
+    return rt.Graph().node(e->node).id.c_str();
+}
+
+RE::BSFixedString EventFaction(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? e->faction.c_str() : "";
+}
+
+RE::BSFixedString EventMessage(std::monostate, std::int32_t i) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* e = EventAt(i);
+    if (!e) return "";
+    if (e->type == EventType::AmbushStarted) return sosMessage(*e, rt.Graph()).c_str();
+    return "";
+}
+
+std::vector<RE::TESForm*> EventItems(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    std::vector<RE::TESForm*> out;
+    if (const auto* e = EventAt(i))
+        for (const auto& s : e->cargo.stacks()) out.push_back(RE::TESForm::GetFormByID(s.item));
+    return out;
+}
+
+std::vector<std::int32_t> EventCounts(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    std::vector<std::int32_t> out;
+    if (const auto* e = EventAt(i))
+        for (const auto& s : e->cargo.stacks()) out.push_back(static_cast<std::int32_t>(s.count));
+    return out;
+}
+
+// ------------------------------------------------------------- nodes & loot
+
+RE::TESForm* NodeForm(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    if (n == kInvalidNode) return nullptr;
+    return ResolveFormString(rt.Graph().node(n).form);
+}
+
+// Nearest road node to a point (for "establish checkpoint here"). "" if none in range.
+RE::BSFixedString NearestNodeId(std::monostate, float a_x, float a_y, float a_maxDistance) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().nearestNode({a_x, a_y});
+    if (n == kInvalidNode || distance(rt.Graph().node(n).pos, {a_x, a_y}) > a_maxDistance) return "";
+    return rt.Graph().node(n).id.c_str();
+}
+
+RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    return n == kInvalidNode ? "" : rt.Graph().node(n).name.c_str();
+}
+
+// Lair (with stolen cargo) closest to a point, within radius. "" if none.
+RE::BSFixedString LairWithLootNear(std::monostate, float a_x, float a_y, float a_radius) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const LootEntry* best = nullptr;
+    double bestDist = a_radius;
+    for (const auto& l : rt.Sim().loot()) {
+        if (l.lair == kInvalidNode) continue;
+        const double d = distance(l.pos, {a_x, a_y});
+        if (d <= bestDist) {
+            bestDist = d;
+            best = &l;
+        }
+    }
+    return best ? rt.Graph().node(best->lair).id.c_str() : "";
+}
+
+std::vector<RE::TESForm*> TakeLootItems(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    rt.LastLoot().clear();
+    std::vector<RE::TESForm*> out;
+    if (!rt.Loaded()) return out;
+    const NodeIndex n = rt.Graph().find(a_lair.c_str());
+    if (n == kInvalidNode) return out;
+    rt.LastLoot() = rt.Sim().takeLoot(n);
+    for (const auto& s : rt.LastLoot().stacks()) out.push_back(RE::TESForm::GetFormByID(s.item));
+    return out;
+}
+
+std::vector<std::int32_t> LastLootCounts(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    for (const auto& s : rt.LastLoot().stacks()) out.push_back(static_cast<std::int32_t>(s.count));
+    return out;
+}
+
+// ------------------------------------------------------------- terminal
+
+RE::BSFixedString ThreatReport(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? threatReport(rt.Sim(), rt.Graph()).c_str() : "C.H.A.S.E. OFFLINE";
+}
+
+RE::BSFixedString ConvoyReport(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? convoyReport(rt.Sim(), rt.Graph()).c_str() : "C.H.A.S.E. OFFLINE";
+}
+
+RE::BSFixedString StatsReport(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? statsReport(rt.Sim()).c_str() : "C.H.A.S.E. OFFLINE";
+}
+
+RE::BSFixedString ChokepointReport(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? chokepointReport(rt.Graph()).c_str() : "C.H.A.S.E. OFFLINE";
+}
+
+}  // namespace
+
+bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
+    if (!a_vm) return false;
+#define BIND(name) a_vm->BindNativeMethod(kScript, #name, name, true)
+    BIND(Initialize);
+    BIND(ReloadData);
+    BIND(Advance);
+    BIND(Dispatch);
+    BIND(CancelConvoy);
+    BIND(PlayerEngaged);
+    BIND(ResolveByPlayer);
+    BIND(AddCheckpoint);
+    BIND(RemoveCheckpoint);
+    BIND(SetZoneModifier);
+    BIND(EventCount);
+    BIND(ClearEvents);
+    a_vm->BindNativeMethod(kScript, "EventType", EventType_, true);
+    BIND(EventCaravan);
+    BIND(EventPosition);
+    BIND(EventNodeId);
+    BIND(EventFaction);
+    BIND(EventMessage);
+    BIND(EventItems);
+    BIND(EventCounts);
+    BIND(NodeForm);
+    BIND(NearestNodeId);
+    BIND(NodeName);
+    BIND(LairWithLootNear);
+    BIND(TakeLootItems);
+    BIND(LastLootCounts);
+    BIND(ThreatReport);
+    BIND(ConvoyReport);
+    BIND(StatsReport);
+    BIND(ChokepointReport);
+#undef BIND
+    Log("Papyrus natives registered");
+    return true;
+}
+
+}  // namespace dplc::plugin

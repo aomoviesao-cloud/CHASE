@@ -1,0 +1,25 @@
+{
+  // All values optional; anything missing uses the built-in default.
+  "roadSpeed": {"highway": 15000, "street": 13500, "dirt": 12000, "rubble": 9000},
+
+  // Indexed by CHASE INDEX 0..5
+  "attritionPerHour": [0, 0.002, 0.01, 0.03, 0.06, 0.12],
+  "ambushPerHour":    [0, 0.01, 0.04, 0.10, 0.20, 0.35],
+
+  "attackPerStrength": 10,
+  "baseHoldHours": 1.0,
+  "minHoldHours": 0.25,
+  "maxHoldHours": 6.0,
+  "cargoLossOnWin": 0.10,
+
+  "riskAversion": 0.6,
+
+  "checkpointRange": 8192,
+  "checkpointCover": 2.0,
+
+  "lootExpiryDays": 14,
+  "maxStepHours": 0.25,
+
+  "brahmin": {"capacity": 250, "speedMult": 1.0, "armor": 1.0},
+  "robot":   {"capacity": 400, "speedMult": 1.2, "armor": 4.0}
+}

@@ -1,0 +1,220 @@
+#include "dplc/config.hpp"
+
+#include <nlohmann/json.hpp>
+
+namespace dplc {
+
+using nlohmann::json;
+
+namespace {
+
+bool parse(const std::string& text, json& out, ConfigReport& report, const char* file) {
+    out = json::parse(text, nullptr, /*allow_exceptions=*/false, /*ignore_comments=*/true);
+    if (out.is_discarded()) {
+        report.errors.push_back(std::string(file) + ": not valid JSON");
+        return false;
+    }
+    return true;
+}
+
+bool readVec2(const json& j, Vec2& out) {
+    if (!j.is_array() || j.size() < 2 || !j[0].is_number() || !j[1].is_number()) return false;
+    out = {j[0].get<double>(), j[1].get<double>()};
+    return true;
+}
+
+bool parseNodeKind(const std::string& s, NodeKind& out) {
+    if (s == "junction") out = NodeKind::Junction;
+    else if (s == "bridge") out = NodeKind::Bridge;
+    else if (s == "settlement") out = NodeKind::Settlement;
+    else if (s == "site") out = NodeKind::Site;
+    else if (s == "lair") out = NodeKind::Lair;
+    else return false;
+    return true;
+}
+
+bool parseRoadKind(const std::string& s, RoadKind& out) {
+    if (s == "highway") out = RoadKind::Highway;
+    else if (s == "street") out = RoadKind::Street;
+    else if (s == "dirt") out = RoadKind::Dirt;
+    else if (s == "rubble") out = RoadKind::Rubble;
+    else return false;
+    return true;
+}
+
+template <std::size_t N>
+void readTable(const json& j, const char* key, std::array<double, N>& out, ConfigReport& report) {
+    if (!j.contains(key)) return;
+    const json& a = j[key];
+    if (!a.is_array() || a.size() != N) {
+        report.warnings.push_back(std::string("balance: '") + key + "' must be an array of " +
+                                  std::to_string(N) + " numbers; using defaults");
+        return;
+    }
+    for (std::size_t i = 0; i < N; ++i) {
+        if (!a[i].is_number() || a[i].get<double>() < 0.0) {
+            report.warnings.push_back(std::string("balance: '") + key + "' has a bad value; using defaults");
+            return;
+        }
+    }
+    for (std::size_t i = 0; i < N; ++i) out[i] = a[i].get<double>();
+}
+
+void readNumber(const json& j, const char* key, double& out, ConfigReport& report,
+                double minValue = 0.0) {
+    if (!j.contains(key)) return;
+    if (!j[key].is_number() || j[key].get<double>() < minValue) {
+        report.warnings.push_back(std::string("balance: '") + key + "' is invalid; using default");
+        return;
+    }
+    out = j[key].get<double>();
+}
+
+void readCarrier(const json& j, const char* key, CarrierSpec& out, ConfigReport& report) {
+    if (!j.contains(key) || !j[key].is_object()) return;
+    const json& c = j[key];
+    readNumber(c, "capacity", out.capacity, report, 1.0);
+    readNumber(c, "speedMult", out.speedMult, report, 0.01);
+    readNumber(c, "armor", out.armor, report);
+}
+
+}  // namespace
+
+bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "roads.json")) return false;
+    if (!j.is_object() || !j.contains("nodes") || !j["nodes"].is_array()) {
+        report.errors.push_back("roads.json: expected an object with a 'nodes' array");
+        return false;
+    }
+
+    for (const auto& n : j["nodes"]) {
+        RoadNode node;
+        if (!n.is_object() || !n.contains("id") || !n["id"].is_string()) {
+            report.errors.push_back("roads.json: node without a string 'id' skipped");
+            continue;
+        }
+        node.id = n["id"].get<std::string>();
+        node.name = n.value("name", node.id);
+        if (!parseNodeKind(n.value("kind", std::string("junction")), node.kind)) {
+            report.errors.push_back("roads.json: node '" + node.id + "' has unknown kind");
+            continue;
+        }
+        if (!n.contains("pos") || !readVec2(n["pos"], node.pos)) {
+            report.errors.push_back("roads.json: node '" + node.id + "' needs pos [x, y] or [x, y, z]");
+            continue;
+        }
+        if (n["pos"].size() >= 3 && n["pos"][2].is_number()) node.z = n["pos"][2].get<double>();
+        node.form = n.value("form", std::string());
+        node.faction = n.value("faction", std::string());
+        if (node.kind == NodeKind::Lair && node.faction.empty())
+            report.warnings.push_back("roads.json: lair '" + node.id + "' has no faction");
+        if (out.addNode(std::move(node)) == kInvalidNode)
+            report.errors.push_back("roads.json: duplicate node id '" + n["id"].get<std::string>() + "'");
+    }
+
+    if (j.contains("edges")) {
+        if (!j["edges"].is_array()) {
+            report.errors.push_back("roads.json: 'edges' must be an array");
+        } else {
+            for (const auto& e : j["edges"]) {
+                if (!e.is_object() || !e.contains("a") || !e.contains("b") || !e["a"].is_string() ||
+                    !e["b"].is_string()) {
+                    report.errors.push_back("roads.json: edge needs string 'a' and 'b'");
+                    continue;
+                }
+                const std::string a = e["a"].get<std::string>();
+                const std::string b = e["b"].get<std::string>();
+                RoadKind road = RoadKind::Street;
+                if (!parseRoadKind(e.value("road", std::string("street")), road)) {
+                    report.errors.push_back("roads.json: edge " + a + "-" + b + " has unknown road kind");
+                    continue;
+                }
+                const double length = e.value("length", 0.0);
+                if (out.addEdge(a, b, road, length) == kInvalidEdge)
+                    report.errors.push_back("roads.json: edge " + a + "-" + b +
+                                            " references an unknown node or loops on itself");
+            }
+        }
+    }
+
+    for (NodeIndex i = 0; i < out.nodeCount(); ++i)
+        if (out.edgesAt(i).empty())
+            report.warnings.push_back("roads.json: node '" + out.node(i).id + "' has no roads");
+    return true;
+}
+
+bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "zones.json")) return false;
+    if (!j.is_object() || !j.contains("zones") || !j["zones"].is_array()) {
+        report.errors.push_back("zones.json: expected an object with a 'zones' array");
+        return false;
+    }
+    for (const auto& z : j["zones"]) {
+        InfluenceZone zone;
+        if (!z.is_object() || !z.contains("id") || !z["id"].is_string() || !z.contains("faction") ||
+            !z["faction"].is_string()) {
+            report.errors.push_back("zones.json: zone needs string 'id' and 'faction'");
+            continue;
+        }
+        zone.id = z["id"].get<std::string>();
+        zone.faction = z["faction"].get<std::string>();
+        if (!z.contains("center") || !readVec2(z["center"], zone.center)) {
+            report.errors.push_back("zones.json: zone '" + zone.id + "' needs center [x, y]");
+            continue;
+        }
+        zone.radius = z.value("radius", zone.radius);
+        zone.strength = z.value("strength", zone.strength);
+        if (zone.radius <= 0.0 || zone.strength < 0.0 || zone.strength > kMaxThreat) {
+            report.errors.push_back("zones.json: zone '" + zone.id +
+                                    "' needs radius > 0 and strength 0..5");
+            continue;
+        }
+        bool dup = false;
+        for (const auto& existing : out) dup |= existing.id == zone.id;
+        if (dup) {
+            report.errors.push_back("zones.json: duplicate zone id '" + zone.id + "'");
+            continue;
+        }
+        out.push_back(std::move(zone));
+    }
+    return true;
+}
+
+bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "balance.json")) return false;
+    if (!j.is_object()) {
+        report.errors.push_back("balance.json: expected an object");
+        return false;
+    }
+    if (j.contains("roadSpeed") && j["roadSpeed"].is_object()) {
+        const json& s = j["roadSpeed"];
+        const char* names[] = {"highway", "street", "dirt", "rubble"};
+        for (std::size_t i = 0; i < 4; ++i) readNumber(s, names[i], out.roadSpeed[i], report, 1.0);
+    }
+    readTable(j, "attritionPerHour", out.attritionPerHour, report);
+    readTable(j, "ambushPerHour", out.ambushPerHour, report);
+    readNumber(j, "attackPerStrength", out.attackPerStrength, report, 0.01);
+    readNumber(j, "baseHoldHours", out.baseHoldHours, report, 0.01);
+    readNumber(j, "minHoldHours", out.minHoldHours, report, 0.01);
+    readNumber(j, "maxHoldHours", out.maxHoldHours, report, 0.01);
+    readNumber(j, "cargoLossOnWin", out.cargoLossOnWin, report);
+    readNumber(j, "riskAversion", out.riskAversion, report);
+    readNumber(j, "checkpointRange", out.checkpointRange, report, 1.0);
+    readNumber(j, "checkpointCover", out.checkpointCover, report);
+    readNumber(j, "lootExpiryDays", out.lootExpiryDays, report, 0.01);
+    readNumber(j, "maxStepHours", out.maxStepHours, report, 0.01);
+    readCarrier(j, "brahmin", out.brahmin, report);
+    readCarrier(j, "robot", out.robot, report);
+
+    if (out.cargoLossOnWin > 1.0) out.cargoLossOnWin = 1.0;
+    if (out.minHoldHours > out.maxHoldHours) {
+        report.warnings.push_back("balance: minHoldHours > maxHoldHours; swapping");
+        std::swap(out.minHoldHours, out.maxHoldHours);
+    }
+    return true;
+}
+
+}  // namespace dplc

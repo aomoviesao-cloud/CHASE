@@ -1,0 +1,10 @@
+build/
+out/
+.vs/
+.vscode/
+*.user
+*.dll
+*.pdb
+*.pex
+CMakeUserPresets.json
+vcpkg_installed/
