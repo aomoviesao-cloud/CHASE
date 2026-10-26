@@ -87,4 +87,5 @@ Follow `papyrus/README.md` to build `DPLC.esp`, then:
 - The Papyrus log (`bEnableLogging=1` and `bEnableTrace=1` under `[Papyrus]` in
   `Fallout4Custom.ini`) → `Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log`
 - The crash log if the game crashed
-- Game version (Old-Gen 1.10.163 or Next-Gen 1.10.980+) and which step failed
+- Game version (the current build supports Anniversary Edition 1.11.x only) and
+  which step failed

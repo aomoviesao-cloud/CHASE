@@ -1,8 +1,6 @@
 // Papyrus natives for DPLC:Native (papyrus/Source/User/DPLC/Native.psc).
 // Every function takes the runtime mutex, does a small amount of work and returns.
 // Nothing here loops over the whole network on Papyrus' behalf.
-//
-// STATUS: not yet compiled; see plugin/README.md.
 
 #include "papyrus.hpp"
 

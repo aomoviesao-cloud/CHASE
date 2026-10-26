@@ -4,12 +4,15 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 
 #include "dplc/config.hpp"
 #include "dplc/serializer.hpp"
 
 #include "F4SE/F4SE.h"
+#include "REX/W32/OLE32.h"
+#include "REX/W32/SHELL32.h"
 
 namespace dplc::plugin {
 
@@ -26,6 +29,16 @@ bool ReadFile(const std::filesystem::path& p, std::string& out) {
     return true;
 }
 
+// Documents/My Games/<save folder>/F4SE, the folder F4SE itself logs to.
+std::optional<std::filesystem::path> LogDirectory() {
+    wchar_t* buffer = nullptr;
+    const auto result = REX::W32::SHGetKnownFolderPath(REX::W32::FOLDERID_Documents,
+                                                       REX::W32::KF_FLAG_DEFAULT, nullptr, &buffer);
+    std::unique_ptr<wchar_t[], decltype(&REX::W32::CoTaskMemFree)> known(buffer, REX::W32::CoTaskMemFree);
+    if (!known || result != 0) return std::nullopt;
+    return std::filesystem::path(known.get()) / "My Games" / F4SE::GetSaveFolderName() / "F4SE";
+}
+
 void LogReport(const char* file, const ConfigReport& rep) {
     for (const auto& e : rep.errors) Log(std::string("[config error] ") + e);
     for (const auto& w : rep.warnings) Log(std::string("[config warning] ") + w);
@@ -37,7 +50,7 @@ void LogReport(const char* file, const ConfigReport& rep) {
 void Log(const std::string& msg) {
     static std::ofstream file = [] {
         std::ofstream f;
-        if (auto dir = F4SE::log::log_directory()) {
+        if (auto dir = LogDirectory()) {
             f.open(*dir / "DPLC.log", std::ios::trunc);
         }
         return f;

@@ -26,7 +26,8 @@ would like you to know the acronym spelling his name is a coincidence.
   on the lair's residents. Kill them to get it back.
 - **Checkpoints** on bridges and crossroads lower threat on nearby roads.
 - **Save-safe.** The simulation lives in C++ and the F4SE co-save; no Papyrus
-  arrays or persistent references piling up. Old-Gen and Next-Gen via Address Library.
+  arrays or persistent references piling up. Anniversary Edition (1.11.x) via
+  Address Library; Old-Gen and Next-Gen builds planned.
 
 ## Repository layout
 

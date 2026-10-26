@@ -9,8 +9,9 @@ in-game text are in English.
 - `core/` — pure C++20 simulation, no game headers. Road graph + A*, threat zones,
   cargo, caravans, ambush/SOS, raids → loot ledger, checkpoints, save format,
   JSON config, terminal reports. 19 unit tests, ASan/UBSan clean.
-- `plugin/` — F4SE DLL on CommonLibF4 (co-save, Papyrus natives). **Written but
-  never compiled yet.** Expect API-name fixes on the first MSVC build.
+- `plugin/` — F4SE DLL on libxse CommonLibF4 (git submodule `plugin/lib/commonlibf4`,
+  built with xmake). Co-save, Papyrus natives. **Compiles (AE 1.11.x), not yet
+  tested in game.**
 - `papyrus/` — Controller, ConvoyCrate, Terminal, Debug scripts. **Never compiled
   yet.** Needs F4SE script sources.
 - `data/DPLC/` — roads/zones/balance JSON. **Road positions are placeholders**
@@ -24,12 +25,16 @@ loads (DPLC.log). Then Level 2 (console tests with `cgf "DPLC:Debug..."`).
 ## Commands
 
 ```
-cmake -S core -B core/build && cmake --build core/build
-core/build/dplc_core_tests            # must stay green
-core/build/dplc_cli data/DPLC         # validate data after editing JSON
-cmake -S plugin -B plugin/build -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
-cmake --build plugin/build --config Release
+cmake -S core -B core/build && cmake --build core/build --config Release
+core/build/Release/dplc_core_tests    # must stay green
+core/build/Release/dplc_cli data/DPLC # validate data after editing JSON
+git submodule update --init --recursive
+cd plugin && xmake build              # -> plugin/build/windows/x64/releasedbg/DPLC.dll
 ```
+
+On the owner's Windows machine: VS 2022 Build Tools (MSVC 14.44, CMake 3.31) and
+xmake 3.1 are installed but not on PATH for every shell; Git comes from GitHub
+Desktop and has no credentials, so the owner pushes from GitHub Desktop.
 
 ## Rules
 
@@ -40,8 +45,10 @@ cmake --build plugin/build --config Release
 - Terminal page lines ≤ 40 characters; short system lines ≤ 60. Plain ASCII.
 - Never edit vanilla records in `DPLC.esp`; detect other mods at runtime
   (UFO4P, We Are The Minutemen, You and What Army 2, Addictol, SS2).
-- Must support Old-Gen (1.10.163) and Next-Gen (1.10.980+) via Address Library.
-  No hard-coded addresses.
+- Game versions: the current build targets Anniversary Edition (1.11.x, owner
+  plays 1.11.240) via Address Library. Old-Gen (1.10.163) and Next-Gen
+  (1.10.980+) builds come later (owner's decision, 2026-10-26). No hard-coded
+  addresses.
 - No save bloat: simulation state lives in C++ / co-save; spawned actors are
   `Delete()`d; Papyrus never loops over the whole network.
 - Keep `core/` free of game headers so it stays testable on any OS. Add a unit

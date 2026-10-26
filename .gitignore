@@ -8,3 +8,5 @@ out/
 *.pex
 CMakeUserPresets.json
 vcpkg_installed/
+.xmake/
+vsxmake*/

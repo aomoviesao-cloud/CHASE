@@ -55,8 +55,8 @@ Why this split:
 - **Papyrus never loops over the network.** Papyrus only reacts to a small number
   of events (an SOS, a delivery, a raid) and does in-world things C++ shouldn't.
 - **Game-version independence.** Only `plugin/` touches game memory, through
-  CommonLibF4 + Address Library, which supports both Old-Gen (1.10.163) and
-  Next-Gen (1.10.980+).
+  CommonLibF4 + Address Library. The first build targets Anniversary Edition
+  (1.11.x); Old-Gen (1.10.163) and Next-Gen (1.10.980+) builds follow later.
 
 ### Time model
 
