@@ -10,6 +10,7 @@
 | `DPLC:Controller` | quest `DPLC_Controller` | Ticks the sim, SOS, 3D ambush, raided gear |
 | `DPLC:ConvoyCrate` | a container in each settlement | Ships its contents as a convoy |
 | `DPLC:Terminal` | terminal fragments | C.H.A.S.E. reports, checkpoints |
+| `DPLC:Debug` | nothing (console `cgf`) | Test helpers, see `docs/TESTING.md` |
 
 ## Creation Kit checklist (Phase 1)
 

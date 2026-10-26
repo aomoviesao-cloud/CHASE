@@ -54,6 +54,7 @@ test convoy, so road and balance changes can be checked without launching the ga
 Building the DLL: see [`plugin/README.md`](plugin/README.md).
 Creation Kit setup: see [`papyrus/README.md`](papyrus/README.md).
 Design: see [`docs/DESIGN.md`](docs/DESIGN.md).
+Testing: see [`docs/TESTING.md`](docs/TESTING.md).
 
 ## Compatibility goals
 

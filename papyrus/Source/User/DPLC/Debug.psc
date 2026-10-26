@@ -1,0 +1,85 @@
+Scriptname DPLC:Debug Hidden
+{Console test helpers. Work with only DPLC.dll + these compiled scripts installed,
+ before any Creation Kit setup. Call from the console with cgf, e.g.
+     cgf "DPLC:Debug.Status"
+     cgf "DPLC:Debug.SendTestConvoy" "sanctuary" "castle"
+     (wait a few hours with T)
+     cgf "DPLC:Debug.Tick"
+ See docs/TESTING.md.}
+
+; Pumps the simulation to the current game time and shows every pending event.
+; Without the Controller quest nothing else pumps it, so call this after waiting.
+Function Tick() global
+    DPLC:Native.Advance(Utility.GetCurrentGameTime())
+    int count = DPLC:Native.EventCount()
+    int i = 0
+    while i < count
+        int type = DPLC:Native.EventType(i)
+        int convoy = DPLC:Native.EventCaravan(i)
+        string text = ""
+        if type == 0
+            text = "Convoy #" + convoy + " departed"
+        elseif type == 1
+            text = DPLC:Native.EventMessage(i)
+        elseif type == 2
+            text = "Convoy #" + convoy + " repelled the ambush"
+        elseif type == 3
+            text = "Convoy #" + convoy + " RAIDED by " + DPLC:Native.EventFaction(i) + ", cargo at " + DPLC:Native.NodeName(DPLC:Native.EventNodeId(i))
+        elseif type == 4
+            text = "Convoy #" + convoy + " delivered to " + DPLC:Native.NodeName(DPLC:Native.EventNodeId(i))
+        elseif type == 5
+            text = "Convoy #" + convoy + " cancelled"
+        else
+            text = "Raided loot expired"
+        endif
+        Debug.Trace("DPLC event: " + text)
+        Debug.Notification(text)
+        i += 1
+    endwhile
+    if count > 0
+        DPLC:Native.ClearEvents(count)
+    else
+        Debug.Notification("DPLC: no new events")
+    endif
+EndFunction
+
+; Sends a convoy of vanilla items (no crate needed). Prints the id or error code.
+Function SendTestConvoy(string asFrom = "sanctuary", string asTo = "castle") global
+    if !DPLC:Native.Initialize()
+        Debug.MessageBox("DPLC: plugin not loaded. Check F4SE/DPLC.log")
+        return
+    endif
+    DPLC:Native.Advance(Utility.GetCurrentGameTime())  ; sync the clock first
+
+    Form[] items = new Form[0]
+    int[] counts = new int[0]
+    AddTestItem(items, counts, 0x0001F276, 300)  ; 10mm rounds
+    AddTestItem(items, counts, 0x0004822B, 4)    ; 10mm pistol
+    AddTestItem(items, counts, 0x00023736, 10)   ; Stimpak
+
+    int id = DPLC:Native.Dispatch("Test convoy", asFrom, asTo, 0, 1, 10.0, items, counts)
+    if id > 0
+        Debug.MessageBox("Test convoy #" + id + " sent: " + asFrom + " -> " + asTo + "\n\n" + DPLC:Native.ConvoyReport())
+    else
+        Debug.MessageBox("Dispatch failed with error " + id)
+    endif
+EndFunction
+
+Function AddTestItem(Form[] akItems, int[] aiCounts, int aiFormID, int aiCount) global
+    Form f = Game.GetFormFromFile(aiFormID, "Fallout4.esm")
+    if f
+        akItems.Add(f)
+        aiCounts.Add(aiCount)
+    else
+        Debug.Trace("DPLC: test item " + aiFormID + " not found, skipped")
+    endif
+EndFunction
+
+Function Status() global
+    if !DPLC:Native.Initialize()
+        Debug.MessageBox("DPLC: plugin not loaded. Check F4SE/DPLC.log")
+        return
+    endif
+    Debug.MessageBox(DPLC:Native.ConvoyReport())
+    Debug.MessageBox(DPLC:Native.StatsReport())
+EndFunction
