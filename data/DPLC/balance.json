@@ -12,6 +12,13 @@
   "maxHoldHours": 6.0,
   "cargoLossOnWin": 0.10,
 
+  // SOS hold = player's run time to the ambush x margin x (2 x win chance),
+  // clamped to [minHoldHours, maxHoldHours]. See docs/SOS_HOLD_TIME.md.
+  "sosRunSpeed": 373,
+  "sosPathFactor": 1.4,
+  "sosHoldMargin": 1.25,
+  "sosUnknownTravelHours": 2.0,
+
   "riskAversion": 0.6,
 
   "checkpointRange": 8192,

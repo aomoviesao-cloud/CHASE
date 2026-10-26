@@ -99,6 +99,14 @@ struct SimEvent {
     Cargo cargo;             // Delivered / Raided / Cancelled / LootExpired
 };
 
+// Game hours for the player to run `distance` world units at the given timescale
+// (game seconds per real second). distance < 0 means unknown (another worldspace).
+GameHours sosTravelHours(const Balance& b, double distance, double timescale);
+// How long an SOS holds once the player's travel time is known: travel x margin x
+// (2 x win chance), clamped to [minHoldHours, maxHoldHours]. An even fight holds for
+// the travel time plus the margin, a strong escort longer, a weak one shorter.
+GameHours sosHoldHours(const Balance& b, GameHours travelHours, double winChance);
+
 struct LootEntry {
     NodeIndex lair = kInvalidNode;  // kInvalidNode if the faction has no lair node
     std::string faction;
@@ -142,6 +150,10 @@ public:
     bool playerEngaged(CaravanId id);
     // The 3D fight is over. survival = fraction of cargo that made it.
     bool resolveByPlayer(CaravanId id, bool won, double survival);
+    // The game layer reports how far the player is from a fresh SOS; the deadline
+    // becomes now() + sosHoldHours. Returns the new hold, or nothing if the caravan
+    // is not waiting for help.
+    std::optional<GameHours> setSOSDistance(CaravanId id, double distance, double timescale);
 
     std::optional<CheckpointId> addCheckpoint(const std::string& nodeId, double strength = 1.0);
     bool removeCheckpoint(CheckpointId id);

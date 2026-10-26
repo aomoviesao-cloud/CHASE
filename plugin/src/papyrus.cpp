@@ -130,6 +130,21 @@ bool ResolveByPlayer(std::monostate, std::int32_t a_id, bool a_won, float a_surv
     return ok;
 }
 
+// Called once per fresh SOS with the player's distance to it (< 0 if unknown) and the
+// game's timescale. Returns the new hold in game hours, or -1.
+float SetSOSDistance(std::monostate, std::int32_t a_id, float a_distance, float a_timescale) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1.0f;
+    const auto hold = rt.Sim().setSOSDistance(static_cast<CaravanId>(a_id), a_distance, a_timescale);
+    if (!hold) return -1.0f;
+    // Keep the queued SOS text ("Can hold about ...") in step with the new hold.
+    for (auto& e : rt.Pending())
+        if (e.type == EventType::AmbushStarted && e.caravan == static_cast<CaravanId>(a_id))
+            e.holdHours = *hold;
+    return static_cast<float>(*hold);
+}
+
 std::int32_t AddCheckpoint(std::monostate, RE::BSFixedString a_node, float a_strength) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -332,6 +347,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(CancelConvoy);
     BIND(PlayerEngaged);
     BIND(ResolveByPlayer);
+    BIND(SetSOSDistance);
     BIND(AddCheckpoint);
     BIND(RemoveCheckpoint);
     BIND(SetZoneModifier);

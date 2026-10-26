@@ -28,9 +28,8 @@ B crate, C terminal, D real road coordinates). Part A is done in the CK
 and an SOS shows the objective and a map marker (seen with a 6h hold forced in
 balance.json). Fixed: an ambush that starts and ends in one tick (sleeping,
 catch-up after load) is only reported, it no longer flashes the objective.
-Open point for the owner: the default hold (~0.3 game h = about 1 real minute)
-is too short to reach an SOS; travel-time measurements in `docs/SOS_HOLD_TIME.md`.
-Do not change hold values until the owner decides.
+SOS hold is now dynamic (owner's choice): player's run time to the SOS x escort
+strength, see `docs/SOS_HOLD_TIME.md`. Not yet seen in game.
 Next: CK_SETUP part B (convoy crate). The CK UI differs from older guides: new cells are made by
 right-clicking the list in World > Cells; properties use Filter + Pick Object.
 Level 2 passed in game (2026-10-26): Status, ShowThreat, ShowChokepoints,

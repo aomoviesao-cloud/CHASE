@@ -31,6 +31,13 @@ struct Balance {
     double maxHoldHours = 6.0;
     double cargoLossOnWin = 0.10;     // fraction lost even when the ambush is repelled
 
+    // SOS hold once the game layer knows how far the player is (see sosHoldHours):
+    // time for the player to run there x margin x (2 x win chance).
+    double sosRunSpeed = 373.0;         // world units per real second (Player_Default_MT run)
+    double sosPathFactor = 1.4;         // roads, hills and detours vs a straight line
+    double sosHoldMargin = 1.25;        // slack on top of the bare travel time
+    double sosUnknownTravelHours = 2.0; // player in another worldspace (e.g. indoors)
+
     // Route planning: cost multiplier per point of threat (0 = ignore danger).
     double riskAversion = 0.6;
 

@@ -433,6 +433,55 @@ TEST(advance_to_game_time_survives_a_reload) {
     CHECK_NEAR(reloaded.now(), 1005.0, 1e-12);
 }
 
+// The SOS hold follows how far the player is and how strong the escort is.
+TEST(sos_hold_follows_player_distance_and_escort) {
+    Balance b;  // run 373 u/s, path 1.4, margin 1.25, hold clamped to [0.25, 6]
+
+    // Sanctuary to Red Rocket (13282 units) at timescale 20.
+    CHECK_NEAR(sosTravelHours(b, 13282.0, 20.0), 13282.0 * 1.4 / 373.0 * 20.0 / 3600.0, 1e-9);
+    CHECK_NEAR(sosTravelHours(b, -1.0, 20.0), b.sosUnknownTravelHours, 1e-12);
+    // A slower clock (timescale 10) means fewer game hours for the same run.
+    CHECK_NEAR(sosTravelHours(b, 50000.0, 10.0), sosTravelHours(b, 50000.0, 20.0) / 2.0, 1e-9);
+
+    CHECK_NEAR(sosHoldHours(b, 1.0, 0.5), 1.25, 1e-12);  // even fight: travel + margin
+    CHECK_NEAR(sosHoldHours(b, 1.0, 0.8), 2.0, 1e-12);   // strong escort holds longer
+    CHECK_NEAR(sosHoldHours(b, 1.0, 0.1), 0.25, 1e-12);  // weak one: hurry (clamped to min)
+    CHECK_NEAR(sosHoldHours(b, 0.0, 0.9), 0.25, 1e-12);  // player on the spot
+    CHECK_NEAR(sosHoldHours(b, 50.0, 0.5), 6.0, 1e-12);  // never past maxHoldHours
+
+    // In the sim: the deadline moves to now + hold, and the caravan waits that long.
+    RoadGraph g = makeGraph();
+    Balance hot;
+    hot.riskAversion = 0.0;
+    hot.ambushPerHour.fill(1000.0);
+    LogisticsSim sim(g, hot, 3);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    DispatchOrder strong = order("sanctuary", "depot", someCargo());
+    strong.escortPower = 200.0;  // well above the raiders, so the hold is clearly over the minimum
+    auto r = sim.dispatch(strong);
+    CHECK(r);
+    CHECK(!sim.setSOSDistance(r.id, 1000.0, 20.0).has_value());  // not under attack yet
+    for (int i = 0; i < 100 && sim.caravan(r.id)->state != CaravanState::UnderAttack; ++i)
+        sim.advance(0.01);
+    CHECK(sim.caravan(r.id)->state == CaravanState::UnderAttack);
+    const double winChance = sim.caravan(r.id)->winChance;
+
+    const auto hold = sim.setSOSDistance(r.id, 60000.0, 20.0);
+    CHECK(hold.has_value());
+    CHECK_NEAR(*hold, sosHoldHours(hot, sosTravelHours(hot, 60000.0, 20.0), winChance), 1e-12);
+    CHECK(*hold > 1.0);
+    const double deadline = sim.caravan(r.id)->attackDeadline;
+    CHECK_NEAR(deadline, sim.now() + *hold, 1e-12);
+
+    sim.advance(*hold - 0.25);
+    CHECK(sim.caravan(r.id) && sim.caravan(r.id)->state == CaravanState::UnderAttack &&
+          sim.caravan(r.id)->attackDeadline == deadline);  // still waiting for the player
+    sim.advance(0.5);
+    const Caravan* after = sim.caravan(r.id);  // settled: gone, moving, or a new ambush
+    CHECK(!after || after->state != CaravanState::UnderAttack || after->attackDeadline != deadline);
+}
+
 TEST(load_cancels_caravans_on_removed_roads) {
     RoadGraph g = makeGraph();
     Balance b;

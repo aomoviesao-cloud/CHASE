@@ -124,6 +124,29 @@ bool LogisticsSim::resolveByPlayer(CaravanId id, bool won, double survival) {
     return true;
 }
 
+GameHours sosTravelHours(const Balance& b, double distance, double timescale) {
+    if (!(distance >= 0.0) || !(timescale > 0.0) || !(b.sosRunSpeed > 0.0))
+        return b.sosUnknownTravelHours;
+    const double realSeconds = distance * b.sosPathFactor / b.sosRunSpeed;
+    return realSeconds * timescale / 3600.0;
+}
+
+GameHours sosHoldHours(const Balance& b, GameHours travelHours, double winChance) {
+    const double strength = 2.0 * std::clamp(winChance, 0.0, 1.0);
+    return std::clamp(std::max(0.0, travelHours) * b.sosHoldMargin * strength, b.minHoldHours,
+                      b.maxHoldHours);
+}
+
+std::optional<GameHours> LogisticsSim::setSOSDistance(CaravanId id, double distance,
+                                                      double timescale) {
+    Caravan* c = findCaravan(id);
+    if (!c || c->state != CaravanState::UnderAttack) return std::nullopt;
+    const GameHours hold = sosHoldHours(balance_, sosTravelHours(balance_, distance, timescale),
+                                        c->winChance);
+    c->attackDeadline = now_ + hold;
+    return hold;
+}
+
 std::optional<CheckpointId> LogisticsSim::addCheckpoint(const std::string& nodeId, double strength) {
     const NodeIndex n = graph_.find(nodeId);
     if (n == kInvalidNode) return std::nullopt;

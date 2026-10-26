@@ -42,6 +42,7 @@ EndGroup
 int Property SOS_OBJECTIVE = 10 AutoReadOnly
 int TickTimer = 1 Const
 int WorldAnchorID = 0x000250FE Const  ; SanctuaryWorkshopREF, persistent, in the Commonwealth
+int TimeScaleID = 0x0000003A Const    ; GLOB TimeScale
 
 int EVENT_AMBUSH = 1 Const
 int EVENT_REPELLED = 2 Const
@@ -191,6 +192,20 @@ Function OnAmbush(int i, int aiConvoy)
     SOSMarker.SetPosition(pos[0], pos[1], pos[2])
     SOSAlias.ForceRefTo(SOSMarker)
     SetObjectiveDisplayed(SOS_OBJECTIVE, true, true)
+
+    ; The caravan holds long enough for the player to run there (scaled by escort
+    ; strength). Indoors the distance is unknown and the plugin uses a default.
+    Actor player = Game.GetPlayer()
+    float distance = -1.0
+    if player.GetWorldSpace() == SOSMarker.GetWorldSpace()
+        distance = player.GetDistance(SOSMarker)
+    endif
+    float timescale = 20.0
+    GlobalVariable ts = Game.GetFormFromFile(TimeScaleID, "Fallout4.esm") as GlobalVariable
+    if ts
+        timescale = ts.GetValue()
+    endif
+    DPLC:Plugin.SetSOSDistance(aiConvoy, distance, timescale)
 
     if RadioSOSSound
         RadioSOSSound.Play(Game.GetPlayer())

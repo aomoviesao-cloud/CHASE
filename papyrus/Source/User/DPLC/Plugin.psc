@@ -16,6 +16,10 @@ int Function Dispatch(string asLabel, string asOrigin, string asDestination, int
 bool Function CancelConvoy(int aiConvoy) global native
 bool Function PlayerEngaged(int aiConvoy) global native
 bool Function ResolveByPlayer(int aiConvoy, bool abWon, float afCargoSurvival) global native
+; Fresh SOS: the player's distance to it (-1 if unknown) and the timescale. The caravan
+; then holds for the player's run time x margin x escort strength. Returns the hold
+; in game hours, or -1.
+float Function SetSOSDistance(int aiConvoy, float afDistance, float afTimeScale) global native
 
 int Function AddCheckpoint(string asNode, float afStrength) global native
 bool Function RemoveCheckpoint(int aiCheckpoint) global native
