@@ -96,7 +96,13 @@ Function ProcessEvents()
         int type = DPLC:Plugin.EventType(i)
         int convoy = DPLC:Plugin.EventCaravan(i)
         if type == EVENT_AMBUSH
-            OnAmbush(i, convoy)
+            if EndsInBatch(i, convoy, count)
+                ; Started and over within this tick (sleeping, waiting, catching up
+                ; after a load): report it, but do not flash the objective on and off.
+                Debug.Notification(DPLC:Plugin.EventMessage(i))
+            else
+                OnAmbush(i, convoy)
+            endif
         elseif type == EVENT_REPELLED
             Debug.Notification("Convoy #" + convoy + " repelled the attack and is moving again.")
             if convoy == ActiveSOS
@@ -121,6 +127,19 @@ Function ProcessEvents()
     if count > 0
         DPLC:Plugin.ClearEvents(count)
     endif
+EndFunction
+
+; True if a later event in the same batch already settles this convoy's ambush.
+bool Function EndsInBatch(int aiFrom, int aiConvoy, int aiCount)
+    int j = aiFrom + 1
+    while j < aiCount
+        int type = DPLC:Plugin.EventType(j)
+        if (type == EVENT_REPELLED || type == EVENT_RAIDED) && DPLC:Plugin.EventCaravan(j) == aiConvoy
+            return true
+        endif
+        j += 1
+    endwhile
+    return false
 EndFunction
 
 Function GiveToNode(string asNode, Form[] akItems, int[] aiCounts)

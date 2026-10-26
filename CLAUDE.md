@@ -26,9 +26,11 @@ B crate, C terminal, D real road coordinates). Part A is done in the CK
 (2026-10-26): `DPLC.esp` = one new QUST, master Fallout4.esm only; backup in
 `esp/` (see `esp/README.md`). A4 in-game check passed: the quest ticks by itself
 and an SOS shows the objective and a map marker (seen with a 6h hold forced in
-balance.json). Open points for the owner: the default hold (~0.3 game h = about
-1 real minute) is too short to reach an SOS; an ambush that starts and ends in
-one tick (sleeping, catch-up after load) flashes the objective on and off.
+balance.json). Fixed: an ambush that starts and ends in one tick (sleeping,
+catch-up after load) is only reported, it no longer flashes the objective.
+Open point for the owner: the default hold (~0.3 game h = about 1 real minute)
+is too short to reach an SOS; travel-time measurements in `docs/SOS_HOLD_TIME.md`.
+Do not change hold values until the owner decides.
 Next: CK_SETUP part B (convoy crate). The CK UI differs from older guides: new cells are made by
 right-clicking the list in World > Cells; properties use Filter + Pick Object.
 Level 2 passed in game (2026-10-26): Status, ShowThreat, ShowChokepoints,
