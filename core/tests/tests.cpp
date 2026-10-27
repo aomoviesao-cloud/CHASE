@@ -111,6 +111,28 @@ TEST(node_and_zone_ids_ignore_case) {
     CHECK(sim.setZoneModifier("Bridge_Raiders", 0.0));
 }
 
+// A convoy crate finds its settlement (nearest settlement node) and cycles its
+// destination through the other settlements.
+TEST(crate_finds_settlement_and_cycles_destinations) {
+    RoadGraph g = makeGraph();  // settlements: sanctuary (0,0), depot (80000,0)
+    const NodeIndex sanctuary = g.find("sanctuary");
+    const NodeIndex depot = g.find("depot");
+    CHECK(g.nearestNode({1500, -800}, NodeKind::Settlement) == sanctuary);
+    CHECK(g.nearestNode({70000, 0}, NodeKind::Settlement) == depot);
+
+    CHECK(g.nextOfKind(kInvalidNode, NodeKind::Settlement) == sanctuary);
+    CHECK(g.nextOfKind(kInvalidNode, NodeKind::Settlement, sanctuary) == depot);  // skip origin
+    CHECK(g.nextOfKind(depot, NodeKind::Settlement, sanctuary) == depot);        // only choice
+    CHECK(g.nextOfKind(sanctuary, NodeKind::Settlement) == depot);
+    CHECK(g.nextOfKind(depot, NodeKind::Settlement) == sanctuary);               // wraps around
+    CHECK(g.nextOfKind(kInvalidNode, NodeKind::Bridge) == g.find("bridge"));
+
+    RoadGraph lone;
+    lone.addNode({"home", "", NodeKind::Settlement, {0, 0}, 0.0, "", ""});
+    CHECK(lone.nextOfKind(kInvalidNode, NodeKind::Settlement, lone.find("home")) == kInvalidNode);
+    CHECK(RoadGraph{}.nextOfKind(kInvalidNode, NodeKind::Settlement) == kInvalidNode);
+}
+
 TEST(route_without_risk_takes_the_short_road) {
     RoadGraph g = makeGraph();
     Balance b;

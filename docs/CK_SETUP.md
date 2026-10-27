@@ -124,3 +124,84 @@
 ข้อจำกัดตอนนี้: พิกัดถนนใน `roads.json` ยังเป็นค่าชั่วคราว และค่า z = 0 จุดหมายของ SOS
 จึงอาจอยู่ผิดที่หรือจมใต้ดิน ส่วนนี้แค่ทดสอบว่ามีจุดหมายขึ้นบนแผนที่ การต่อสู้แบบ 3D
 ค่อยทดสอบหลังเก็บพิกัดจริงในส่วน D
+
+---
+
+# ส่วน B: กล่อง convoy (สร้างได้ใน workshop)
+
+ผลลัพธ์: ผู้เล่นสร้าง "Convoy Crate" ได้ใน workshop ของ settlement ไหนก็ได้
+(Furniture → Containers) กดใช้แล้วมีเมนู 4 ปุ่ม: ส่ง convoy, เปลี่ยนปลายทาง,
+เปิดกล่อง, ยกเลิก กล่องรู้เองว่าอยู่ settlement ไหน ไม่ต้องตั้งค่าอะไรต่อกล่อง
+
+ทุกอย่างในส่วนนี้เป็น record ใหม่ หรือก๊อปจากของเกมด้วยคำสั่ง **Duplicate**
+(ได้ record ใหม่ ของเดิมไม่ถูกแก้)
+
+## B0. เปิด CK พร้อม DPLC.esp
+
+1. **File → Data...**
+2. ดับเบิลคลิก **Fallout4.esm** ให้มี ✓
+3. ดับเบิลคลิก **DPLC.esp** ให้มี ✓ แล้วกด **Set as Active File**
+   (ครั้งนี้ต้องกด เพื่อให้ของใหม่บันทึกลง DPLC.esp)
+4. **OK** แล้วรอโหลด
+
+## B1. เมนู 4 ปุ่ม (Message)
+
+1. Object Window → **Miscellaneous → Message** → คลิกขวารายการด้านขวา → **New**
+2. ตั้งค่า:
+   - **ID:** `DPLC_ConvoyCrateMenu` (ต้องสะกดตรงนี้ เพื่อให้ Auto-Fill หาเจอ)
+   - **Message Text:** `C.H.A.S.E. supply crate.` (ข้อความชั่วคราว เปลี่ยนทีหลังได้)
+   - ติ๊ก **Message Box** (ถ้าไม่ติ๊ก ข้อความจะขึ้นมุมจอแทนกล่องที่มีปุ่ม)
+3. ช่อง **Menu Buttons**: คลิกขวา → **New** ทีละปุ่ม **เรียงตามลำดับนี้**
+   (script ใช้ลำดับปุ่ม 0–3):
+   1. `Dispatch convoy`
+   2. `Change destination`
+   3. `Open crate`
+   4. `Cancel`
+4. **OK**
+
+## B2. ตัวกล่อง (Container)
+
+1. Object Window → **WorldObjects → Container**
+2. ช่อง **Filter** พิมพ์ `FootLocker01`
+3. คลิกขวาที่ **FootLocker01** → **Duplicate**
+   จะได้แถวใหม่ชื่อประมาณ `FootLocker01DUPLICATE001`
+4. ดับเบิลคลิก**แถวใหม่ที่ก๊อปมา** (ห้ามเปิดตัวเดิม)
+5. ตั้งค่า:
+   - **ID:** `DPLC_ConvoyCrate`
+   - **Name:** `Convoy Crate` (ชื่อชั่วคราว เปลี่ยนทีหลังได้)
+   - ถ้ารายการของในกล่อง (Inventory) มีของอยู่ ให้คลิกขวาลบออกให้ว่าง
+6. ช่อง **Scripts** (ในหน้าต่างเดียวกัน) → **Add** → พิมพ์ `DPLC` → เลือก
+   **DPLC:ConvoyCrate** → **OK**
+7. เลือก `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**
+   `DPLC_ConvoyCrateMenu` ต้องเลิกเป็นสีแดง ค่าอื่นไม่ต้องแตะ
+8. **OK** (Properties) → **OK** (Container)
+   - ถ้า CK ถามว่าจะสร้าง object ใหม่ไหมเพราะเปลี่ยน ID ให้ตอบ **No**
+     (แค่เปลี่ยนชื่อตัวที่ก๊อปมา)
+
+## B3. สูตรสร้างใน workshop (Constructible Object)
+
+1. Object Window → **Items → Constructible Object**
+2. ช่อง **Filter** พิมพ์ `workshop_co_FootLocker01`
+3. คลิกขวา **workshop_co_FootLocker01** → **Duplicate**
+4. ดับเบิลคลิก**แถวใหม่ที่ก๊อปมา**
+5. ตั้งค่า:
+   - **ID:** `DPLC_co_ConvoyCrate`
+   - **Created Object:** `DPLC_ConvoyCrate` (ใช้ Filter หรือพิมพ์ชื่อใน dropdown)
+   - ช่องอื่นคงไว้ตามที่ก๊อปมา: Workbench Keyword, Category
+     `WorkshopRecipeFilterFurniture02Containers`, วัตถุดิบ Steel 2 / Wood 4
+6. **OK** (ถ้าถามเรื่องสร้าง object ใหม่ ตอบ **No** เหมือนเดิม)
+
+## B4. Save
+
+1. **File → Save** (บันทึกลง DPLC.esp เพราะตั้งเป็น Active File แล้ว)
+2. ปิด CK แล้วบอกผม ผมจะตรวจ esp ว่ามีแต่ record ใหม่
+
+## B5. ทดสอบในเกม
+
+1. ไปที่ Sanctuary เข้าโหมด workshop → **Furniture → Containers** → **Convoy Crate**
+2. วางกล่อง ออกจากโหมด workshop
+3. กดใช้กล่อง → มุมจอขึ้น "Destination: not set" และเมนู 4 ปุ่ม
+4. **Open crate** → ใส่ของ เช่น กระสุน ยา
+5. กดใช้กล่องอีกครั้ง → **Change destination** จนขึ้น "Destination: Red Rocket Truck Stop"
+6. **Dispatch convoy** → ควรขึ้น "Convoy #… departs for Red Rocket Truck Stop."
+7. เดินเล่นหรือรอ (ระบบเดินเวลาเอง) เมื่อขึ้นว่าส่งถึง ของควรอยู่ใน workbench ของ Red Rocket

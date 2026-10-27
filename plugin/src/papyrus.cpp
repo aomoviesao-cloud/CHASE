@@ -263,6 +263,26 @@ RE::BSFixedString NearestNodeId(std::monostate, float a_x, float a_y, float a_ma
     return rt.Graph().node(n).id.c_str();
 }
 
+// Settlement node closest to a point (a convoy crate's own settlement). "" if none in range.
+RE::BSFixedString NearestSettlementId(std::monostate, float a_x, float a_y, float a_maxDistance) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().nearestNode({a_x, a_y}, NodeKind::Settlement);
+    if (n == kInvalidNode || distance(rt.Graph().node(n).pos, {a_x, a_y}) > a_maxDistance) return "";
+    return rt.Graph().node(n).id.c_str();
+}
+
+// Settlement after `a_current` (wrapping), never `a_exclude`. "" as current gives the first.
+RE::BSFixedString NextSettlementId(std::monostate, RE::BSFixedString a_current,
+                                   RE::BSFixedString a_exclude) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& g = rt.Graph();
+    const NodeIndex n = g.nextOfKind(g.find(a_current.c_str()), NodeKind::Settlement,
+                                     g.find(a_exclude.c_str()));
+    return n == kInvalidNode ? "" : g.node(n).id.c_str();
+}
+
 RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -363,6 +383,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EventCounts);
     BIND(NodeForm);
     BIND(NearestNodeId);
+    BIND(NearestSettlementId);
+    BIND(NextSettlementId);
     BIND(NodeName);
     BIND(LairWithLootNear);
     BIND(TakeLootItems);

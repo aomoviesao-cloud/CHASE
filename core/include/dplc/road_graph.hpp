@@ -81,6 +81,11 @@ public:
     NodeIndex nearestNode(Vec2 p, std::optional<NodeKind> kind = std::nullopt,
                           const std::string& faction = {}) const;
 
+    // The next node of `kind` after `after` in file order, wrapping around and
+    // skipping `skip` (e.g. a crate cycling its destination settlement). Pass
+    // kInvalidNode as `after` for the first one. kInvalidNode if there is none.
+    NodeIndex nextOfKind(NodeIndex after, NodeKind kind, NodeIndex skip = kInvalidNode) const;
+
 private:
     std::vector<RoadNode> nodes_;
     std::vector<RoadEdge> edges_;

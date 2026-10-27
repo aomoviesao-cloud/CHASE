@@ -37,7 +37,13 @@ holotape when the mod is installed. Later, when the mod grows, a quest gives it
 instead (US Army robot contacts the player as a soldier/lawyer; the base answers
 only to Chase; the chosen faction counts as the US Army unless it is the
 Brotherhood). Story, dialogue and holotape logs stay human-written.
-Next: CK_SETUP part B (convoy crate) or C (holotape). The CK UI differs from older guides: new cells are made by
+Part B code done (2026-10-27): the convoy crate shows a 4-button menu
+(Message `DPLC_ConvoyCrateMenu`: Dispatch / Change destination / Open / Cancel),
+finds its own settlement (nearest settlement node) and cycles destinations. The
+five settlement nodes in roads.json now have their real workshop positions and
+`form` (deliveries go to the workbench). CK steps in `docs/CK_SETUP.md` part B;
+not yet done in the CK. The owner will change the terminal (part C) later and
+tell us how. The CK UI differs from older guides: new cells are made by
 right-clicking the list in World > Cells; properties use Filter + Pick Object.
 Level 2 passed in game (2026-10-26): Status, ShowThreat, ShowChokepoints,
 SendTestConvoy, Tick, AddCheckpoint, save/load with a manual save (16% before and
