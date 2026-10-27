@@ -43,6 +43,9 @@ int Property SOS_OBJECTIVE = 10 AutoReadOnly
 int TickTimer = 1 Const
 int WorldAnchorID = 0x000250FE Const  ; SanctuaryWorkshopREF, persistent, in the Commonwealth
 int TimeScaleID = 0x0000003A Const    ; GLOB TimeScale
+int DEST_SLOT_FIRST_ALIAS = 1 Const   ; see "crate menus" below
+int Property DEST_SLOTS = 9 AutoReadOnly
+int DEST_CHOSEN_ALIAS = 10 Const
 
 int EVENT_AMBUSH = 1 Const
 int EVENT_REPELLED = 2 Const
@@ -141,6 +144,59 @@ bool Function EndsInBatch(int aiFrom, int aiConvoy, int aiCount)
         j += 1
     endwhile
     return false
+EndFunction
+
+; ---------------------------------------------------------------- crate menus
+; Location aliases on this quest, by alias ID (creation order after SOSTarget = 0):
+; DestSlot1..DestSlot9 = 1..9, DestChosen = 10. The convoy crate's menus print them
+; with <Alias=DestSlotN> / <Alias=DestChosen>, so the list follows roads.json (and
+; later, which settlements are still held) with no Creation Kit change.
+
+; Fills the destination slots for a crate standing in asOrigin; returns how many
+; settlements are listed (at most DEST_SLOTS).
+int Function FillDestinationSlots(string asOrigin)
+    int count = DPLC:Plugin.DestinationCount(asOrigin)
+    if count > DEST_SLOTS
+        count = DEST_SLOTS
+    endif
+    int i = 0
+    while i < DEST_SLOTS
+        LocationAlias slot = GetAlias(DEST_SLOT_FIRST_ALIAS + i) as LocationAlias
+        if slot
+            Location loc = None
+            if i < count
+                loc = NodeLocation(DPLC:Plugin.DestinationAt(asOrigin, i))
+            endif
+            if loc
+                slot.ForceLocationTo(loc)
+            else
+                slot.Clear()
+            endif
+        endif
+        i += 1
+    endwhile
+    return count
+EndFunction
+
+Function SetChosenDestination(string asNode)
+    LocationAlias chosen = GetAlias(DEST_CHOSEN_ALIAS) as LocationAlias
+    if !chosen
+        return
+    endif
+    Location loc = NodeLocation(asNode)
+    if loc
+        chosen.ForceLocationTo(loc)
+    else
+        chosen.Clear()
+    endif
+EndFunction
+
+Location Function NodeLocation(string asNode)
+    string file = DPLC:Plugin.NodeLocationFile(asNode)
+    if file == ""
+        return None
+    endif
+    return Game.GetFormFromFile(DPLC:Plugin.NodeLocationID(asNode), file) as Location
 EndFunction
 
 ; The workshop or container a node's "form" in roads.json points at, looked up by the

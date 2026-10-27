@@ -206,29 +206,65 @@
 6. **Dispatch convoy** → ควรขึ้น "Convoy #… departs for Red Rocket Truck Stop."
 7. เดินเล่นหรือรอ (ระบบเดินเวลาเอง) เมื่อขึ้นว่าส่งถึง ของควรอยู่ใน workbench ของ Red Rocket
 
-## B6. เมนูเลือกปลายทาง (รายชื่อ settlement)
+## B6. เมนูเลือกปลายทางแบบ dynamic
 
-ปุ่ม "Change destination" เปิดเมนูที่สองที่มีชื่อ settlement ให้เลือก
+ปุ่ม "Change destination" เปิดเมนูรายชื่อ settlement ที่ส่งไปได้ **ตอนนั้น**
+(ไม่รวม settlement ที่กล่องตั้งอยู่) รายชื่อมาจาก `roads.json` ตอนเกมรัน
+เพิ่ม/ลบ settlement ภายหลังไม่ต้องกลับมาแก้ CK (ได้สูงสุด 9 แห่งต่อหน้า)
+และเมนูหลักแสดงปลายทางปัจจุบันด้วย
 
-1. เปิด CK แบบ B0 (Fallout4.esm + DPLC.esp เป็น Active File)
-2. Object Window → **Miscellaneous → Message** → คลิกขวา → **New**
-   - **ID:** `DPLC_ConvoyDestinationMenu`
-   - ติ๊ก **Message Box**
-   - **Message Text:** `Choose a destination.` (ชั่วคราว)
-   - **Menu Buttons** เพิ่ม**ตามลำดับนี้เท่านั้น** (ต้องตรงกับลำดับ settlement ใน
-     `data/DPLC/roads.json`):
-     1. `Sanctuary Hills`
-     2. `Red Rocket Truck Stop`
-     3. `Starlight Drive-In`
-     4. `Abernathy Farm`
-     5. `The Castle`
-     6. `Back`
+ชื่อบนปุ่มใช้ตัวแทน `<Alias=...>` ที่ script เติมชื่อจริงให้ตอนเปิดเมนู
+**ลำดับการสร้าง alias สำคัญ** (script อ้างถึงตามลำดับ)
+
+เปิด CK แบบ B0 (Fallout4.esm + DPLC.esp เป็น Active File)
+
+### B6.1 ตัวนับ (Global)
+
+1. Object Window → **Miscellaneous → Global** → คลิกขวา → **New**
+2. **ID:** `DPLC_DestinationCount`, **Type:** Short, **Value:** `0`
+   ไม่ติ๊ก Constant → **OK**
+
+### B6.2 ช่องชื่อ 10 ช่องใน quest
+
+1. ดับเบิลคลิก quest **DPLC_Controller** → แท็บ **Quest Aliases**
+2. คลิกขวาในตาราง → **New Location Alias** ทำ 10 ครั้ง **ตามลำดับนี้**:
+   `DestSlot1`, `DestSlot2`, `DestSlot3`, `DestSlot4`, `DestSlot5`, `DestSlot6`,
+   `DestSlot7`, `DestSlot8`, `DestSlot9`, `DestChosen`
+3. แต่ละช่อง: พิมพ์ **Alias Name**, ติ๊ก **Optional**, ช่องเติมค่า (fill) ปล่อยว่าง
+   แบบเดียวกับ SOSTarget → **OK**
+4. ตารางควรมี 11 แถว: SOSTarget แล้วตามด้วย 10 ช่องเรียงตามลำดับข้างบน → **OK**
+
+### B6.3 เมนูหลักแสดงปลายทาง
+
+1. เปิด Message **DPLC_ConvoyCrateMenu**
+2. **Owner Quest:** `DPLC_Controller`
+3. **Message Text:** แก้เป็น 2 บรรทัด (กด Enter ขึ้นบรรทัดใหม่):
+   ```
+   C.H.A.S.E. supply crate.
+   Destination: <Alias=DestChosen>
+   ```
+4. ปุ่มเดิมไม่ต้องแตะ → **OK**
+
+### B6.4 เมนูรายชื่อปลายทาง
+
+1. Object Window → **Miscellaneous → Message** → คลิกขวา → **New**
+2. **ID:** `DPLC_ConvoyDestinationMenu`, ติ๊ก **Message Box**,
+   **Owner Quest:** `DPLC_Controller`, **Message Text:** `Choose a destination.`
+3. **Menu Buttons** เพิ่ม 10 ปุ่ม **ตามลำดับ** (Item Text):
+   `<Alias=DestSlot1>` ... `<Alias=DestSlot9>` แล้ว `Back`
+4. **เงื่อนไขซ่อนช่องว่าง** ทำกับ 9 ปุ่มแรก (Back ไม่ต้อง):
+   เลือกปุ่ม → ใต้ **Item Conditions** กด **New** →
+   - **Condition Function:** `GetGlobalValue`
+   - **Function Parameter (Global):** `DPLC_DestinationCount`
+   - **Comparison:** `>`
+   - **Value:** เลข index ของปุ่มนั้น (Index 0 → `0`, Index 1 → `1`, ..., Index 8 → `8`)
    - **OK**
-3. Object Window → **WorldObjects → Container** → Filter `DPLC_Convoy` →
-   ดับเบิลคลิก **DPLC_ConvoyCrate**
-4. Scripts → เลือก `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**
-   `DPLC_ConvoyDestinationMenu` ต้องเลิกเป็นสีแดง → **OK** → **OK**
-5. **File → Save** แล้วปิด CK
+5. **OK**
 
-ถ้าเพิ่ม settlement ใน `roads.json` ภายหลัง ต้องเพิ่มปุ่มในเมนูนี้ที่ตำแหน่งเดียวกัน
-(ปุ่มที่เกินรายการ settlement จะทำหน้าที่ "Back")
+### B6.5 ผูกกับกล่อง
+
+1. WorldObjects → Container → **DPLC_ConvoyCrate** → Scripts →
+   `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**
+   ต้องไม่มีสีแดง (`DPLC_ConvoyDestinationMenu`, `DPLC_DestinationCount`,
+   `DPLC_Controller` ถูกเติม) → **OK** → **OK**
+2. **File → Save** แล้วปิด CK

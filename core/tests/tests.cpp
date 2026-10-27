@@ -111,33 +111,28 @@ TEST(node_and_zone_ids_ignore_case) {
     CHECK(sim.setZoneModifier("Bridge_Raiders", 0.0));
 }
 
-// A convoy crate finds its settlement (nearest settlement node) and cycles its
-// destination through the other settlements.
-TEST(crate_finds_settlement_and_cycles_destinations) {
+// A convoy crate finds its settlement (nearest settlement node); its destination
+// menu lists every other settlement, in file order.
+TEST(crate_finds_settlement_and_lists_destinations) {
     RoadGraph g = makeGraph();  // settlements: sanctuary (0,0), depot (80000,0)
     const NodeIndex sanctuary = g.find("sanctuary");
     const NodeIndex depot = g.find("depot");
     CHECK(g.nearestNode({1500, -800}, NodeKind::Settlement) == sanctuary);
     CHECK(g.nearestNode({70000, 0}, NodeKind::Settlement) == depot);
 
-    CHECK(g.nextOfKind(kInvalidNode, NodeKind::Settlement) == sanctuary);
-    CHECK(g.nextOfKind(kInvalidNode, NodeKind::Settlement, sanctuary) == depot);  // skip origin
-    CHECK(g.nextOfKind(depot, NodeKind::Settlement, sanctuary) == depot);        // only choice
-    CHECK(g.nextOfKind(sanctuary, NodeKind::Settlement) == depot);
-    CHECK(g.nextOfKind(depot, NodeKind::Settlement) == sanctuary);               // wraps around
-    CHECK(g.nextOfKind(kInvalidNode, NodeKind::Bridge) == g.find("bridge"));
+    CHECK(g.destinationsFrom(sanctuary) == std::vector<NodeIndex>{depot});
+    CHECK(g.destinationsFrom(depot) == std::vector<NodeIndex>{sanctuary});
+    const std::vector<NodeIndex> both{sanctuary, depot};
+    CHECK(g.destinationsFrom(kInvalidNode) == both);       // crate outside any settlement
+    CHECK(g.destinationsFrom(g.find("bridge")) == both);   // not a settlement: nothing skipped
 
-    // Destination menu: button n is the n-th settlement in file order.
-    CHECK(g.countOfKind(NodeKind::Settlement) == 2);
-    CHECK(g.nthOfKind(0, NodeKind::Settlement) == sanctuary);
-    CHECK(g.nthOfKind(1, NodeKind::Settlement) == depot);
-    CHECK(g.nthOfKind(2, NodeKind::Settlement) == kInvalidNode);  // e.g. the "Back" button
-    CHECK(g.nthOfKind(0, NodeKind::Lair) == g.find("lair"));
+    g.addNode({"farm", "Farm", NodeKind::Settlement, {40000, 20000}, 0.0, "", "", "Fallout4.esm|0x1"});
+    const std::vector<NodeIndex> others{sanctuary, g.find("farm")};
+    CHECK(g.destinationsFrom(depot) == others);            // a new settlement just appears
 
     RoadGraph lone;
     lone.addNode({"home", "", NodeKind::Settlement, {0, 0}, 0.0, "", ""});
-    CHECK(lone.nextOfKind(kInvalidNode, NodeKind::Settlement, lone.find("home")) == kInvalidNode);
-    CHECK(RoadGraph{}.nextOfKind(kInvalidNode, NodeKind::Settlement) == kInvalidNode);
+    CHECK(lone.destinationsFrom(lone.find("home")).empty());
 }
 
 TEST(route_without_risk_takes_the_short_road) {

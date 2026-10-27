@@ -47,9 +47,12 @@ five settlement nodes in roads.json now have their real workshop positions and
 reached Abernathy's workbench. Suspect: `TESDataHandler::LookupForm` (TESFile
 layout on 1.11.240); Papyrus now resolves node forms with Game.GetFormFromFile
 via NodeFormFile/NodeFormID and warns on screen instead of dropping cargo
-silently; the DLL logs "Form not found". Also new: destination list menu
-`DPLC_ConvoyDestinationMenu` (button n = n-th settlement in roads.json, then
-Back); CK step B6 not yet done.
+silently; the DLL logs "Form not found". Destination menu is dynamic (owner's
+request; Phase 2 will let settlements be lost): DPLC_Controller has location
+aliases DestSlot1..9 (IDs 1..9) and DestChosen (ID 10); the crate's menus print
+them with <Alias=...>, buttons hide via GLOB DPLC_DestinationCount; settlements
+carry their LCTN in roads.json "location". CK step B6 (rewritten) not yet done;
+text replacement on message buttons is not yet verified in game.
 CK prompts: "Rename Confirmation" -> Yes; "Create New Object?" -> No. The owner will change the terminal (part C) later and
 tell us how. The CK UI differs from older guides: new cells are made by
 right-clicking the list in World > Cells; properties use Filter + Pick Object.

@@ -107,8 +107,12 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
         if (n["pos"].size() >= 3 && n["pos"][2].is_number()) node.z = n["pos"][2].get<double>();
         node.form = n.value("form", std::string());
         node.faction = n.value("faction", std::string());
+        node.location = n.value("location", std::string());
         if (node.kind == NodeKind::Lair && node.faction.empty())
             report.warnings.push_back("roads.json: lair '" + node.id + "' has no faction");
+        if (node.kind == NodeKind::Settlement && node.location.empty())
+            report.warnings.push_back("roads.json: settlement '" + node.id +
+                                      "' has no location (its menu button shows no name)");
         if (out.addNode(std::move(node)) == kInvalidNode)
             report.errors.push_back("roads.json: duplicate node id '" + n["id"].get<std::string>() + "'");
     }

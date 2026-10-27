@@ -1,15 +1,21 @@
 Scriptname DPLC:ConvoyCrate extends ObjectReference
 {Convoy crate, buildable in any settlement workshop. Activating it opens a menu:
- send everything inside as one convoy, pick the destination settlement from a list,
- open the crate, or cancel. The crate finds its own settlement (the nearest settlement node
- in roads.json), so it needs no setup per settlement. Requires F4SE
+ send everything inside as one convoy, pick the destination from a list of the other
+ settlements, open the crate, or cancel. The crate finds its own settlement (the
+ nearest settlement node in roads.json) and the list is built at run time, so neither
+ needs a Creation Kit change when settlements are added or lost. Requires F4SE
  (GetInventoryItems).}
 
 Message Property DPLC_ConvoyCrateMenu Auto Const Mandatory
-{Buttons in this order: 0 Dispatch convoy, 1 Change destination, 2 Open crate, 3 Cancel.}
+{Buttons in this order: 0 Dispatch convoy, 1 Change destination, 2 Open crate, 3 Cancel.
+ Owner quest DPLC_Controller; the text can show <Alias=DestChosen>.}
 Message Property DPLC_ConvoyDestinationMenu Auto Const Mandatory
-{One button per settlement in roads.json order, then Back. Button n picks the n-th
- settlement (DPLC:Plugin.SettlementIdAt); any button past the list goes back.}
+{Owner quest DPLC_Controller. Buttons 0-8 read <Alias=DestSlot1>..<Alias=DestSlot9>,
+ each shown only while DPLC_DestinationCount > its index; button 9 is Back.}
+GlobalVariable Property DPLC_DestinationCount Auto Const Mandatory
+{How many destination buttons the menu shows (set before it opens).}
+Quest Property DPLC_Controller Auto Const Mandatory
+{Owns the alias slots the menus print (DPLC:Controller.FillDestinationSlots).}
 int Property Carrier = 0 Auto
 {0 = Brahmin, 1 = Robot (Automatron).}
 int Property CarrierCount = 1 Auto
@@ -44,10 +50,17 @@ Event OnActivate(ObjectReference akActionRef)
         return
     endif
 
-    ShowDestination()
+    DPLC:Controller ctl = DPLC_Controller as DPLC:Controller
+    string origin = Origin()
+    if !IsDestination(origin, DestinationNode)  ; never set, or no longer available
+        DestinationNode = DPLC:Plugin.DestinationAt(origin, 0)
+    endif
+    ctl.SetChosenDestination(DestinationNode)
+
     int choice = DPLC_ConvoyCrateMenu.Show()
     while choice == BUTTON_CHANGE
-        PickDestination()
+        PickDestination(ctl, origin)
+        ctl.SetChosenDestination(DestinationNode)
         Utility.Wait(0.1)  ; let the previous box close before the next one opens
         choice = DPLC_ConvoyCrateMenu.Show()
     endwhile
@@ -63,34 +76,35 @@ string Function Origin()
     return DPLC:Plugin.NearestSettlementId(GetPositionX(), GetPositionY(), SettlementRange)
 EndFunction
 
-Function ShowDestination()
-    if DestinationNode == ""
-        Debug.Notification("Destination: not set")
-    else
-        Debug.Notification("Destination: " + DPLC:Plugin.NodeName(DestinationNode))
+bool Function IsDestination(string asOrigin, string asNode)
+    if asNode == ""
+        return false
     endif
+    int count = DPLC:Plugin.DestinationCount(asOrigin)
+    int i = 0
+    while i < count
+        if DPLC:Plugin.DestinationAt(asOrigin, i) == asNode
+            return true
+        endif
+        i += 1
+    endwhile
+    return false
 EndFunction
 
-Function PickDestination()
+; Destination list: slot n is DestinationAt(origin, n); the button after the shown
+; slots (and any index past DEST_SLOTS) is Back.
+Function PickDestination(DPLC:Controller akCtl, string asOrigin)
+    DPLC_DestinationCount.SetValue(akCtl.FillDestinationSlots(asOrigin))
     Utility.Wait(0.1)
-    string picked = DPLC:Plugin.SettlementIdAt(DPLC_ConvoyDestinationMenu.Show())
-    if picked == ""
+    int choice = DPLC_ConvoyDestinationMenu.Show()
+    if choice < 0 || choice >= akCtl.DEST_SLOTS
         return  ; Back
     endif
-    if picked == Origin()
-        Debug.Notification(ErrorText(-2))
-        return
+    string picked = DPLC:Plugin.DestinationAt(asOrigin, choice)
+    if picked != ""
+        DestinationNode = picked
+        Debug.Notification("Destination: " + DPLC:Plugin.NodeName(picked))
     endif
-    DestinationNode = picked
-    ShowDestination()
-EndFunction
-
-Function NextDestination()
-    string next = DPLC:Plugin.NextSettlementId(DestinationNode, Origin())
-    if next != ""
-        DestinationNode = next
-    endif
-    ShowDestination()
 EndFunction
 
 ; Returns the convoy id, or a negative error code from DPLC:Plugin.Dispatch.
@@ -100,8 +114,8 @@ int Function DispatchContents()
         Debug.MessageBox(ErrorText(-1))
         return -1
     endif
-    if DestinationNode == "" || DestinationNode == origin
-        NextDestination()  ; pick the first other settlement
+    if !IsDestination(origin, DestinationNode)
+        DestinationNode = DPLC:Plugin.DestinationAt(origin, 0)  ; first available
     endif
 
     Form[] items = GetInventoryItems()

@@ -196,25 +196,11 @@ NodeIndex RoadGraph::nearestNode(Vec2 p, std::optional<NodeKind> kind,
     return best;
 }
 
-NodeIndex RoadGraph::nextOfKind(NodeIndex after, NodeKind kind, NodeIndex skip) const {
-    const std::size_t n = nodes_.size();
-    const std::size_t start = after < n ? static_cast<std::size_t>(after) + 1 : 0;
-    for (std::size_t k = 0; k < n; ++k) {
-        const auto i = static_cast<NodeIndex>((start + k) % n);
-        if (i != skip && nodes_[i].kind == kind) return i;
-    }
-    return kInvalidNode;
-}
-
-NodeIndex RoadGraph::nthOfKind(std::size_t n, NodeKind kind) const {
+std::vector<NodeIndex> RoadGraph::destinationsFrom(NodeIndex origin) const {
+    std::vector<NodeIndex> out;
     for (NodeIndex i = 0; i < nodes_.size(); ++i)
-        if (nodes_[i].kind == kind && n-- == 0) return i;
-    return kInvalidNode;
-}
-
-std::size_t RoadGraph::countOfKind(NodeKind kind) const {
-    return static_cast<std::size_t>(
-        std::count_if(nodes_.begin(), nodes_.end(), [&](const RoadNode& n) { return n.kind == kind; }));
+        if (i != origin && nodes_[i].kind == NodeKind::Settlement) out.push_back(i);
+    return out;
 }
 
 }  // namespace dplc

@@ -303,25 +303,43 @@ RE::BSFixedString NearestSettlementId(std::monostate, float a_x, float a_y, floa
     return rt.Graph().node(n).id.c_str();
 }
 
-// Settlement after `a_current` (wrapping), never `a_exclude`. "" as current gives the first.
-RE::BSFixedString NextSettlementId(std::monostate, RE::BSFixedString a_current,
-                                   RE::BSFixedString a_exclude) {
+// Destinations a crate in settlement `a_origin` can send to (RoadGraph::destinationsFrom):
+// how many, and the one behind slot `a_index` of the destination menu ("" past the end).
+std::int32_t DestinationCount(std::monostate, RE::BSFixedString a_origin) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     const auto& g = rt.Graph();
-    const NodeIndex n = g.nextOfKind(g.find(a_current.c_str()), NodeKind::Settlement,
-                                     g.find(a_exclude.c_str()));
-    return n == kInvalidNode ? "" : g.node(n).id.c_str();
+    return static_cast<std::int32_t>(g.destinationsFrom(g.find(a_origin.c_str())).size());
 }
 
-// The settlement behind button `a_index` of the crate's destination menu (settlements
-// in roads.json order). "" past the end, e.g. for the menu's "Back" button.
-RE::BSFixedString SettlementIdAt(std::monostate, std::int32_t a_index) {
+RE::BSFixedString DestinationAt(std::monostate, RE::BSFixedString a_origin, std::int32_t a_index) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    if (a_index < 0) return "";
-    const NodeIndex n = rt.Graph().nthOfKind(static_cast<std::size_t>(a_index), NodeKind::Settlement);
-    return n == kInvalidNode ? "" : rt.Graph().node(n).id.c_str();
+    const auto& g = rt.Graph();
+    const auto list = g.destinationsFrom(g.find(a_origin.c_str()));
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= list.size()) return "";
+    return g.node(list[static_cast<std::size_t>(a_index)]).id.c_str();
+}
+
+// A settlement's Location (its name on menus) for Game.GetFormFromFile. "" / 0 if none.
+RE::BSFixedString NodeLocationFile(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    std::string file;
+    std::uint32_t id = 0;
+    if (n == kInvalidNode || !ParseFormString(rt.Graph().node(n).location, file, id)) return "";
+    return file.c_str();
+}
+
+std::int32_t NodeLocationID(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    std::string file;
+    std::uint32_t id = 0;
+    if (n == kInvalidNode || !ParseFormString(rt.Graph().node(n).location, file, id)) return 0;
+    return static_cast<std::int32_t>(id);
 }
 
 RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
@@ -427,8 +445,10 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NodeFormID);
     BIND(NearestNodeId);
     BIND(NearestSettlementId);
-    BIND(NextSettlementId);
-    BIND(SettlementIdAt);
+    BIND(DestinationCount);
+    BIND(DestinationAt);
+    BIND(NodeLocationFile);
+    BIND(NodeLocationID);
     BIND(NodeName);
     BIND(LairWithLootNear);
     BIND(TakeLootItems);

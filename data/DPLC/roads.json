@@ -5,25 +5,26 @@
   // deliveries land in the workbench and crates find their settlement.
   // Junctions, bridges and lairs are still PLACEHOLDERS: stand there in
   // game and run  player.getpos x / y / z  to replace "pos" with [x, y, z].
+  // Settlement "location" is its LCTN (the name shown on the crate's menu).
   // Lair "form" must point to the boss container as "Plugin.esm|0xFORMID".
   // ===================================================================
   "nodes": [
-    {"id": "sanctuary",        "name": "Sanctuary Hills",        "kind": "settlement", "pos": [-79048, 89587, 7846], "form": "Fallout4.esm|0x000250FE"},
+    {"id": "sanctuary",        "name": "Sanctuary Hills",        "kind": "settlement", "pos": [-79048, 89587, 7846], "form": "Fallout4.esm|0x000250FE", "location": "Fallout4.esm|0x0001F228"},
     {"id": "sanctuary_bridge", "name": "Sanctuary Bridge",       "kind": "bridge",     "pos": [-78000, 84000, 0]},
-    {"id": "red_rocket",       "name": "Red Rocket Truck Stop",  "kind": "settlement", "pos": [-70384, 79520, 7360], "form": "Fallout4.esm|0x00054BAE"},
+    {"id": "red_rocket",       "name": "Red Rocket Truck Stop",  "kind": "settlement", "pos": [-70384, 79520, 7360], "form": "Fallout4.esm|0x00054BAE", "location": "Fallout4.esm|0x00024FAB"},
     {"id": "concord",          "name": "Concord",                "kind": "junction",   "pos": [-60000, 74000, 0]},
     {"id": "concord_east",     "name": "Concord East Road",      "kind": "junction",   "pos": [-48000, 72000, 0]},
     {"id": "lexington_n",      "name": "Lexington North",        "kind": "junction",   "pos": [-30000, 70000, 0]},
     {"id": "lexington",        "name": "Lexington",              "kind": "junction",   "pos": [-24000, 62000, 0]},
     {"id": "corvega_bridge",   "name": "Corvega Overpass",       "kind": "bridge",     "pos": [-20000, 54000, 0]},
     {"id": "corvega_lair",     "name": "Corvega Assembly Plant", "kind": "lair",       "pos": [-14000, 52000, 0], "faction": "raiders"},
-    {"id": "starlight",        "name": "Starlight Drive-In",     "kind": "settlement", "pos": [-40650, 60418, 3906], "form": "Fallout4.esm|0x0001D0E2"},
+    {"id": "starlight",        "name": "Starlight Drive-In",     "kind": "settlement", "pos": [-40650, 60418, 3906], "form": "Fallout4.esm|0x0001D0E2", "location": "Fallout4.esm|0x00024F96"},
     {"id": "starlight_jct",    "name": "Starlight Junction",     "kind": "junction",   "pos": [-30000, 52000, 0]},
-    {"id": "abernathy",        "name": "Abernathy Farm",         "kind": "settlement", "pos": [-76967, 67778, 7529], "form": "Fallout4.esm|0x0006F5C5"},
+    {"id": "abernathy",        "name": "Abernathy Farm",         "kind": "settlement", "pos": [-76967, 67778, 7529], "form": "Fallout4.esm|0x0006F5C5", "location": "Fallout4.esm|0x0006B4D0"},
     {"id": "south_road",       "name": "Old South Road",         "kind": "junction",   "pos": [-46000, 40000, 0]},
     {"id": "quincy",           "name": "Quincy",                 "kind": "junction",   "pos": [40000, -80000, 0]},
     {"id": "quincy_lair",      "name": "Quincy Gunner Camp",     "kind": "lair",       "pos": [42000, -76000, 0], "faction": "gunners"},
-    {"id": "castle",           "name": "The Castle",             "kind": "settlement", "pos": [49563, -46795, 832], "form": "Fallout4.esm|0x00066EB6"}
+    {"id": "castle",           "name": "The Castle",             "kind": "settlement", "pos": [49563, -46795, 832], "form": "Fallout4.esm|0x00066EB6", "location": "Fallout4.esm|0x00066EBA"}
   ],
   "edges": [
     {"a": "sanctuary",        "b": "sanctuary_bridge", "road": "street"},

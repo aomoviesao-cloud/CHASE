@@ -21,6 +21,7 @@ struct RoadNode {
     double z = 0.0;       // height, only used by the game layer for markers
     std::string form;     // optional "Plugin.esm|0xFORMID" for the game layer
     std::string faction;  // for lairs: owning hostile faction id
+    std::string location; // settlements: "Plugin.esm|0xFORMID" of the LCTN, for menu names
 };
 
 struct RoadEdge {
@@ -81,14 +82,9 @@ public:
     NodeIndex nearestNode(Vec2 p, std::optional<NodeKind> kind = std::nullopt,
                           const std::string& faction = {}) const;
 
-    // The next node of `kind` after `after` in file order, wrapping around and
-    // skipping `skip` (e.g. a crate cycling its destination settlement). Pass
-    // kInvalidNode as `after` for the first one. kInvalidNode if there is none.
-    NodeIndex nextOfKind(NodeIndex after, NodeKind kind, NodeIndex skip = kInvalidNode) const;
-    // The n-th node of `kind` in file order (0-based), e.g. the settlement behind
-    // button n of the crate's destination menu. kInvalidNode if out of range.
-    NodeIndex nthOfKind(std::size_t n, NodeKind kind) const;
-    std::size_t countOfKind(NodeKind kind) const;
+    // Settlements a convoy from `origin` can be sent to, in file order (every
+    // settlement but the origin). The crate's destination menu lists these.
+    std::vector<NodeIndex> destinationsFrom(NodeIndex origin) const;
 
 private:
     std::vector<RoadNode> nodes_;
