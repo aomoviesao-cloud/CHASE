@@ -23,17 +23,26 @@ namespace {
 using namespace std::literals;
 constexpr auto kScript = "DPLC:Plugin"sv;
 
-// "Fallout4.esm|0x0001F278" -> form
-RE::TESForm* ResolveFormString(const std::string& s) {
+// "Fallout4.esm|0x0001F278" -> {"Fallout4.esm", 0x01F278}. False if malformed.
+bool ParseFormString(const std::string& s, std::string& file, std::uint32_t& id) {
     const auto bar = s.find('|');
-    if (bar == std::string::npos) return nullptr;
-    std::string_view file(s.data(), bar);
+    if (bar == std::string::npos) return false;
     std::string_view hex(s.data() + bar + 1, s.size() - bar - 1);
     if (hex.starts_with("0x") || hex.starts_with("0X")) hex.remove_prefix(2);
+    if (std::from_chars(hex.data(), hex.data() + hex.size(), id, 16).ec != std::errc{}) return false;
+    file.assign(s.data(), bar);
+    id &= 0x00FFFFFF;
+    return true;
+}
+
+RE::TESForm* ResolveFormString(const std::string& s) {
+    std::string file;
     std::uint32_t id = 0;
-    if (std::from_chars(hex.data(), hex.data() + hex.size(), id, 16).ec != std::errc{}) return nullptr;
+    if (!ParseFormString(s, file, id)) return nullptr;
     auto* handler = RE::TESDataHandler::GetSingleton();
-    return handler ? handler->LookupForm(id & 0x00FFFFFF, file) : nullptr;
+    auto* form = handler ? handler->LookupForm(id, file) : nullptr;
+    if (!form) Log("Form not found: " + s);
+    return form;
 }
 
 CargoCategory CategoryOf(RE::TESForm* form) {
@@ -254,6 +263,28 @@ RE::TESForm* NodeForm(std::monostate, RE::BSFixedString a_node) {
     return ResolveFormString(rt.Graph().node(n).form);
 }
 
+// A node's "form" as plugin file + form id, for Game.GetFormFromFile in Papyrus (the
+// engine's own lookup; NodeForm depends on the TESFile layout). "" / 0 if none.
+RE::BSFixedString NodeFormFile(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    std::string file;
+    std::uint32_t id = 0;
+    if (n == kInvalidNode || !ParseFormString(rt.Graph().node(n).form, file, id)) return "";
+    return file.c_str();
+}
+
+std::int32_t NodeFormID(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    std::string file;
+    std::uint32_t id = 0;
+    if (n == kInvalidNode || !ParseFormString(rt.Graph().node(n).form, file, id)) return 0;
+    return static_cast<std::int32_t>(id);
+}
+
 // Nearest road node to a point (for "establish checkpoint here"). "" if none in range.
 RE::BSFixedString NearestNodeId(std::monostate, float a_x, float a_y, float a_maxDistance) {
     auto& rt = Runtime::Get();
@@ -281,6 +312,16 @@ RE::BSFixedString NextSettlementId(std::monostate, RE::BSFixedString a_current,
     const NodeIndex n = g.nextOfKind(g.find(a_current.c_str()), NodeKind::Settlement,
                                      g.find(a_exclude.c_str()));
     return n == kInvalidNode ? "" : g.node(n).id.c_str();
+}
+
+// The settlement behind button `a_index` of the crate's destination menu (settlements
+// in roads.json order). "" past the end, e.g. for the menu's "Back" button.
+RE::BSFixedString SettlementIdAt(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (a_index < 0) return "";
+    const NodeIndex n = rt.Graph().nthOfKind(static_cast<std::size_t>(a_index), NodeKind::Settlement);
+    return n == kInvalidNode ? "" : rt.Graph().node(n).id.c_str();
 }
 
 RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
@@ -382,9 +423,12 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EventItems);
     BIND(EventCounts);
     BIND(NodeForm);
+    BIND(NodeFormFile);
+    BIND(NodeFormID);
     BIND(NearestNodeId);
     BIND(NearestSettlementId);
     BIND(NextSettlementId);
+    BIND(SettlementIdAt);
     BIND(NodeName);
     BIND(LairWithLootNear);
     BIND(TakeLootItems);

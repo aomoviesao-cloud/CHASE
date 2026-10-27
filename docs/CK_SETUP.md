@@ -205,3 +205,30 @@
 5. กดใช้กล่องอีกครั้ง → **Change destination** จนขึ้น "Destination: Red Rocket Truck Stop"
 6. **Dispatch convoy** → ควรขึ้น "Convoy #… departs for Red Rocket Truck Stop."
 7. เดินเล่นหรือรอ (ระบบเดินเวลาเอง) เมื่อขึ้นว่าส่งถึง ของควรอยู่ใน workbench ของ Red Rocket
+
+## B6. เมนูเลือกปลายทาง (รายชื่อ settlement)
+
+ปุ่ม "Change destination" เปิดเมนูที่สองที่มีชื่อ settlement ให้เลือก
+
+1. เปิด CK แบบ B0 (Fallout4.esm + DPLC.esp เป็น Active File)
+2. Object Window → **Miscellaneous → Message** → คลิกขวา → **New**
+   - **ID:** `DPLC_ConvoyDestinationMenu`
+   - ติ๊ก **Message Box**
+   - **Message Text:** `Choose a destination.` (ชั่วคราว)
+   - **Menu Buttons** เพิ่ม**ตามลำดับนี้เท่านั้น** (ต้องตรงกับลำดับ settlement ใน
+     `data/DPLC/roads.json`):
+     1. `Sanctuary Hills`
+     2. `Red Rocket Truck Stop`
+     3. `Starlight Drive-In`
+     4. `Abernathy Farm`
+     5. `The Castle`
+     6. `Back`
+   - **OK**
+3. Object Window → **WorldObjects → Container** → Filter `DPLC_Convoy` →
+   ดับเบิลคลิก **DPLC_ConvoyCrate**
+4. Scripts → เลือก `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**
+   `DPLC_ConvoyDestinationMenu` ต้องเลิกเป็นสีแดง → **OK** → **OK**
+5. **File → Save** แล้วปิด CK
+
+ถ้าเพิ่ม settlement ใน `roads.json` ภายหลัง ต้องเพิ่มปุ่มในเมนูนี้ที่ตำแหน่งเดียวกัน
+(ปุ่มที่เกินรายการ settlement จะทำหน้าที่ "Back")

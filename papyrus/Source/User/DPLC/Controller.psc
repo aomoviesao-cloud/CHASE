@@ -143,10 +143,21 @@ bool Function EndsInBatch(int aiFrom, int aiConvoy, int aiCount)
     return false
 EndFunction
 
+; The workshop or container a node's "form" in roads.json points at, looked up by the
+; engine itself.
+ObjectReference Function NodeRef(string asNode)
+    string file = DPLC:Plugin.NodeFormFile(asNode)
+    if file == ""
+        return None
+    endif
+    return Game.GetFormFromFile(DPLC:Plugin.NodeFormID(asNode), file) as ObjectReference
+EndFunction
+
 Function GiveToNode(string asNode, Form[] akItems, int[] aiCounts)
-    ObjectReference target = DPLC:Plugin.NodeForm(asNode) as ObjectReference
+    ObjectReference target = NodeRef(asNode)
     if !target
         Debug.Trace("DPLC: node " + asNode + " has no container/workshop form; cargo dropped")
+        Debug.Notification("DPLC: no workbench for " + DPLC:Plugin.NodeName(asNode) + "; cargo lost.")
         return
     endif
     int j = 0
@@ -349,7 +360,7 @@ Function CheckLairs()
     if lair == ""
         return
     endif
-    ObjectReference chest = DPLC:Plugin.NodeForm(lair) as ObjectReference
+    ObjectReference chest = NodeRef(lair)
     if !chest || !chest.Is3DLoaded()
         return  ; wait until the cell is actually loaded
     endif

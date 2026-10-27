@@ -85,6 +85,10 @@ public:
     // skipping `skip` (e.g. a crate cycling its destination settlement). Pass
     // kInvalidNode as `after` for the first one. kInvalidNode if there is none.
     NodeIndex nextOfKind(NodeIndex after, NodeKind kind, NodeIndex skip = kInvalidNode) const;
+    // The n-th node of `kind` in file order (0-based), e.g. the settlement behind
+    // button n of the crate's destination menu. kInvalidNode if out of range.
+    NodeIndex nthOfKind(std::size_t n, NodeKind kind) const;
+    std::size_t countOfKind(NodeKind kind) const;
 
 private:
     std::vector<RoadNode> nodes_;

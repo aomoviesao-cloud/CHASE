@@ -127,6 +127,13 @@ TEST(crate_finds_settlement_and_cycles_destinations) {
     CHECK(g.nextOfKind(depot, NodeKind::Settlement) == sanctuary);               // wraps around
     CHECK(g.nextOfKind(kInvalidNode, NodeKind::Bridge) == g.find("bridge"));
 
+    // Destination menu: button n is the n-th settlement in file order.
+    CHECK(g.countOfKind(NodeKind::Settlement) == 2);
+    CHECK(g.nthOfKind(0, NodeKind::Settlement) == sanctuary);
+    CHECK(g.nthOfKind(1, NodeKind::Settlement) == depot);
+    CHECK(g.nthOfKind(2, NodeKind::Settlement) == kInvalidNode);  // e.g. the "Back" button
+    CHECK(g.nthOfKind(0, NodeKind::Lair) == g.find("lair"));
+
     RoadGraph lone;
     lone.addNode({"home", "", NodeKind::Settlement, {0, 0}, 0.0, "", ""});
     CHECK(lone.nextOfKind(kInvalidNode, NodeKind::Settlement, lone.find("home")) == kInvalidNode);

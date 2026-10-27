@@ -1,12 +1,15 @@
 Scriptname DPLC:ConvoyCrate extends ObjectReference
 {Convoy crate, buildable in any settlement workshop. Activating it opens a menu:
- send everything inside as one convoy, change the destination settlement, open the
- crate, or cancel. The crate finds its own settlement (the nearest settlement node
+ send everything inside as one convoy, pick the destination settlement from a list,
+ open the crate, or cancel. The crate finds its own settlement (the nearest settlement node
  in roads.json), so it needs no setup per settlement. Requires F4SE
  (GetInventoryItems).}
 
 Message Property DPLC_ConvoyCrateMenu Auto Const Mandatory
 {Buttons in this order: 0 Dispatch convoy, 1 Change destination, 2 Open crate, 3 Cancel.}
+Message Property DPLC_ConvoyDestinationMenu Auto Const Mandatory
+{One button per settlement in roads.json order, then Back. Button n picks the n-th
+ settlement (DPLC:Plugin.SettlementIdAt); any button past the list goes back.}
 int Property Carrier = 0 Auto
 {0 = Brahmin, 1 = Robot (Automatron).}
 int Property CarrierCount = 1 Auto
@@ -44,7 +47,8 @@ Event OnActivate(ObjectReference akActionRef)
     ShowDestination()
     int choice = DPLC_ConvoyCrateMenu.Show()
     while choice == BUTTON_CHANGE
-        NextDestination()
+        PickDestination()
+        Utility.Wait(0.1)  ; let the previous box close before the next one opens
         choice = DPLC_ConvoyCrateMenu.Show()
     endwhile
 
@@ -65,6 +69,20 @@ Function ShowDestination()
     else
         Debug.Notification("Destination: " + DPLC:Plugin.NodeName(DestinationNode))
     endif
+EndFunction
+
+Function PickDestination()
+    Utility.Wait(0.1)
+    string picked = DPLC:Plugin.SettlementIdAt(DPLC_ConvoyDestinationMenu.Show())
+    if picked == ""
+        return  ; Back
+    endif
+    if picked == Origin()
+        Debug.Notification(ErrorText(-2))
+        return
+    endif
+    DestinationNode = picked
+    ShowDestination()
 EndFunction
 
 Function NextDestination()

@@ -206,4 +206,15 @@ NodeIndex RoadGraph::nextOfKind(NodeIndex after, NodeKind kind, NodeIndex skip) 
     return kInvalidNode;
 }
 
+NodeIndex RoadGraph::nthOfKind(std::size_t n, NodeKind kind) const {
+    for (NodeIndex i = 0; i < nodes_.size(); ++i)
+        if (nodes_[i].kind == kind && n-- == 0) return i;
+    return kInvalidNode;
+}
+
+std::size_t RoadGraph::countOfKind(NodeKind kind) const {
+    return static_cast<std::size_t>(
+        std::count_if(nodes_.begin(), nodes_.end(), [&](const RoadNode& n) { return n.kind == kind; }));
+}
+
 }  // namespace dplc

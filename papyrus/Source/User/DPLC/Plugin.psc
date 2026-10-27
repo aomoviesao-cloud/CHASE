@@ -44,10 +44,15 @@ int[] Function EventCounts(int i) global native
 
 ; ---------------------------------------------------------------- nodes & loot
 Form Function NodeForm(string asNode) global native
+; The node's "form" split for Game.GetFormFromFile (prefer these over NodeForm).
+string Function NodeFormFile(string asNode) global native
+int Function NodeFormID(string asNode) global native
 string Function NearestNodeId(float afX, float afY, float afMaxDistance) global native
 ; Convoy crates: the settlement a crate stands in, and cycling its destination.
 string Function NearestSettlementId(float afX, float afY, float afMaxDistance) global native
 string Function NextSettlementId(string asCurrent, string asExclude) global native
+; Button n of the destination menu = n-th settlement in roads.json. "" past the end.
+string Function SettlementIdAt(int aiIndex) global native
 string Function NodeName(string asNode) global native
 string Function LairWithLootNear(float afX, float afY, float afRadius) global native
 Form[] Function TakeLootItems(string asLair) global native

@@ -42,7 +42,14 @@ Part B code done (2026-10-27): the convoy crate shows a 4-button menu
 finds its own settlement (nearest settlement node) and cycles destinations. The
 five settlement nodes in roads.json now have their real workshop positions and
 `form` (deliveries go to the workbench). Part B done in the CK 2026-10-27
-(MESG, CONT, COBJ; all new records, see `esp/README.md`); in-game test next.
+(MESG, CONT, COBJ; all new records, see `esp/README.md`). In-game test
+2026-10-27: build, menu, dispatch and "delivered" work, but 81 .308 rounds never
+reached Abernathy's workbench. Suspect: `TESDataHandler::LookupForm` (TESFile
+layout on 1.11.240); Papyrus now resolves node forms with Game.GetFormFromFile
+via NodeFormFile/NodeFormID and warns on screen instead of dropping cargo
+silently; the DLL logs "Form not found". Also new: destination list menu
+`DPLC_ConvoyDestinationMenu` (button n = n-th settlement in roads.json, then
+Back); CK step B6 not yet done.
 CK prompts: "Rename Confirmation" -> Yes; "Create New Object?" -> No. The owner will change the terminal (part C) later and
 tell us how. The CK UI differs from older guides: new cells are made by
 right-clicking the list in World > Cells; properties use Filter + Pick Object.
