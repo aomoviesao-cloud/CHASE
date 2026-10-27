@@ -52,8 +52,11 @@ request; Phase 2 will let settlements be lost): DPLC_Controller has location
 aliases DestSlot1..9 (IDs 1..9) and DestChosen (ID 10); the crate's menus print
 them with <Alias=...>, buttons hide via `GetValue DPLC_DestinationSlots > n` on the
 player (an AVIF: this CK cannot pick a Global in a button condition); settlements
-carry their LCTN in roads.json "location". CK step B6 (rewritten) not yet done;
-text replacement on message buttons is not yet verified in game.
+carry their LCTN in roads.json "location". CK step B6 done 2026-10-27 (esp
+checked: alias IDs, conditions and properties as the scripts expect); text
+replacement on message buttons is not yet verified in game. CK tip: pick the
+condition function with the button above the dropdown, then Tab, before
+choosing its parameter, or the parameter picker stays on ObjectID.
 CK prompts: "Rename Confirmation" -> Yes; "Create New Object?" -> No. The owner will change the terminal (part C) later and
 tell us how. The CK UI differs from older guides: new cells are made by
 right-clicking the list in World > Cells; properties use Filter + Pick Object.
