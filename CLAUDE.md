@@ -41,8 +41,9 @@ Part B code done (2026-10-27): the convoy crate shows a 4-button menu
 (Message `DPLC_ConvoyCrateMenu`: Dispatch / Change destination / Open / Cancel),
 finds its own settlement (nearest settlement node) and cycles destinations. The
 five settlement nodes in roads.json now have their real workshop positions and
-`form` (deliveries go to the workbench). CK steps in `docs/CK_SETUP.md` part B;
-not yet done in the CK. The owner will change the terminal (part C) later and
+`form` (deliveries go to the workbench). Part B done in the CK 2026-10-27
+(MESG, CONT, COBJ; all new records, see `esp/README.md`); in-game test next.
+CK prompts: "Rename Confirmation" -> Yes; "Create New Object?" -> No. The owner will change the terminal (part C) later and
 tell us how. The CK UI differs from older guides: new cells are made by
 right-clicking the list in World > Cells; properties use Filter + Pick Object.
 Level 2 passed in game (2026-10-26): Status, ShowThreat, ShowChokepoints,
