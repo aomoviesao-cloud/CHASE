@@ -218,11 +218,15 @@
 
 เปิด CK แบบ B0 (Fallout4.esm + DPLC.esp เป็น Active File)
 
-### B6.1 ตัวนับ (Global)
+### B6.1 ตัวนับ (Actor Value)
 
-1. Object Window → **Miscellaneous → Global** → คลิกขวา → **New**
-2. **ID:** `DPLC_DestinationCount`, **Type:** Short, **Value:** `0`
-   ไม่ติ๊ก Constant → **OK**
+CK รุ่นนี้เลือก Global ในเงื่อนไขของปุ่มไม่ได้ จึงใช้ Actor Value บนตัวผู้เล่นแทน
+
+1. Object Window → **Miscellaneous → Actor Value** → คลิกขวา → **New**
+2. **ID:** `DPLC_DestinationSlots` (ชื่ออื่นไม่ได้ เพื่อให้ Auto-Fill หาเจอ)
+   ช่องอื่นปล่อยตามค่าตั้งต้น → **OK**
+
+(ถ้าเคยสร้าง Global `DPLC_DestinationCount` ไว้ ไม่ได้ใช้แล้ว คลิกขวา → Delete ได้)
 
 ### B6.2 ช่องชื่อ 10 ช่องใน quest
 
@@ -254,8 +258,9 @@
    `<Alias=DestSlot1>` ... `<Alias=DestSlot9>` แล้ว `Back`
 4. **เงื่อนไขซ่อนช่องว่าง** ทำกับ 9 ปุ่มแรก (Back ไม่ต้อง):
    เลือกปุ่ม → ใต้ **Item Conditions** กด **New** →
-   - **Condition Function:** `GetGlobalValue`
-   - **Function Parameter (Global):** `DPLC_DestinationCount`
+   - **Condition Function:** `GetValue`
+   - **Parameters** (ปุ่ม INVALID): เลือก Actor Value `DPLC_DestinationSlots`
+   - **Run on:** `Subject` (ผู้เล่น)
    - **Comparison:** `>`
    - **Value:** เลข index ของปุ่มนั้น (Index 0 → `0`, Index 1 → `1`, ..., Index 8 → `8`)
    - **OK**
@@ -265,6 +270,8 @@
 
 1. WorldObjects → Container → **DPLC_ConvoyCrate** → Scripts →
    `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**
-   ต้องไม่มีสีแดง (`DPLC_ConvoyDestinationMenu`, `DPLC_DestinationCount`,
+   ต้องไม่มีสีแดง (`DPLC_ConvoyDestinationMenu`, `DPLC_DestinationSlots`,
    `DPLC_Controller` ถูกเติม) → **OK** → **OK**
+   (ถ้ายังเห็น property ชื่อ `DPLC_DestinationCount` แปลว่า CK ยังจำ script
+   ตัวเก่า: Save, ปิด CK, เปิดใหม่ แล้วทำข้อนี้อีกครั้ง)
 2. **File → Save** แล้วปิด CK

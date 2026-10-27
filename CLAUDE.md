@@ -50,7 +50,8 @@ via NodeFormFile/NodeFormID and warns on screen instead of dropping cargo
 silently; the DLL logs "Form not found". Destination menu is dynamic (owner's
 request; Phase 2 will let settlements be lost): DPLC_Controller has location
 aliases DestSlot1..9 (IDs 1..9) and DestChosen (ID 10); the crate's menus print
-them with <Alias=...>, buttons hide via GLOB DPLC_DestinationCount; settlements
+them with <Alias=...>, buttons hide via `GetValue DPLC_DestinationSlots > n` on the
+player (an AVIF: this CK cannot pick a Global in a button condition); settlements
 carry their LCTN in roads.json "location". CK step B6 (rewritten) not yet done;
 text replacement on message buttons is not yet verified in game.
 CK prompts: "Rename Confirmation" -> Yes; "Create New Object?" -> No. The owner will change the terminal (part C) later and

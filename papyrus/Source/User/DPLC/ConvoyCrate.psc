@@ -11,9 +11,10 @@ Message Property DPLC_ConvoyCrateMenu Auto Const Mandatory
  Owner quest DPLC_Controller; the text can show <Alias=DestChosen>.}
 Message Property DPLC_ConvoyDestinationMenu Auto Const Mandatory
 {Owner quest DPLC_Controller. Buttons 0-8 read <Alias=DestSlot1>..<Alias=DestSlot9>,
- each shown only while DPLC_DestinationCount > its index; button 9 is Back.}
-GlobalVariable Property DPLC_DestinationCount Auto Const Mandatory
-{How many destination buttons the menu shows (set before it opens).}
+ each shown only while the player's DPLC_DestinationSlots > its index; button 9 is Back.}
+ActorValue Property DPLC_DestinationSlots Auto Const Mandatory
+{How many destination buttons the menu shows, set on the player before it opens.
+ An actor value because this Creation Kit cannot pick a Global in a button condition.}
 Quest Property DPLC_Controller Auto Const Mandatory
 {Owns the alias slots the menus print (DPLC:Controller.FillDestinationSlots).}
 int Property Carrier = 0 Auto
@@ -94,7 +95,7 @@ EndFunction
 ; Destination list: slot n is DestinationAt(origin, n); the button after the shown
 ; slots (and any index past DEST_SLOTS) is Back.
 Function PickDestination(DPLC:Controller akCtl, string asOrigin)
-    DPLC_DestinationCount.SetValue(akCtl.FillDestinationSlots(asOrigin))
+    Game.GetPlayer().SetValue(DPLC_DestinationSlots, akCtl.FillDestinationSlots(asOrigin) as float)
     Utility.Wait(0.1)
     int choice = DPLC_ConvoyDestinationMenu.Show()
     if choice < 0 || choice >= akCtl.DEST_SLOTS
