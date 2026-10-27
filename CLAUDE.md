@@ -29,8 +29,15 @@ and an SOS shows the objective and a map marker (seen with a 6h hold forced in
 balance.json). Fixed: an ambush that starts and ends in one tick (sleeping,
 catch-up after load) is only reported, it no longer flashes the objective.
 SOS hold is now dynamic (owner's choice): player's run time to the SOS x escort
-strength, see `docs/SOS_HOLD_TIME.md`. Not yet seen in game.
-Next: CK_SETUP part B (convoy crate). The CK UI differs from older guides: new cells are made by
+strength, see `docs/SOS_HOLD_TIME.md`. Verified in game 2026-10-27: player at
+Sanctuary, SOS at Sanctuary Bridge -> 0.4 h; player at The Castle, same spot ->
+6.0 h (max) with the objective shown.
+Owner's plan (2026-10-27): for now the player simply gets the C.H.A.S.E.
+holotape when the mod is installed. Later, when the mod grows, a quest gives it
+instead (US Army robot contacts the player as a soldier/lawyer; the base answers
+only to Chase; the chosen faction counts as the US Army unless it is the
+Brotherhood). Story, dialogue and holotape logs stay human-written.
+Next: CK_SETUP part B (convoy crate) or C (holotape). The CK UI differs from older guides: new cells are made by
 right-clicking the list in World > Cells; properties use Filter + Pick Object.
 Level 2 passed in game (2026-10-26): Status, ShowThreat, ShowChokepoints,
 SendTestConvoy, Tick, AddCheckpoint, save/load with a manual save (16% before and
