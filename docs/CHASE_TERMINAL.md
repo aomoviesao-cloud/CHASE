@@ -31,9 +31,8 @@ MANUAL: FM 77-1 (8th Revision)
 AUTHOR: Gen. Constantine Chase, USA
 SCANNING COMMAND HIERARCHY...
 ERROR: Gen. Chase unavailable.
-ERROR: Pentagon uplink silent.
 PROTOCOL 99 ENGAGED:
-Assigning command to nearest officer.
+Assigning command to nearest American citizen.
 Study this manual. If you find an
 error, you are mistaken.
 === A WORD FROM THE GENERAL ===
@@ -44,19 +43,16 @@ because the first seven were typed by
 subordinates who misunderstood commas.
 The name of this program is an acronym.
 That it spells my name is a coincidence
-I have chosen not to correct.
 Glory boys think wars are won by nerve.
 They are wrong. Wars are won by crates.
-I did not drive the Red Chinese out of
+I did not drive the Red out of
 Anchorage with speeches. I buried them
 under five million rounds of 5.56mm
 delivered on schedule at forty below.
 A rifle without ammunition is a club.
 I do not command cavemen.
 Read these pages. Obey my doctrine.
-If your lines hold, you may credit my
-manual. If they fail, you skipped a
-chapter. Dismissed.
+Dismissed.
 === SUPPLY ROUTES ===
 Junior officers draw straight lines on
 maps and call it strategy. I call it
@@ -90,7 +86,7 @@ cargo out of respect. They pry open
 your crates and shoot you with your
 own rifles.
 Arming the enemy with U.S. property is
-treason. Doing it by accident is worse.
+treason.
 === CHECKPOINTS ===
 Roads are won at their joints. Bridges,
 narrows, and crossroads decide who owns
@@ -150,8 +146,7 @@ Visited Virtual Strategic Solutions to
 inspect my Anchorage simulation. It
 proves I planned every battle before a
 single shot was fired. I ordered twelve
-patches to my avatar. The coders failed
-to capture my posture.
+patches to my avatar.
 ENTRY 06 - 06.03.2077
 Finished Revision 7. Incorporated the
 winter diesel formula from Nenana. A
@@ -189,24 +184,16 @@ Kept thinking of the Tanana bridge in
 '74. Six rifles held off a regiment
 because one kid in a half-track drove
 through mortar fire with thirty crates
-of .308. Never got his name. The smoke
-was too thick. Good driver.
+of .308. Good driver.
 ENTRY 11 - 10.19.2077
+Haven't seen the President in a long time. Something's off the Commander-in-Chief hasn't shown his face in the media for six months, 
+and never comes out to the front lines to rally the troops. Real patriotic of him.
 Removed the Pentagon authorization lock
-from this holotape. If central command
-goes dark, C.H.A.S.E. will hand the
-network to the nearest surviving line
-officer. Whoever you are, keep the
-roads open. Civilization is just a
-truck that arrives on time.
-ENTRY 12 - 10.23.2077
-0915 hours. Pacific tracking boards are
-lit from Kamchatka to the pole. So this
-is it. God help the boys on the cold
-roads with the heavy packs. They never
-let me down.
-Ensure my portrait is moved to the
-sub-basement first. Dismissed.
+ENTRY 12 - 10.21.2077
+The news out of Mariposa has my blood boiling. Captain Maxson has forsaken his oath and declared full secession from the United States for no reason at all. 
+This is outright Commie treason! Yet why is there dead silence from the government on the radio comms? They're just letting a bunch of Red traitors seize a military installation while our brave boys on the front lines bleed to defend this nation! I've had enough.
+I've ordered my men to track down the President's whereabouts and i expect intel by October 24th, 2077. 
+God bless America. This is General Constantine Chase, signing off.
 === SHORT SYSTEM LINES ===
 Road Danger Verdicts (CHASE INDEX 0-5)
 INDEX 0: "A parade ground. Try not to get lost."
