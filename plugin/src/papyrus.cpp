@@ -90,12 +90,14 @@ void Advance(std::monostate, float a_gameDaysPassed) {
 std::int32_t Dispatch(std::monostate, RE::BSFixedString a_label, RE::BSFixedString a_origin,
                       RE::BSFixedString a_destination, std::int32_t a_carrier,
                       std::int32_t a_carrierCount, float a_escortPower,
-                      std::vector<RE::TESForm*> a_items, std::vector<std::int32_t> a_counts) {
+                      std::vector<RE::TESForm*> a_items, std::vector<std::int32_t> a_counts,
+                      float a_escortTroops) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return -100;
 
     DispatchOrder order;
+    order.escortTroops = a_escortTroops;
     order.label = a_label.c_str();
     order.originId = a_origin.c_str();
     order.destinationId = a_destination.c_str();
@@ -113,6 +115,42 @@ std::int32_t Dispatch(std::monostate, RE::BSFixedString a_label, RE::BSFixedStri
     for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
     if (!result) return -static_cast<std::int32_t>(result.error);
     return static_cast<std::int32_t>(result.id);
+}
+
+// ------------------------------------------------------------- escorts
+// Gear power of items: weapon damage + armor rating, per piece.
+float GearPower(std::monostate, std::vector<RE::TESForm*> a_items, std::vector<std::int32_t> a_counts) {
+    double power = 0.0;
+    for (std::size_t i = 0; i < a_items.size() && i < a_counts.size(); ++i) {
+        RE::TESForm* form = a_items[i];
+        if (!form || a_counts[i] <= 0) continue;
+        double each = 0.0;
+        if (auto* weap = form->As<RE::TESObjectWEAP>()) each = weap->weaponData.attackDamage;
+        else if (auto* armo = form->As<RE::TESObjectARMO>()) each = armo->armorData.rating;
+        power += each * a_counts[i];
+    }
+    return static_cast<float>(power);
+}
+
+float EscortPower(std::monostate, float a_soldiers, bool a_synths, float a_settlers, float a_settlerGear,
+                  std::int32_t a_playerLevel, float a_progressBonus, float a_gear) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    EscortSpec e;
+    e.soldiers = a_soldiers;
+    e.synths = a_synths;
+    e.settlers = a_settlers;
+    e.settlerGear = a_settlerGear;
+    e.playerLevel = a_playerLevel;
+    e.progressBonus = a_progressBonus;
+    e.gear = a_gear;
+    return static_cast<float>(escortPower(rt.BalanceData(), e));
+}
+
+float RecruitBonus(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().recruitBonus()) : 0.0f;
 }
 
 bool CancelConvoy(std::monostate, std::int32_t a_id) {
@@ -652,6 +690,9 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NodeLocationID);
     BIND(NodeName);
     BIND(SetAliasText);
+    BIND(GearPower);
+    BIND(EscortPower);
+    BIND(RecruitBonus);
     BIND(LairCleared);
     BIND(LairRespawned);
     BIND(LairHeld);

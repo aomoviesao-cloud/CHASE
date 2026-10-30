@@ -39,6 +39,15 @@
   "garrisonSurviveOnLoss": 0.3,
   "manpowerPerSettlementDay": 0.5,
   "manpowerCap": 200,
+  // Escorts: power per soldier / synth / settler, + per player level, Minutemen
+  // progress bonus, gear (weapon damage + armor rating) counted up to escortGearCap
+  // per person.
+  "escortSoldierPower": 6,
+  "escortSynthPower": 8,
+  "escortSettlerPower": 3,
+  "escortPerLevel": 0.2,
+  "escortProgressBonus": 0.5,
+  "escortGearCap": 15,
   // residual: threat left in a lost sector; retreatShare: strength that regroups
   // in the faction's nearest sector (organized armies); routResidual: stragglers
   // after a decisive defeat; attackPerDay: frontline counterattacks per day.

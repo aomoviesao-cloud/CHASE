@@ -36,6 +36,7 @@ struct Caravan {
     CarrierKind carrier = CarrierKind::Brahmin;
     std::uint32_t carrierCount = 1;
     double escortPower = 0.0;  // computed by the game layer from real gear
+    double escortTroops = 0.0; // soldiers from the manpower pool; survivors return
     Cargo cargo;
 
     CaravanState state = CaravanState::EnRoute;
@@ -57,8 +58,25 @@ struct DispatchOrder {
     CarrierKind carrier = CarrierKind::Brahmin;
     std::uint32_t carrierCount = 1;
     double escortPower = 0.0;
+    double escortTroops = 0.0;  // taken from manpower() (clamped to what is there)
     Cargo cargo;
 };
+
+// What the player sends along (docs/PHASE2_DESIGN.md, escorts). Soldiers are
+// Minutemen, or synths for Institute players; settlers are real unnamed settlers
+// whose own gear the game layer measures; gear = the crate's optional escort kit.
+struct EscortSpec {
+    double soldiers = 0.0;
+    bool synths = false;
+    double settlers = 0.0;
+    double settlerGear = 0.0;    // summed gear power of the settlers' own equipment
+    int playerLevel = 1;
+    double progressBonus = 0.0;  // Minutemen progress, 0..1 (as setRecruitment)
+    double gear = 0.0;           // gear power of the escort kit
+};
+// Escort power for DispatchOrder::escortPower. Gear only counts as far as there are
+// people to carry it (Balance::escortGearCap each).
+double escortPower(const Balance& b, const EscortSpec& e);
 
 enum class DispatchError : std::uint8_t {
     None,
@@ -192,6 +210,7 @@ public:
     // Manpower: recruits per day = settlements x manpowerPerSettlementDay x (1 + bonus).
     void setRecruitment(int settlements, double bonus);
     double manpower() const { return manpower_; }
+    double recruitBonus() const { return recruitBonus_; }
     // Moves soldiers between the pool and a player sector's garrison (negative =
     // back to the pool). Returns how many actually moved.
     double assignGarrison(int zone, double troops);
@@ -219,7 +238,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 3;  // 2: zone clearedUntil, 3: war layer
+    static constexpr std::uint32_t kSaveVersion = 4;  // 2: zone clearedUntil, 3: war, 4: escorts
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);

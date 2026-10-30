@@ -194,13 +194,16 @@ Function ProcessEvents()
         elseif type == EVENT_RAIDED
             string who = DPLC:Plugin.EventFaction(i)
             Debug.Notification("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
+            ReturnSettlers(convoy, true)
             if convoy == ActiveSOS
                 ClearSOS(false)
             endif
         elseif type == EVENT_DELIVERED
+            ReturnSettlers(convoy, false)
             GiveToNode(DPLC:Plugin.EventNodeId(i), DPLC:Plugin.EventItems(i), DPLC:Plugin.EventCounts(i))
             Debug.Notification("Convoy #" + convoy + " delivered to " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + ".")
         elseif type == EVENT_CANCELLED
+            ReturnSettlers(convoy, false)
             GiveToNode(DPLC:Plugin.EventNodeId(i), DPLC:Plugin.EventItems(i), DPLC:Plugin.EventCounts(i))
             Debug.Notification("Convoy #" + convoy + " returned its cargo.")
         elseif type >= EVENT_ZONE_TAKEN && type <= EVENT_CHECKPOINT_LOST
@@ -500,6 +503,60 @@ Function CleanupSpawns()
     endwhile
     SpawnedAttackers = new Actor[0]
     SpawnedConvoy = new Actor[0]
+EndFunction
+
+; ---------------------------------------------------------------- escort settlers
+; Settlers escorting a convoy are away from their settlement (disabled) until it
+; arrives or turns back; in a raid most of them die. Parallel arrays, one entry per
+; settler on the road.
+Actor[] EscortActors
+int[] EscortConvoys
+string[] EscortHomes
+float SETTLER_ESCAPE_CHANCE = 0.3 Const
+
+Function SendSettlers(int aiConvoy, string asHome, Actor[] akSettlers)
+    if !EscortActors
+        EscortActors = new Actor[0]
+        EscortConvoys = new int[0]
+        EscortHomes = new string[0]
+    endif
+    int i = 0
+    while i < akSettlers.Length && EscortActors.Length < 120
+        Actor a = akSettlers[i]
+        if a && !a.IsDead()
+            a.Disable()
+            EscortActors.Add(a)
+            EscortConvoys.Add(aiConvoy)
+            EscortHomes.Add(asHome)
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ReturnSettlers(int aiConvoy, bool abRaided)
+    if !EscortActors
+        return
+    endif
+    int i = EscortConvoys.Length - 1
+    while i >= 0
+        if EscortConvoys[i] == aiConvoy
+            Actor a = EscortActors[i]
+            ObjectReference home = NodeRef(EscortHomes[i])
+            if a
+                a.Enable()
+                if home
+                    a.MoveTo(home)
+                endif
+                if abRaided && Utility.RandomFloat() >= SETTLER_ESCAPE_CHANCE
+                    a.Kill()
+                endif
+            endif
+            EscortActors.Remove(i)
+            EscortConvoys.Remove(i)
+            EscortHomes.Remove(i)
+        endif
+        i -= 1
+    endwhile
 EndFunction
 
 ; ---------------------------------------------------------------- war layer

@@ -523,6 +523,75 @@ ByteWriter oldSave(std::uint32_t version, double modifier, double clearedUntil) 
 
 }  // namespace
 
+TEST(escort_power_from_people_level_progress_and_gear) {
+    Balance b;
+    EscortSpec none;
+    CHECK_NEAR(escortPower(b, none), 0.0, 1e-12);
+    EscortSpec kitOnly;
+    kitOnly.gear = 500.0;  // a crate of rifles with nobody to carry them
+    CHECK_NEAR(escortPower(b, kitOnly), 0.0, 1e-12);
+
+    EscortSpec mm;
+    mm.soldiers = 2;
+    mm.playerLevel = 10;
+    const double base = escortPower(b, mm);
+    CHECK_NEAR(base, 2 * (b.escortSoldierPower + b.escortPerLevel * 10), 1e-9);
+    mm.progressBonus = 1.0;
+    CHECK_NEAR(escortPower(b, mm), base * (1.0 + b.escortProgressBonus), 1e-9);
+    mm.progressBonus = 0.0;
+    mm.playerLevel = 30;
+    CHECK(escortPower(b, mm) > base);  // stronger with the player's level
+
+    EscortSpec synth = mm;
+    synth.synths = true;
+    synth.progressBonus = 1.0;  // Minutemen progress does not help synths
+    CHECK_NEAR(escortPower(b, synth), 2 * (b.escortSynthPower + b.escortPerLevel * 30), 1e-9);
+
+    EscortSpec kit = mm;
+    kit.gear = 10.0;
+    CHECK_NEAR(escortPower(b, kit), escortPower(b, mm) + 10.0, 1e-9);
+    kit.gear = 1000.0;  // capped per person
+    CHECK_NEAR(escortPower(b, kit), escortPower(b, mm) + 2 * b.escortGearCap, 1e-9);
+
+    EscortSpec settlers;
+    settlers.settlers = 1;
+    settlers.settlerGear = 1000.0;
+    CHECK_NEAR(escortPower(b, settlers), b.escortSettlerPower + b.escortPerLevel * 0.5 + b.escortGearCap, 1e-9);
+}
+
+TEST(escort_soldiers_leave_and_return_to_the_pool) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;
+    LogisticsSim sim(g, b);
+    sim.returnTroops(10.0);
+
+    DispatchOrder o = order("sanctuary", "depot", someCargo());
+    o.escortTroops = 4.0;
+    auto r = sim.dispatch(o);
+    CHECK(r);
+    CHECK_NEAR(sim.manpower(), 6.0, 1e-12);
+    CHECK_NEAR(sim.caravan(r.id)->escortTroops, 4.0, 1e-12);
+    DispatchOrder greedy = order("sanctuary", "depot", someCargo());
+    greedy.escortTroops = 50.0;  // only what the pool has
+    auto r2 = sim.dispatch(greedy);
+    CHECK_NEAR(sim.caravan(r2.id)->escortTroops, 6.0, 1e-12);
+    CHECK_NEAR(sim.manpower(), 0.0, 1e-12);
+
+    ByteWriter w;  // the soldiers on the road are saved with their caravan
+    sim.save(w);
+    LogisticsSim restored(g, b);
+    ByteReader rd(w.data());
+    CHECK(restored.load(rd));
+    CHECK_NEAR(restored.caravan(r.id)->escortTroops, 4.0, 1e-12);
+
+    CHECK(sim.cancel(r2.id));  // turned back: all return
+    CHECK_NEAR(sim.manpower(), 6.0, 1e-12);
+    sim.advance(200.0);  // delivered: all return
+    CHECK(sim.stats().delivered == 1);
+    CHECK_NEAR(sim.manpower(), 10.0, 1e-9);
+}
+
 // Saves from before the war layer still load; a lair cleared in v2 is now held.
 TEST(old_saves_still_load) {
     RoadGraph g = makeGraph();

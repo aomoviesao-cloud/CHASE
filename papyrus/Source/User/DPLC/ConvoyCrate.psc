@@ -16,20 +16,40 @@ ActorValue Property DPLC_DestinationSlots Auto Const Mandatory
 {Unused, see DPLC_ConvoyDestinationMenu.}
 Quest Property DPLC_Controller Auto Const Mandatory
 {Owns the alias slots the menus print (DPLC:Controller.FillDestinationSlots).}
+Message Property DPLC_ConvoyEscortMenu Auto Const
+{Optional until CK round 2. With it the main menu has 6 buttons: 0 Dispatch convoy,
+ 1 Change destination, 2 Escort, 3 Escort gear, 4 Open crate, 5 Cancel, and its text
+ shows %.0f = escort power. Escort menu text: %.0f soldiers, %.0f available, %.0f
+ settlers, %.0f next settler's level, %.0f his gear, %.0f escort power; buttons
+ 0 Add soldier, 1 Remove soldier, 2 Next settler, 3 Take this settler, 4 Clear
+ settlers, 5 Back. Without it the old 4-button menu works and no escort goes along.}
+Container Property DPLC_EscortLocker Auto Const
+{Optional: base of the escort kit container (a footlocker with no script).}
 int Property Carrier = 0 Auto
-{0 = Brahmin, 1 = Robot (Automatron).}
+{0 = Brahmin (the only carrier since Phase 2).}
 int Property CarrierCount = 1 Auto
-float Property BaseEscortPower = 10.0 Auto
-{Phase 1 placeholder. Later versions compute escort power from the real gear on
- the assigned guards.}
 float Property SettlementRange = 15000.0 Auto Const
 {How far the crate may stand from its settlement's workshop (world units).}
 
 string DestinationNode = ""  ; chosen from the menu, kept per crate
+float EscortSoldiers = 0.0   ; Minutemen or synths from the manpower pool
+Actor[] EscortSettlers       ; picked in the escort menu, leave with the next convoy
+int CandidateIndex = 0
+ObjectReference EscortKit    ; the "Escort gear" container, placed under the crate
 
 int BUTTON_DISPATCH = 0 Const
 int BUTTON_CHANGE = 1 Const
-int BUTTON_OPEN = 2 Const
+int BUTTON_OPEN = 2 Const      ; 4-button menu (no escort menu yet)
+int BUTTON_ESCORT = 2 Const    ; 6-button menu
+int BUTTON_GEAR = 3 Const
+int BUTTON_OPEN6 = 4 Const
+
+; Faction rules (read only): Institute -> synths, Brotherhood -> settlers only,
+; anyone else -> Minutemen once When Freedom Calls is done. Settlers: everyone.
+int INSTITUTE_FACTION = 0x0005E558 Const
+int BOS_FACTION = 0x0005DE41 Const
+int MIN00_WHEN_FREEDOM_CALLS = 0x001A001C Const
+int WORKSHOP_PARENT = 0x0002058E Const
 
 ; Activation goes to the menu; "Open crate" opens the container itself.
 Event OnInit()
@@ -57,21 +77,184 @@ Event OnActivate(ObjectReference akActionRef)
     endif
     ctl.SetChosenDestination(DestinationNode)
 
-    int choice = DPLC_ConvoyCrateMenu.Show()
-    while choice == BUTTON_CHANGE
-        ; Fallout 4 replaces <Alias=...> in message text but not on buttons (they come
-        ; out blank), so this steps to the next settlement and the main menu text,
-        ; "Destination: <Alias=DestChosen>", names it.
-        DestinationNode = NextDestination(origin, DestinationNode)
-        ctl.SetChosenDestination(DestinationNode)
+    bool escorts = DPLC_ConvoyEscortMenu != None
+    int choice = DPLC_ConvoyCrateMenu.Show(CurrentEscortPower())
+    while choice == BUTTON_CHANGE || (escorts && choice == BUTTON_ESCORT)
+        if choice == BUTTON_CHANGE
+            ; Fallout 4 replaces <Alias=...> in message text but not on buttons (they
+            ; come out blank), so this steps to the next settlement and the main menu
+            ; text, "Destination: <Alias=DestChosen>", names it.
+            DestinationNode = NextDestination(origin, DestinationNode)
+            ctl.SetChosenDestination(DestinationNode)
+        else
+            EscortMenu(ctl, origin)
+        endif
         Utility.Wait(0.1)  ; let the previous box close before the next one opens
-        choice = DPLC_ConvoyCrateMenu.Show()
+        choice = DPLC_ConvoyCrateMenu.Show(CurrentEscortPower())
     endwhile
 
     if choice == BUTTON_DISPATCH
         DispatchContents()
-    elseif choice == BUTTON_OPEN
+    elseif escorts && choice == BUTTON_GEAR
+        OpenEscortKit()
+    elseif choice == BUTTON_OPEN6 && escorts || choice == BUTTON_OPEN && !escorts
         Activate(player, true)  ; default processing only: open the container
+    endif
+EndEvent
+
+; ---------------------------------------------------------------- escorts
+
+; 0 none, 1 Minutemen, 2 synths (docs/PHASE2_DESIGN.md, faction rules).
+int Function SoldierKind()
+    Actor player = Game.GetPlayer()
+    Faction institute = Game.GetFormFromFile(INSTITUTE_FACTION, "Fallout4.esm") as Faction
+    Faction bos = Game.GetFormFromFile(BOS_FACTION, "Fallout4.esm") as Faction
+    if institute && player.IsInFaction(institute)
+        return 2
+    elseif bos && player.IsInFaction(bos)
+        return 0
+    endif
+    Quest min00 = Game.GetFormFromFile(MIN00_WHEN_FREEDOM_CALLS, "Fallout4.esm") as Quest
+    if min00 && min00.IsCompleted()
+        return 1
+    endif
+    return 0
+EndFunction
+
+float Function SoldiersAvailable()
+    if SoldierKind() == 0
+        return 0.0
+    endif
+    return Math.Floor(DPLC:Plugin.Manpower()) as float
+EndFunction
+
+Function EscortMenu(DPLC:Controller akCtl, string asOrigin)
+    Actor[] candidates = SettlerCandidates(akCtl, asOrigin)
+    int choice = 0
+    while choice != 5  ; Back
+        float available = SoldiersAvailable()
+        if EscortSoldiers > available
+            EscortSoldiers = available
+        endif
+        Actor next = None
+        if candidates.Length > 0
+            next = candidates[CandidateIndex % candidates.Length]
+        endif
+        float nextLevel = 0.0
+        float nextGear = 0.0
+        if next
+            nextLevel = next.GetLevel() as float
+            nextGear = SettlerGear(next)
+        endif
+        choice = DPLC_ConvoyEscortMenu.Show(EscortSoldiers, available, SettlerCount() as float, nextLevel, nextGear, CurrentEscortPower())
+        if choice == 0 && EscortSoldiers + 1.0 <= available
+            EscortSoldiers += 1.0
+        elseif choice == 1 && EscortSoldiers >= 1.0
+            EscortSoldiers -= 1.0
+        elseif choice == 2 && candidates.Length > 0
+            CandidateIndex = (CandidateIndex + 1) % candidates.Length
+        elseif choice == 3 && next && (!EscortSettlers || EscortSettlers.Find(next) < 0)
+            if !EscortSettlers
+                EscortSettlers = new Actor[0]
+            endif
+            EscortSettlers.Add(next)
+            CandidateIndex = (CandidateIndex + 1) % candidates.Length
+        elseif choice == 4
+            EscortSettlers = new Actor[0]
+        endif
+        Utility.Wait(0.1)
+    endwhile
+EndFunction
+
+; Unnamed, living, enabled settlers of this crate's settlement (never companions or
+; other named characters).
+Actor[] Function SettlerCandidates(DPLC:Controller akCtl, string asOrigin)
+    Actor[] out = new Actor[0]
+    WorkshopParentScript wp = Game.GetFormFromFile(WORKSHOP_PARENT, "Fallout4.esm") as WorkshopParentScript
+    WorkshopScript ws = akCtl.NodeRef(asOrigin) as WorkshopScript
+    if !wp || !ws
+        return out
+    endif
+    ObjectReference[] actors = wp.GetWorkshopActors(ws)
+    int i = 0
+    while i < actors.Length && out.Length < 100
+        Actor a = actors[i] as Actor
+        if a && !a.IsDead() && !a.IsDisabled() && a.GetActorBase() && !a.GetActorBase().IsUnique()
+            out.Add(a)
+        endif
+        i += 1
+    endwhile
+    return out
+EndFunction
+
+int Function SettlerCount()
+    if !EscortSettlers
+        return 0
+    endif
+    return EscortSettlers.Length
+EndFunction
+
+; Gear power of what a settler has equipped (weapon damage + armor rating).
+float Function SettlerGear(Actor akSettler)
+    Form[] items = akSettler.GetInventoryItems()
+    Form[] worn = new Form[0]
+    int[] counts = new int[0]
+    int i = 0
+    while i < items.Length
+        if akSettler.IsEquipped(items[i])
+            worn.Add(items[i])
+            counts.Add(1)
+        endif
+        i += 1
+    endwhile
+    return DPLC:Plugin.GearPower(worn, counts)
+EndFunction
+
+float Function KitGear()
+    if !EscortKit
+        return 0.0
+    endif
+    Form[] items = EscortKit.GetInventoryItems()
+    int[] counts = new int[items.Length]
+    int i = 0
+    while i < items.Length
+        counts[i] = EscortKit.GetItemCount(items[i])
+        i += 1
+    endwhile
+    return DPLC:Plugin.GearPower(items, counts)
+EndFunction
+
+float Function CurrentEscortPower()
+    float settlerGear = 0.0
+    int i = 0
+    while i < SettlerCount()
+        if EscortSettlers[i]
+            settlerGear += SettlerGear(EscortSettlers[i])
+        endif
+        i += 1
+    endwhile
+    return DPLC:Plugin.EscortPower(EscortSoldiers, SoldierKind() == 2, SettlerCount() as float, settlerGear, Game.GetPlayer().GetLevel(), DPLC:Plugin.RecruitBonus(), KitGear())
+EndFunction
+
+; The optional escort kit: a container under the crate, opened from the menu. Its
+; contents travel with the convoy as cargo and add to the escort's power.
+Function OpenEscortKit()
+    if !EscortKit
+        if !DPLC_EscortLocker
+            Debug.MessageBox("DPLC: escort gear needs DPLC_EscortLocker (CK round 2).")
+            return
+        endif
+        EscortKit = PlaceAtMe(DPLC_EscortLocker, 1, true)
+        EscortKit.MoveTo(self, 0.0, 0.0, -200.0)
+    endif
+    EscortKit.Activate(Game.GetPlayer(), true)
+EndFunction
+
+Event OnWorkshopObjectDestroyed(ObjectReference akActionRef)
+    if EscortKit  ; scrapping the crate gives the kit back
+        EscortKit.RemoveAllItems(Game.GetPlayer())
+        EscortKit.Delete()
+        EscortKit = None
     endif
 EndEvent
 
@@ -130,10 +313,32 @@ int Function DispatchContents()
         counts[i] = GetItemCount(items[i])
         i += 1
     endwhile
+    ; The escort kit rides along as cargo (delivered, or taken in a raid).
+    if EscortKit
+        Form[] kit = EscortKit.GetInventoryItems()
+        i = 0
+        while i < kit.Length
+            items.Add(kit[i])
+            counts.Add(EscortKit.GetItemCount(kit[i]))
+            i += 1
+        endwhile
+    endif
 
-    int id = DPLC:Plugin.Dispatch("Supply run", origin, DestinationNode, Carrier, CarrierCount, BaseEscortPower, items, counts)
+    float power = CurrentEscortPower()
+    float soldiers = EscortSoldiers
+    if soldiers > SoldiersAvailable()
+        soldiers = SoldiersAvailable()
+    endif
+    int id = DPLC:Plugin.Dispatch("Supply run", origin, DestinationNode, Carrier, CarrierCount, power, items, counts, soldiers)
     if id > 0
         RemoveAllItems()  ; the cargo is now on the road (owned by the simulation)
+        if EscortKit
+            EscortKit.RemoveAllItems()
+        endif
+        if SettlerCount() > 0
+            (DPLC_Controller as DPLC:Controller).SendSettlers(id, origin, EscortSettlers)
+        endif
+        EscortSettlers = new Actor[0]
         Debug.Notification("Convoy #" + id + " departs for " + DPLC:Plugin.NodeName(DestinationNode) + ".")
     else
         Debug.MessageBox(ErrorText(id))

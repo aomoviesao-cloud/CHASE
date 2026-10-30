@@ -20,8 +20,8 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 | Crate finds its own settlement | DONE |
 | Dynamic destination choice | DONE 2026-10-30: main menu shows `Destination: <name>`, "Change destination" cycles (buttons cannot show alias names; see "Solved: crate menu") |
 | Cargo reaches the destination workbench | DONE 2026-10-30 (.308 rounds seen in the workbench) |
-| Brahmin / robot choice | TODO (fixed to 1 brahmin) |
-| Escort power from real gear | TODO (placeholder 10) |
+| Brahmin / robot choice | Owner's decision: Brahmin only |
+| Escort power from real gear | Phase 2 round 2 (docs/PHASE2_DESIGN.md), waits for CK part F |
 
 ## 3. SOS and ambush
 | Item | Status |

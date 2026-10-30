@@ -48,6 +48,16 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
   gear" (new crate menu button opening a second container).
 
 ## Status
+- Round 2 code done 2026-10-30, not yet seen in game: `escortPower` (core, tested),
+  soldiers travel with the caravan (taken from manpower, back on delivery/cancel,
+  some lost on a won ambush, 30% back after a raid; save v4), natives GearPower /
+  EscortPower / RecruitBonus, crate escort menu (soldiers +/-, cycle unnamed
+  settlers by level and gear, escort kit container whose items travel as cargo),
+  settlers disabled while away, returned home on delivery, 70% killed in a raid.
+  Faction rule by player faction membership. Waits for CK part F; until then the
+  old 4-button crate menu works and no escort goes along. Known limits: a disabled
+  settler may still count for workshop production; the 3D ambush still spawns two
+  generic guards whatever the escort is (round 3).
 - Console test passed in game 2026-10-30: ClearLair quincy (gunners fall back,
   Quincy roads [5] -> [1]), Attack (counterattack in 6 h), 7 h wait with no
   garrison -> "has fallen", sector back to the gunners, manpower rose 1 -> 2.

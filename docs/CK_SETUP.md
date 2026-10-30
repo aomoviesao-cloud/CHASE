@@ -307,3 +307,49 @@ CK รุ่นนี้เลือก Global ในเงื่อนไขข
 1. quest **DPLC_Controller** → แท็บ **Scripts** → `DPLC:Controller` → **Properties**
 2. เลือก `DPLC_ZoneAttackMenu` → **Edit Value** → เลือก `DPLC_ZoneAttackMenu` → **OK** → **OK**
 3. **File → Save** แล้วปิด CK แล้วบอก Claude (จะเปลี่ยน QUEST_VERSION เป็น 3 ให้ quest รับช่องใหม่)
+
+## F. คุ้มกันขบวน รอบ 2 (Phase 2)
+
+⚠️ เปิด CK แบบ **B0** เท่านั้น (ห้ามทำ A0-A4) แล้วทำตามนี้
+
+### F1. ตู้อุปกรณ์คุ้มกัน (Container)
+1. Object Window → **WorldObjects → Container** → Filter พิมพ์ `FootLocker01`
+2. คลิกขวาที่ **FootLocker01** → **Duplicate**
+3. ดับเบิลคลิก**แถวใหม่ที่ก๊อปมา** (ห้ามเปิดตัวเดิม)
+4. **ID:** `DPLC_EscortLocker`, **Name:** `Escort gear`
+   - Inventory ถ้ามีของ ให้คลิกขวาลบออกให้ว่าง
+   - ช่อง Scripts **ไม่ต้องใส่อะไร**
+5. **OK** (ถ้าถามสร้าง object ใหม่ ตอบ **No**)
+
+### F2. เมนูคุ้มกัน (Message)
+1. **Miscellaneous → Message** → คลิกขวา → **New**
+2. **ID:** `DPLC_ConvoyEscortMenu`, ติ๊ก **Message Box**, **Owner Quest:** `DPLC_Controller`
+   (Title ปล่อยว่าง)
+3. **Message Text** (4 บรรทัด):
+   ```
+   Soldiers: %.0f (%.0f available)
+   Settlers: %.0f
+   Next settler: level %.0f, gear %.0f
+   Escort power: %.0f
+   ```
+4. **Menu Buttons** 6 ปุ่ม ตามลำดับ: `Add soldier`, `Remove soldier`, `Next settler`,
+   `Take this settler`, `Clear settlers`, `Back`
+5. **OK**
+
+### F3. แก้เมนูกล่องเดิม `DPLC_ConvoyCrateMenu`
+1. ดับเบิลคลิก **DPLC_ConvoyCrateMenu**
+2. **Message Text** เพิ่มบรรทัดที่ 3:
+   ```
+   C.H.A.S.E. supply crate.
+   Destination: <Alias=DestChosen>
+   Escort power: %.0f
+   ```
+3. **Menu Buttons** ต้องเป็น 6 ปุ่มตามลำดับนี้ (แก้ข้อความปุ่มเดิมที่ Item Text แล้วเพิ่มใหม่ 2 ปุ่ม):
+   `Dispatch convoy`, `Change destination`, `Escort`, `Escort gear`, `Open crate`, `Cancel`
+4. **OK**
+
+### F4. ผูกกับกล่อง
+1. **WorldObjects → Container → DPLC_ConvoyCrate** → Scripts → `DPLC:ConvoyCrate` →
+   **Properties** → **Auto-Fill All**
+   (`DPLC_ConvoyEscortMenu` และ `DPLC_EscortLocker` ต้องมีค่า)
+2. **OK** → **OK** → **File → Save** → ปิด CK แล้วบอก Claude

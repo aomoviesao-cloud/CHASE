@@ -75,6 +75,16 @@ struct Balance {
     double manpowerPerSettlementDay = 0.5; // recruits per settlement per day (x bonus)
     double manpowerCap = 200.0;
 
+    // Escorts: power per person, + per player level, Minutemen progress bonus
+    // (x (1 + progressBonus x escortProgressBonus)), gear counted up to escortGearCap
+    // per person. Gear power = weapon damage + armor rating (game layer).
+    double escortSoldierPower = 6.0;
+    double escortSynthPower = 8.0;
+    double escortSettlerPower = 3.0;
+    double escortPerLevel = 0.2;
+    double escortProgressBonus = 0.5;
+    double escortGearCap = 15.0;
+
     std::vector<Doctrine> doctrines{
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8},
         {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2},
