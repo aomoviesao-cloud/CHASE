@@ -113,7 +113,18 @@ although DestChosen is filled (CrateMenu showed alias 10 = Red Rocket), so
 logging is off on the owner's machine). Now the crate names the current
 destination in a HUD notification when it opens and on each "Change
 destination". The `Destination:` line in `DPLC_ConvoyCrateMenu` can be removed
-in the CK later. Not yet seen in game.
+in the CK later. Owner rejected that: the notification only appears after the
+box closes.
+
+Real cause (2026-10-30): Fallout 4 messages read alias names from the quest's
+stored instance text (`TESQuest::instanceData`, `BGSQuestInstanceText::stringData`
+= alias ID -> form ID), which the engine only writes for aliases flagged
+"Stores Text" (`kStoreName`). Our aliases were not flagged, so ForceLocationTo
+changed nothing on screen. New native `DPLC:Plugin.SetAliasText(quest, aliasID,
+form)` flags the alias and writes the entry (creating the instance entry if
+there is none); the Controller calls it on every slot fill. The list menu is
+back (no notifications). Not yet seen in game. If it still shows `[...]`, tick
+"Stores Text" on the 10 location aliases in the CK and bump `QUEST_VERSION`.
 
 ## Suggested order
 1. Finish the crate: open problem above, then confirm cargo in the workbench.

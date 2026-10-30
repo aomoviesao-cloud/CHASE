@@ -182,7 +182,8 @@ EndFunction
 ; Location aliases on this quest, by alias ID (creation order after SOSTarget = 0):
 ; DestSlot1..DestSlot9 = 1..9, DestChosen = 10. The convoy crate's menus print them
 ; with <Alias=DestSlotN> / <Alias=DestChosen>, so the list follows roads.json (and
-; later, which settlements are still held) with no Creation Kit change.
+; later, which settlements are still held) with no Creation Kit change. Messages
+; read the quest's stored alias text, so every fill also calls SetAliasText.
 
 ; Fills the destination slots for a crate standing in asOrigin; returns how many
 ; settlements are listed (at most DEST_SLOTS).
@@ -205,11 +206,12 @@ int Function FillDestinationSlots(string asOrigin)
             endif
         elseif loc
             slot.ForceLocationTo(loc)
-            if slot.GetLocation() != loc
+            if !DPLC:Plugin.SetAliasText(self, DEST_SLOT_FIRST_ALIAS + i, loc)
                 missing += 1
             endif
         else
             slot.Clear()
+            DPLC:Plugin.SetAliasText(self, DEST_SLOT_FIRST_ALIAS + i, None)
             if i < count
                 missing += 1
             endif
@@ -234,6 +236,7 @@ Function SetChosenDestination(string asNode)
     else
         chosen.Clear()
     endif
+    DPLC:Plugin.SetAliasText(self, DEST_CHOSEN_ALIAS, loc)
 EndFunction
 
 Location Function NodeLocation(string asNode)

@@ -342,6 +342,46 @@ std::int32_t NodeLocationID(std::monostate, RE::BSFixedString a_node) {
     return static_cast<std::int32_t>(id);
 }
 
+// Sets the name `<Alias=...>` prints for one of a quest's aliases (None clears it).
+// Messages do not read the live alias: they read the quest instance's stored text,
+// which the engine only writes for "Stores Text" aliases, so ForceLocationTo alone
+// shows "[...]". This writes that entry and marks the alias as storing text.
+bool SetAliasText(std::monostate, RE::TESQuest* a_quest, std::int32_t a_aliasID, RE::TESForm* a_form) {
+    if (!a_quest || a_aliasID < 0) return false;
+    const auto aliasID = static_cast<std::uint32_t>(a_aliasID);
+    bool known = false;
+    for (auto* alias : a_quest->aliases) {
+        if (alias && alias->aliasID == aliasID) {
+            alias->flags.set(RE::BGSBaseAlias::FLAGS::kStoreName);
+            known = true;
+        }
+    }
+    if (!known) return false;
+
+    RE::BGSQuestInstanceText* text = nullptr;
+    for (auto* t : a_quest->instanceData) {
+        if (t && t->id == a_quest->currentInstanceID) text = t;
+    }
+    if (!text) {
+        void* mem = RE::calloc(1, sizeof(RE::BGSQuestInstanceText));
+        if (!mem) return false;
+        text = new (mem) RE::BGSQuestInstanceText();
+        text->id = a_quest->currentInstanceID;
+        a_quest->instanceData.push_back(text);
+        Log("Created quest instance text " + std::to_string(text->id));
+    }
+
+    const std::uint32_t formID = a_form ? a_form->GetFormID() : 0;
+    for (auto& s : text->stringData) {
+        if (s.aliasID == aliasID) {
+            s.fullNameFormID = formID;
+            return true;
+        }
+    }
+    text->stringData.push_back({aliasID, formID});
+    return true;
+}
+
 RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -450,6 +490,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NodeLocationFile);
     BIND(NodeLocationID);
     BIND(NodeName);
+    BIND(SetAliasText);
     BIND(LairWithLootNear);
     BIND(TakeLootItems);
     BIND(LastLootCounts);

@@ -57,6 +57,7 @@ string Function DestinationAt(string asOrigin, int aiIndex) global native
 string Function NodeLocationFile(string asNode) global native
 int Function NodeLocationID(string asNode) global native
 string Function NodeName(string asNode) global native
+bool Function SetAliasText(Quest akQuest, int aiAliasID, Form akForm) global native  ; name <Alias=...> prints; None clears
 string Function LairWithLootNear(float afX, float afY, float afRadius) global native
 Form[] Function TakeLootItems(string asLair) global native
 int[] Function LastLootCounts() global native

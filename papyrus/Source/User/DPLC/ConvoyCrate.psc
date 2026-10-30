@@ -57,16 +57,11 @@ Event OnActivate(ObjectReference akActionRef)
         DestinationNode = DPLC:Plugin.DestinationAt(origin, 0)
     endif
     ctl.SetChosenDestination(DestinationNode)
-    ShowDestination()
 
     int choice = DPLC_ConvoyCrateMenu.Show()
     while choice == BUTTON_CHANGE
-        ; In game <Alias=...> in the crate's messages shows "[...]" or blank buttons
-        ; even with the alias filled, so "Change destination" steps through the list
-        ; and names the pick in a HUD notification (visible above the message box).
-        DestinationNode = NextDestination(origin, DestinationNode)
+        PickDestination(ctl, origin)
         ctl.SetChosenDestination(DestinationNode)
-        ShowDestination()
         Utility.Wait(0.1)  ; let the previous box close before the next one opens
         choice = DPLC_ConvoyCrateMenu.Show()
     endwhile
@@ -97,28 +92,8 @@ bool Function IsDestination(string asOrigin, string asNode)
     return false
 EndFunction
 
-Function ShowDestination()
-    if DestinationNode != ""
-        Debug.Notification("Destination: " + DPLC:Plugin.NodeName(DestinationNode))
-    endif
-EndFunction
-
-; The destination after asNode in the list for asOrigin, wrapping to the first.
-string Function NextDestination(string asOrigin, string asNode)
-    int count = DPLC:Plugin.DestinationCount(asOrigin)
-    int i = 0
-    while i < count
-        if DPLC:Plugin.DestinationAt(asOrigin, i) == asNode
-            return DPLC:Plugin.DestinationAt(asOrigin, (i + 1) % count)
-        endif
-        i += 1
-    endwhile
-    return DPLC:Plugin.DestinationAt(asOrigin, 0)
-EndFunction
-
 ; Destination list: slot n is DestinationAt(origin, n); the button after the shown
-; slots (and any index past DEST_SLOTS) is Back. Unused for now: the menu's
-; <Alias=DestSlotN> buttons show blank in game (see NextDestination).
+; slots (and any index past DEST_SLOTS) is Back.
 Function PickDestination(DPLC:Controller akCtl, string asOrigin)
     Game.GetPlayer().SetValue(DPLC_DestinationSlots, akCtl.FillDestinationSlots(asOrigin) as float)
     Utility.Wait(0.1)
@@ -128,8 +103,7 @@ Function PickDestination(DPLC:Controller akCtl, string asOrigin)
     endif
     string picked = DPLC:Plugin.DestinationAt(asOrigin, choice)
     if picked != ""
-        DestinationNode = picked
-        Debug.Notification("Destination: " + DPLC:Plugin.NodeName(picked))
+        DestinationNode = picked  ; the main menu shows it next
     endif
 EndFunction
 
