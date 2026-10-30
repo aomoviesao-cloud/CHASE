@@ -60,7 +60,25 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
   the escort routs (half as many get home; "escort broke and ran"). Round 3 adds
   morale in the 3D fights (our soldiers can flee too) and for garrisons/assaults.
 
+## Quest factions and remnants (round 4, owner's decisions 2026-10-30)
+| Faction | Friendly / led | Hostile | Destroyed |
+|---|---|---|---|
+| Minutemen | recruiting; artillery near the Castle after Old Guns | - | - |
+| Brotherhood | patrols: highway ambushes x0.6 (member) | its zones threaten | remnant zones fade (~45 days) |
+| Railroad | intel: ambushes x0.75 (member) | its zones threaten | gone (no remnant to speak of) |
+| Institute | synths for a Director | synth raids anywhere (teleport) | raids stop; remnant zones fade; Director keeps the synths he has |
+- Standings come from quests (Shadow of Steel, Road to Freedom; endings: Airship
+  Down / Rockets' Red Glare, End of the Line / A Loose End, The Nuclear Option x3)
+  and `Faction.IsPlayerEnemy()`; IDs checked against the strings file.
+- Zones of quest factions (`faction` brotherhood/railroad/institute in zones.json)
+  only threaten while hostile or as a fading remnant. None exist yet: they need
+  real positions (CK part D).
+- Open question for the owner: the Institute counts as hostile whenever its
+  faction is the player's enemy, which may be early in the game.
+
 ## Status
+- Round 4 code done 2026-10-30, not yet seen in game: faction standings, remnants,
+  perks, synth raids, artillery (save v6, 40 unit tests).
 - Round 2b code done 2026-10-30 (rank rule, synth pool, morale; save v5, 36 unit
   tests); CK part F updated: escort menu 5 lines / 8 buttons, crate menu shows
   power and morale. Quest IDs re-checked against the strings file (the old

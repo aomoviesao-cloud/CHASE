@@ -45,6 +45,7 @@ struct Caravan {
     GameHours departedAt = 0.0;
     GameHours attackDeadline = 0.0;
     int attackerZone = -1;
+    std::string attackerFaction;
     double attackPower = 0.0;
     double winChance = 0.0;
 
@@ -142,6 +143,22 @@ GameHours sosTravelHours(const Balance& b, double distance, double timescale);
 // the travel time plus the margin, a strong escort longer, a weak one shorter.
 GameHours sosHoldHours(const Balance& b, GameHours travelHours, double winChance);
 
+// Where the player stands with a quest faction (brotherhood, railroad, institute),
+// as the game layer reads it from quests. Absent = not in the Commonwealth yet.
+enum class FactionStanding : std::uint8_t {
+    Absent,
+    Friendly,
+    Neutral,
+    Hostile,
+    Destroyed,  // a remnant fades, then nothing
+};
+
+struct FactionState {
+    std::string id;
+    FactionStanding standing = FactionStanding::Absent;
+    double remnant = 0.0;  // 1 when destroyed, fades to 0
+};
+
 struct LootEntry {
     NodeIndex lair = kInvalidNode;  // kInvalidNode if the faction has no lair node
     std::string faction;
@@ -223,6 +240,18 @@ public:
     // Institute synths: a separate pool, produced at Balance::synthPerDay once the
     // player is the Institute's Director.
     void setSynthProduction(bool on) { synthProduction_ = on; }
+
+    // Quest factions (round 4). Their zones only threaten while Hostile or as a
+    // fading remnant; Friendly Brotherhood/Railroad lower ambush rates; a Hostile
+    // Institute raids anywhere; Minutemen artillery helps fights near the Castle.
+    void setFactionStanding(const std::string& faction, FactionStanding s);
+    const FactionState* faction(const std::string& faction) const;
+    void setArtillery(bool on) { artillery_ = on; }
+    bool artilleryCovers(Vec2 p) const;
+    // Multiplier on the ambush rate of an edge from friendly factions.
+    double ambushRateFactor(const RoadEdge& edge) const;
+    // Recomputes InfluenceZone::activity; call after replacing the zones.
+    void updateZoneActivity();
     double synths() const { return synths_; }
     void returnSynths(double n);
     // Moves soldiers between the pool and a player sector's garrison (negative =
@@ -252,7 +281,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 5;  // 2: clearedUntil, 3: war, 4: escorts, 5: synths/morale
+    static constexpr std::uint32_t kSaveVersion = 6;  // 3: war, 4: escorts, 5: synths/morale, 6: factions
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -260,7 +289,8 @@ public:
 private:
     Caravan* findCaravan(CaravanId id);
     void stepCaravan(Caravan& c, double dt);
-    void startAmbush(Caravan& c, GameHours when);
+    // faction/attack empty/0: from the edge's dominant zone.
+    void startAmbush(Caravan& c, GameHours when, const std::string& faction = {}, double attack = 0.0);
     void resolveAmbush(Caravan& c, bool won, double survival, GameHours when);
     void raid(Caravan& c, GameHours when);
     void deliver(Caravan& c, GameHours when);
@@ -269,6 +299,8 @@ private:
     double rateAt(const std::array<double, kThreatLevels>& table, double threat) const;
     void removeFinished();
     void stepWar(double dt);
+    void stepFactions(double dt);
+    FactionStanding standingOf(const std::string& faction) const;
     void startZoneAttack(int zone, double rateFactor);
     void loseZone(int zone, bool withdrawn);
     double zoneDefense(int zone) const;
@@ -293,6 +325,8 @@ private:
     double recruitBonus_ = 0.0;
     double synths_ = 0.0;
     bool synthProduction_ = false;
+    bool artillery_ = false;
+    std::vector<FactionState> factions_;
 };
 
 }  // namespace dplc

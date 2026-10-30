@@ -58,6 +58,18 @@
   "moraleGearBonus": 10,
   "moraleMixedPenalty": 25,
   "routMorale": 35,
+  // Quest factions: a destroyed faction's remnant fades by this per day; friendly
+  // Brotherhood patrols cut highway ambushes, friendly Railroad intel cuts all
+  // ambushes; a hostile Institute raids anywhere; Minutemen artillery (after Old
+  // Guns) adds artilleryPower to fights within artilleryRange of artilleryNode.
+  "remnantDecayPerDay": 0.0222,
+  "bosPatrolCover": 0.4,
+  "railroadIntel": 0.25,
+  "synthRaidPerDay": 0.05,
+  "synthRaidPower": 40,
+  "artilleryNode": "castle",
+  "artilleryRange": 20000,
+  "artilleryPower": 20,
   // residual: threat left in a lost sector; retreatShare: strength that regroups
   // in the faction's nearest sector (organized armies); routResidual: stragglers
   // after a decisive defeat; attackPerDay: frontline counterattacks per day.

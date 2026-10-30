@@ -21,6 +21,10 @@ float Function EscortPower(float afMinutemen, float afSynths, float afSettlers, 
 float Function EscortMorale(float afMinutemen, float afSynths, float afSettlers, float afSettlerGear, float afProgressBonus, float afGear) global native
 float Function RecruitBonus() global native
 Function SetSynthProduction(bool abOn) global native
+; Quest factions ("brotherhood", "railroad", "institute"): 0 absent, 1 friendly,
+; 2 neutral, 3 hostile, 4 destroyed (a remnant fades). Artillery: after Old Guns.
+Function SetFactionStanding(string asFaction, int aiStanding) global native
+Function SetArtillery(bool abOn) global native
 float Function Synths() global native
 bool Function CancelConvoy(int aiConvoy) global native
 bool Function PlayerEngaged(int aiConvoy) global native

@@ -96,10 +96,23 @@ struct Balance {
     double moraleMixedPenalty = 25.0;
     double routMorale = 35.0;
 
+    // Faction quests (docs/PHASE2_DESIGN.md, round 4). Destroyed factions leave a
+    // remnant that fades by remnantDecayPerDay (1 = full strength).
+    double remnantDecayPerDay = 1.0 / 45.0;
+    double bosPatrolCover = 0.4;   // friendly Brotherhood: fewer ambushes on highways
+    double railroadIntel = 0.25;   // friendly Railroad: fewer ambushes everywhere
+    double synthRaidPerDay = 0.05; // hostile Institute: raids anywhere, per caravan
+    double synthRaidPower = 40.0;
+    std::string artilleryNode = "castle";  // Minutemen artillery after Old Guns
+    double artilleryRange = 20000.0;
+    double artilleryPower = 20.0;
+
     std::vector<Doctrine> doctrines{
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8},
         {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2},
         {"supermutants", 0.3, 0.0, 0.3, 0.20, 1.5},
+        {"brotherhood", 0.1, 0.5, 0.5, 0.20, 1.6},
+        {"institute", 0.2, 0.0, 0.2, 0.15, 1.4},
     };
     // Doctrine of a faction (case-insensitive); a neutral default if unknown (below).
 

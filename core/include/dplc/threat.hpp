@@ -16,6 +16,8 @@ struct InfluenceZone {
     double radius = 8192.0;
     double strength = 3.0;   // 0..5 at full influence
     double modifier = 1.0;   // runtime: lowered when lairs are cleared, saved
+    double activity = 1.0;   // runtime, derived: quest factions are only active while
+                             // hostile (1) or a remnant (fading); 0 otherwise
 
     // War layer (runtime, saved). See docs/PHASE2_DESIGN.md.
     bool playerHeld = false;     // taken by the player; `faction` wants it back

@@ -169,6 +169,24 @@ void SetSynthProduction(std::monostate, bool a_on) {
     if (rt.Loaded()) rt.Sim().setSynthProduction(a_on);
 }
 
+// Quest factions: 0 absent, 1 friendly, 2 neutral, 3 hostile, 4 destroyed.
+void SetFactionStanding(std::monostate, RE::BSFixedString a_faction, std::int32_t a_standing) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_standing < 0 || a_standing > static_cast<std::int32_t>(FactionStanding::Destroyed)) return;
+    const auto standing = static_cast<FactionStanding>(a_standing);
+    const FactionState* before = rt.Sim().faction(a_faction.c_str());
+    if (!before || before->standing != standing)
+        Log(std::string("Faction ") + a_faction.c_str() + " -> " + std::to_string(a_standing));
+    rt.Sim().setFactionStanding(a_faction.c_str(), standing);
+}
+
+void SetArtillery(std::monostate, bool a_on) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setArtillery(a_on);
+}
+
 float Synths(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -723,6 +741,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EscortMorale);
     BIND(SetSynthProduction);
     BIND(Synths);
+    BIND(SetFactionStanding);
+    BIND(SetArtillery);
     BIND(RecruitBonus);
     BIND(LairCleared);
     BIND(LairRespawned);

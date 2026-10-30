@@ -683,6 +683,99 @@ TEST(escort_soldiers_leave_and_return_to_the_pool) {
     CHECK_NEAR(sim.manpower(), 10.0, 1e-9);
 }
 
+TEST(quest_faction_zones_follow_standing_and_fade) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.remnantDecayPerDay = 0.1;  // gone in 10 days
+    LogisticsSim sim(g, b);
+    InfluenceZone bos = raiderZone();
+    bos.faction = "brotherhood";
+    sim.threat().zones().push_back(bos);
+    sim.updateZoneActivity();
+    const EdgeIndex ab = edgeBetween(g, "a", "bridge");
+    CHECK_NEAR(sim.threat().edgeThreat(ab), 0.0, 1e-12);  // not in the Commonwealth yet
+
+    sim.setFactionStanding("brotherhood", FactionStanding::Hostile);
+    const double hostile = sim.threat().edgeThreat(ab);
+    CHECK(hostile > 0.0);
+    sim.setFactionStanding("brotherhood", FactionStanding::Friendly);
+    CHECK_NEAR(sim.threat().edgeThreat(ab), 0.0, 1e-12);
+
+    sim.setFactionStanding("brotherhood", FactionStanding::Destroyed);  // remnant
+    CHECK_NEAR(sim.threat().edgeThreat(ab), hostile, 1e-9);
+    sim.advance(24.0 * 5);
+    const double half = sim.threat().edgeThreat(ab);
+    CHECK(half > 0.0 && half < hostile);
+    sim.advance(24.0 * 6);
+    CHECK_NEAR(sim.threat().edgeThreat(ab), 0.0, 1e-12);
+    CHECK_NEAR(sim.faction("brotherhood")->remnant, 0.0, 1e-12);
+    sim.setFactionStanding("brotherhood", FactionStanding::Destroyed);  // no second remnant
+    CHECK_NEAR(sim.faction("brotherhood")->remnant, 0.0, 1e-12);
+}
+
+TEST(friendly_factions_lower_ambush_rates) {
+    RoadGraph g = makeGraph();
+    g.addNode({"hw", "Highway end", NodeKind::Junction, {0, -20000}, 0.0, "", ""});
+    const EdgeIndex highway = g.addEdge("sanctuary", "hw", RoadKind::Highway);
+    const EdgeIndex street = edgeBetween(g, "a", "bridge");
+    Balance b;
+    LogisticsSim sim(g, b);
+    CHECK_NEAR(sim.ambushRateFactor(g.edge(highway)), 1.0, 1e-12);
+    sim.setFactionStanding("brotherhood", FactionStanding::Friendly);
+    CHECK_NEAR(sim.ambushRateFactor(g.edge(highway)), 1.0 - b.bosPatrolCover, 1e-12);
+    CHECK_NEAR(sim.ambushRateFactor(g.edge(street)), 1.0, 1e-12);  // patrols keep to highways
+    sim.setFactionStanding("railroad", FactionStanding::Friendly);
+    CHECK_NEAR(sim.ambushRateFactor(g.edge(street)), 1.0 - b.railroadIntel, 1e-12);
+    sim.setFactionStanding("railroad", FactionStanding::Destroyed);  // intel gone
+    CHECK_NEAR(sim.ambushRateFactor(g.edge(street)), 1.0, 1e-12);
+}
+
+TEST(hostile_institute_raids_anywhere_and_artillery_helps) {
+    RoadGraph g = makeGraph();  // no zones at all: no threat anywhere
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;
+    b.synthRaidPerDay = 1000.0;
+    for (bool hostile : {false, true}) {
+        LogisticsSim sim(g, b, 9);
+        if (hostile) sim.setFactionStanding("institute", FactionStanding::Hostile);
+        CHECK(sim.dispatch(order("sanctuary", "depot", someCargo())));
+        sim.advance(1.0);
+        bool synths = false;
+        for (const auto& e : sim.drainEvents())
+            synths |= e.type == EventType::AmbushStarted && e.faction == "institute";
+        CHECK(synths == hostile);
+    }
+
+    Balance art = b;
+    art.artilleryNode = "sanctuary";
+    art.artilleryRange = 25000;
+    LogisticsSim sim(g, art);
+    CHECK(!sim.artilleryCovers({0, 0}));  // not until Old Guns
+    sim.setArtillery(true);
+    CHECK(sim.artilleryCovers({20000, 0}));
+    CHECK(!sim.artilleryCovers({60000, 0}));
+}
+
+TEST(faction_state_survives_save_load) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim a(g, b);
+    a.setFactionStanding("brotherhood", FactionStanding::Destroyed);
+    a.setFactionStanding("railroad", FactionStanding::Friendly);
+    a.setArtillery(true);
+    a.advance(24.0);
+    ByteWriter w;
+    a.save(w);
+    LogisticsSim restored(g, b);
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(r.atEnd());
+    CHECK(restored.faction("brotherhood")->standing == FactionStanding::Destroyed);
+    CHECK_NEAR(restored.faction("brotherhood")->remnant, a.faction("brotherhood")->remnant, 1e-12);
+    CHECK(restored.faction("railroad")->standing == FactionStanding::Friendly);
+    CHECK(restored.artilleryCovers(g.node(g.find("sanctuary")).pos) == a.artilleryCovers(g.node(g.find("sanctuary")).pos));
+}
+
 // Saves from before the war layer still load; a lair cleared in v2 is now held.
 TEST(old_saves_still_load) {
     RoadGraph g = makeGraph();

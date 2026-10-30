@@ -239,6 +239,15 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "moraleGearBonus", out.moraleGearBonus, report);
     readNumber(j, "moraleMixedPenalty", out.moraleMixedPenalty, report);
     readNumber(j, "routMorale", out.routMorale, report);
+    readNumber(j, "remnantDecayPerDay", out.remnantDecayPerDay, report);
+    readNumber(j, "bosPatrolCover", out.bosPatrolCover, report);
+    readNumber(j, "railroadIntel", out.railroadIntel, report);
+    readNumber(j, "synthRaidPerDay", out.synthRaidPerDay, report);
+    readNumber(j, "synthRaidPower", out.synthRaidPower, report);
+    readNumber(j, "artilleryRange", out.artilleryRange, report);
+    readNumber(j, "artilleryPower", out.artilleryPower, report);
+    if (j.contains("artilleryNode") && j["artilleryNode"].is_string())
+        out.artilleryNode = j["artilleryNode"].get<std::string>();
     if (j.contains("doctrine") && j["doctrine"].is_object()) {
         for (const auto& [faction, d] : j["doctrine"].items()) {
             if (!d.is_object()) continue;

@@ -64,6 +64,82 @@ double moraleFactor(double morale) {
     return 0.75 + 0.5 * std::clamp(morale, 0.0, 100.0) / 100.0;
 }
 
+// ---------------------------------------------------------------- quest factions
+
+namespace {
+bool isQuestFaction(const std::string& f) {
+    return sameId(f, "brotherhood") || sameId(f, "railroad") || sameId(f, "institute");
+}
+}  // namespace
+
+FactionStanding LogisticsSim::standingOf(const std::string& f) const {
+    for (const auto& s : factions_)
+        if (sameId(s.id, f)) return s.standing;
+    return FactionStanding::Absent;
+}
+
+const FactionState* LogisticsSim::faction(const std::string& f) const {
+    for (const auto& s : factions_)
+        if (sameId(s.id, f)) return &s;
+    return nullptr;
+}
+
+void LogisticsSim::setFactionStanding(const std::string& f, FactionStanding standing) {
+    FactionState* state = nullptr;
+    for (auto& s : factions_)
+        if (sameId(s.id, f)) state = &s;
+    if (!state) {
+        factions_.push_back({f, FactionStanding::Absent, 0.0});
+        state = &factions_.back();
+    }
+    if (standing == FactionStanding::Destroyed && state->standing != FactionStanding::Destroyed)
+        state->remnant = 1.0;  // the troops left outside when it fell
+    if (standing != FactionStanding::Destroyed) state->remnant = 0.0;
+    state->standing = standing;
+    updateZoneActivity();
+}
+
+void LogisticsSim::updateZoneActivity() {
+    bool changed = false;
+    for (auto& z : threat_.zones()) {
+        double a = 1.0;
+        if (isQuestFaction(z.faction)) {
+            const FactionState* s = faction(z.faction);
+            const FactionStanding st = s ? s->standing : FactionStanding::Absent;
+            a = st == FactionStanding::Hostile ? 1.0 : st == FactionStanding::Destroyed ? s->remnant : 0.0;
+        }
+        if (std::fabs(a - z.activity) > 0.01 || (a == 0.0) != (z.activity == 0.0)) {
+            z.activity = a;
+            changed = true;
+        }
+    }
+    if (changed) threat_.rebuild();
+}
+
+void LogisticsSim::stepFactions(double dt) {
+    bool fading = false;
+    for (auto& s : factions_) {
+        if (s.standing != FactionStanding::Destroyed || s.remnant <= 0.0) continue;
+        s.remnant = std::max(0.0, s.remnant - dt / 24.0 * balance_.remnantDecayPerDay);
+        fading = true;
+    }
+    if (fading) updateZoneActivity();
+}
+
+double LogisticsSim::ambushRateFactor(const RoadEdge& edge) const {
+    double f = 1.0;
+    if (standingOf("railroad") == FactionStanding::Friendly) f *= 1.0 - balance_.railroadIntel;
+    if (standingOf("brotherhood") == FactionStanding::Friendly && edge.road == RoadKind::Highway)
+        f *= 1.0 - balance_.bosPatrolCover;
+    return std::max(0.0, f);
+}
+
+bool LogisticsSim::artilleryCovers(Vec2 p) const {
+    if (!artillery_) return false;
+    const NodeIndex n = graph_.find(balance_.artilleryNode);
+    return n != kInvalidNode && distance(graph_.node(n).pos, p) <= balance_.artilleryRange;
+}
+
 void LogisticsSim::returnSynths(double n) {
     synths_ = std::min(balance_.synthCap, synths_ + std::max(0.0, n));
 }
@@ -322,7 +398,8 @@ bool LogisticsSim::isFrontline(int zone) const {
 
 double LogisticsSim::zoneDefense(int zone) const {
     const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
-    double defense = z.garrison * balance_.troopPower;
+    double defense = z.garrison * balance_.troopPower +
+                     (artilleryCovers(z.center) ? balance_.artilleryPower : 0.0);
     for (const auto& cp : threat_.checkpoints())
         if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= z.radius)
             defense += cp.strength * balance_.checkpointDefense;
@@ -516,6 +593,7 @@ void LogisticsSim::advance(GameHours delta) {
         }
 
         stepWar(dt);
+        stepFactions(dt);
     }
 }
 
@@ -555,13 +633,17 @@ void LogisticsSim::stepCaravan(Caravan& c, double dt) {
         const double threat = threat_.edgeThreat(step.edge);
         const GameHours sliceStart = now_ + (dt - budget);
 
-        // Ambush roll for this slice of exposure.
-        const double ambushRate = rateAt(balance_.ambushPerHour, threat);
-        if (rng_.chance(Rng::hazard(ambushRate, slice))) {
+        // Ambush roll for this slice of exposure; a hostile Institute can strike
+        // anywhere, threat or not.
+        const double ambushRate = rateAt(balance_.ambushPerHour, threat) * ambushRateFactor(edge);
+        const bool synthRaid = standingOf("institute") == FactionStanding::Hostile &&
+                               rng_.chance(Rng::hazard(balance_.synthRaidPerDay / 24.0, slice));
+        if (synthRaid || rng_.chance(Rng::hazard(ambushRate, slice))) {
             const double frac = rng_.uniform();
             applyAttrition(c, rateAt(balance_.attritionPerHour, threat), slice * frac);
             c.progress += speed * slice * frac;
-            startAmbush(c, sliceStart + slice * frac);
+            if (synthRaid) startAmbush(c, sliceStart + slice * frac, "institute", balance_.synthRaidPower);
+            else startAmbush(c, sliceStart + slice * frac);
             return;
         }
 
@@ -591,16 +673,20 @@ void LogisticsSim::applyAttrition(Caravan& c, double rate, double dt) {
     c.cargo.compact();
 }
 
-void LogisticsSim::startAmbush(Caravan& c, GameHours when) {
+void LogisticsSim::startAmbush(Caravan& c, GameHours when, const std::string& faction, double attackOverride) {
     const RouteStep& step = c.route.steps[c.stepIndex];
     const ThreatSample& sample = threat_.edgeSample(step.edge);
     const CarrierSpec& spec = balance_.carrier(c.carrier);
 
-    const double defense = c.escortPower + spec.armor * c.carrierCount;
-    const double attack = std::max(0.1, sample.value * balance_.attackPerStrength);
+    const double defense = c.escortPower + spec.armor * c.carrierCount +
+                           (artilleryCovers(caravanPos(c)) ? balance_.artilleryPower : 0.0);
+    const double attack = attackOverride > 0.0 ? attackOverride
+                                               : std::max(0.1, sample.value * balance_.attackPerStrength);
 
     c.state = CaravanState::UnderAttack;
-    c.attackerZone = sample.zoneIndex;
+    c.attackerZone = attackOverride > 0.0 ? -1 : sample.zoneIndex;
+    c.attackerFaction = !faction.empty() ? faction
+                        : sample.zoneIndex >= 0 ? threat_.zones()[sample.zoneIndex].faction : std::string();
     c.attackPower = attack;
     c.winChance = defense / (defense + attack);
     const double hold = std::clamp(balance_.baseHoldHours * (defense + kEps) / attack,
@@ -614,7 +700,7 @@ void LogisticsSim::startAmbush(Caravan& c, GameHours when) {
     e.time = when;
     e.pos = caravanPos(c);
     e.node = step.to;
-    if (sample.zoneIndex >= 0) e.faction = threat_.zones()[sample.zoneIndex].faction;
+    e.faction = c.attackerFaction;
     e.holdHours = hold;
     e.winChance = c.winChance;
     emit(std::move(e));
@@ -636,6 +722,7 @@ void LogisticsSim::resolveAmbush(Caravan& c, bool won, double survival, GameHour
 
     c.state = CaravanState::EnRoute;
     c.attackerZone = -1;
+    c.attackerFaction.clear();
     // The escort pays for the win; the survivors march on with less power.
     if (c.escortTroops + c.escortSynths > 0.0) {
         const double kept = std::clamp(1.0 - balance_.garrisonLossOnWin * (1.0 - c.winChance) * 2.0, 0.0, 1.0);
@@ -660,9 +747,9 @@ void LogisticsSim::resolveAmbush(Caravan& c, bool won, double survival, GameHour
 
 void LogisticsSim::raid(Caravan& c, GameHours when) {
     const Vec2 pos = caravanPos(c);
-    std::string faction;
-    if (c.attackerZone >= 0 && static_cast<std::size_t>(c.attackerZone) < threat_.zones().size())
-        faction = threat_.zones()[c.attackerZone].faction;
+    std::string faction = c.attackerFaction;
+    if (faction.empty() && c.attackerZone >= 0 && static_cast<std::size_t>(c.attackerZone) < threat_.zones().size())
+        faction = threat_.zones()[c.attackerZone].faction;  // saves from before v6
 
     LootEntry entry;
     entry.faction = faction;
@@ -789,6 +876,9 @@ void LogisticsSim::reset() {
     recruitBonus_ = 0.0;
     synths_ = 0.0;
     synthProduction_ = false;
+    artillery_ = false;
+    factions_.clear();
+    updateZoneActivity();
     threat_.rebuild();
 }
 
@@ -853,6 +943,13 @@ void LogisticsSim::save(ByteWriter& w) const {
     w.f64(recruitBonus_);
     w.f64(synths_);  // v5
     w.u8(synthProduction_ ? 1 : 0);
+    w.u8(artillery_ ? 1 : 0);  // v6
+    w.u32(static_cast<std::uint32_t>(factions_.size()));
+    for (const auto& f : factions_) {
+        w.str(f.id);
+        w.u8(static_cast<std::uint8_t>(f.standing));
+        w.f64(f.remnant);
+    }
 
     // zones: modifier and war state
     w.u32(static_cast<std::uint32_t>(threat_.zones().size()));
@@ -903,6 +1000,7 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.f64(c.escortTroops);  // v4
         w.f64(c.escortSynths);  // v5
         w.f64(c.morale);
+        w.str(c.attackerFaction);  // v6
     }
 
     // loot ledger
@@ -949,6 +1047,20 @@ bool LogisticsSim::load(ByteReader& r) {
         if (!r.f64(synths_) || !r.u8(production)) return fail();
         synthProduction_ = production != 0;
     }
+    if (version >= 6) {
+        std::uint8_t art = 0;
+        std::uint32_t nf = 0;
+        if (!r.u8(art) || !r.count(nf)) return fail();
+        artillery_ = art != 0;
+        for (std::uint32_t i = 0; i < nf; ++i) {
+            FactionState f;
+            std::uint8_t standing = 0;
+            if (!r.str(f.id) || !r.u8(standing) || !r.f64(f.remnant)) return fail();
+            if (standing > static_cast<std::uint8_t>(FactionStanding::Destroyed)) return fail();
+            f.standing = static_cast<FactionStanding>(standing);
+            factions_.push_back(std::move(f));
+        }
+    }
 
     std::uint32_t n = 0;
     if (!r.count(n)) return fail();
@@ -990,6 +1102,7 @@ bool LogisticsSim::load(ByteReader& r) {
         cp.node = graph_.find(node);
         if (cp.node != kInvalidNode) threat_.checkpoints().push_back(cp);
     }
+    updateZoneActivity();
     threat_.rebuild();
 
     if (!r.count(n)) return fail();
@@ -1011,6 +1124,7 @@ bool LogisticsSim::load(ByteReader& r) {
             return fail();
         if (version >= 4 && !r.f64(c.escortTroops)) return fail();
         if (version >= 5 && (!r.f64(c.escortSynths) || !r.f64(c.morale))) return fail();
+        if (version >= 6 && !r.str(c.attackerFaction)) return fail();
         if (carrier > static_cast<std::uint8_t>(CarrierKind::Robot) ||
             state > static_cast<std::uint8_t>(CaravanState::Relieved))
             return fail();

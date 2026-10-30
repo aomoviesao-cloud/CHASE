@@ -29,7 +29,7 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
     double raw = 0.0;
     for (std::size_t i = 0; i < zones_.size(); ++i) {
         const auto& z = zones_[i];
-        const double v = std::max(0.0, z.strength * z.modifier) *
+        const double v = std::max(0.0, z.strength * z.modifier * z.activity) *
                          falloff(distance(p, z.center), z.radius);
         if (v > raw) {
             raw = v;

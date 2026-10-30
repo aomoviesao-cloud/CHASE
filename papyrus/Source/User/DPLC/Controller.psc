@@ -652,7 +652,75 @@ Function UpdateRecruitment()
         endif
     endif
     DPLC:Plugin.SetRecruitment(settlements, bonus)
-    DPLC:Plugin.SetSynthProduction(QuestDone(INST308_NUCLEAR_FAMILY))
+    DPLC:Plugin.SetSynthProduction(QuestDone(INST308_NUCLEAR_FAMILY) && !InstituteDestroyed())
+    DPLC:Plugin.SetArtillery(QuestDone(MIN03_OLD_GUNS))
+    UpdateFactions()
+EndFunction
+
+; ---------------------------------------------------------------- quest factions
+; Read only, from quests and faction hostility (docs/PHASE2_DESIGN.md, round 4).
+int STANDING_ABSENT = 0 Const
+int STANDING_FRIENDLY = 1 Const
+int STANDING_NEUTRAL = 2 Const
+int STANDING_HOSTILE = 3 Const
+int STANDING_DESTROYED = 4 Const
+int BOS_FACTION = 0x0005DE41 Const
+int RAILROAD_FACTION = 0x000994F6 Const
+int INSTITUTE_FACTION = 0x0005E558 Const
+int BOS201_SHADOW_OF_STEEL = 0x0002BF21 Const      ; the Prydwen arrives
+int RR101_ROAD_TO_FREEDOM = 0x000459D2 Const       ; the player finds the Railroad
+int INST306_END_OF_THE_LINE = 0x000AC7B3 Const     ; Institute destroys the Railroad
+int BOSM04_A_LOOSE_END = 0x000ADCE5 Const          ; Brotherhood destroys the Railroad
+int INST307_AIRSHIP_DOWN = 0x000BACFF Const        ; Prydwen destroyed (Institute)
+int RR303_ROCKETS_RED_GLARE = 0x00043275 Const     ; Prydwen destroyed (Railroad)
+int MQ302BOS_NUCLEAR_OPTION = 0x0010C64B Const     ; Institute destroyed
+int MQ302MIN_NUCLEAR_OPTION = 0x0010C64A Const
+int MQ302RR_NUCLEAR_OPTION = 0x0010C64C Const
+
+Function UpdateFactions()
+    int bos = STANDING_ABSENT
+    if QuestDone(INST307_AIRSHIP_DOWN) || QuestDone(RR303_ROCKETS_RED_GLARE)
+        bos = STANDING_DESTROYED
+    elseif QuestStarted(BOS201_SHADOW_OF_STEEL)
+        bos = Standing(BOS_FACTION)
+    endif
+    DPLC:Plugin.SetFactionStanding("brotherhood", bos)
+
+    int railroad = STANDING_ABSENT
+    if QuestDone(INST306_END_OF_THE_LINE) || QuestDone(BOSM04_A_LOOSE_END)
+        railroad = STANDING_DESTROYED
+    elseif QuestDone(RR101_ROAD_TO_FREEDOM)
+        railroad = Standing(RAILROAD_FACTION)
+    endif
+    DPLC:Plugin.SetFactionStanding("railroad", railroad)
+
+    int institute = Standing(INSTITUTE_FACTION)  ; known from the start of the game
+    if InstituteDestroyed()
+        institute = STANDING_DESTROYED
+    endif
+    DPLC:Plugin.SetFactionStanding("institute", institute)
+EndFunction
+
+bool Function InstituteDestroyed()
+    return QuestDone(MQ302BOS_NUCLEAR_OPTION) || QuestDone(MQ302MIN_NUCLEAR_OPTION) || QuestDone(MQ302RR_NUCLEAR_OPTION)
+EndFunction
+
+; Hostile if the faction is the player's enemy, friendly if he is a member.
+int Function Standing(int aiFaction)
+    Faction f = Game.GetFormFromFile(aiFaction, "Fallout4.esm") as Faction
+    if !f
+        return STANDING_ABSENT
+    elseif f.IsPlayerEnemy()
+        return STANDING_HOSTILE
+    elseif Game.GetPlayer().IsInFaction(f)
+        return STANDING_FRIENDLY
+    endif
+    return STANDING_NEUTRAL
+EndFunction
+
+bool Function QuestStarted(int aiFormID)
+    Quest q = Game.GetFormFromFile(aiFormID, "Fallout4.esm") as Quest
+    return q && (q.IsRunning() || q.IsCompleted())
 EndFunction
 
 bool Function QuestDone(int aiFormID)

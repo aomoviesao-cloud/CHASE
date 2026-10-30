@@ -100,6 +100,7 @@ bool Runtime::LoadData() {
         std::chrono::steady_clock::now().time_since_epoch().count());
     sim_ = std::make_unique<LogisticsSim>(graph_, balance_, seed);
     sim_->threat().zones() = zones_;
+    sim_->updateZoneActivity();  // quest-faction zones start inactive
     sim_->threat().rebuild();
     if (!snapshot.empty()) Load(snapshot);
 
