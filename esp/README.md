@@ -10,4 +10,5 @@ here and commit. Masters: `Fallout4.esm` only; no vanilla records are edited.
 |---|---|
 | A | `QUST DPLC_Controller` (alias `SOSTarget`, objective 10, `DPLC:Controller`) |
 | B6 | `AVIF DPLC_DestinationSlots`; `MESG DPLC_ConvoyDestinationMenu` (owner quest DPLC_Controller, buttons `<Alias=DestSlot1..9>` with `GetValue DPLC_DestinationSlots > n`, then Back); quest location aliases DestSlot1..9 (IDs 1..9) and DestChosen (10); main menu text shows `<Alias=DestChosen>` |
+| E | quest location alias `WarSector` (ID 11); `MESG DPLC_ZoneAttackMenu` (owner quest DPLC_Controller, text with `<Alias=WarSector>`, `%.0f`, `%.1f`; buttons Defend, Withdraw); Controller property `DPLC_ZoneAttackMenu` |
 | B | `MESG DPLC_ConvoyCrateMenu` (4 buttons), `CONT DPLC_ConvoyCrate` "Convoy Crate" (copy of FootLocker01, no respawn, empty, `DPLC:ConvoyCrate`), `COBJ DPLC_co_ConvoyCrate` (Furniture > Containers, steel 2, wood 4) |

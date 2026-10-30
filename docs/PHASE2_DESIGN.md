@@ -56,8 +56,9 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
   (OnLocationChange: leaving a cleared lair takes it, entering a held lair that is
   no longer cleared = counterattack; recruitment from owned workshops among the
   roads.json settlements + Min00/01/03/207/301), notifications, console helpers
-  in `DPLC:Debug` (ClearLair, Attack, Garrison, War). CK part E (WarSector alias
-  ID 11, `DPLC_ZoneAttackMenu`) pending; after it, set `QUEST_VERSION` to 3.
+  in `DPLC:Debug` (ClearLair, Attack, Garrison, War). CK part E done 2026-10-30
+  (WarSector alias ID 11, `DPLC_ZoneAttackMenu`); `QUEST_VERSION` is 3. The attack menu
+  is not yet seen in game.
 - Only two sectors have a lair with a Location (corvega, quincy); the zone map
   and positions are placeholders until CK part D.
 

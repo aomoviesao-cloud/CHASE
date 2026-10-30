@@ -57,8 +57,7 @@ int DEST_CHOSEN_ALIAS = 10 Const
 ; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
 ; quest never picks those up, so an older save restarts the quest once on load
 ; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
-; 2: DestSlot1..9, DestChosen. Bump to 3 once the WarSector alias (ID 11) is in the esp.
-int Property QUEST_VERSION = 2 AutoReadOnly
+int Property QUEST_VERSION = 3 AutoReadOnly  ; 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11)
 int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
 
 int EVENT_AMBUSH = 1 Const

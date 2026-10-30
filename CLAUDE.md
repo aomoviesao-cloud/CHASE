@@ -28,7 +28,7 @@ cycling, cargo seen in the workbench). Mod detection is logged. **Phase 2** is
 agreed with the owner: `docs/PHASE2_DESIGN.md` (territory/frontline war, faction
 doctrine, Minutemen manpower, escorts by faction, player-led assaults; Brahmin
 only). Round 1 (war layer) code done 2026-10-30, not yet seen in game; the owner
-does CK part E (`docs/CK_SETUP.md`), then bump `QUEST_VERSION` to 3. CK part D
+did CK part E 2026-10-30 (`QUEST_VERSION` 3); the attack menu is not yet seen in game. CK part D
 (real coordinates) is still needed before the 3D parts.
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the
