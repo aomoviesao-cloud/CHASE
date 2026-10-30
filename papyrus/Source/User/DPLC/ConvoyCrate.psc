@@ -57,14 +57,16 @@ Event OnActivate(ObjectReference akActionRef)
         DestinationNode = DPLC:Plugin.DestinationAt(origin, 0)
     endif
     ctl.SetChosenDestination(DestinationNode)
+    ShowDestination()
 
     int choice = DPLC_ConvoyCrateMenu.Show()
     while choice == BUTTON_CHANGE
-        ; Fallout 4 does not replace <Alias=...> on message buttons (they show blank),
-        ; only in the message text, so "Change destination" steps through the list
-        ; and the main menu text names the current pick.
+        ; In game <Alias=...> in the crate's messages shows "[...]" or blank buttons
+        ; even with the alias filled, so "Change destination" steps through the list
+        ; and names the pick in a HUD notification (visible above the message box).
         DestinationNode = NextDestination(origin, DestinationNode)
         ctl.SetChosenDestination(DestinationNode)
+        ShowDestination()
         Utility.Wait(0.1)  ; let the previous box close before the next one opens
         choice = DPLC_ConvoyCrateMenu.Show()
     endwhile
@@ -93,6 +95,12 @@ bool Function IsDestination(string asOrigin, string asNode)
         i += 1
     endwhile
     return false
+EndFunction
+
+Function ShowDestination()
+    if DestinationNode != ""
+        Debug.Notification("Destination: " + DPLC:Plugin.NodeName(DestinationNode))
+    endif
 EndFunction
 
 ; The destination after asNode in the list for asOrigin, wrapping to the first.

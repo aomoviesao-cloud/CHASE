@@ -105,7 +105,15 @@ one blank button + Back: Fallout 4 does not replace `<Alias=...>` on message
 buttons (they render empty; only the highlighted one is visible). Changed:
 "Change destination" now steps to the next settlement and reopens the main menu,
 whose text shows `<Alias=DestChosen>`. `DPLC_ConvoyDestinationMenu` and the
-DestSlot aliases stay in the esp, unused. Not yet seen in game.
+DestSlot aliases stay in the esp, unused.
+
+Next test 2026-10-30: the main menu text also shows `Destination: [...]`
+although DestChosen is filled (CrateMenu showed alias 10 = Red Rocket), so
+`<Alias=...>` does not resolve in these messages at all (cause unknown; Papyrus
+logging is off on the owner's machine). Now the crate names the current
+destination in a HUD notification when it opens and on each "Change
+destination". The `Destination:` line in `DPLC_ConvoyCrateMenu` can be removed
+in the CK later. Not yet seen in game.
 
 ## Suggested order
 1. Finish the crate: open problem above, then confirm cargo in the workbench.
