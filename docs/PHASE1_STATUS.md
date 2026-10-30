@@ -18,8 +18,8 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 |---|---|
 | Buildable crate, 4-button menu, dispatch | DONE |
 | Crate finds its own settlement | DONE |
-| Dynamic destination list menu | CHANGED: buttons cannot show alias names; "Change destination" cycles, main menu shows the name (see "Open problem") |
-| Cargo reaches the destination workbench | PARTIAL: fixed via Game.GetFormFromFile, not yet seen in game |
+| Dynamic destination choice | DONE 2026-10-30: main menu shows `Destination: <name>`, "Change destination" cycles (buttons cannot show alias names; see "Solved: crate menu") |
+| Cargo reaches the destination workbench | DONE 2026-10-30 (.308 rounds seen in the workbench) |
 | Brahmin / robot choice | TODO (fixed to 1 brahmin) |
 | Escort power from real gear | TODO (placeholder 10) |
 
@@ -68,14 +68,17 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 | Runtime detection: UFO4P, WATM, YAWA2, Addictol, SS2 | TODO |
 | Uninstall mid-game test | TODO |
 | Esp in the zip, ESL flag | TODO |
-| Restart DPLC_Controller when the mod updates (see open problem) | DONE in code (`QUEST_VERSION`), not yet seen in game |
+| Restart DPLC_Controller when the mod updates | DONE (`QUEST_VERSION`; the owner's save restarted and the aliases work) |
 | Old-Gen / Next-Gen builds | Later (owner's decision) |
 
 ## Human work still needed
 Quest name, button labels, menu texts (placeholders now), green flare, radio
 sound, holotape logs, icons.
 
-## Open problem (next session starts here)
+## Solved: crate menu (2026-10-30)
+Verified in game: the menu opens with `Destination: Red Rocket Truck Stop`,
+"Change destination" steps to Starlight Drive-In, and a dispatched convoy's
+.308 rounds arrived in the destination workbench. History below.
 In game the crate's main menu shows `Destination: [...]` and the destination
 menu shows one blank button + Back. `[...]` means `<Alias=...>` text
 replacement works but the alias is empty. Most likely cause: DPLC_Controller
@@ -130,10 +133,10 @@ engine does not run text replacement on message buttons, and the raw
 `<Alias=...>` is dropped like an unknown HTML tag. So "Change destination"
 steps to the next settlement and reopens the main menu, which names it.
 `DPLC_ConvoyDestinationMenu`, `DPLC_DestinationSlots` and DestSlot1..9 are
-unused (can be deleted in the CK later). Cycling not yet seen in game.
+unused (can be deleted in the CK later). Cycling verified in game.
 
 ## Suggested order
-1. Finish the crate: open problem above, then confirm cargo in the workbench.
+1. ~~Finish the crate~~ (done 2026-10-30).
 2. Part D: real road coordinates (unblocks the 3D fight and raided gear).
 3. Test the 3D fight and raided gear.
 4. Part C: terminal + holotape (after the owner's input).

@@ -21,7 +21,8 @@ in-game text are in English.
   CHASE_TERMINAL.md (holotape text).
 
 **Start here:** `docs/PHASE1_STATUS.md` has the full Phase 1 checklist and the
-open problem the next session should fix first (crate menu shows `[...]`).
+suggested order. The crate is done (2026-10-30: destination name in the menu,
+cycling, cargo seen in the workbench); next is CK part D (real road coordinates).
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the
 CK following `docs/CK_SETUP.md` (Thai, one part at a time: A Controller quest,
@@ -47,7 +48,7 @@ five settlement nodes in roads.json now have their real workshop positions and
 `form` (deliveries go to the workbench). Part B done in the CK 2026-10-27
 (MESG, CONT, COBJ; all new records, see `esp/README.md`). In-game test
 2026-10-27: build, menu, dispatch and "delivered" work, but 81 .308 rounds never
-reached Abernathy's workbench. Suspect: `TESDataHandler::LookupForm` (TESFile
+reached Abernathy's workbench (fixed; seen arriving 2026-10-30). Suspect was: `TESDataHandler::LookupForm` (TESFile
 layout on 1.11.240); Papyrus now resolves node forms with Game.GetFormFromFile
 via NodeFormFile/NodeFormID and warns on screen instead of dropping cargo
 silently; the DLL logs "Form not found". Destination menu is dynamic (owner's
