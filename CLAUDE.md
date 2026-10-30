@@ -62,7 +62,10 @@ showed `[...]` and one blank button: the save's running quest predates the
 aliases. Fix (2026-10-30, not yet seen in game): `DPLC:Controller.QUEST_VERSION`
 restarts the quest once on load when it changes; bump it whenever the esp
 changes the quest's aliases/objectives/stages. Diagnostic:
-`cgf "DPLC:Debug.CrateMenu" "sanctuary"`. CK tip: pick the
+`cgf "DPLC:Debug.CrateMenu" "sanctuary"` (in game: aliases filled, AV 4, but
+FO4 leaves `<Alias=...>` on message BUTTONS blank; only message text is
+replaced). So "Change destination" cycles and the main menu text names the
+pick; the list menu and DestSlot aliases are unused. CK tip: pick the
 condition function with the button above the dropdown, then Tab, before
 choosing its parameter, or the parameter picker stays on ObjectID.
 CK prompts: "Rename Confirmation" -> Yes; "Create New Object?" -> No. The owner will change the terminal (part C) later and

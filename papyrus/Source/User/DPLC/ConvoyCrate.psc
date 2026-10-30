@@ -60,7 +60,10 @@ Event OnActivate(ObjectReference akActionRef)
 
     int choice = DPLC_ConvoyCrateMenu.Show()
     while choice == BUTTON_CHANGE
-        PickDestination(ctl, origin)
+        ; Fallout 4 does not replace <Alias=...> on message buttons (they show blank),
+        ; only in the message text, so "Change destination" steps through the list
+        ; and the main menu text names the current pick.
+        DestinationNode = NextDestination(origin, DestinationNode)
         ctl.SetChosenDestination(DestinationNode)
         Utility.Wait(0.1)  ; let the previous box close before the next one opens
         choice = DPLC_ConvoyCrateMenu.Show()
@@ -92,8 +95,22 @@ bool Function IsDestination(string asOrigin, string asNode)
     return false
 EndFunction
 
+; The destination after asNode in the list for asOrigin, wrapping to the first.
+string Function NextDestination(string asOrigin, string asNode)
+    int count = DPLC:Plugin.DestinationCount(asOrigin)
+    int i = 0
+    while i < count
+        if DPLC:Plugin.DestinationAt(asOrigin, i) == asNode
+            return DPLC:Plugin.DestinationAt(asOrigin, (i + 1) % count)
+        endif
+        i += 1
+    endwhile
+    return DPLC:Plugin.DestinationAt(asOrigin, 0)
+EndFunction
+
 ; Destination list: slot n is DestinationAt(origin, n); the button after the shown
-; slots (and any index past DEST_SLOTS) is Back.
+; slots (and any index past DEST_SLOTS) is Back. Unused for now: the menu's
+; <Alias=DestSlotN> buttons show blank in game (see NextDestination).
 Function PickDestination(DPLC:Controller akCtl, string asOrigin)
     Game.GetPlayer().SetValue(DPLC_DestinationSlots, akCtl.FillDestinationSlots(asOrigin) as float)
     Utility.Wait(0.1)

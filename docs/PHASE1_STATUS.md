@@ -18,7 +18,7 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 |---|---|
 | Buildable crate, 4-button menu, dispatch | DONE |
 | Crate finds its own settlement | DONE |
-| Dynamic destination list menu | PARTIAL: names show `[...]` and only one blank button (see "Open problem") |
+| Dynamic destination list menu | CHANGED: buttons cannot show alias names; "Change destination" cycles, main menu shows the name (see "Open problem") |
 | Cargo reaches the destination workbench | PARTIAL: fixed via Game.GetFormFromFile, not yet seen in game |
 | Brahmin / robot choice | TODO (fixed to 1 brahmin) |
 | Escort power from real gear | TODO (placeholder 10) |
@@ -97,7 +97,15 @@ DPLC_Controller once (sim state is in the DLL/co-save; an active SOS is put back
 on the map). Bump `QUEST_VERSION` whenever the esp changes the quest's aliases,
 objectives or stages. `FillDestinationSlots` now warns on screen if a name
 cannot be set. Diagnostic: `cgf "DPLC:Debug.CrateMenu" "sanctuary"` shows the
-slot count, the player's AV and each alias. Not yet tested in game.
+slot count, the player's AV and each alias.
+
+In game 2026-10-30: CrateMenu showed `running True, slots 4, AV 4` and all four
+names in aliases 1-4 (alias 10 = chosen), yet the destination menu still showed
+one blank button + Back: Fallout 4 does not replace `<Alias=...>` on message
+buttons (they render empty; only the highlighted one is visible). Changed:
+"Change destination" now steps to the next settlement and reopens the main menu,
+whose text shows `<Alias=DestChosen>`. `DPLC_ConvoyDestinationMenu` and the
+DestSlot aliases stay in the esp, unused. Not yet seen in game.
 
 ## Suggested order
 1. Finish the crate: open problem above, then confirm cargo in the workbench.
