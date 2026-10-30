@@ -75,6 +75,35 @@ Function AddTestItem(Form[] akItems, int[] aiCounts, int aiFormID, int aiCount) 
     endif
 EndFunction
 
+; What the convoy crate's destination menu would show for a crate in asOrigin:
+; slot count, the player's DPLC_DestinationSlots and each slot's name.
+;     cgf "DPLC:Debug.CrateMenu" "sanctuary"
+Function CrateMenu(string asOrigin = "sanctuary") global
+    DPLC:Controller ctl = Game.GetFormFromFile(0x00000F99, "DPLC.esp") as DPLC:Controller
+    ActorValue slotsAV = Game.GetFormFromFile(0x00001ED0, "DPLC.esp") as ActorValue
+    if !ctl || !slotsAV
+        Debug.MessageBox("DPLC: DPLC_Controller or DPLC_DestinationSlots not found in DPLC.esp")
+        return
+    endif
+    int count = ctl.FillDestinationSlots(asOrigin)
+    Actor player = Game.GetPlayer()
+    player.SetValue(slotsAV, count as float)
+    string text = "running " + ctl.IsRunning() + ", slots " + count + ", AV " + player.GetValue(slotsAV)
+    int i = 0
+    while i <= ctl.DEST_SLOTS
+        LocationAlias a = ctl.GetAlias(i + 1) as LocationAlias
+        if !a
+            text += "\nalias " + (i + 1) + ": none"
+        elseif a.GetLocation()
+            text += "\nalias " + (i + 1) + ": " + a.GetLocation().GetName()
+        else
+            text += "\nalias " + (i + 1) + ": empty"
+        endif
+        i += 1
+    endwhile
+    Debug.MessageBox(text)
+EndFunction
+
 Function Status() global
     if !DPLC:Plugin.Initialize()
         Debug.MessageBox("DPLC: plugin not loaded. Check F4SE/DPLC.log")

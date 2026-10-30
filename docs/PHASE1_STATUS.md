@@ -68,7 +68,7 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 | Runtime detection: UFO4P, WATM, YAWA2, Addictol, SS2 | TODO |
 | Uninstall mid-game test | TODO |
 | Esp in the zip, ESL flag | TODO |
-| Restart DPLC_Controller when the mod updates (see open problem) | TODO |
+| Restart DPLC_Controller when the mod updates (see open problem) | DONE in code (`QUEST_VERSION`), not yet seen in game |
 | Old-Gen / Next-Gen builds | Later (owner's decision) |
 
 ## Human work still needed
@@ -87,6 +87,17 @@ Controller restarts the quest (or re-inits) when a stored mod version changes.
 If names appear but there are still fewer than 4 buttons, look at how
 `DPLC_DestinationSlots` is set (player SetValue) vs the `GetValue > n`
 conditions.
+
+Checked 2026-10-30: the esp is as the scripts expect (location aliases IDs
+1..10, buttons `GetValue DPLC_DestinationSlots > n` on Subject, AVIF type
+Variable) and all five settlement LCTN IDs in roads.json are real Location
+records in Fallout4.esm. Fix in code: `DPLC:Controller.QUEST_VERSION` (now 2);
+on load, a save whose running quest has an older version stops and starts
+DPLC_Controller once (sim state is in the DLL/co-save; an active SOS is put back
+on the map). Bump `QUEST_VERSION` whenever the esp changes the quest's aliases,
+objectives or stages. `FillDestinationSlots` now warns on screen if a name
+cannot be set. Diagnostic: `cgf "DPLC:Debug.CrateMenu" "sanctuary"` shows the
+slot count, the player's AV and each alias. Not yet tested in game.
 
 ## Suggested order
 1. Finish the crate: open problem above, then confirm cargo in the workbench.

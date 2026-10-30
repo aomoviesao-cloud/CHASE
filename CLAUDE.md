@@ -57,7 +57,12 @@ them with <Alias=...>, buttons hide via `GetValue DPLC_DestinationSlots > n` on 
 player (an AVIF: this CK cannot pick a Global in a button condition); settlements
 carry their LCTN in roads.json "location". CK step B6 done 2026-10-27 (esp
 checked: alias IDs, conditions and properties as the scripts expect); text
-replacement on message buttons is not yet verified in game. CK tip: pick the
+replacement on message buttons is not yet verified in game. In game the menus
+showed `[...]` and one blank button: the save's running quest predates the
+aliases. Fix (2026-10-30, not yet seen in game): `DPLC:Controller.QUEST_VERSION`
+restarts the quest once on load when it changes; bump it whenever the esp
+changes the quest's aliases/objectives/stages. Diagnostic:
+`cgf "DPLC:Debug.CrateMenu" "sanctuary"`. CK tip: pick the
 condition function with the button above the dropdown, then Tab, before
 choosing its parameter, or the parameter picker stays on ObjectID.
 CK prompts: "Rename Confirmation" -> Yes; "Create New Object?" -> No. The owner will change the terminal (part C) later and

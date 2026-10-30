@@ -47,6 +47,12 @@ int DEST_SLOT_FIRST_ALIAS = 1 Const   ; see "crate menus" below
 int Property DEST_SLOTS = 9 AutoReadOnly
 int DEST_CHOSEN_ALIAS = 10 Const
 
+; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
+; quest never picks those up, so an older save restarts the quest once on load
+; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
+int Property QUEST_VERSION = 2 AutoReadOnly  ; 2: crate menu aliases DestSlot1..9, DestChosen
+int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
+
 int EVENT_AMBUSH = 1 Const
 int EVENT_REPELLED = 2 Const
 int EVENT_RAIDED = 3 Const
@@ -64,13 +70,39 @@ Actor[] SpawnedConvoy
 ; ---------------------------------------------------------------- startup
 
 Event OnQuestInit()
+    RunningVersion = QUEST_VERSION
     RegisterForRemoteEvent(Game.GetPlayer(), "OnPlayerLoadGame")
+    if ActiveSOS != 0 && SOSMarker
+        ; Restarted by an update (RestartForUpdate): stopping cleared the alias and objective.
+        SOSAlias.ForceRefTo(SOSMarker)
+        SetObjectiveDisplayed(SOS_OBJECTIVE, true, false)
+    endif
     Boot()
 EndEvent
 
 Event Actor.OnPlayerLoadGame(Actor akSender)
+    if RunningVersion != QUEST_VERSION
+        RestartForUpdate()
+        return  ; OnQuestInit boots it again
+    endif
     Boot()
 EndEvent
+
+; Stop and start this quest so it gets the aliases and objectives of the new DPLC.esp.
+; Script variables (the active SOS, spawned actors) survive the restart.
+Function RestartForUpdate()
+    Debug.Trace("DPLC: quest version " + RunningVersion + " -> " + QUEST_VERSION + ", restarting DPLC_Controller")
+    Stop()
+    int waited = 0
+    while !IsStopped() && waited < 50
+        Utility.Wait(0.1)
+        waited += 1
+    endwhile
+    if !Start()
+        Debug.Trace("DPLC: DPLC_Controller did not restart")
+        Debug.Notification("DPLC: update failed to restart the quest. See log.")
+    endif
+EndFunction
 
 Function Boot()
     if !DPLC:Plugin.Initialize()
@@ -159,22 +191,35 @@ int Function FillDestinationSlots(string asOrigin)
     if count > DEST_SLOTS
         count = DEST_SLOTS
     endif
+    int missing = 0
     int i = 0
     while i < DEST_SLOTS
         LocationAlias slot = GetAlias(DEST_SLOT_FIRST_ALIAS + i) as LocationAlias
-        if slot
-            Location loc = None
+        Location loc = None
+        if i < count
+            loc = NodeLocation(DPLC:Plugin.DestinationAt(asOrigin, i))
+        endif
+        if !slot
             if i < count
-                loc = NodeLocation(DPLC:Plugin.DestinationAt(asOrigin, i))
+                missing += 1
             endif
-            if loc
-                slot.ForceLocationTo(loc)
-            else
-                slot.Clear()
+        elseif loc
+            slot.ForceLocationTo(loc)
+            if slot.GetLocation() != loc
+                missing += 1
+            endif
+        else
+            slot.Clear()
+            if i < count
+                missing += 1
             endif
         endif
         i += 1
     endwhile
+    if missing > 0
+        Debug.Trace("DPLC: " + missing + " of " + count + " destination names could not be set (origin " + asOrigin + ")")
+        Debug.Notification("DPLC: " + missing + " destination names missing. See log.")
+    endif
     return count
 EndFunction
 
