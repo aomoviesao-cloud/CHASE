@@ -24,7 +24,26 @@ float Function SetSOSDistance(int aiConvoy, float afDistance, float afTimeScale)
 int Function AddCheckpoint(string asNode, float afStrength) global native
 bool Function RemoveCheckpoint(int aiCheckpoint) global native
 bool Function SetZoneModifier(string asZone, float afModifier) global native
-bool Function LairCleared(string asLair) global native  ; true only the first time per respawn
+; War layer (docs/PHASE2_DESIGN.md). Sectors = zones, addressed by index.
+bool Function LairCleared(string asLair, bool abDecisive = false) global native  ; takes its sector
+bool Function LairRespawned(string asLair) global native  ; held sector: counterattack now
+bool Function LairHeld(string asLair) global native
+int Function ZoneCount() global native
+string Function ZoneId(int aiZone) global native
+string Function ZoneName(int aiZone) global native
+string Function ZoneLair(int aiZone) global native
+int Function FindZone(string asZone) global native
+bool Function WithdrawZone(int aiZone) global native
+bool Function DefendZone(int aiZone) global native  ; the player fights it in 3D
+bool Function ResolveZoneBattle(int aiZone, bool abWon, float afGarrisonLost) global native
+Function SetRecruitment(int aiSettlements, float afBonus) global native
+float Function Manpower() global native
+float Function AssignGarrison(int aiZone, float afTroops) global native  ; negative = back to the pool
+string Function WarReport() global native
+int Function EventZone(int i) global native
+bool Function EventFlag(int i) global native
+float Function EventHoldHours(int i) global native
+float Function EventWinChance(int i) global native
 int Function LairCount() global native
 string Function LairAt(int aiIndex) global native
 Function NoteMod(string asPlugin) global native  ; logs a detected compatibility mod

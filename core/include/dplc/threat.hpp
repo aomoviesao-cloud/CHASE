@@ -16,7 +16,15 @@ struct InfluenceZone {
     double radius = 8192.0;
     double strength = 3.0;   // 0..5 at full influence
     double modifier = 1.0;   // runtime: lowered when lairs are cleared, saved
-    GameHours clearedUntil = 0.0;  // runtime, saved: modifier returns to 1.0 then (0 = never)
+
+    // War layer (runtime, saved). See docs/PHASE2_DESIGN.md.
+    bool playerHeld = false;     // taken by the player; `faction` wants it back
+    double garrison = 0.0;       // player soldiers stationed here
+    GameHours strayUntil = 0.0;  // routed: stragglers raise the threat until then
+    bool underAttack = false;
+    bool playerDefending = false;  // the player came; the 3D fight decides
+    GameHours attackDeadline = 0.0;
+    double attackPower = 0.0;
 };
 
 struct Checkpoint {

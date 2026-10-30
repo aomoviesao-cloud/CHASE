@@ -174,14 +174,113 @@ bool SetZoneModifier(std::monostate, RE::BSFixedString a_zone, float a_modifier)
     return rt.Loaded() && rt.Sim().setZoneModifier(a_zone.c_str(), a_modifier);
 }
 
-// The player cleared a lair (its Location reports IsCleared). True only the first
-// time per respawn, so the game layer can announce it once.
-bool LairCleared(std::monostate, RE::BSFixedString a_lair) {
+// ------------------------------------------------------------- war layer
+// docs/PHASE2_DESIGN.md. Zones are addressed by index (events carry it).
+
+// The player cleared a lair: its sector is taken (ZoneTaken event). False if it was
+// already the player's or the lair feeds no sector.
+bool LairCleared(std::monostate, RE::BSFixedString a_lair, bool a_decisive) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    if (!rt.Loaded() || !rt.Sim().lairCleared(a_lair.c_str())) return false;
+    if (!rt.Loaded() || !rt.Sim().lairCleared(a_lair.c_str(), a_decisive)) return false;
     Log(std::string("Lair cleared: ") + a_lair.c_str());
     return true;
+}
+
+bool LairRespawned(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().lairRespawned(a_lair.c_str());
+}
+
+bool LairHeld(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const int z = rt.Sim().zoneOfLair(rt.Graph().find(a_lair.c_str()));
+    return z >= 0 && rt.Sim().threat().zones()[static_cast<std::size_t>(z)].playerHeld;
+}
+
+std::int32_t ZoneCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return static_cast<std::int32_t>(rt.Sim().threat().zones().size());
+}
+
+RE::BSFixedString ZoneId(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size()
+               ? zones[static_cast<std::size_t>(a_zone)].id.c_str() : "";
+}
+
+// The lair that feeds a sector ("" if none): its Location names the sector in menus.
+RE::BSFixedString ZoneLair(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    for (NodeIndex i = 0; i < rt.Graph().nodeCount(); ++i)
+        if (rt.Sim().zoneOfLair(i) == a_zone) return rt.Graph().node(i).id.c_str();
+    return "";
+}
+
+// Display name: the lair's name, else the zone id.
+RE::BSFixedString ZoneName(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    for (NodeIndex i = 0; i < rt.Graph().nodeCount(); ++i)
+        if (rt.Sim().zoneOfLair(i) == a_zone) return rt.Graph().node(i).name.c_str();
+    const auto& zones = rt.Sim().threat().zones();
+    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size()
+               ? zones[static_cast<std::size_t>(a_zone)].id.c_str() : "";
+}
+
+std::int32_t FindZone(std::monostate, RE::BSFixedString a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Sim().findZone(a_zone.c_str());
+}
+
+bool WithdrawZone(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().withdrawZone(a_zone);
+}
+
+bool DefendZone(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().playerDefendsZone(a_zone);
+}
+
+bool ResolveZoneBattle(std::monostate, std::int32_t a_zone, bool a_won, float a_garrisonLost) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().resolveZoneBattle(a_zone, a_won, a_garrisonLost);
+}
+
+void SetRecruitment(std::monostate, std::int32_t a_settlements, float a_bonus) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setRecruitment(a_settlements, a_bonus);
+}
+
+float Manpower(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().manpower()) : 0.0f;
+}
+
+float AssignGarrison(std::monostate, std::int32_t a_zone, float a_troops) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().assignGarrison(a_zone, a_troops)) : 0.0f;
+}
+
+RE::BSFixedString WarReport(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? warReport(rt.Sim()).c_str() : "Uplink dead. Blame the Pentagon.";
 }
 
 // Lairs, in roads.json order (a handful, so the Controller can match a Location).
@@ -238,6 +337,32 @@ std::int32_t EventCaravan(std::monostate, std::int32_t i) {
     std::scoped_lock lock(Runtime::Get().Mutex());
     const auto* e = EventAt(i);
     return e ? static_cast<std::int32_t>(e->caravan) : 0;
+}
+
+// War events: the sector index (-1 otherwise) and the event's flag (ZoneTaken:
+// routed, ZoneLost: withdrawn).
+std::int32_t EventZone(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? e->zone : -1;
+}
+
+bool EventFlag(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e && e->flag;
+}
+
+float EventHoldHours(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? static_cast<float>(e->holdHours) : 0.0f;
+}
+
+float EventWinChance(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? static_cast<float>(e->winChance) : 0.0f;
 }
 
 std::vector<float> EventPosition(std::monostate, std::int32_t i) {
@@ -528,6 +653,24 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NodeName);
     BIND(SetAliasText);
     BIND(LairCleared);
+    BIND(LairRespawned);
+    BIND(LairHeld);
+    BIND(ZoneCount);
+    BIND(ZoneId);
+    BIND(FindZone);
+    BIND(ZoneLair);
+    BIND(ZoneName);
+    BIND(WithdrawZone);
+    BIND(DefendZone);
+    BIND(ResolveZoneBattle);
+    BIND(SetRecruitment);
+    BIND(Manpower);
+    BIND(AssignGarrison);
+    BIND(WarReport);
+    BIND(EventZone);
+    BIND(EventFlag);
+    BIND(EventHoldHours);
+    BIND(EventWinChance);
     BIND(LairCount);
     BIND(LairAt);
     BIND(NoteMod);

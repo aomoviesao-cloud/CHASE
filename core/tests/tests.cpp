@@ -237,17 +237,42 @@ TEST(zone_modifier_clears_threat) {
     CHECK(!sim.setZoneModifier("nope", 0.5));
 }
 
-TEST(cleared_lair_lowers_its_zone_until_respawn) {
-    RoadGraph g = makeGraph();
+// ------------------------------------------------------------------ war layer
+
+namespace {
+
+EdgeIndex edgeBetween(const RoadGraph& g, const char* a, const char* b) {
+    for (EdgeIndex e = 0; e < g.edgeCount(); ++e)
+        if (g.edge(e).other(g.find(a)) == g.find(b)) return e;
+    return kInvalidEdge;
+}
+
+// No random counterattacks unless a test asks for them.
+Balance quietBalance() {
     Balance b;
-    b.clearedZoneModifier = 0.3;
-    b.lairRespawnDays = 2.0;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    return b;
+}
+
+InfluenceZone gunnerZone(const char* id, Vec2 center) {
+    InfluenceZone z;
+    z.id = id;
+    z.faction = "gunners";
+    z.center = center;
+    z.radius = 15000;
+    z.strength = 4.0;
+    return z;
+}
+
+}  // namespace
+
+TEST(cleared_lair_is_held_until_retaken) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
     LogisticsSim sim(g, b);
     sim.threat().zones().push_back(raiderZone());
     sim.threat().rebuild();
-    EdgeIndex abEdge = kInvalidEdge;
-    for (EdgeIndex e = 0; e < g.edgeCount(); ++e)
-        if (g.edge(e).other(g.find("a")) == g.find("bridge")) abEdge = e;
+    const EdgeIndex abEdge = edgeBetween(g, "a", "bridge");
     const double before = sim.threat().edgeThreat(abEdge);
     CHECK(before > 0.0);
 
@@ -255,15 +280,28 @@ TEST(cleared_lair_lowers_its_zone_until_respawn) {
     CHECK(!sim.lairCleared("nowhere"));
     CHECK(sim.zoneOfLair(g.find("lair")) == 0);  // no "zone": nearest raider zone covering it
     CHECK(sim.lairCleared("lair"));
-    CHECK_NEAR(sim.threat().edgeThreat(abEdge), before * 0.3, 1e-9);
+    CHECK(!sim.lairCleared("lair"));  // already ours
+    const auto& z = sim.threat().zones()[0];
+    CHECK(z.playerHeld);
+    CHECK_NEAR(sim.threat().edgeThreat(abEdge), before * b.doctrine("raiders").residual, 1e-9);
+    auto ev = sim.drainEvents();
+    CHECK(ev.size() == 1 && ev[0].type == EventType::ZoneTaken && ev[0].zone == 0 && !ev[0].flag);
 
-    sim.advance(20.0);
-    CHECK(!sim.lairCleared("lair"));  // left the cleared lair again: no new 48 h
-    sim.advance(27.0);
-    CHECK_NEAR(sim.threat().edgeThreat(abEdge), before * 0.3, 1e-9);
-    sim.advance(2.0);  // past 48 h: the lair respawned
+    sim.advance(24.0 * 60);  // no timer: still ours two months later
+    CHECK(sim.threat().zones()[0].playerHeld);
+
+    // The game respawned the lair: the raiders attack; nobody defends, so it falls.
+    CHECK(sim.lairRespawned("lair"));
+    CHECK(!sim.lairRespawned("lair"));  // one attack at a time
+    ev = sim.drainEvents();
+    CHECK(ev.size() == 1 && ev[0].type == EventType::ZoneAttacked);
+    CHECK_NEAR(ev[0].holdHours, b.zoneHoldHours, 1e-9);
+    CHECK_NEAR(ev[0].winChance, 0.0, 1e-12);  // no garrison, no checkpoint
+    sim.advance(b.zoneHoldHours + 0.5);
+    CHECK(!sim.threat().zones()[0].playerHeld);
     CHECK_NEAR(sim.threat().edgeThreat(abEdge), before, 1e-9);
-    CHECK_NEAR(sim.threat().zones()[0].clearedUntil, 0.0, 1e-12);
+    ev = sim.drainEvents();
+    CHECK(!ev.empty() && ev.back().type == EventType::ZoneLost && !ev.back().flag);
 }
 
 TEST(lair_zone_from_roads_json_wins) {
@@ -285,34 +323,188 @@ TEST(lair_zone_from_roads_json_wins) {
     CHECK(sim2.zoneOfLair(g2.find("camp")) == -1);  // a typo in "zone" is not guessed around
 }
 
-TEST(cleared_lair_survives_save_load) {
-    RoadGraph g = makeGraph();
+TEST(gunners_retreat_in_order_or_rout) {
+    RoadGraph g;
+    g.addNode({"hq", "Gunner HQ", NodeKind::Lair, {0, 0}, 0.0, "", "gunners", "", "front"});
+    Balance b = quietBalance();
+    const Doctrine& d = b.doctrine("gunners");
+
+    // Orderly retreat: part of the strength regroups in the nearest gunner sector.
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(gunnerZone("front", {0, 0}));
+    sim.threat().zones().push_back(gunnerZone("rear", {60000, 0}));
+    sim.threat().zones().push_back(gunnerZone("far", {200000, 0}));
+    CHECK(sim.lairCleared("hq"));
+    const auto& zs = sim.threat().zones();
+    CHECK_NEAR(zs[0].modifier, d.residual, 1e-12);
+    CHECK_NEAR(zs[1].modifier, 1.0 + d.retreatShare, 1e-12);  // same strength: +share
+    CHECK_NEAR(zs[2].modifier, 1.0, 1e-12);
+    CHECK(sim.drainEvents()[0].flag == false);
+
+    // Decisive defeat: rout, stragglers for strayDays, nothing regroups.
+    LogisticsSim routed(g, b);
+    routed.threat().zones().push_back(gunnerZone("front", {0, 0}));
+    routed.threat().zones().push_back(gunnerZone("rear", {60000, 0}));
+    CHECK(routed.lairCleared("hq", true));
+    CHECK(routed.drainEvents()[0].flag);
+    CHECK_NEAR(routed.threat().zones()[0].modifier, d.routResidual, 1e-12);
+    CHECK_NEAR(routed.threat().zones()[1].modifier, 1.0, 1e-12);
+    routed.advance(b.strayDays * 24.0 + 1.0);
+    CHECK_NEAR(routed.threat().zones()[0].modifier, d.residual, 1e-12);
+
+    // Raiders never rout or regroup: they scatter.
+    RoadGraph rg = makeGraph();
+    LogisticsSim raiders(rg, b);
+    raiders.threat().zones().push_back(raiderZone());
+    CHECK(raiders.lairCleared("lair", true));
+    CHECK(!raiders.drainEvents()[0].flag);
+}
+
+TEST(frontline_is_next_to_enemy_sectors) {
+    RoadGraph g;
+    g.addNode({"hq", "Gunner HQ", NodeKind::Lair, {0, 0}, 0.0, "", "gunners", "", "front"});
+    g.addNode({"camp", "Camp", NodeKind::Lair, {500000, 0}, 0.0, "", "raiders", "", "deep"});
+    Balance b = quietBalance();
+    b.frontlineGap = 8000;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(gunnerZone("front", {0, 0}));
+    sim.threat().zones().push_back(gunnerZone("rear", {35000, 0}));  // edges 5000 apart
+    InfluenceZone deep = raiderZone();
+    deep.id = "deep";
+    deep.center = {500000, 0};
+    sim.threat().zones().push_back(deep);
+    CHECK(!sim.isFrontline(0));  // not ours yet
+    CHECK(sim.lairCleared("hq"));
+    CHECK(sim.isFrontline(0));
+    CHECK(sim.lairCleared("camp"));
+    CHECK(!sim.isFrontline(2));  // nothing hostile within reach
+}
+
+TEST(counterattacks_hit_the_frontline_more) {
+    RoadGraph g;
+    g.addNode({"hq", "Gunner HQ", NodeKind::Lair, {0, 0}, 0.0, "", "gunners", "", "front"});
+    g.addNode({"camp", "Camp", NodeKind::Lair, {500000, 0}, 0.0, "", "gunners", "", "deep"});
     Balance b;
-    b.lairRespawnDays = 1.0;
-    LogisticsSim a(g, b);
+    b.rearAttackFactor = 0.2;
+    LogisticsSim sim(g, b, 7);
+    sim.threat().zones().push_back(gunnerZone("front", {0, 0}));
+    sim.threat().zones().push_back(gunnerZone("enemy", {35000, 0}));
+    sim.threat().zones().push_back(gunnerZone("deep", {500000, 0}));
+    sim.lairCleared("hq", true);  // routed: no regrouping to skew the test
+    sim.lairCleared("camp", true);
+    sim.advance(b.strayDays * 24.0 + 1.0);  // the stragglers are gone
+    sim.drainEvents();
+
+    int front = 0, rear = 0;
+    for (int hour = 0; hour < 400 * 24; ++hour) {
+        sim.advance(1.0);  // answer each attack before its deadline
+        for (const auto& e : sim.drainEvents()) {
+            if (e.type != EventType::ZoneAttacked) continue;
+            (e.zone == 0 ? front : rear) += 1;
+            sim.resolveZoneBattle(e.zone, true, 0.0);  // keep both sectors ours
+        }
+    }
+    CHECK(front > 0 && rear > 0);
+    CHECK(front > rear * 2);
+}
+
+TEST(defend_withdraw_and_garrisons) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.manpowerPerSettlementDay = 1.0;
+    LogisticsSim sim(g, b, 3);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+
+    sim.setRecruitment(5, 1.0);  // 5 settlements x 1/day x (1 + 1)
+    sim.advance(24.0);
+    CHECK_NEAR(sim.manpower(), 10.0, 1e-9);
+    CHECK_NEAR(sim.assignGarrison(0, 4.0), 0.0, 1e-12);  // not ours yet
+    CHECK(sim.lairCleared("lair"));
+    CHECK_NEAR(sim.assignGarrison(0, 4.0), 4.0, 1e-12);
+    CHECK_NEAR(sim.manpower(), 6.0, 1e-9);
+    CHECK(sim.addCheckpoint("bridge", 1.0).has_value());
+
+    // Withdraw: sector and checkpoint lost, garrison back in the pool.
+    CHECK(sim.lairRespawned("lair"));
+    sim.drainEvents();
+    CHECK(sim.withdrawZone(0));
+    CHECK(!sim.threat().zones()[0].playerHeld);
+    CHECK(sim.threat().checkpoints().empty());
+    CHECK_NEAR(sim.manpower(), 10.0, 1e-9);
+    bool cpLost = false, lost = false;
+    for (const auto& e : sim.drainEvents()) {
+        cpLost |= e.type == EventType::CheckpointLost && e.node == g.find("bridge");
+        lost |= e.type == EventType::ZoneLost && e.flag;
+    }
+    CHECK(cpLost && lost);
+
+    // Defend in person: no auto-resolve past the deadline; the 3D fight decides.
+    CHECK(sim.lairCleared("lair"));
+    sim.assignGarrison(0, 6.0);
+    CHECK(sim.lairRespawned("lair"));
+    CHECK(sim.playerDefendsZone(0));
+    sim.advance(b.zoneHoldHours * 3);
+    CHECK(sim.threat().zones()[0].underAttack);
+    CHECK(sim.resolveZoneBattle(0, true, 2.0));
+    CHECK(sim.threat().zones()[0].playerHeld);
+    CHECK_NEAR(sim.threat().zones()[0].garrison, 4.0, 1e-9);
+    CHECK(!sim.resolveZoneBattle(0, true, 0.0));  // no battle any more
+
+    // A strong garrison usually holds on its own.
+    Balance strong = quietBalance();
+    int held = 0;
+    for (std::uint64_t seed = 1; seed <= 40; ++seed) {
+        LogisticsSim s(g, strong, seed);
+        s.threat().zones().push_back(raiderZone());
+        s.returnTroops(100.0);
+        s.lairCleared("lair");
+        s.assignGarrison(0, 100.0);
+        s.lairRespawned("lair");
+        s.advance(strong.zoneHoldHours + 1.0);
+        held += s.threat().zones()[0].playerHeld ? 1 : 0;
+    }
+    CHECK(held >= 30);
+}
+
+TEST(war_state_survives_save_load) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim a(g, b, 5);
     a.threat().zones().push_back(raiderZone());
     a.threat().rebuild();
-    a.advance(5.0);
-    CHECK(a.lairCleared("lair"));
+    a.setRecruitment(3, 0.5);
+    a.advance(48.0);
+    a.lairCleared("lair");
+    a.assignGarrison(0, 2.0);
+    a.lairRespawned("lair");
 
     ByteWriter w;
     a.save(w);
-    LogisticsSim restored(g, b);
+    LogisticsSim restored(g, b, 99);
     restored.threat().zones().push_back(raiderZone());
     ByteReader r(w.data());
     CHECK(restored.load(r));
     CHECK(r.atEnd());
-    CHECK_NEAR(restored.threat().zones()[0].modifier, b.clearedZoneModifier, 1e-12);
-    CHECK_NEAR(restored.threat().zones()[0].clearedUntil, 29.0, 1e-9);
-    restored.advance(25.0);
-    CHECK_NEAR(restored.threat().zones()[0].modifier, 1.0, 1e-12);
+    const auto& x = a.threat().zones()[0];
+    const auto& y = restored.threat().zones()[0];
+    CHECK(y.playerHeld && y.underAttack);
+    CHECK_NEAR(y.garrison, x.garrison, 1e-12);
+    CHECK_NEAR(y.attackDeadline, x.attackDeadline, 1e-12);
+    CHECK_NEAR(y.attackPower, x.attackPower, 1e-12);
+    CHECK_NEAR(restored.manpower(), a.manpower(), 1e-12);
+    a.advance(24.0);
+    restored.advance(24.0);
+    CHECK_NEAR(restored.manpower(), a.manpower(), 1e-12);
 }
 
-// Saves from before lair clearing (version 1) have no clearedUntil per zone.
-TEST(version1_save_still_loads) {
+namespace {
+
+// A save of the given old version with one zone and nothing else.
+ByteWriter oldSave(std::uint32_t version, double modifier, double clearedUntil) {
     ByteWriter w;
     w.u32(LogisticsSim::kSaveMagic);
-    w.u32(1);
+    w.u32(version);
     w.u64(7);       // rng
     w.f64(100.0);   // now
     w.u32(3);       // next caravan id
@@ -321,21 +513,32 @@ TEST(version1_save_still_loads) {
     for (int i = 0; i < 3; ++i) w.f64(0.0);
     w.u32(1);       // zones
     w.str("bridge_raiders");
-    w.f64(0.5);
+    w.f64(modifier);
+    if (version == 2) w.f64(clearedUntil);
     w.u32(0);       // checkpoints
     w.u32(0);       // caravans
     w.u32(0);       // loot
+    return w;
+}
 
+}  // namespace
+
+// Saves from before the war layer still load; a lair cleared in v2 is now held.
+TEST(old_saves_still_load) {
     RoadGraph g = makeGraph();
     Balance b;
-    LogisticsSim sim(g, b);
-    sim.threat().zones().push_back(raiderZone());
-    ByteReader r(w.data());
-    CHECK(sim.load(r));
-    CHECK(r.atEnd());
-    CHECK_NEAR(sim.now(), 100.0, 1e-12);
-    CHECK_NEAR(sim.threat().zones()[0].modifier, 0.5, 1e-12);
-    CHECK_NEAR(sim.threat().zones()[0].clearedUntil, 0.0, 1e-12);
+    for (std::uint32_t version : {1u, 2u}) {
+        ByteWriter w = oldSave(version, 0.5, 300.0);
+        LogisticsSim sim(g, b);
+        sim.threat().zones().push_back(raiderZone());
+        ByteReader r(w.data());
+        CHECK(sim.load(r));
+        CHECK(r.atEnd());
+        CHECK_NEAR(sim.now(), 100.0, 1e-12);
+        CHECK_NEAR(sim.threat().zones()[0].modifier, 0.5, 1e-12);
+        CHECK(sim.threat().zones()[0].playerHeld == (version == 2));
+        CHECK_NEAR(sim.manpower(), 0.0, 1e-12);
+    }
 }
 
 // ------------------------------------------------------------------ sim
@@ -734,8 +937,10 @@ TEST(reports_fit_the_terminal) {
     sim.threat().rebuild();
     sim.dispatch(order("sanctuary", "depot", someCargo()));
     sim.advance(1.0);
+    sim.lairCleared("lair");
+    sim.lairRespawned("lair");
     for (const std::string& text : {threatReport(sim, g), convoyReport(sim, g), statsReport(sim),
-                                    chokepointReport(g)}) {
+                                    chokepointReport(g), warReport(sim)}) {
         CHECK(!text.empty());
         std::size_t start = 0;
         while (start < text.size()) {
@@ -748,6 +953,8 @@ TEST(reports_fit_the_terminal) {
     CHECK(threatReport(sim, g).find("Raiders") != std::string::npos);
     CHECK(chokepointReport(g).find("[BRIDGE] Old Bridge") != std::string::npos);
     CHECK(fit("abcdef", 4) == "abc.");
+    CHECK(warReport(sim).find("[OURS] bridge_raiders G0") != std::string::npos);
+    CHECK(warReport(sim).find("ATTACK in") != std::string::npos);
 }
 
 int main() {

@@ -145,6 +145,33 @@ std::string statsReport(const LogisticsSim& sim) {
     return out;
 }
 
+// Plain status lines (no Chase voice: the writer's war reports come later).
+std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
+    std::string out = "SECTOR STATUS\n";
+    out += "Manpower ............. " + fmt("%.0f", sim.manpower()) + "\n\n";
+    const auto& zones = sim.threat().zones();
+    std::size_t lines = 0;
+    for (std::size_t i = 0; i < zones.size() && lines < maxLines; ++i) {
+        const auto& z = zones[i];
+        const int zi = static_cast<int>(i);
+        std::string line = z.playerHeld ? "[OURS] " : "[" + titleCase(z.faction) + "] ";
+        line += z.id;
+        if (z.playerHeld) {
+            line += " G" + fmt("%.0f", z.garrison);
+            if (sim.isFrontline(zi)) line += " FRONT";
+        }
+        out += fit(line, kTerminalWidth) + "\n";
+        ++lines;
+        if (z.underAttack && lines < maxLines) {
+            const double h = std::max(0.0, z.attackDeadline - sim.now());
+            out += fit("  ATTACK " + (z.playerDefending ? std::string("- you defend") : "in " + fmt("%.1f", h) + "h"),
+                       kTerminalWidth) + "\n";
+            ++lines;
+        }
+    }
+    return out;
+}
+
 std::string chokepointReport(const RoadGraph& graph, std::size_t maxLines) {
     std::string out = "STRATEGIC CHOKEPOINTS\n";
     auto cuts = graph.articulationPoints();

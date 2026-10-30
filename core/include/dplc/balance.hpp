@@ -3,6 +3,9 @@
 // through MCM, so balancing never needs a recompile.
 
 #include <array>
+#include <cctype>
+#include <string>
+#include <vector>
 
 #include "dplc/types.hpp"
 
@@ -12,6 +15,16 @@ struct CarrierSpec {
     double capacity = 250.0;   // carry weight
     double speedMult = 1.0;    // multiplies road speed
     double armor = 1.0;        // added to escort defense
+};
+
+// How a hostile faction fights for its sectors (balance.json "doctrine").
+struct Doctrine {
+    std::string faction;
+    double residual = 0.3;      // threat left in a sector it lost (scattered / stragglers)
+    double retreatShare = 0.0;  // strength that regroups in its nearest sector (organized)
+    double routResidual = 0.3;  // threat left for strayDays after a decisive defeat
+    double attackPerDay = 0.15; // counterattacks per day on a frontline sector
+    double attackMult = 1.0;    // x zone strength x attackPerStrength
 };
 
 struct Balance {
@@ -48,16 +61,45 @@ struct Balance {
     // Loot ledger: raided cargo the lair still holds expires after this many days.
     double lootExpiryDays = 14.0;
 
-    // Clearing a lair: its zone's strength is multiplied by this until it respawns
-    // (the game respawns cleared locations after about 20 days).
-    double clearedZoneModifier = 0.3;
-    double lairRespawnDays = 20.0;
+    // ----- Phase 2 war layer (docs/PHASE2_DESIGN.md) -----
+    // A player sector is on the frontline when its edge is this close to an enemy one.
+    double frontlineGap = 8000.0;
+    double rearAttackFactor = 0.2;   // counterattack rate and power in the rear area
+    double zoneHoldHours = 6.0;      // from "attack coming" to the fight
+    double strayDays = 3.0;          // stragglers on the roads after a rout
+    double maxZoneModifier = 2.0;    // cap for sectors swollen by retreating troops
+    double troopPower = 3.0;         // defense per garrison soldier
+    double checkpointDefense = 15.0; // defense of a full-strength checkpoint in the sector
+    double garrisonLossOnWin = 0.2;  // share of the garrison lost holding an even fight
+    double garrisonSurviveOnLoss = 0.3; // share that escapes when the sector falls
+    double manpowerPerSettlementDay = 0.5; // recruits per settlement per day (x bonus)
+    double manpowerCap = 200.0;
+
+    std::vector<Doctrine> doctrines{
+        {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8},
+        {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2},
+        {"supermutants", 0.3, 0.0, 0.3, 0.20, 1.5},
+    };
+    // Doctrine of a faction (case-insensitive); a neutral default if unknown (below).
 
     // Simulation sub-step, so sleeping 24h gives the same results as playing 24h.
     double maxStepHours = 0.25;
 
     CarrierSpec brahmin{250.0, 1.0, 1.0};
     CarrierSpec robot{400.0, 1.2, 4.0};
+
+    const Doctrine& doctrine(const std::string& faction) const {
+        static const Doctrine kDefault{};
+        for (const auto& d : doctrines) {
+            if (d.faction.size() != faction.size()) continue;
+            bool same = true;
+            for (std::size_t i = 0; i < faction.size() && same; ++i)
+                same = std::tolower(static_cast<unsigned char>(d.faction[i])) ==
+                       std::tolower(static_cast<unsigned char>(faction[i]));
+            if (same) return d;
+        }
+        return kDefault;
+    }
 
     const CarrierSpec& carrier(CarrierKind k) const {
         return k == CarrierKind::Robot ? robot : brahmin;

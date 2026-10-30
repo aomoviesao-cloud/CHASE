@@ -38,7 +38,7 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 |---|---|
 | Loot ledger + expiry | DONE (console test) |
 | Lair residents equip stolen gear, rest in boss chest | TODO in game (code written; lair `form` = boss containers not set) |
-| Clearing a lair lowers zone threat | PARTIAL 2026-10-30: leaving a lair Location that `IsCleared()` sets its zone to x0.3 for 20 days (balance.json); unit-tested, not yet seen in game. Console: `cgf "DPLC:Debug.ClearLair" "corvega_lair"` |
+| Clearing a lair lowers zone threat | Replaced by the Phase 2 war layer (docs/PHASE2_DESIGN.md): the sector is held until retaken |
 
 ## 5. Checkpoints
 | Item | Status |

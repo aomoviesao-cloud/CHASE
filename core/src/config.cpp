@@ -214,8 +214,37 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "checkpointRange", out.checkpointRange, report, 1.0);
     readNumber(j, "checkpointCover", out.checkpointCover, report);
     readNumber(j, "lootExpiryDays", out.lootExpiryDays, report, 0.01);
-    readNumber(j, "clearedZoneModifier", out.clearedZoneModifier, report);
-    readNumber(j, "lairRespawnDays", out.lairRespawnDays, report, 0.01);
+    readNumber(j, "frontlineGap", out.frontlineGap, report);
+    readNumber(j, "rearAttackFactor", out.rearAttackFactor, report);
+    readNumber(j, "zoneHoldHours", out.zoneHoldHours, report, 0.01);
+    readNumber(j, "strayDays", out.strayDays, report);
+    readNumber(j, "maxZoneModifier", out.maxZoneModifier, report, 1.0);
+    readNumber(j, "troopPower", out.troopPower, report);
+    readNumber(j, "checkpointDefense", out.checkpointDefense, report);
+    readNumber(j, "garrisonLossOnWin", out.garrisonLossOnWin, report);
+    readNumber(j, "garrisonSurviveOnLoss", out.garrisonSurviveOnLoss, report);
+    readNumber(j, "manpowerPerSettlementDay", out.manpowerPerSettlementDay, report);
+    readNumber(j, "manpowerCap", out.manpowerCap, report);
+    if (j.contains("doctrine") && j["doctrine"].is_object()) {
+        for (const auto& [faction, d] : j["doctrine"].items()) {
+            if (!d.is_object()) continue;
+            Doctrine doc = out.doctrine(faction);  // start from the built-in values
+            doc.faction = faction;
+            readNumber(d, "residual", doc.residual, report);
+            readNumber(d, "retreatShare", doc.retreatShare, report);
+            readNumber(d, "routResidual", doc.routResidual, report);
+            readNumber(d, "attackPerDay", doc.attackPerDay, report);
+            readNumber(d, "attackMult", doc.attackMult, report);
+            bool replaced = false;
+            for (auto& existing : out.doctrines) {
+                if (&out.doctrine(faction) == &existing) {
+                    existing = doc;
+                    replaced = true;
+                }
+            }
+            if (!replaced) out.doctrines.push_back(doc);
+        }
+    }
     readNumber(j, "maxStepHours", out.maxStepHours, report, 0.01);
     readCarrier(j, "brahmin", out.brahmin, report);
     readCarrier(j, "robot", out.robot, report);

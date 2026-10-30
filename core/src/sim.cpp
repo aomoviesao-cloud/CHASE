@@ -173,8 +173,7 @@ bool LogisticsSim::removeCheckpoint(CheckpointId id) {
 bool LogisticsSim::setZoneModifier(const std::string& zoneId, double modifier) {
     for (auto& z : threat_.zones()) {
         if (sameId(z.id, zoneId)) {
-            z.modifier = std::max(0.0, modifier);
-            z.clearedUntil = 0.0;  // a manual value stays until changed again
+            z.modifier = std::max(0.0, modifier);  // stays until changed again
             threat_.rebuild();
             return true;
         }
@@ -206,15 +205,236 @@ int LogisticsSim::zoneOfLair(NodeIndex lair) const {
     return best;
 }
 
-bool LogisticsSim::lairCleared(const std::string& lairId) {
+int LogisticsSim::findZone(const std::string& zoneId) const {
+    const auto& zones = threat_.zones();
+    for (std::size_t i = 0; i < zones.size(); ++i)
+        if (sameId(zones[i].id, zoneId)) return static_cast<int>(i);
+    return -1;
+}
+
+// ---------------------------------------------------------------- war layer
+
+bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
     const int zi = zoneOfLair(graph_.find(lairId));
     if (zi < 0) return false;
-    auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
-    if (z.clearedUntil > now_) return false;  // already cleared; the respawn date stands
-    z.modifier = std::min(z.modifier, balance_.clearedZoneModifier);
-    z.clearedUntil = now_ + balance_.lairRespawnDays * 24.0;
+    auto& zones = threat_.zones();
+    auto& z = zones[static_cast<std::size_t>(zi)];
+    if (z.playerHeld) return false;
+    const Doctrine& d = balance_.doctrine(z.faction);
+    const bool routed = decisive && d.retreatShare > 0.0;  // only armies can rout
+
+    if (!routed && d.retreatShare > 0.0) {
+        // Orderly retreat: part of the strength regroups in the faction's nearest sector.
+        int best = -1;
+        double bestDist = 0.0;
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            const auto& o = zones[i];
+            if (static_cast<int>(i) == zi || o.playerHeld || !sameId(o.faction, z.faction)) continue;
+            const double dist = distance(o.center, z.center);
+            if (best < 0 || dist < bestDist) {
+                best = static_cast<int>(i);
+                bestDist = dist;
+            }
+        }
+        if (best >= 0) {
+            auto& o = zones[static_cast<std::size_t>(best)];
+            const double moved = d.retreatShare * z.strength * z.modifier;
+            if (o.strength > 0.0)
+                o.modifier = std::min(balance_.maxZoneModifier, o.modifier + moved / o.strength);
+        }
+    }
+
+    z.playerHeld = true;
+    z.underAttack = false;
+    z.playerDefending = false;
+    z.modifier = routed ? d.routResidual : d.residual;
+    z.strayUntil = routed ? now_ + balance_.strayDays * 24.0 : 0.0;
     threat_.rebuild();
+    emitZone(EventType::ZoneTaken, zi, routed);
     return true;
+}
+
+bool LogisticsSim::lairRespawned(const std::string& lairId) {
+    const int zi = zoneOfLair(graph_.find(lairId));
+    if (zi < 0) return false;
+    const auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
+    if (!z.playerHeld || z.underAttack) return false;
+    startZoneAttack(zi, 1.0);
+    return true;
+}
+
+bool LogisticsSim::isFrontline(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    const auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.playerHeld) return false;
+    for (const auto& o : zones) {
+        if (o.playerHeld) continue;
+        if (distance(o.center, z.center) - o.radius - z.radius <= balance_.frontlineGap) return true;
+    }
+    return false;
+}
+
+double LogisticsSim::zoneDefense(int zone) const {
+    const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
+    double defense = z.garrison * balance_.troopPower;
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= z.radius)
+            defense += cp.strength * balance_.checkpointDefense;
+    return defense;
+}
+
+void LogisticsSim::emitZone(EventType type, int zone, bool flag) {
+    const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
+    SimEvent e;
+    e.type = type;
+    e.time = now_;
+    e.pos = z.center;
+    e.zone = zone;
+    e.faction = z.faction;
+    e.flag = flag;
+    if (type == EventType::ZoneAttacked) {
+        e.holdHours = z.attackDeadline - now_;
+        const double defense = zoneDefense(zone);
+        e.winChance = defense + z.attackPower > 0.0 ? defense / (defense + z.attackPower) : 0.0;
+    }
+    emit(std::move(e));
+}
+
+void LogisticsSim::startZoneAttack(int zone, double rateFactor) {
+    auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
+    const Doctrine& d = balance_.doctrine(z.faction);
+    z.underAttack = true;
+    z.playerDefending = false;
+    z.attackDeadline = now_ + balance_.zoneHoldHours;
+    z.attackPower = z.strength * balance_.attackPerStrength * d.attackMult * rateFactor;
+    emitZone(EventType::ZoneAttacked, zone);
+}
+
+void LogisticsSim::loseZone(int zone, bool withdrawn) {
+    auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
+    // Checkpoints inside the sector are overrun.
+    auto& cps = threat_.checkpoints();
+    for (auto it = cps.begin(); it != cps.end();) {
+        if (it->node < graph_.nodeCount() && distance(graph_.node(it->node).pos, z.center) <= z.radius) {
+            SimEvent e;
+            e.type = EventType::CheckpointLost;
+            e.time = now_;
+            e.node = it->node;
+            e.pos = graph_.node(it->node).pos;
+            e.zone = zone;
+            e.faction = z.faction;
+            emit(std::move(e));
+            it = cps.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    z.garrison = 0.0;
+    z.playerHeld = false;
+    z.underAttack = false;
+    z.playerDefending = false;
+    z.strayUntil = 0.0;
+    z.modifier = 1.0;
+    threat_.rebuild();
+    emitZone(EventType::ZoneLost, zone, withdrawn);
+}
+
+bool LogisticsSim::withdrawZone(int zone) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.playerHeld) return false;
+    manpower_ += z.garrison;  // the garrison marches out intact
+    z.garrison = 0.0;
+    loseZone(zone, true);
+    return true;
+}
+
+bool LogisticsSim::playerDefendsZone(int zone) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.underAttack) return false;
+    z.playerDefending = true;
+    return true;
+}
+
+bool LogisticsSim::resolveZoneBattle(int zone, bool won, double garrisonLost) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.underAttack) return false;
+    z.garrison = std::max(0.0, z.garrison - std::max(0.0, garrisonLost));
+    if (won) {
+        z.underAttack = false;
+        z.playerDefending = false;
+        emitZone(EventType::ZoneHeld, zone);
+    } else {
+        manpower_ += z.garrison * balance_.garrisonSurviveOnLoss;
+        loseZone(zone, false);
+    }
+    return true;
+}
+
+void LogisticsSim::setRecruitment(int settlements, double bonus) {
+    recruitSettlements_ = std::max(0, settlements);
+    recruitBonus_ = std::max(0.0, bonus);
+}
+
+double LogisticsSim::assignGarrison(int zone, double troops) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0.0;
+    auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.playerHeld) return 0.0;
+    const double moved = troops >= 0.0 ? std::min(troops, manpower_) : -std::min(-troops, z.garrison);
+    manpower_ -= moved;
+    z.garrison += moved;
+    return moved;
+}
+
+double LogisticsSim::takeTroops(double troops) {
+    const double taken = std::clamp(troops, 0.0, manpower_);
+    manpower_ -= taken;
+    return taken;
+}
+
+void LogisticsSim::returnTroops(double troops) {
+    manpower_ = std::min(balance_.manpowerCap, manpower_ + std::max(0.0, troops));
+}
+
+void LogisticsSim::stepWar(double dt) {
+    manpower_ = std::min(balance_.manpowerCap,
+                         manpower_ + dt / 24.0 * balance_.manpowerPerSettlementDay *
+                                         recruitSettlements_ * (1.0 + recruitBonus_));
+    auto& zones = threat_.zones();
+    bool changed = false;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        auto& z = zones[i];
+        const int zi = static_cast<int>(i);
+        if (!z.playerHeld) continue;
+        const Doctrine& d = balance_.doctrine(z.faction);
+        if (z.strayUntil > 0.0 && z.strayUntil <= now_) {  // the stragglers are gone
+            z.strayUntil = 0.0;
+            z.modifier = d.residual;
+            changed = true;
+        }
+        if (z.underAttack) {
+            if (z.playerDefending || now_ < z.attackDeadline) continue;
+            // Nobody came: the garrison and checkpoints fight it out.
+            const double defense = zoneDefense(zi);
+            const double total = defense + z.attackPower;
+            const bool won = total > 0.0 && rng_.chance(defense / total);
+            const double pressure = total > 0.0 ? z.attackPower / total : 1.0;
+            resolveZoneBattle(zi, won, won ? z.garrison * balance_.garrisonLossOnWin * 2.0 * pressure : 0.0);
+            continue;
+        }
+        // Counterattacks: often on the frontline, rarely in the rear, less while routed.
+        double factor = isFrontline(zi) ? 1.0 : balance_.rearAttackFactor;
+        if (z.strayUntil > now_) factor *= 0.3;
+        if (rng_.chance(Rng::hazard(d.attackPerDay * factor / 24.0, dt))) startZoneAttack(zi, factor);
+    }
+    if (changed) threat_.rebuild();
 }
 
 // ---------------------------------------------------------------- simulation
@@ -249,16 +469,7 @@ void LogisticsSim::advance(GameHours delta) {
             }
         }
 
-        // Cleared lairs respawn: their zone goes back to full strength.
-        bool respawned = false;
-        for (auto& z : threat_.zones()) {
-            if (z.clearedUntil > 0.0 && z.clearedUntil <= now_) {
-                z.modifier = 1.0;
-                z.clearedUntil = 0.0;
-                respawned = true;
-            }
-        }
-        if (respawned) threat_.rebuild();
+        stepWar(dt);
     }
 }
 
@@ -508,9 +719,12 @@ void LogisticsSim::reset() {
     stats_ = {};
     threat_.checkpoints().clear();
     for (auto& z : threat_.zones()) {
-        z.modifier = 1.0;
-        z.clearedUntil = 0.0;
+        const InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength};
+        z = fresh;
     }
+    manpower_ = 0.0;
+    recruitSettlements_ = 0;
+    recruitBonus_ = 0.0;
     threat_.rebuild();
 }
 
@@ -569,12 +783,23 @@ void LogisticsSim::save(ByteWriter& w) const {
     w.f64(stats_.weightLostAttrition);
     w.f64(stats_.weightLostRaids);
 
-    // zone modifiers
+    // forces (v3)
+    w.f64(manpower_);
+    w.u32(static_cast<std::uint32_t>(recruitSettlements_));
+    w.f64(recruitBonus_);
+
+    // zones: modifier and war state
     w.u32(static_cast<std::uint32_t>(threat_.zones().size()));
     for (const auto& z : threat_.zones()) {
         w.str(z.id);
         w.f64(z.modifier);
-        w.f64(z.clearedUntil);
+        w.u8(z.playerHeld ? 1 : 0);
+        w.f64(z.garrison);
+        w.f64(z.strayUntil);
+        w.u8(z.underAttack ? 1 : 0);
+        w.u8(z.playerDefending ? 1 : 0);
+        w.f64(z.attackDeadline);
+        w.f64(z.attackPower);
     }
 
     // checkpoints
@@ -645,18 +870,41 @@ bool LogisticsSim::load(ByteReader& r) {
         !r.f64(stats_.weightLostAttrition) || !r.f64(stats_.weightLostRaids))
         return fail();
 
+    if (version >= 3) {
+        std::uint32_t settlements = 0;
+        if (!r.f64(manpower_) || !r.u32(settlements) || !r.f64(recruitBonus_)) return fail();
+        recruitSettlements_ = static_cast<int>(std::min<std::uint32_t>(settlements, 10000));
+    }
+
     std::uint32_t n = 0;
     if (!r.count(n)) return fail();
     for (std::uint32_t i = 0; i < n; ++i) {
         std::string id;
-        double mod = 1.0, until = 0.0;
-        if (!r.str(id) || !r.f64(mod)) return fail();
-        if (version >= 2 && !r.f64(until)) return fail();
+        InfluenceZone s;
+        if (!r.str(id) || !r.f64(s.modifier)) return fail();
+        if (version == 2) {
+            double clearedUntil = 0.0;  // Phase 1 lair clearing: now a held sector
+            if (!r.f64(clearedUntil)) return fail();
+            s.playerHeld = clearedUntil > 0.0;
+        } else if (version >= 3) {
+            std::uint8_t held = 0, attack = 0, defending = 0;
+            if (!r.u8(held) || !r.f64(s.garrison) || !r.f64(s.strayUntil) || !r.u8(attack) ||
+                !r.u8(defending) || !r.f64(s.attackDeadline) || !r.f64(s.attackPower))
+                return fail();
+            s.playerHeld = held != 0;
+            s.underAttack = attack != 0;
+            s.playerDefending = defending != 0;
+        }
         for (auto& z : threat_.zones()) {
-            if (z.id == id) {  // unknown zones are dropped
-                z.modifier = std::max(0.0, mod);
-                z.clearedUntil = std::max(0.0, until);
-            }
+            if (z.id != id) continue;  // unknown zones are dropped
+            z.modifier = std::max(0.0, s.modifier);
+            z.playerHeld = s.playerHeld;
+            z.garrison = std::max(0.0, s.garrison);
+            z.strayUntil = s.strayUntil;
+            z.underAttack = s.underAttack && s.playerHeld;
+            z.playerDefending = s.playerDefending && z.underAttack;
+            z.attackDeadline = s.attackDeadline;
+            z.attackPower = std::max(0.0, s.attackPower);
         }
     }
 

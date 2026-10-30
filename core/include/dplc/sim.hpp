@@ -85,6 +85,12 @@ enum class EventType : std::uint8_t {
     Delivered,
     Cancelled,
     LootExpired,
+    // War layer: `zone` = index into threat().zones(), `faction` = the enemy.
+    ZoneTaken,      // the player took the sector; flag = routed (decisive defeat)
+    ZoneAttacked,   // counterattack coming: holdHours until the fight, winChance
+    ZoneHeld,       // the garrison held; holdHours unused
+    ZoneLost,       // the enemy retook the sector; flag = withdrawn by order
+    CheckpointLost, // a checkpoint in a lost sector was overrun; node = its node
 };
 
 struct SimEvent {
@@ -97,6 +103,8 @@ struct SimEvent {
     double holdHours = 0.0;  // AmbushStarted: how long the caravan can hold
     double winChance = 0.0;  // AmbushStarted
     Cargo cargo;             // Delivered / Raided / Cancelled / LootExpired
+    int zone = -1;           // war events
+    bool flag = false;       // ZoneTaken: routed; ZoneLost: withdrawn
 };
 
 // Game hours for the player to run `distance` world units at the given timescale
@@ -159,13 +167,38 @@ public:
     bool removeCheckpoint(CheckpointId id);
     // Manual override (console, terminal): stays until changed. 1.0 restores.
     bool setZoneModifier(const std::string& zoneId, double modifier);
-    // The player cleared a lair: its zone drops to Balance::clearedZoneModifier until
-    // the lair respawns (Balance::lairRespawnDays). False if the lair feeds no zone
-    // or its zone is already cleared (reporting it again does not delay the respawn).
-    bool lairCleared(const std::string& lairId);
     // Index into threat().zones() of the zone a lair feeds (roads.json "zone", else the
     // nearest zone of its faction that covers it), or -1.
     int zoneOfLair(NodeIndex lair) const;
+    int findZone(const std::string& zoneId) const;
+
+    // ----- war layer (docs/PHASE2_DESIGN.md) -----
+    // The player cleared a lair: its sector is the player's until retaken. Organized
+    // factions retreat (part of the strength regroups in their nearest sector);
+    // `decisive` routs them instead. False if the lair feeds no sector or it is
+    // already the player's.
+    bool lairCleared(const std::string& lairId, bool decisive = false);
+    // The game respawned a lair the player holds: its faction attacks at once.
+    bool lairRespawned(const std::string& lairId);
+    // A player sector with an enemy sector within Balance::frontlineGap.
+    bool isFrontline(int zone) const;
+    // Answers to a ZoneAttacked event. Withdraw: the sector and its checkpoints are
+    // lost at once, the garrison returns to the pool. Defend by the player: no
+    // auto-resolve, the 3D fight reports back with resolveZoneBattle.
+    bool withdrawZone(int zone);
+    bool playerDefendsZone(int zone);
+    bool resolveZoneBattle(int zone, bool won, double garrisonLost);
+
+    // Manpower: recruits per day = settlements x manpowerPerSettlementDay x (1 + bonus).
+    void setRecruitment(int settlements, double bonus);
+    double manpower() const { return manpower_; }
+    // Moves soldiers between the pool and a player sector's garrison (negative =
+    // back to the pool). Returns how many actually moved.
+    double assignGarrison(int zone, double troops);
+    // Soldiers leaving / returning for a 3D fight (assault, escort). take returns how
+    // many were available.
+    double takeTroops(double troops);
+    void returnTroops(double troops);
 
     // ----- simulation -----
     void advance(GameHours delta);
@@ -186,7 +219,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 2;  // 2: zone clearedUntil
+    static constexpr std::uint32_t kSaveVersion = 3;  // 2: zone clearedUntil, 3: war layer
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -202,6 +235,11 @@ private:
     Vec2 caravanPos(const Caravan& c) const;
     double rateAt(const std::array<double, kThreatLevels>& table, double threat) const;
     void removeFinished();
+    void stepWar(double dt);
+    void startZoneAttack(int zone, double rateFactor);
+    void loseZone(int zone, bool withdrawn);
+    double zoneDefense(int zone) const;
+    void emitZone(EventType type, int zone, bool flag = false);
     void emit(SimEvent e) { events_.push_back(std::move(e)); }
     void reset();
 
@@ -217,6 +255,9 @@ private:
     std::vector<LootEntry> loot_;
     std::vector<SimEvent> events_;
     SimStats stats_;
+    double manpower_ = 0.0;
+    int recruitSettlements_ = 0;
+    double recruitBonus_ = 0.0;
 };
 
 }  // namespace dplc

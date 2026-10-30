@@ -1,0 +1,66 @@
+# Phase 2 design: territory and frontline war
+
+Agreed with the owner 2026-10-30 (Thai discussion; summary here). Rule kept from
+Phase 1: the simulation decides, the 3D game only *shows* it near the player
+("Bethesda's train hat": no armies walk across the map; spawned actors are
+deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read.
+
+## 1. Territory
+- Every zone in `zones.json` is a sector with an **owner**: its hostile faction or
+  the player. Clearing a lair (`roads.json` lair `zone`) takes the sector for good,
+  until the enemy retakes it. No timer any more.
+- **Frontline**: a player sector whose edge is within `frontlineGap` of an
+  enemy-held sector. Everything else is rear area.
+- Counterattacks: enemy factions attack player sectors, often on the frontline,
+  rarely in the rear (`doctrine.<faction>.attackPerDay`, `rearAttackFactor`).
+- The game respawning a cleared lair = an immediate counterattack on its sector.
+
+## 2. Faction doctrine (`balance.json` "doctrine")
+| | raiders | gunners | supermutants |
+|---|---|---|---|
+| Losing a sector | scatter (residual threat) | orderly retreat: part of the strength regroups in their nearest sector | scatter, but counterattack hard |
+| Decisive defeat | - | **rout**: stragglers on the roads for a few days, weaker counterattacks | - |
+- Morale in the 3D fight (round 3): low-rank enemies flee when outnumbered or
+  flanked; rarely defect and shoot their commander (actor with the Boss loc ref type).
+
+## 3. Forces (Minutemen and others)
+- **Manpower pool**, refilled daily by settlements held x Minutemen progress
+  (Minutemen available after "When Freedom Calls"). Casualties are lost for good.
+- Sectors hold a **garrison** taken from the pool; checkpoints add defense.
+- On an attack the player chooses **Defend** (garrison fights; the player may come
+  and fight in 3D) or **Withdraw** (sector and its checkpoints lost, garrison saved).
+  No answer by the deadline = Defend.
+- Faction rules: Minutemen/none and Railroad -> Minutemen or settlers; Institute ->
+  synths or settlers; Brotherhood -> settlers only. Settlers: unnamed only, picked
+  one by one in a cycling menu, absent from their settlement while on duty.
+
+## 4. Player-led battles (round 3)
+- Battle plan before an assault: frontal, flank (second squad from a flank point),
+  encircle. Orders during the fight from a hotkey menu: advance, hold, retreat.
+- On screen at most ~8-12 friendly soldiers; reinforcement waves drawn from the
+  pool until it runs out. Retreat: soldiers run to the rally point and are
+  removed; those who make it return to the pool.
+- Flank and rally points per base are captured in game (like CK part D).
+
+## 5. Convoy escorts (round 2)
+- Brahmin only (robot option dropped). Escort = Minutemen/synths/settlers by the
+  rules above; power from player level + Minutemen progress + optional "Escort
+  gear" (new crate menu button opening a second container).
+
+## Status
+- Round 1 code done 2026-10-30, not yet seen in game: core (31 unit tests, save
+  v3; v1/v2 saves load, a v2 cleared lair becomes a held sector), natives, Controller
+  (OnLocationChange: leaving a cleared lair takes it, entering a held lair that is
+  no longer cleared = counterattack; recruitment from owned workshops among the
+  roads.json settlements + Min00/01/03/207/301), notifications, console helpers
+  in `DPLC:Debug` (ClearLair, Attack, Garrison, War). CK part E (WarSector alias
+  ID 11, `DPLC_ZoneAttackMenu`) pending; after it, set `QUEST_VERSION` to 3.
+- Only two sectors have a lair with a Location (corvega, quincy); the zone map
+  and positions are placeholders until CK part D.
+
+## Rounds
+1. Core war layer: ownership, frontline, doctrine, counterattacks, defend/withdraw,
+   manpower, garrisons; natives; console tests. No CK.
+2. Escorts (Minutemen/synth/settler, Escort gear) + CK steps.
+3. Player-led assaults, battle plans, orders, morale/rout/defection + CK steps.
+4. Terminal/holotape war reports (writer's text) and balancing.

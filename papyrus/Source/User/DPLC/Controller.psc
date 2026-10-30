@@ -34,6 +34,13 @@ Group Loot
     float Property LairScanRadius = 6000.0 Auto Const
 EndGroup
 
+Group War
+    Message Property DPLC_ZoneAttackMenu Auto Const
+    {Optional until CK round 1 is done. Text uses <Alias=WarSector>, %.0f (hold chance %)
+     and %.1f (hours); buttons 0 Defend, 1 Withdraw. Without it attacks are only reported
+     and the garrison defends.}
+EndGroup
+
 Group Tuning
     float Property TickSeconds = 5.0 Auto Const
     float Property FlareVisibleDistance = 12000.0 Auto Const
@@ -50,7 +57,8 @@ int DEST_CHOSEN_ALIAS = 10 Const
 ; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
 ; quest never picks those up, so an older save restarts the quest once on load
 ; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
-int Property QUEST_VERSION = 2 AutoReadOnly  ; 2: crate menu aliases DestSlot1..9, DestChosen
+; 2: DestSlot1..9, DestChosen. Bump to 3 once the WarSector alias (ID 11) is in the esp.
+int Property QUEST_VERSION = 2 AutoReadOnly
 int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
 
 int EVENT_AMBUSH = 1 Const
@@ -58,6 +66,22 @@ int EVENT_REPELLED = 2 Const
 int EVENT_RAIDED = 3 Const
 int EVENT_DELIVERED = 4 Const
 int EVENT_CANCELLED = 5 Const
+int EVENT_ZONE_TAKEN = 7 Const
+int EVENT_ZONE_ATTACKED = 8 Const
+int EVENT_ZONE_HELD = 9 Const
+int EVENT_ZONE_LOST = 10 Const
+int EVENT_CHECKPOINT_LOST = 11 Const
+
+int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
+int RECRUIT_EVERY_TICKS = 12 Const
+int TicksToRecruit = 0
+; Vanilla Minutemen quests (read only): Minutemen exist after When Freedom Calls;
+; each later milestone adds recruits.
+int MIN00_WHEN_FREEDOM_CALLS = 0x001A001C Const
+int MIN01_THE_FIRST_STEP = 0x0005DEE4 Const
+int MIN03_TAKING_INDEPENDENCE = 0x000AA778 Const
+int MIN207_OLD_GUNS = 0x00136329 Const
+int MIN301_DEFEND_THE_CASTLE = 0x000DDFDB Const
 
 ; The one ambush currently marked on the map (Phase 1 tracks the latest SOS).
 ObjectReference SOSMarker  ; placed at the first SOS, then moved for every later one
@@ -134,6 +158,11 @@ Event OnTimer(int aiTimerID)
     if aiTimerID != TickTimer
         return
     endif
+    TicksToRecruit -= 1
+    if TicksToRecruit <= 0
+        UpdateRecruitment()
+        TicksToRecruit = RECRUIT_EVERY_TICKS
+    endif
     DPLC:Plugin.Advance(Utility.GetCurrentGameTime())
     ProcessEvents()
     UpdateActiveSOS()
@@ -175,6 +204,8 @@ Function ProcessEvents()
         elseif type == EVENT_CANCELLED
             GiveToNode(DPLC:Plugin.EventNodeId(i), DPLC:Plugin.EventItems(i), DPLC:Plugin.EventCounts(i))
             Debug.Notification("Convoy #" + convoy + " returned its cargo.")
+        elseif type >= EVENT_ZONE_TAKEN && type <= EVENT_CHECKPOINT_LOST
+            OnWarEvent(i, type)
         endif
         i += 1
     endwhile
@@ -472,19 +503,104 @@ Function CleanupSpawns()
     SpawnedConvoy = new Actor[0]
 EndFunction
 
-; ---------------------------------------------------------------- cleared lairs
-
-; Leaving a lair the game marks as cleared weakens its zone until it respawns
-; (DPLC:Plugin.LairCleared; balance.json clearedZoneModifier / lairRespawnDays).
+; ---------------------------------------------------------------- war layer
+; docs/PHASE2_DESIGN.md. Leaving a lair the game marks as cleared takes its sector
+; for good; finding the lair respawned (no longer cleared) while we hold it is the
+; enemy's counterattack.
 Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLoc)
-    if !akOldLoc || !akOldLoc.IsCleared()
-        return
+    if akOldLoc && akOldLoc.IsCleared()
+        string lair = LairAtLocation(akOldLoc)
+        if lair != ""
+            DPLC:Plugin.LairCleared(lair)  ; ZoneTaken event reports it
+        endif
     endif
-    string lair = LairAtLocation(akOldLoc)
-    if lair != "" && DPLC:Plugin.LairCleared(lair)
-        Debug.Notification(DPLC:Plugin.NodeName(lair) + " cleared. Nearby roads are safer.")
+    if akNewLoc && !akNewLoc.IsCleared()
+        string lair = LairAtLocation(akNewLoc)
+        if lair != "" && DPLC:Plugin.LairHeld(lair)
+            DPLC:Plugin.LairRespawned(lair)  ; ZoneAttacked event reports it
+        endif
     endif
 EndEvent
+
+Function OnWarEvent(int i, int aiType)
+    int zone = DPLC:Plugin.EventZone(i)
+    string name = DPLC:Plugin.ZoneName(zone)
+    if aiType == EVENT_ZONE_TAKEN
+        string enemy = DPLC:Plugin.EventFaction(i)
+        if DPLC:Plugin.EventFlag(i)
+            Debug.Notification(name + " taken. The " + enemy + " are routed!")
+        elseif enemy == "gunners"
+            Debug.Notification(name + " taken. The gunners fall back in order.")
+        else
+            Debug.Notification(name + " taken. The " + enemy + " scatter.")
+        endif
+    elseif aiType == EVENT_ZONE_ATTACKED
+        OnZoneAttacked(i, zone, name)
+    elseif aiType == EVENT_ZONE_HELD
+        Debug.Notification(name + " held. The attack was beaten off.")
+    elseif aiType == EVENT_ZONE_LOST
+        if DPLC:Plugin.EventFlag(i)
+            Debug.Notification("We left " + name + ". The garrison is safe.")
+        else
+            Debug.Notification(name + " has fallen.")
+        endif
+    elseif aiType == EVENT_CHECKPOINT_LOST
+        Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " overrun.")
+    endif
+EndFunction
+
+; Defend (the garrison and checkpoints fight at the deadline) or withdraw now.
+Function OnZoneAttacked(int i, int aiZone, string asName)
+    float hours = DPLC:Plugin.EventHoldHours(i)
+    if !DPLC_ZoneAttackMenu
+        Debug.Notification("Counterattack on " + asName + " in " + (hours as int) + " h.")
+        return
+    endif
+    LocationAlias sector = GetAlias(WAR_SECTOR_ALIAS) as LocationAlias
+    Location loc = NodeLocation(DPLC:Plugin.ZoneLair(aiZone))
+    if sector && loc
+        sector.ForceLocationTo(loc)
+    endif
+    DPLC:Plugin.SetAliasText(self, WAR_SECTOR_ALIAS, loc)
+    if DPLC_ZoneAttackMenu.Show(DPLC:Plugin.EventWinChance(i) * 100.0, hours) == 1
+        DPLC:Plugin.WithdrawZone(aiZone)  ; ZoneLost (withdrawn) follows
+    endif
+EndFunction
+
+; Recruits per day follow the settlements the player owns and Minutemen progress.
+Function UpdateRecruitment()
+    int settlements = 0
+    float bonus = 0.0
+    if QuestDone(MIN00_WHEN_FREEDOM_CALLS)
+        int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
+        int i = 0
+        while i < count
+            WorkshopScript ws = NodeRef(DPLC:Plugin.DestinationAt("", i)) as WorkshopScript
+            if ws && ws.OwnedByPlayer
+                settlements += 1
+            endif
+            i += 1
+        endwhile
+        if QuestDone(MIN01_THE_FIRST_STEP)
+            bonus += 0.25
+        endif
+        if QuestDone(MIN03_TAKING_INDEPENDENCE)
+            bonus += 0.25
+        endif
+        if QuestDone(MIN207_OLD_GUNS)
+            bonus += 0.25
+        endif
+        if QuestDone(MIN301_DEFEND_THE_CASTLE)
+            bonus += 0.25
+        endif
+    endif
+    DPLC:Plugin.SetRecruitment(settlements, bonus)
+EndFunction
+
+bool Function QuestDone(int aiFormID)
+    Quest q = Game.GetFormFromFile(aiFormID, "Fallout4.esm") as Quest
+    return q && q.IsCompleted()
+EndFunction
 
 ; The lair whose roads.json "location" is akLoc, or "". Only lairs are checked.
 string Function LairAtLocation(Location akLoc)

@@ -26,10 +26,27 @@
 
   "lootExpiryDays": 14,
 
-  // Clearing a lair (roads.json lair with "location" and "zone"): the zone's
-  // strength x clearedZoneModifier until the lair respawns.
-  "clearedZoneModifier": 0.3,
-  "lairRespawnDays": 20,
+  // War layer (docs/PHASE2_DESIGN.md). Clearing a lair (roads.json lair with
+  // "location" and "zone") takes its sector until the enemy retakes it.
+  "frontlineGap": 8000,
+  "rearAttackFactor": 0.2,
+  "zoneHoldHours": 6,
+  "strayDays": 3,
+  "maxZoneModifier": 2.0,
+  "troopPower": 3,
+  "checkpointDefense": 15,
+  "garrisonLossOnWin": 0.2,
+  "garrisonSurviveOnLoss": 0.3,
+  "manpowerPerSettlementDay": 0.5,
+  "manpowerCap": 200,
+  // residual: threat left in a lost sector; retreatShare: strength that regroups
+  // in the faction's nearest sector (organized armies); routResidual: stragglers
+  // after a decisive defeat; attackPerDay: frontline counterattacks per day.
+  "doctrine": {
+    "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8},
+    "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2},
+    "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5}
+  },
   "maxStepHours": 0.25,
 
   "brahmin": {"capacity": 250, "speedMult": 1.0, "armor": 1.0},

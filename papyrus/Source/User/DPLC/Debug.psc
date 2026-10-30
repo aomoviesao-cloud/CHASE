@@ -104,14 +104,32 @@ Function CrateMenu(string asOrigin = "sanctuary") global
     Debug.MessageBox(text)
 EndFunction
 
-; Acts as if the player had cleared a lair, then shows the threat map.
-;     cgf "DPLC:Debug.ClearLair" "corvega_lair"
-Function ClearLair(string asLair = "corvega_lair") global
-    if !DPLC:Plugin.LairCleared(asLair)
-        Debug.MessageBox("DPLC: " + asLair + " is not a lair with a zone, or is already cleared")
+; War layer tests (docs/PHASE2_DESIGN.md). Events show up within a few seconds.
+;     cgf "DPLC:Debug.ClearLair" "quincy_lair" 1   (1 = decisive: gunners rout)
+;     cgf "DPLC:Debug.Attack" "quincy_lair"        (the lair respawned: counterattack)
+;     cgf "DPLC:Debug.Garrison" "quincy" 5         (move 5 soldiers from the pool)
+;     cgf "DPLC:Debug.War"
+Function ClearLair(string asLair = "corvega_lair", bool abDecisive = false) global
+    if !DPLC:Plugin.LairCleared(asLair, abDecisive)
+        Debug.MessageBox("DPLC: " + asLair + " is not a lair with a sector, or it is already ours")
         return
     endif
     Debug.MessageBox(DPLC:Plugin.ThreatReport())
+EndFunction
+
+Function Attack(string asLair = "corvega_lair") global
+    if !DPLC:Plugin.LairRespawned(asLair)
+        Debug.MessageBox("DPLC: " + asLair + " is not ours, or is already under attack")
+    endif
+EndFunction
+
+Function Garrison(string asZone = "corvega", float afTroops = 5.0) global
+    float moved = DPLC:Plugin.AssignGarrison(DPLC:Plugin.FindZone(asZone), afTroops)
+    Debug.MessageBox("Moved " + moved + " soldiers.\n\n" + DPLC:Plugin.WarReport())
+EndFunction
+
+Function War() global
+    Debug.MessageBox(DPLC:Plugin.WarReport())
 EndFunction
 
 Function Status() global

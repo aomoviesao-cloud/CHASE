@@ -275,3 +275,33 @@ CK รุ่นนี้เลือก Global ในเงื่อนไขข
    (ถ้ายังเห็น property ชื่อ `DPLC_DestinationCount` แปลว่า CK ยังจำ script
    ตัวเก่า: Save, ปิด CK, เปิดใหม่ แล้วทำข้อนี้อีกครั้ง)
 2. **File → Save** แล้วปิด CK
+
+## E. สงคราม รอบ 1 (Phase 2, docs/PHASE2_DESIGN.md)
+
+เมนูตอนศัตรูบุกกลับ: เลือก **Defend** (ทหารรักษาการณ์สู้) หรือ **Withdraw** (ถอนทัพ)
+ยังไม่ทำส่วนนี้ mod ก็ใช้ได้ แค่ขึ้นข้อความแจ้งแล้วทหารสู้เอง
+
+เปิด CK แบบ B0 (Fallout4.esm + DPLC.esp เป็น Active File)
+
+### E1. ช่องชื่อเขตใน quest
+1. ดับเบิลคลิก quest **DPLC_Controller** → แท็บ **Quest Aliases**
+2. คลิกขวาในตาราง → **New Location Alias**
+3. **Alias Name:** `WarSector`, ติ๊ก **Optional**, ช่องเติมค่าปล่อยว่าง → **OK**
+4. ตารางควรมี 12 แถว: แถวสุดท้ายคือ `WarSector` → **OK**
+
+### E2. เมนูศัตรูบุก (Message)
+1. Object Window → **Miscellaneous → Message** → คลิกขวา → **New**
+2. **ID:** `DPLC_ZoneAttackMenu`, ติ๊ก **Message Box**, **Owner Quest:** `DPLC_Controller`
+3. **Message Text** (3 บรรทัด กด Enter ขึ้นบรรทัดใหม่):
+   ```
+   C.H.A.S.E. war alert.
+   Counterattack on <Alias=WarSector>.
+   Hold chance %.0f percent. Fight in %.1f hours.
+   ```
+4. **Menu Buttons** เพิ่ม 2 ปุ่ม **ตามลำดับ**: `Defend` แล้ว `Withdraw` (ไม่ต้องใส่เงื่อนไข)
+5. **OK**
+
+### E3. ผูกกับ script
+1. quest **DPLC_Controller** → แท็บ **Scripts** → `DPLC:Controller` → **Properties**
+2. เลือก `DPLC_ZoneAttackMenu` → **Edit Value** → เลือก `DPLC_ZoneAttackMenu` → **OK** → **OK**
+3. **File → Save** แล้วปิด CK แล้วบอก Claude (จะเปลี่ยน QUEST_VERSION เป็น 3 ให้ quest รับช่องใหม่)
