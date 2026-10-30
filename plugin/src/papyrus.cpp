@@ -361,6 +361,15 @@ std::int32_t NearestZone(std::monostate, float a_x, float a_y, bool a_enemyOnly)
     return best;
 }
 
+// Console tests only (DPLC:Debug.Troops): soldiers into the pools without waiting.
+void AddTroops(std::monostate, float a_minutemen, float a_synths) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    rt.Sim().returnTroops(a_minutemen);
+    rt.Sim().returnSynths(a_synths);
+}
+
 // The newest battle still being fought, for "orders to the current battle".
 std::int32_t LatestBattle(std::monostate) {
     auto& rt = Runtime::Get();
@@ -909,6 +918,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(BattleReport);
     BIND(LatestBattle);
     BIND(NearestZone);
+    BIND(AddTroops);
     BIND(EventBattle);
     BIND(EventBattleKind);
     BIND(EventOutcome);

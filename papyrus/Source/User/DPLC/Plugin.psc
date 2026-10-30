@@ -52,6 +52,7 @@ string Function PlanName(int aiPlan) global native
 string Function BattleReport() global native
 int Function LatestBattle() global native
 int Function NearestZone(float afX, float afY, bool abEnemyOnly) global native
+Function AddTroops(float afMinutemen, float afSynths) global native  ; console tests only
 int Function EventBattle(int i) global native
 int Function EventBattleKind(int i) global native  ; 0 defense, 1 assault, 2 raid, 3 checkpoint, 4 spoiling
 int Function EventOutcome(int i) global native     ; 0 ongoing, 1 won, 2 lost, 3 routed, 4 withdrew

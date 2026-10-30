@@ -142,8 +142,31 @@ EndFunction
 ;     cgf "DPLC:Debug.Commander" 1               (0 none, 1 Preston, 2 Ronnie)
 ;     cgf "DPLC:Debug.Battles"
 Function Assault(string asZone, float afMinutemen = 10.0, int aiPlan = 1) global
-    int id = DPLC:Plugin.OrderAssault(DPLC:Plugin.FindZone(asZone), afMinutemen, 0.0, aiPlan)
-    Debug.MessageBox("Assault: battle #" + id + " (0 = refused)\n\n" + DPLC:Plugin.BattleReport())
+    int zone = DPLC:Plugin.FindZone(asZone)
+    int id = DPLC:Plugin.OrderAssault(zone, afMinutemen, 0.0, aiPlan)
+    if id <= 0
+        Debug.MessageBox(Refused(zone))
+        return
+    endif
+    Debug.MessageBox("Assault: battle #" + id + "\n\n" + DPLC:Plugin.BattleReport())
+EndFunction
+
+; Why an operation was refused: unknown sector, ours already, or no soldiers.
+string Function Refused(int aiZone) global
+    if aiZone < 0
+        return "Refused: no such sector (see cgf \"DPLC:Debug.War\")."
+    endif
+    string text = "Refused. Minutemen in the pool: " + (DPLC:Plugin.Manpower() as int) + " (need at least 1).\n"
+    text += "Recruiting starts after The First Step, from owned settlements in roads.json.\n"
+    text += "For a test: cgf \"DPLC:Debug.Troops\" 30\n\n"
+    return text + DPLC:Plugin.WarReport()
+EndFunction
+
+; Console tests only: soldiers into the pools without waiting.
+;     cgf "DPLC:Debug.Troops" 30 0
+Function Troops(float afMinutemen = 30.0, float afSynths = 0.0) global
+    DPLC:Plugin.AddTroops(afMinutemen, afSynths)
+    Debug.MessageBox(DPLC:Plugin.WarReport())
 EndFunction
 
 Function Raid(string asZone, float afMinutemen = 6.0, int aiPlan = 4) global
