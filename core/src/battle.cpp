@@ -1,0 +1,118 @@
+#include "dplc/battle.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace dplc {
+
+namespace {
+
+//                         attack losses moraleHit mm    synth maxRounds
+const PlanSpec kPlans[] = {
+    /* Frontal        */ {1.00, 1.20, 1.0, 0.85, 1.20, 12},
+    /* Flank          */ {1.15, 1.00, 1.5, 1.00, 1.00, 12},
+    /* Encircle       */ {1.10, 1.10, 1.2, 0.95, 1.15, 16},
+    /* Ambush         */ {1.40, 0.70, 1.5, 1.25, 0.90, 6},
+    /* HitAndRun      */ {0.80, 0.50, 1.0, 1.25, 0.80, 3},
+    /* FeignedRetreat */ {1.60, 0.80, 2.0, 1.20, 0.80, 6},
+    /* NightRaid      */ {1.30, 0.80, 1.3, 1.15, 0.90, 6},
+    /* Barrage        */ {1.00, 0.90, 2.0, 1.00, 1.00, 12},
+    /* Siege          */ {0.50, 0.30, 0.8, 0.90, 1.20, 48},
+};
+static_assert(sizeof(kPlans) / sizeof(kPlans[0]) == kBattlePlanCount);
+
+double moraleMult(double morale) {
+    return 0.75 + 0.5 * std::clamp(morale, 0.0, 100.0) / 100.0;
+}
+
+}  // namespace
+
+const char* planName(BattlePlan p) {
+    static const char* names[] = {"Frontal assault", "Flank",       "Encircle",
+                                  "Ambush",          "Hit and run", "Feigned retreat",
+                                  "Night raid",      "Barrage",     "Siege"};
+    const auto i = static_cast<std::size_t>(p);
+    return i < kBattlePlanCount ? names[i] : "?";
+}
+
+bool isTrick(BattlePlan p) {
+    return p == BattlePlan::Ambush || p == BattlePlan::FeignedRetreat;
+}
+
+const PlanSpec& planSpec(BattlePlan p) {
+    const auto i = static_cast<std::size_t>(p);
+    return kPlans[i < kBattlePlanCount ? i : 0];
+}
+
+double planEffect(BattlePlan p, double familiarity, bool& backfire) {
+    const double f = std::clamp(familiarity, 0.0, 1.0);
+    backfire = isTrick(p) && f > 0.5;
+    if (backfire) return 0.5;
+    return 1.0 - 0.5 * f;
+}
+
+BattleOutcome fightRound(Battle& b, const Balance& bal) {
+    if (b.outcome != BattleOutcome::Ongoing) return b.outcome;
+    const PlanSpec& spec = planSpec(b.plan);
+    ++b.round;
+
+    // Ordered retreat: in order if morale holds (or only synths), else a rout.
+    if (b.retreatOrdered) {
+        const bool rout = b.hasPeople() && b.morale < bal.routMorale;
+        const double loss = rout ? bal.battleRoutLoss : bal.battleRetreatLoss;
+        b.minutemen *= 1.0 - loss;
+        b.synths *= 1.0 - loss;
+        b.outcome = rout ? BattleOutcome::Routed : BattleOutcome::Withdrew;
+        return b.outcome;
+    }
+
+    const double factor = b.planFactor * b.supply;
+    const double ours = (b.minutemen * spec.minutemen * moraleMult(b.morale) +
+                         b.synths * spec.synths) * bal.troopPower * spec.attack * factor +
+                        b.fixedDefense +
+                        (b.round == 1 && b.plan == BattlePlan::Barrage ? b.artillery : 0.0);
+    const double theirs = b.enemy * bal.troopPower * moraleMult(b.enemyMorale);
+
+    const double enemyLoss = std::min(b.enemy, ours * bal.battleLethality);
+    const double ourLoss = std::min(b.ours(), theirs * bal.battleLethality * spec.losses);
+    const double ourTotal = b.ours();
+    if (ourTotal > 0.0) {  // losses split between people and synths by their share
+        const double synthShare = b.synths / ourTotal;
+        b.synths = std::max(0.0, b.synths - ourLoss * synthShare);
+        b.minutemen = std::max(0.0, b.minutemen - ourLoss * (1.0 - synthShare));
+    }
+    b.enemy = std::max(0.0, b.enemy - enemyLoss);
+
+    // Morale: losses hurt, being outnumbered hurts; plans hit the enemy's harder.
+    if (b.startMinutemen + b.startSynths > 0.0)
+        b.morale -= 50.0 * ourLoss / (b.startMinutemen + b.startSynths);
+    if (theirs > 2.0 * ours) b.morale -= 5.0;
+    if (b.startEnemy > 0.0)
+        b.enemyMorale -= 50.0 * enemyLoss / b.startEnemy * (b.backfire ? 0.5 : spec.enemyMoraleHit);
+    if (ours > 2.0 * theirs) b.enemyMorale -= 5.0;
+    if (b.backfire) b.morale -= 5.0;  // the trick is read: confusion
+
+    const bool encircled = b.plan == BattlePlan::Encircle;
+    if (b.enemy < 0.5) {
+        b.outcome = BattleOutcome::Won;
+    } else if (!encircled && b.enemyMorale < bal.routMorale) {
+        b.enemyRouted = true;
+        b.outcome = BattleOutcome::Won;
+    } else if (b.ours() < 0.5) {
+        b.outcome = BattleOutcome::Lost;  // walls alone do not hold
+    } else if (b.hasPeople() && b.synths <= 0.0 && b.morale < bal.routMorale) {
+        b.outcome = BattleOutcome::Routed;  // synths alongside keep the line
+        b.minutemen *= 1.0 - bal.battleRoutLoss;
+    } else if (b.round >= spec.maxRounds) {
+        // Time is up: a defender held; a raid that hurt them more than us did its
+        // job; an attack falls back.
+        const bool defending = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense;
+        const double theyLost = b.startEnemy - b.enemy;
+        const double weLost = b.startMinutemen + b.startSynths - b.ours();
+        const bool raidDone = (b.kind == BattleKind::Raid || b.kind == BattleKind::Spoiling) && theyLost > weLost;
+        b.outcome = defending || raidDone ? BattleOutcome::Won : BattleOutcome::Withdrew;
+    }
+    return b.outcome;
+}
+
+}  // namespace dplc

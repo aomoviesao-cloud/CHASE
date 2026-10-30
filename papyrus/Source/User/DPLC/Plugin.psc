@@ -34,7 +34,29 @@ bool Function ResolveByPlayer(int aiConvoy, bool abWon, float afCargoSurvival) g
 ; in game hours, or -1.
 float Function SetSOSDistance(int aiConvoy, float afDistance, float afTimeScale) global native
 
-int Function AddCheckpoint(string asNode, float afStrength) global native
+int Function AddCheckpoint(string asNode, float afStrength, float afTroops = 0.0) global native  ; troops from the pool
+; Battles in rounds (round 5). Plans: 0 Frontal, 1 Flank, 2 Encircle, 3 Ambush,
+; 4 Hit and run, 5 Feigned retreat, 6 Night raid, 7 Barrage, 8 Siege. Operations
+; return the battle id (0 = refused). Orders by radio arrive after a delay.
+int Function OrderAssault(int aiZone, float afMinutemen, float afSynths, int aiPlan) global native
+int Function OrderRaid(int aiZone, float afMinutemen, float afSynths, int aiPlan = 4) global native
+int Function SpoilingAttack(int aiZone, float afMinutemen, float afSynths) global native
+bool Function SetDefensePlan(int aiZone, int aiPlan) global native
+bool Function OrderPlan(int aiBattle, int aiPlan) global native
+bool Function OrderRetreat(int aiBattle) global native
+bool Function SetPlayerPresent(int aiBattle, bool abPresent) global native
+Function SetFieldCommander(int aiCommander) global native  ; 0 none, 1 Preston, 2 Ronnie
+bool Function CommanderWounded() global native
+Function SetOwnedSettlements(string[] asNodes) global native
+string Function PlanName(int aiPlan) global native
+string Function BattleReport() global native
+int Function LatestBattle() global native
+int Function NearestZone(float afX, float afY, bool abEnemyOnly) global native
+int Function EventBattle(int i) global native
+int Function EventBattleKind(int i) global native  ; 0 defense, 1 assault, 2 raid, 3 checkpoint, 4 spoiling
+int Function EventOutcome(int i) global native     ; 0 ongoing, 1 won, 2 lost, 3 routed, 4 withdrew
+int Function EventRound(int i) global native
+float[] Function EventBattleNumbers(int i) global native  ; [ours, enemy estimate, morale]
 bool Function RemoveCheckpoint(int aiCheckpoint) global native
 bool Function SetZoneModifier(string asZone, float afModifier) global native
 ; War layer (docs/PHASE2_DESIGN.md). Sectors = zones, addressed by index.

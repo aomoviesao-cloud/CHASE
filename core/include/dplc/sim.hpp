@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "dplc/balance.hpp"
+#include "dplc/battle.hpp"
 #include "dplc/cargo.hpp"
 #include "dplc/rng.hpp"
 #include "dplc/road_graph.hpp"
@@ -119,6 +120,11 @@ enum class EventType : std::uint8_t {
     ZoneHeld,       // the garrison held; holdHours unused
     ZoneLost,       // the enemy retook the sector; flag = withdrawn by order
     CheckpointLost, // a checkpoint in a lost sector was overrun; node = its node
+    // Battles in rounds (round 5): battle = its id; zone/node where it is fought.
+    BattleStarted,
+    BattleReport,     // after each round: ours, enemyEstimate, morale, round
+    BattleEnded,      // outcome
+    CommanderWounded, // the field commander was hurt in a lost battle (never killed)
 };
 
 struct SimEvent {
@@ -132,8 +138,17 @@ struct SimEvent {
     double winChance = 0.0;  // AmbushStarted
     Cargo cargo;             // Delivered / Raided / Cancelled / LootExpired
     int zone = -1;           // war events
-    bool flag = false;       // ZoneTaken: routed; ZoneLost: withdrawn
+    bool flag = false;       // ZoneTaken: routed; ZoneLost: withdrawn; Raided: routed
+    std::uint32_t battle = 0;
+    BattleKind battleKind = BattleKind::ZoneDefense;
+    BattleOutcome outcome = BattleOutcome::Ongoing;
+    int round = 0;
+    double ours = 0.0;          // our troops left
+    double enemyEstimate = 0.0; // fog of war
+    double morale = 0.0;
 };
+
+enum class FieldCommander : std::uint8_t { None, Preston, Ronnie };
 
 // Game hours for the player to run `distance` world units at the given timescale
 // (game seconds per real second). distance < 0 means unknown (another worldspace).
@@ -207,7 +222,9 @@ public:
     // is not waiting for help.
     std::optional<GameHours> setSOSDistance(CaravanId id, double distance, double timescale);
 
-    std::optional<CheckpointId> addCheckpoint(const std::string& nodeId, double strength = 1.0);
+    // troops: soldiers posted there, taken from manpower() (clamped).
+    std::optional<CheckpointId> addCheckpoint(const std::string& nodeId, double strength = 1.0,
+                                              double troops = 0.0);
     bool removeCheckpoint(CheckpointId id);
     // Manual override (console, terminal): stays until changed. 1.0 restores.
     bool setZoneModifier(const std::string& zoneId, double modifier);
@@ -252,6 +269,35 @@ public:
     double ambushRateFactor(const RoadEdge& edge) const;
     // Recomputes InfluenceZone::activity; call after replacing the zones.
     void updateZoneActivity();
+
+    // ----- battles in rounds (round 5, battle.hpp) -----
+    // Operations against an enemy sector, with troops from the pools. Return the
+    // battle id, or nothing (not an enemy sector / nobody to send).
+    std::optional<std::uint32_t> orderAssault(int zone, double minutemen, double synths, BattlePlan plan);
+    std::optional<std::uint32_t> orderRaid(int zone, double minutemen, double synths, BattlePlan plan);
+    // Hit the staging area of a coming attack on our sector; a win cancels it.
+    std::optional<std::uint32_t> spoilingAttack(int zone, double minutemen, double synths);
+    // The plan our garrison uses when the attack on this sector comes.
+    bool setDefensePlan(int zone, BattlePlan plan);
+    // Orders by radio reach the field after Balance::commandDelayHours (at once if
+    // the player is there).
+    bool orderPlan(std::uint32_t battle, BattlePlan plan);
+    bool orderRetreat(std::uint32_t battle);
+    bool setPlayerPresent(std::uint32_t battle, bool present);
+    const std::vector<Battle>& battles() const { return battles_; }
+    const Battle* battle(std::uint32_t id) const;
+
+    void setFieldCommander(FieldCommander c) { commander_ = c; }
+    FieldCommander fieldCommander() const { return commander_; }
+    bool commanderWounded() const { return commanderWoundedUntil_ > now_; }
+
+    // Supply: 1 near home (owned settlements, checkpoints, settlements a convoy
+    // reached lately), Balance::outOfSupply beyond.
+    void setOwnedSettlements(const std::vector<std::string>& nodeIds);
+    double supplyAt(Vec2 p) const;
+    // How well an enemy faction knows a plan (0..1), and a road's ambush memory.
+    double planFamiliarity(const std::string& faction, BattlePlan plan) const;
+    double routeMemory(EdgeIndex e) const;
     double synths() const { return synths_; }
     void returnSynths(double n);
     // Moves soldiers between the pool and a player sector's garrison (negative =
@@ -281,7 +327,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 6;  // 3: war, 4: escorts, 5: synths/morale, 6: factions
+    static constexpr std::uint32_t kSaveVersion = 7;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -300,6 +346,17 @@ private:
     void removeFinished();
     void stepWar(double dt);
     void stepFactions(double dt);
+    void stepBattles();
+    void stepMemory(double dt);
+    std::uint32_t startBattle(Battle b);
+    void finishBattle(Battle& b);
+    void emitBattle(EventType type, const Battle& b);
+    void usePlan(Battle& b, BattlePlan plan);
+    void takeZone(int zone, bool decisive);
+    bool zoneInBattle(int zone) const;
+    double enemyTroops(double attackPower) const;
+    double artilleryAt(Vec2 p) const;
+    void startCheckpointRaid(std::size_t checkpoint, int zone);
     FactionStanding standingOf(const std::string& faction) const;
     void startZoneAttack(int zone, double rateFactor);
     void loseZone(int zone, bool withdrawn);
@@ -327,6 +384,19 @@ private:
     bool synthProduction_ = false;
     bool artillery_ = false;
     std::vector<FactionState> factions_;
+
+    struct PlanMemory {
+        std::string faction;
+        std::array<double, kBattlePlanCount> familiarity{};
+    };
+    std::vector<Battle> battles_;
+    std::uint32_t nextBattleId_ = 1;
+    std::vector<PlanMemory> planMemory_;
+    std::vector<double> routeMemory_;          // per edge
+    std::vector<GameHours> lastDelivery_;      // per node, -1 = never
+    std::vector<NodeIndex> ownedSettlements_;  // set by the game layer, not saved
+    FieldCommander commander_ = FieldCommander::None;
+    GameHours commanderWoundedUntil_ = 0.0;
 };
 
 }  // namespace dplc

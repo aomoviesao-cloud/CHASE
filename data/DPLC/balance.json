@@ -70,6 +70,31 @@
   "artilleryNode": "castle",
   "artilleryRange": 20000,
   "artilleryPower": 20,
+
+  // Battles in rounds (round 5). commandDelayHours 0 turns the radio delay off.
+  "battleLethality": 0.05,
+  "battleRetreatLoss": 0.10,
+  "battleRoutLoss": 0.40,
+  "enemyTroopPower": 1.0,
+  "enemyMorale": 60,
+  "commandDelayHours": 0.5,
+  "planMemoryPerUse": 0.25,
+  "planForgetPerDay": 0.05,
+  "routeMemoryPerUse": 0.1,
+  "routeForgetPerDay": 0.05,
+  "fogOfWar": 0.4,
+  "homeRange": 8192,
+  "depotDays": 3,
+  "outOfSupply": 0.6,
+  "checkpointWarningHours": 2,
+  "checkpointRaidPerDay": 0.05,
+  "checkpointTroops": 2,
+  "raidSuppression": 0.3,
+  "raidDays": 3,
+  "generalMorale": 10,
+  "prestonMorale": 15,
+  "ronnieArtillery": 1.5,
+  "commanderWoundDays": 3,
   // residual: threat left in a lost sector; retreatShare: strength that regroups
   // in the faction's nearest sector (organized armies); routResidual: stragglers
   // after a decisive defeat; attackPerDay: frontline counterattacks per day.

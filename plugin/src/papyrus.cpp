@@ -238,12 +238,137 @@ float SetSOSDistance(std::monostate, std::int32_t a_id, float a_distance, float 
     return static_cast<float>(*hold);
 }
 
-std::int32_t AddCheckpoint(std::monostate, RE::BSFixedString a_node, float a_strength) {
+std::int32_t AddCheckpoint(std::monostate, RE::BSFixedString a_node, float a_strength, float a_troops) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return 0;
-    auto id = rt.Sim().addCheckpoint(a_node.c_str(), a_strength);
+    auto id = rt.Sim().addCheckpoint(a_node.c_str(), a_strength, a_troops);
     return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+// ------------------------------------------------------------- battles (round 5)
+// Plans: 0 Frontal, 1 Flank, 2 Encircle, 3 Ambush, 4 Hit and run, 5 Feigned retreat,
+// 6 Night raid, 7 Barrage, 8 Siege. Operations return the battle id, 0 if refused.
+
+BattlePlan PlanOf(std::int32_t a_plan) {
+    return a_plan >= 0 && static_cast<std::size_t>(a_plan) < kBattlePlanCount ? static_cast<BattlePlan>(a_plan)
+                                                                               : BattlePlan::Frontal;
+}
+
+void FlushEvents(Runtime& rt) {
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+}
+
+std::int32_t OrderAssault(std::monostate, std::int32_t a_zone, float a_minutemen, float a_synths, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().orderAssault(a_zone, a_minutemen, a_synths, PlanOf(a_plan));
+    FlushEvents(rt);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+std::int32_t OrderRaid(std::monostate, std::int32_t a_zone, float a_minutemen, float a_synths, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().orderRaid(a_zone, a_minutemen, a_synths, PlanOf(a_plan));
+    FlushEvents(rt);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+std::int32_t SpoilingAttack(std::monostate, std::int32_t a_zone, float a_minutemen, float a_synths) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().spoilingAttack(a_zone, a_minutemen, a_synths);
+    FlushEvents(rt);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+bool SetDefensePlan(std::monostate, std::int32_t a_zone, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().setDefensePlan(a_zone, PlanOf(a_plan));
+}
+
+bool OrderPlan(std::monostate, std::int32_t a_battle, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().orderPlan(static_cast<std::uint32_t>(a_battle), PlanOf(a_plan));
+}
+
+bool OrderRetreat(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().orderRetreat(static_cast<std::uint32_t>(a_battle));
+}
+
+bool SetPlayerPresent(std::monostate, std::int32_t a_battle, bool a_present) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().setPlayerPresent(static_cast<std::uint32_t>(a_battle), a_present);
+}
+
+// 0 none, 1 Preston Garvey, 2 Ronnie Shaw.
+void SetFieldCommander(std::monostate, std::int32_t a_commander) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded() && a_commander >= 0 && a_commander <= 2)
+        rt.Sim().setFieldCommander(static_cast<FieldCommander>(a_commander));
+}
+
+bool CommanderWounded(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().commanderWounded();
+}
+
+void SetOwnedSettlements(std::monostate, std::vector<RE::BSFixedString> a_nodes) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    std::vector<std::string> ids;
+    for (const auto& n : a_nodes) ids.emplace_back(n.c_str());
+    rt.Sim().setOwnedSettlements(ids);
+}
+
+RE::BSFixedString PlanName(std::monostate, std::int32_t a_plan) {
+    return planName(PlanOf(a_plan));
+}
+
+RE::BSFixedString BattleReport(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? battleReport(rt.Sim()).c_str() : "Uplink dead. Blame the Pentagon.";
+}
+
+// The sector whose centre is nearest (enemy-held only if asked), or -1.
+std::int32_t NearestZone(std::monostate, float a_x, float a_y, bool a_enemyOnly) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::int32_t best = -1;
+    double bestDist = 0.0;
+    const auto& zones = rt.Sim().threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        if (a_enemyOnly && (zones[i].playerHeld || zones[i].activity <= 0.0)) continue;
+        const double d = distance(zones[i].center, {a_x, a_y});
+        if (best < 0 || d < bestDist) {
+            best = static_cast<std::int32_t>(i);
+            bestDist = d;
+        }
+    }
+    return best;
+}
+
+// The newest battle still being fought, for "orders to the current battle".
+std::int32_t LatestBattle(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::int32_t id = 0;
+    for (const auto& b : rt.Sim().battles())
+        if (b.outcome == BattleOutcome::Ongoing) id = std::max(id, static_cast<std::int32_t>(b.id));
+    return id;
 }
 
 bool RemoveCheckpoint(std::monostate, std::int32_t a_id) {
@@ -441,6 +566,40 @@ float EventHoldHours(std::monostate, std::int32_t i) {
     std::scoped_lock lock(Runtime::Get().Mutex());
     const auto* e = EventAt(i);
     return e ? static_cast<float>(e->holdHours) : 0.0f;
+}
+
+std::int32_t EventBattle(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? static_cast<std::int32_t>(e->battle) : 0;
+}
+
+// 0 defense, 1 assault, 2 raid, 3 checkpoint, 4 spoiling.
+std::int32_t EventBattleKind(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? static_cast<std::int32_t>(e->battleKind) : 0;
+}
+
+// 0 ongoing, 1 won, 2 lost, 3 routed, 4 withdrew.
+std::int32_t EventOutcome(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? static_cast<std::int32_t>(e->outcome) : 0;
+}
+
+std::int32_t EventRound(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? e->round : 0;
+}
+
+// [our troops, enemy estimate (fog of war), morale]
+std::vector<float> EventBattleNumbers(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    if (!e) return {};
+    return {static_cast<float>(e->ours), static_cast<float>(e->enemyEstimate), static_cast<float>(e->morale)};
 }
 
 float EventWinChance(std::monostate, std::int32_t i) {
@@ -736,6 +895,25 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NodeLocationID);
     BIND(NodeName);
     BIND(SetAliasText);
+    BIND(OrderAssault);
+    BIND(OrderRaid);
+    BIND(SpoilingAttack);
+    BIND(SetDefensePlan);
+    BIND(OrderPlan);
+    BIND(OrderRetreat);
+    BIND(SetPlayerPresent);
+    BIND(SetFieldCommander);
+    BIND(CommanderWounded);
+    BIND(SetOwnedSettlements);
+    BIND(PlanName);
+    BIND(BattleReport);
+    BIND(LatestBattle);
+    BIND(NearestZone);
+    BIND(EventBattle);
+    BIND(EventBattleKind);
+    BIND(EventOutcome);
+    BIND(EventRound);
+    BIND(EventBattleNumbers);
     BIND(GearPower);
     BIND(EscortPower);
     BIND(EscortMorale);

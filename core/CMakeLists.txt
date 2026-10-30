@@ -10,6 +10,7 @@ add_library(dplc_core STATIC
     src/sim.cpp
     src/config.cpp
     src/report.cpp
+    src/battle.cpp
 )
 target_compile_features(dplc_core PUBLIC cxx_std_20)
 target_include_directories(dplc_core

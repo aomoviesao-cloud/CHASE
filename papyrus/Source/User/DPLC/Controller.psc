@@ -70,6 +70,10 @@ int EVENT_ZONE_ATTACKED = 8 Const
 int EVENT_ZONE_HELD = 9 Const
 int EVENT_ZONE_LOST = 10 Const
 int EVENT_CHECKPOINT_LOST = 11 Const
+int EVENT_BATTLE_STARTED = 12 Const
+int EVENT_BATTLE_REPORT = 13 Const
+int EVENT_BATTLE_ENDED = 14 Const
+int EVENT_COMMANDER_WOUNDED = 15 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int RECRUIT_EVERY_TICKS = 12 Const
@@ -210,7 +214,7 @@ Function ProcessEvents()
             ReturnSettlers(convoy, false)
             GiveToNode(DPLC:Plugin.EventNodeId(i), DPLC:Plugin.EventItems(i), DPLC:Plugin.EventCounts(i))
             Debug.Notification("Convoy #" + convoy + " returned its cargo.")
-        elseif type >= EVENT_ZONE_TAKEN && type <= EVENT_CHECKPOINT_LOST
+        elseif type >= EVENT_ZONE_TAKEN && type <= EVENT_COMMANDER_WOUNDED
             OnWarEvent(i, type)
         endif
         i += 1
@@ -606,6 +610,40 @@ Function OnWarEvent(int i, int aiType)
         endif
     elseif aiType == EVENT_CHECKPOINT_LOST
         Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " overrun.")
+    else
+        OnBattleEvent(i, aiType, name)
+    endif
+EndFunction
+
+; ---------------------------------------------------------------- field reports
+; Battles are fought in rounds by the simulation. The radio reports the start, every
+; third round, the moment morale breaks, and the end; the holotape shows the rest
+; (DPLC:Terminal.ShowBattles). Placeholder texts until the writer's.
+int ReportEveryRounds = 3
+
+Function OnBattleEvent(int i, int aiType, string asSector)
+    int battle = DPLC:Plugin.EventBattle(i)
+    float[] n = DPLC:Plugin.EventBattleNumbers(i)
+    if aiType == EVENT_BATTLE_STARTED
+        Debug.Notification("Battle #" + battle + " begins at " + asSector + ".")
+    elseif aiType == EVENT_BATTLE_REPORT && n.Length >= 3
+        int r = DPLC:Plugin.EventRound(i)
+        if DPLC:Plugin.EventOutcome(i) == 0 && (r % ReportEveryRounds == 0 || n[2] < 40.0)
+            Debug.Notification("#" + battle + " hour " + r + ": " + (n[0] as int) + " of ours, about " + (n[1] as int) + " of theirs. Morale " + (n[2] as int) + ".")
+        endif
+    elseif aiType == EVENT_BATTLE_ENDED
+        int outcome = DPLC:Plugin.EventOutcome(i)
+        string result = "won"
+        if outcome == 2
+            result = "lost"
+        elseif outcome == 3
+            result = "lost: our men broke and ran"
+        elseif outcome == 4
+            result = "over: we fell back in order"
+        endif
+        Debug.Notification("Battle #" + battle + " at " + asSector + " " + result + ".")
+    elseif aiType == EVENT_COMMANDER_WOUNDED
+        Debug.Notification("Our field commander is wounded and will be out for a few days.")
     endif
 EndFunction
 
@@ -629,18 +667,24 @@ EndFunction
 
 ; Recruits per day follow the settlements the player owns and Minutemen progress.
 Function UpdateRecruitment()
+    ; Owned settlements also feed troops nearby (supply, round 5).
+    string[] owned = new string[0]
+    int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
+    int i = 0
+    while i < count
+        string node = DPLC:Plugin.DestinationAt("", i)
+        WorkshopScript ws = NodeRef(node) as WorkshopScript
+        if ws && ws.OwnedByPlayer
+            owned.Add(node)
+        endif
+        i += 1
+    endwhile
+    DPLC:Plugin.SetOwnedSettlements(owned)
+
     int settlements = 0
     float bonus = 0.0
     if QuestDone(MINRECRUIT00_THE_FIRST_STEP)  ; Preston names the player General
-        int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
-        int i = 0
-        while i < count
-            WorkshopScript ws = NodeRef(DPLC:Plugin.DestinationAt("", i)) as WorkshopScript
-            if ws && ws.OwnedByPlayer
-                settlements += 1
-            endif
-            i += 1
-        endwhile
+        settlements = owned.Length
         if QuestDone(MIN02_TAKING_INDEPENDENCE)
             bonus += 1.0 / 3.0
         endif
@@ -673,6 +717,7 @@ int INST306_END_OF_THE_LINE = 0x000AC7B3 Const     ; Institute destroys the Rail
 int BOSM04_A_LOOSE_END = 0x000ADCE5 Const          ; Brotherhood destroys the Railroad
 int INST307_AIRSHIP_DOWN = 0x000BACFF Const        ; Prydwen destroyed (Institute)
 int RR303_ROCKETS_RED_GLARE = 0x00043275 Const     ; Prydwen destroyed (Railroad)
+int MQ207_INSTITUTIONALIZED = 0x000229EC Const     ; the player reaches the Institute
 int MQ302BOS_NUCLEAR_OPTION = 0x0010C64B Const     ; Institute destroyed
 int MQ302MIN_NUCLEAR_OPTION = 0x0010C64A Const
 int MQ302RR_NUCLEAR_OPTION = 0x0010C64C Const
@@ -694,9 +739,13 @@ Function UpdateFactions()
     endif
     DPLC:Plugin.SetFactionStanding("railroad", railroad)
 
-    int institute = Standing(INSTITUTE_FACTION)  ; known from the start of the game
+    ; The Institute counts once the player has been there (Institutionalized): no
+    ; synth raids on a new player who has never heard of it.
+    int institute = STANDING_ABSENT
     if InstituteDestroyed()
         institute = STANDING_DESTROYED
+    elseif QuestDone(MQ207_INSTITUTIONALIZED)
+        institute = Standing(INSTITUTE_FACTION)
     endif
     DPLC:Plugin.SetFactionStanding("institute", institute)
 EndFunction

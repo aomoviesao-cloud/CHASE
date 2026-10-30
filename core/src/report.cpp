@@ -172,6 +172,27 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
     return out;
 }
 
+// Battles under way: what the radio says (estimates under fog of war come from
+// the BattleReport events; this page shows our side, which we know).
+std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
+    static const char* kinds[] = {"DEFENSE", "ASSAULT", "RAID", "CHECKPOINT", "SPOILING"};
+    std::string out = "FIELD REPORTS\n";
+    std::size_t lines = 0;
+    for (const auto& b : sim.battles()) {
+        if (b.outcome != BattleOutcome::Ongoing || lines + 2 > maxLines) continue;
+        const auto& zones = sim.threat().zones();
+        const std::string where = b.zone >= 0 && static_cast<std::size_t>(b.zone) < zones.size()
+                                      ? zones[static_cast<std::size_t>(b.zone)].id : std::string("?");
+        out += fit("#" + std::to_string(b.id) + " " + kinds[static_cast<int>(b.kind)] + " " + where +
+                       " R" + std::to_string(b.round), kTerminalWidth) + "\n";
+        out += fit("  " + std::string(planName(b.plan)) + ", " + fmt("%.0f", b.ours()) + " men, morale " +
+                       fmt("%.0f", b.hasPeople() ? b.morale : 100.0), kTerminalWidth) + "\n";
+        lines += 2;
+    }
+    if (lines == 0) out += "No battles under way.\n";
+    return out;
+}
+
 std::string chokepointReport(const RoadGraph& graph, std::size_t maxLines) {
     std::string out = "STRATEGIC CHOKEPOINTS\n";
     auto cuts = graph.articulationPoints();

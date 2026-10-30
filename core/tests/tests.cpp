@@ -300,8 +300,12 @@ TEST(cleared_lair_is_held_until_retaken) {
     sim.advance(b.zoneHoldHours + 0.5);
     CHECK(!sim.threat().zones()[0].playerHeld);
     CHECK_NEAR(sim.threat().edgeThreat(abEdge), before, 1e-9);
-    ev = sim.drainEvents();
-    CHECK(!ev.empty() && ev.back().type == EventType::ZoneLost && !ev.back().flag);
+    bool lost = false, battleLost = false;
+    for (const auto& e : sim.drainEvents()) {  // the attack was fought as a battle
+        lost |= e.type == EventType::ZoneLost && !e.flag;
+        battleLost |= e.type == EventType::BattleEnded && e.outcome == BattleOutcome::Lost;
+    }
+    CHECK(lost && battleLost);
 }
 
 TEST(lair_zone_from_roads_json_wins) {
@@ -776,6 +780,247 @@ TEST(faction_state_survives_save_load) {
     CHECK(restored.artilleryCovers(g.node(g.find("sanctuary")).pos) == a.artilleryCovers(g.node(g.find("sanctuary")).pos));
 }
 
+// ------------------------------------------------------------------ battles (round 5)
+
+namespace {
+Battle fight(double minutemen, double synths, double enemy, BattlePlan plan, double morale = 60.0) {
+    Battle b;
+    b.kind = BattleKind::Assault;
+    b.minutemen = b.startMinutemen = minutemen;
+    b.synths = b.startSynths = synths;
+    b.enemy = b.startEnemy = enemy;
+    b.morale = morale;
+    b.plan = plan;
+    return b;
+}
+}  // namespace
+
+TEST(battles_are_fought_in_rounds_with_morale) {
+    Balance bal;
+    Battle strong = fight(30, 0, 5, BattlePlan::Frontal);
+    int rounds = 0;
+    while (fightRound(strong, bal) == BattleOutcome::Ongoing) ++rounds;
+    CHECK(strong.outcome == BattleOutcome::Won);
+    CHECK(strong.minutemen > 25.0);
+
+    Battle shaky = fight(10, 0, 40, BattlePlan::Frontal, 40.0);  // outnumbered settlers
+    while (fightRound(shaky, bal) == BattleOutcome::Ongoing) {}
+    CHECK(shaky.outcome == BattleOutcome::Routed || shaky.outcome == BattleOutcome::Lost);
+
+    Battle synths = fight(0, 10, 40, BattlePlan::Frontal);  // no fear: never routs
+    while (fightRound(synths, bal) == BattleOutcome::Ongoing) {}
+    CHECK(synths.outcome != BattleOutcome::Routed);
+
+    Battle encircle = fight(60, 0, 10, BattlePlan::Encircle);  // the enemy cannot run
+    while (fightRound(encircle, bal) == BattleOutcome::Ongoing) {}
+    CHECK(encircle.outcome == BattleOutcome::Won && !encircle.enemyRouted);
+
+    Battle retreat = fight(20, 0, 20, BattlePlan::Frontal, 80.0);
+    retreat.retreatOrdered = true;
+    CHECK(fightRound(retreat, bal) == BattleOutcome::Withdrew);
+    CHECK_NEAR(retreat.minutemen, 20 * (1.0 - bal.battleRetreatLoss), 1e-9);
+    Battle panic = fight(20, 0, 20, BattlePlan::Frontal, 10.0);
+    panic.retreatOrdered = true;
+    CHECK(fightRound(panic, bal) == BattleOutcome::Routed);
+    CHECK_NEAR(panic.minutemen, 20 * (1.0 - bal.battleRoutLoss), 1e-9);
+}
+
+TEST(enemies_learn_plans_and_tricks_backfire) {
+    bool backfire = false;
+    CHECK_NEAR(planEffect(BattlePlan::Flank, 0.0, backfire), 1.0, 1e-12);
+    CHECK(!backfire);
+    CHECK_NEAR(planEffect(BattlePlan::Flank, 1.0, backfire), 0.5, 1e-12);
+    CHECK_NEAR(planEffect(BattlePlan::Ambush, 0.8, backfire), 0.5, 1e-12);
+    CHECK(backfire);
+
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(gunnerZone("gz", {40000, 0}));
+    InfluenceZone rz = raiderZone();
+    rz.id = "rz";
+    rz.center = {200000, 0};
+    sim.threat().zones().push_back(rz);
+    sim.returnTroops(100.0);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(sim.orderRaid(0, 5, 0, BattlePlan::Ambush).has_value());
+        CHECK(sim.orderRaid(1, 5, 0, BattlePlan::Ambush).has_value());
+    }
+    // Gunners (learning 1.0) know the ambush by now; raiders (0.3) barely.
+    CHECK(sim.planFamiliarity("gunners", BattlePlan::Ambush) > 0.5);
+    CHECK(sim.planFamiliarity("raiders", BattlePlan::Ambush) < 0.3);
+    sim.advance(24.0 * 60);  // memories fade
+    CHECK(sim.planFamiliarity("gunners", BattlePlan::Ambush) < 0.2);
+}
+
+TEST(orders_reach_the_field_after_the_radio_delay) {
+    RoadGraph g = makeGraph();
+    for (double delay : {0.0, 1.5}) {
+        Balance b = quietBalance();
+        b.commandDelayHours = delay;
+        LogisticsSim sim(g, b);
+        sim.threat().zones().push_back(gunnerZone("gz", {40000, 0}));
+        sim.returnTroops(30.0);
+        auto id = sim.orderAssault(0, 20, 0, BattlePlan::Siege);  // a long, slow fight
+        CHECK(id.has_value());
+        CHECK(sim.orderRetreat(*id));
+        sim.advance(1.0);  // round 1
+        const Battle* bt = sim.battle(*id);
+        if (delay == 0.0) {
+            CHECK(!bt);  // retreated at the first round
+        } else {
+            CHECK(bt && bt->outcome == BattleOutcome::Ongoing);  // the order is still on its way
+            sim.advance(1.0);
+            CHECK(!sim.battle(*id));
+        }
+        CHECK(sim.manpower() > 25.0);  // fell back in order
+    }
+}
+
+TEST(assault_takes_a_sector_and_raids_weaken_one) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    const EdgeIndex ab = edgeBetween(g, "a", "bridge");
+    const double before = sim.threat().edgeThreat(ab);
+
+    sim.returnTroops(60.0);
+    auto raid = sim.orderRaid(0, 20, 0, BattlePlan::HitAndRun);
+    CHECK(raid.has_value());
+    sim.advance(4.0);
+    CHECK_NEAR(sim.threat().zones()[0].suppression, b.raidSuppression, 1e-12);
+    CHECK(sim.threat().edgeThreat(ab) < before);
+    sim.advance(b.raidDays * 24.0);
+    CHECK_NEAR(sim.threat().zones()[0].suppression, 0.0, 1e-12);
+
+    auto assault = sim.orderAssault(0, 40, 0, BattlePlan::Flank);
+    CHECK(assault.has_value());
+    CHECK(!sim.orderAssault(0, 5, 0, BattlePlan::Flank).has_value());  // already under way
+    sim.advance(12.0);
+    CHECK(sim.threat().zones()[0].playerHeld);
+    CHECK(sim.threat().zones()[0].garrison > 30.0);  // the victors hold it
+    bool taken = false;
+    for (const auto& e : sim.drainEvents()) taken |= e.type == EventType::ZoneTaken;
+    CHECK(taken);
+}
+
+TEST(spoiling_attack_and_defense_battles) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 2);
+    sim.threat().zones().push_back(raiderZone());
+    sim.returnTroops(80.0);
+    sim.lairCleared("lair");
+    CHECK(sim.lairRespawned("lair"));
+    CHECK(sim.spoilingAttack(0, 30, 0).has_value());
+    sim.advance(4.0);
+    CHECK(!sim.threat().zones()[0].underAttack);  // the attack never came
+    CHECK(sim.threat().zones()[0].playerHeld);
+
+    // A garrison with a plan fights the next one in rounds and holds.
+    sim.assignGarrison(0, 40.0);
+    CHECK(sim.setDefensePlan(0, BattlePlan::Ambush));
+    CHECK(sim.lairRespawned("lair"));
+    sim.advance(b.zoneHoldHours + 12.0);
+    CHECK(sim.threat().zones()[0].playerHeld);
+    CHECK(sim.threat().zones()[0].garrison > 30.0);
+}
+
+TEST(checkpoints_warn_relay_supply_and_cost_soldiers) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.returnTroops(5.0);
+    sim.lairCleared("lair");
+    CHECK(sim.addCheckpoint("bridge", 1.0, 2.0).has_value());
+    CHECK_NEAR(sim.manpower(), 3.0, 1e-12);
+    CHECK_NEAR(sim.threat().checkpoints()[0].troops, 2.0, 1e-12);
+
+    sim.drainEvents();
+    CHECK(sim.lairRespawned("lair"));  // the checkpoint saw them coming
+    const auto ev = sim.drainEvents();
+    CHECK(!ev.empty() && ev[0].type == EventType::ZoneAttacked);
+    CHECK_NEAR(ev[0].holdHours, b.zoneHoldHours + b.checkpointWarningHours, 1e-9);
+
+    // Supply: near the checkpoint (relay) yes, far away no; a delivery makes a depot.
+    CHECK_NEAR(sim.supplyAt(g.node(g.find("bridge")).pos), 1.0, 1e-12);
+    CHECK_NEAR(sim.supplyAt({80000, 0}), b.outOfSupply, 1e-12);
+    sim.setOwnedSettlements({"depot"});
+    CHECK_NEAR(sim.supplyAt({80000, 0}), 1.0, 1e-12);
+}
+
+TEST(field_commanders_get_wounded_never_killed) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(gunnerZone("gz", {40000, 0}));
+    sim.setFieldCommander(FieldCommander::Preston);
+    sim.returnTroops(3.0);
+    auto id = sim.orderAssault(0, 3, 0, BattlePlan::Frontal);  // hopeless
+    CHECK(id.has_value());
+    CHECK(sim.battle(*id)->morale >= b.moraleMinutemen + b.prestonMorale - 1e-9);
+    sim.advance(12.0);
+    CHECK(sim.commanderWounded());
+    bool wounded = false;
+    for (const auto& e : sim.drainEvents()) wounded |= e.type == EventType::CommanderWounded;
+    CHECK(wounded);
+    CHECK(sim.fieldCommander() == FieldCommander::Preston);  // still in command later
+    sim.advance(b.commanderWoundDays * 24.0);
+    CHECK(!sim.commanderWounded());
+}
+
+TEST(busy_roads_get_ambushed_more) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;
+    LogisticsSim sim(g, b);
+    const EdgeIndex ab = edgeBetween(g, "a", "bridge");
+    CHECK_NEAR(sim.ambushRateFactor(g.edge(ab)), 1.0, 1e-12);
+    for (int i = 0; i < 4; ++i) {
+        CHECK(sim.dispatch(order("sanctuary", "depot", someCargo())));
+        sim.advance(20.0);
+    }
+    CHECK(sim.routeMemory(ab) > 0.2);
+    CHECK(sim.ambushRateFactor(g.edge(ab)) > 1.2);
+}
+
+TEST(battles_survive_save_load) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim a(g, b, 21);
+    a.threat().zones().push_back(gunnerZone("gz", {40000, 0}));
+    a.returnTroops(40.0);
+    a.setFieldCommander(FieldCommander::Ronnie);
+    auto id = a.orderAssault(0, 25, 0, BattlePlan::Siege);
+    CHECK(id.has_value());
+    a.advance(3.0);
+    a.orderPlan(*id, BattlePlan::Flank);
+
+    ByteWriter w;
+    a.save(w);
+    LogisticsSim restored(g, b, 99);
+    restored.threat().zones().push_back(gunnerZone("gz", {40000, 0}));
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(r.atEnd());
+    CHECK(restored.fieldCommander() == FieldCommander::Ronnie);
+    const Battle* x = a.battle(*id);
+    const Battle* y = restored.battle(*id);
+    CHECK(x && y);
+    CHECK(y->round == x->round && y->plan == x->plan && y->pendingPlan == x->pendingPlan);
+    CHECK_NEAR(y->minutemen, x->minutemen, 1e-12);
+    CHECK_NEAR(restored.planFamiliarity("gunners", BattlePlan::Siege), a.planFamiliarity("gunners", BattlePlan::Siege), 1e-12);
+    a.advance(5.0);
+    restored.advance(5.0);
+    const Battle* x2 = a.battle(*id);
+    const Battle* y2 = restored.battle(*id);
+    CHECK((x2 == nullptr) == (y2 == nullptr));
+    if (x2 && y2) CHECK_NEAR(x2->enemy, y2->enemy, 1e-9);
+}
+
 // Saves from before the war layer still load; a lair cleared in v2 is now held.
 TEST(old_saves_still_load) {
     RoadGraph g = makeGraph();
@@ -1192,8 +1437,15 @@ TEST(reports_fit_the_terminal) {
     sim.advance(1.0);
     sim.lairCleared("lair");
     sim.lairRespawned("lair");
+    InfluenceZone far = raiderZone();
+    far.id = "a_rather_long_sector_identifier";
+    far.center = {300000, 0};
+    sim.threat().zones().push_back(far);
+    sim.returnTroops(10.0);
+    CHECK(sim.orderAssault(1, 10, 0, BattlePlan::FeignedRetreat).has_value());
+    CHECK(battleReport(sim).find("ASSAULT") != std::string::npos);
     for (const std::string& text : {threatReport(sim, g), convoyReport(sim, g), statsReport(sim),
-                                    chokepointReport(g), warReport(sim)}) {
+                                    chokepointReport(g), warReport(sim), battleReport(sim)}) {
         CHECK(!text.empty());
         std::size_t start = 0;
         while (start < text.size()) {

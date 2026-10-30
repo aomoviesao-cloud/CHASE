@@ -1,0 +1,107 @@
+#pragma once
+// Battles fought in rounds (docs/PHASE2_DESIGN.md, round 5). One round = one game
+// hour: both sides lose troops by the other's power, morale falls with losses, a
+// side that breaks routs. Plans change the numbers; enemies that have seen a plan
+// too often are ready for it, and a familiar trick backfires.
+
+#include <array>
+#include <cstdint>
+#include <string>
+
+#include "dplc/balance.hpp"
+#include "dplc/rng.hpp"
+#include "dplc/types.hpp"
+
+namespace dplc {
+
+enum class BattlePlan : std::uint8_t {
+    Frontal,
+    Flank,
+    Encircle,       // the enemy cannot rout: it fights to the end
+    Ambush,         // trick
+    HitAndRun,      // short: breaks off after a few rounds
+    FeignedRetreat, // trick
+    NightRaid,
+    Barrage,        // needs artillery; heavy first round
+    Siege,          // slow and cheap; the enemy starves
+    Count
+};
+inline constexpr std::size_t kBattlePlanCount = static_cast<std::size_t>(BattlePlan::Count);
+
+const char* planName(BattlePlan p);
+bool isTrick(BattlePlan p);
+
+struct PlanSpec {
+    double attack;          // x our power
+    double losses;          // x our losses
+    double enemyMoraleHit;  // x enemy morale loss
+    double minutemen;       // affinity: x power of Minutemen and settlers
+    double synths;          // affinity: x power of synths
+    int maxRounds;          // the battle ends (undecided) after this many rounds
+};
+const PlanSpec& planSpec(BattlePlan p);
+
+enum class BattleKind : std::uint8_t {
+    ZoneDefense,       // an enemy counterattack on a sector we hold
+    Assault,           // we attack an enemy sector
+    Raid,              // we hit an enemy sector's supply (a few rounds)
+    CheckpointDefense, // an enemy raid on one of our checkpoints
+    Spoiling,          // we hit the staging area of a coming attack
+};
+
+enum class BattleOutcome : std::uint8_t {
+    Ongoing,
+    Won,       // the enemy is destroyed, routed or gave up
+    Lost,      // we are destroyed or overrun
+    Routed,    // our side broke and ran
+    Withdrew,  // we fell back in order (ordered, or the clock ran out on an attack)
+};
+
+struct Battle {
+    std::uint32_t id = 0;
+    BattleKind kind = BattleKind::ZoneDefense;
+    int zone = -1;
+    NodeIndex node = kInvalidNode;  // checkpoint battles
+    std::string faction;            // the enemy
+    Vec2 pos;
+
+    // Our side
+    double minutemen = 0.0;   // Minutemen, garrison or settlers (people)
+    double synths = 0.0;
+    double morale = 50.0;     // people only; synths do not care
+    double fixedDefense = 0.0;  // checkpoints, walls (defense battles)
+    double artillery = 0.0;   // power of a barrage (0 = none in range)
+    double supply = 1.0;      // x our power
+    double moraleBonus = 0.0; // General or Preston present, added once at the start
+    bool playerPresent = false;
+
+    // Enemy side
+    double enemy = 0.0;       // troops
+    double enemyMorale = 60.0;
+    bool enemyRouted = false;
+
+    BattlePlan plan = BattlePlan::Frontal;
+    BattlePlan pendingPlan = BattlePlan::Frontal;
+    GameHours pendingAt = -1.0;  // < 0: no order on the way
+    bool retreatOrdered = false;
+    GameHours retreatAt = -1.0;
+    double planFactor = 1.0;     // from the enemy's familiarity, fixed when a plan starts
+    bool backfire = false;
+
+    int round = 0;
+    GameHours nextRound = 0.0;
+    double startMinutemen = 0.0, startSynths = 0.0, startEnemy = 0.0;
+    BattleOutcome outcome = BattleOutcome::Ongoing;
+
+    bool hasPeople() const { return minutemen > 0.0; }
+    double ours() const { return minutemen + synths; }
+};
+
+// One round. Returns the outcome after it (also stored in b.outcome).
+BattleOutcome fightRound(Battle& b, const Balance& bal);
+
+// How much of a plan still works against an enemy that has seen it (familiarity
+// 0..1): 1 - 0.5 x familiarity; a trick seen often (> 0.5) backfires (x0.5).
+double planEffect(BattlePlan p, double familiarity, bool& backfire);
+
+}  // namespace dplc

@@ -10,7 +10,9 @@ in-game text are in English.
   cargo, caravans, ambush/SOS, raids → loot ledger, checkpoints, save format,
   JSON config, terminal reports, Phase 2 war layer (sectors held until retaken,
   frontline, faction doctrine, counterattacks, defend/withdraw, manpower,
-  garrisons). 31 unit tests (sanitizers last run before the war layer).
+  garrisons), escorts (rank rule, morale), quest factions/remnants, battles in
+  rounds (battle.hpp: plans, enemy learning, supply, checkpoints, commanders).
+  49 unit tests (sanitizers last run before the war layer).
 - `plugin/` — F4SE DLL on libxse CommonLibF4 (git submodule `plugin/lib/commonlibf4`,
   built with xmake). Co-save, Papyrus natives. **Compiles (AE 1.11.x); loads in
   game (Level 1 passed 2026-10-26 on 1.11.240, F4SE 0.7.9).**

@@ -246,6 +246,30 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "synthRaidPower", out.synthRaidPower, report);
     readNumber(j, "artilleryRange", out.artilleryRange, report);
     readNumber(j, "artilleryPower", out.artilleryPower, report);
+    readNumber(j, "battleLethality", out.battleLethality, report);
+    readNumber(j, "battleRetreatLoss", out.battleRetreatLoss, report);
+    readNumber(j, "battleRoutLoss", out.battleRoutLoss, report);
+    readNumber(j, "enemyTroopPower", out.enemyTroopPower, report, 0.01);
+    readNumber(j, "enemyMorale", out.enemyMorale, report);
+    readNumber(j, "commandDelayHours", out.commandDelayHours, report);
+    readNumber(j, "planMemoryPerUse", out.planMemoryPerUse, report);
+    readNumber(j, "planForgetPerDay", out.planForgetPerDay, report);
+    readNumber(j, "routeMemoryPerUse", out.routeMemoryPerUse, report);
+    readNumber(j, "routeForgetPerDay", out.routeForgetPerDay, report);
+    readNumber(j, "fogOfWar", out.fogOfWar, report);
+    readNumber(j, "homeRange", out.homeRange, report);
+    readNumber(j, "depotDays", out.depotDays, report);
+    readNumber(j, "outOfSupply", out.outOfSupply, report);
+    readNumber(j, "checkpointWarningHours", out.checkpointWarningHours, report);
+    readNumber(j, "checkpointRaidPerDay", out.checkpointRaidPerDay, report);
+    readNumber(j, "raidSuppression", out.raidSuppression, report);
+    readNumber(j, "raidDays", out.raidDays, report);
+    readNumber(j, "generalMorale", out.generalMorale, report);
+    readNumber(j, "prestonMorale", out.prestonMorale, report);
+    readNumber(j, "ronnieArtillery", out.ronnieArtillery, report);
+    readNumber(j, "commanderWoundDays", out.commanderWoundDays, report);
+    if (j.contains("checkpointTroops") && j["checkpointTroops"].is_number_integer())
+        out.checkpointTroops = std::max(0, j["checkpointTroops"].get<int>());
     if (j.contains("artilleryNode") && j["artilleryNode"].is_string())
         out.artilleryNode = j["artilleryNode"].get<std::string>();
     if (j.contains("doctrine") && j["doctrine"].is_object()) {
@@ -258,6 +282,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "routResidual", doc.routResidual, report);
             readNumber(d, "attackPerDay", doc.attackPerDay, report);
             readNumber(d, "attackMult", doc.attackMult, report);
+            readNumber(d, "learning", doc.learning, report);
             bool replaced = false;
             for (auto& existing : out.doctrines) {
                 if (&out.doctrine(faction) == &existing) {

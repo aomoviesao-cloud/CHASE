@@ -16,6 +16,8 @@ std::string statsReport(const LogisticsSim& sim);
 std::string chokepointReport(const RoadGraph& graph, std::size_t maxLines = 12);
 // Sectors: owner, garrison, frontline, attacks. Plain lines, no Chase voice.
 std::string warReport(const LogisticsSim& sim, std::size_t maxLines = 12);
+// Battles under way: id, kind, sector, round, plan, men, morale.
+std::string battleReport(const LogisticsSim& sim, std::size_t maxLines = 12);
 std::string sosMessage(const SimEvent& e, const RoadGraph& graph);
 
 // Fits a string into `width` columns, cutting with "." if needed.

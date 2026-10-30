@@ -132,6 +132,53 @@ Function War() global
     Debug.MessageBox(DPLC:Plugin.WarReport())
 EndFunction
 
+; Round 5 battles. Plans: 0 Frontal, 1 Flank, 2 Encircle, 3 Ambush, 4 Hit and run,
+; 5 Feigned retreat, 6 Night raid, 7 Barrage, 8 Siege.
+;     cgf "DPLC:Debug.Assault" "quincy" 10 1     (10 Minutemen, flank)
+;     cgf "DPLC:Debug.Raid" "corvega" 6 4
+;     cgf "DPLC:Debug.Spoil" "quincy" 8          (our sector under attack)
+;     cgf "DPLC:Debug.Plan" 0 3                  (0 = newest battle; ambush)
+;     cgf "DPLC:Debug.Retreat" 0
+;     cgf "DPLC:Debug.Commander" 1               (0 none, 1 Preston, 2 Ronnie)
+;     cgf "DPLC:Debug.Battles"
+Function Assault(string asZone, float afMinutemen = 10.0, int aiPlan = 1) global
+    int id = DPLC:Plugin.OrderAssault(DPLC:Plugin.FindZone(asZone), afMinutemen, 0.0, aiPlan)
+    Debug.MessageBox("Assault: battle #" + id + " (0 = refused)\n\n" + DPLC:Plugin.BattleReport())
+EndFunction
+
+Function Raid(string asZone, float afMinutemen = 6.0, int aiPlan = 4) global
+    int id = DPLC:Plugin.OrderRaid(DPLC:Plugin.FindZone(asZone), afMinutemen, 0.0, aiPlan)
+    Debug.MessageBox("Raid: battle #" + id + " (0 = refused)")
+EndFunction
+
+Function Spoil(string asZone, float afMinutemen = 8.0) global
+    int id = DPLC:Plugin.SpoilingAttack(DPLC:Plugin.FindZone(asZone), afMinutemen, 0.0)
+    Debug.MessageBox("Spoiling attack: battle #" + id + " (0 = refused)")
+EndFunction
+
+Function Plan(int aiBattle = 0, int aiPlan = 1) global
+    if aiBattle <= 0
+        aiBattle = DPLC:Plugin.LatestBattle()
+    endif
+    Debug.MessageBox("Order " + DPLC:Plugin.PlanName(aiPlan) + " to #" + aiBattle + ": " + DPLC:Plugin.OrderPlan(aiBattle, aiPlan))
+EndFunction
+
+Function Retreat(int aiBattle = 0) global
+    if aiBattle <= 0
+        aiBattle = DPLC:Plugin.LatestBattle()
+    endif
+    Debug.MessageBox("Retreat #" + aiBattle + ": " + DPLC:Plugin.OrderRetreat(aiBattle))
+EndFunction
+
+Function Commander(int aiCommander = 1) global
+    DPLC:Plugin.SetFieldCommander(aiCommander)
+    Debug.MessageBox("Field commander set (" + aiCommander + "). Wounded: " + DPLC:Plugin.CommanderWounded())
+EndFunction
+
+Function Battles() global
+    Debug.MessageBox(DPLC:Plugin.BattleReport())
+EndFunction
+
 Function Status() global
     if !DPLC:Plugin.Initialize()
         Debug.MessageBox("DPLC: plugin not loaded. Check F4SE/DPLC.log")

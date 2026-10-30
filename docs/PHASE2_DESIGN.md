@@ -76,7 +76,52 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
 - Open question for the owner: the Institute counts as hostile whenever its
   faction is the player's enemy, which may be early in the game.
 
+## Round 5: battles, plans, supply, checkpoints (owner's decisions 2026-10-31)
+- **Holotape only** (no terminal furniture): all orders and reports in the
+  C.H.A.S.E. holotape (same terminal UI, usable anywhere).
+- **Battles take rounds** (1 game hour each) instead of one roll: losses both ways
+  from power x plan x morale x supply; morale falls with losses and being
+  outnumbered; a side below `routMorale` routs. Orders can change mid-battle,
+  reaching the field after `commandDelayHours` (0 = off, an option for players
+  who dislike it). Field reports: a HUD notification at key moments and a log in
+  the holotape. Fog of war: enemy numbers are estimates unless there is intel
+  (friendly Railroad or a checkpoint nearby).
+- **Plans**: Frontal, Flank, Encircle (no rout: fight to the end), Ambush,
+  Hit-and-run (short), Feigned retreat, Night raid, Barrage (needs the Castle
+  artillery), Siege (slow, cheap, starves the enemy). Minutemen fight best with
+  ambush / hit-and-run / feigned retreat / night raid; synths with frontal /
+  encircle / siege.
+- **Enemies read you**: each faction remembers the plans used against it (and the
+  roads convoys use); familiar plans work less, familiar tricks (ambush, feigned
+  retreat) backfire. Gunners/Brotherhood learn fast, raiders slowly, super mutants
+  hardly; memories fade. Busy convoy roads get ambushed more.
+- **When attacked**: defend (any plan), withdraw, feigned retreat, reinforce
+  (garrison from the pool), spoiling attack (hit their staging area; success
+  cancels the attack), artillery (Barrage, in range of the Castle).
+- **Operations**: assault an enemy sector (win = take it), raid its supply /
+  harass (it weakens for a few days and attacks our nearby sectors less). Ordered
+  from the holotape; the player may also go and fight them in 3D (round 3).
+- **Supply**: Minutemen feed themselves within 2 cells (8192 units) of an owned
+  settlement or a checkpoint (relay), or near a settlement that got a convoy in the
+  last few days; beyond that power drops.
+- **Checkpoints**: built from the holotape near a road node; cost wood + steel +
+  concrete + 2 soldiers from the pool; give early warning (attacks on their sector
+  come later), relay supply, can stand in enemy land as outposts, and are raided on
+  their own. 3D set from vanilla objects. Enemy checkpoints: not yet.
+- **Field commanders**: Preston Garvey (morale) or Ronnie Shaw (artillery) lead
+  when the player is absent. They are never killed: a lost battle wounds them for
+  a few days. The player present adds the General's morale bonus.
+- **Synth raids** start once the player has been to the Institute (MQ207
+  Institutionalized, 0x229EC), hostile or destroyed rules as in round 4.
+
 ## Status
+- Round 5 code done 2026-10-31, not yet seen in game: battle.hpp/.cpp (rounds,
+  plans, morale, routs, retreat orders), radio delay, plan and road memory,
+  defense plans, spoiling attacks, assaults and raids with supply, checkpoints
+  with troops / warning / relay / raids, Preston and Ronnie (wounded, never killed),
+  fog-of-war field reports, holotape functions (DPLC:Terminal), console helpers
+  (DPLC:Debug Assault/Raid/Spoil/Plan/Retreat/Commander/Battles); save v7, 49 tests.
+  Holotape menus need CK part C (with the writer's text).
 - Round 4 code done 2026-10-30, not yet seen in game: faction standings, remnants,
   perks, synth raids, artillery (save v6, 40 unit tests).
 - Round 2b code done 2026-10-30 (rank rule, synth pool, morale; save v5, 36 unit

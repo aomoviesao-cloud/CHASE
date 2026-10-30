@@ -25,6 +25,7 @@ struct Doctrine {
     double routResidual = 0.3;  // threat left for strayDays after a decisive defeat
     double attackPerDay = 0.15; // counterattacks per day on a frontline sector
     double attackMult = 1.0;    // x zone strength x attackPerStrength
+    double learning = 0.5;      // how fast it learns our plans and roads (0..1)
 };
 
 struct Balance {
@@ -107,12 +108,37 @@ struct Balance {
     double artilleryRange = 20000.0;
     double artilleryPower = 20.0;
 
+    // Battles in rounds (battle.hpp, round 5).
+    double battleLethality = 0.05;    // troops lost per point of enemy power per round
+    double battleRetreatLoss = 0.10;  // share lost falling back in order
+    double battleRoutLoss = 0.40;     // share lost in a rout
+    double enemyTroopPower = 1.0;     // enemy troops = attack power / (troopPower x this)
+    double enemyMorale = 60.0;
+    double commandDelayHours = 0.5;   // orders by radio; 0 = off (player option)
+    double planMemoryPerUse = 0.25;   // familiarity gained per use, x doctrine learning
+    double planForgetPerDay = 0.05;
+    double routeMemoryPerUse = 0.1;   // a road's ambush rate x (1 + memory)
+    double routeForgetPerDay = 0.05;
+    double fogOfWar = 0.4;            // enemy estimate error without intel (+-)
+    double homeRange = 8192.0;        // Minutemen feed themselves this close to home
+    double depotDays = 3.0;           // a convoy delivery keeps a settlement a depot this long
+    double outOfSupply = 0.6;         // power x this beyond supply
+    double checkpointWarningHours = 2.0;
+    double checkpointRaidPerDay = 0.05;
+    int checkpointTroops = 2;
+    double raidSuppression = 0.3;     // a successful raid: enemy sector x (1 - this)
+    double raidDays = 3.0;
+    double generalMorale = 10.0;      // player present
+    double prestonMorale = 15.0;      // Preston leads
+    double ronnieArtillery = 1.5;     // Ronnie leads: artillery x this
+    double commanderWoundDays = 3.0;
+
     std::vector<Doctrine> doctrines{
-        {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8},
-        {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2},
-        {"supermutants", 0.3, 0.0, 0.3, 0.20, 1.5},
-        {"brotherhood", 0.1, 0.5, 0.5, 0.20, 1.6},
-        {"institute", 0.2, 0.0, 0.2, 0.15, 1.4},
+        {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},
+        {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2, 1.0},
+        {"supermutants", 0.3, 0.0, 0.3, 0.20, 1.5, 0.05},
+        {"brotherhood", 0.1, 0.5, 0.5, 0.20, 1.6, 1.0},
+        {"institute", 0.2, 0.0, 0.2, 0.15, 1.4, 0.8},
     };
     // Doctrine of a faction (case-insensitive); a neutral default if unknown (below).
 

@@ -27,12 +27,16 @@ struct InfluenceZone {
     bool playerDefending = false;  // the player came; the 3D fight decides
     GameHours attackDeadline = 0.0;
     double attackPower = 0.0;
+    std::uint8_t defensePlan = 0;   // BattlePlan the garrison uses (round 5)
+    double suppression = 0.0;       // a raid on this enemy sector: strength x (1 - this)
+    GameHours suppressedUntil = 0.0;
 };
 
 struct Checkpoint {
     CheckpointId id = 0;
     NodeIndex node = kInvalidNode;
     double strength = 1.0;   // 0..1, scales Balance::checkpointCover
+    double troops = 0.0;     // soldiers posted there (round 5)
 };
 
 // Result of sampling a point: how dangerous and who is responsible.
