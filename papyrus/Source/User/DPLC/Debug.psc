@@ -164,6 +164,35 @@ string Function Refused(int aiZone) global
     return text + DPLC:Plugin.WarReport()
 EndFunction
 
+; Why recruiting gives nothing: the General check and each settlement the network
+; knows, written to DPLC.log and shown.
+;     cgf "DPLC:Debug.Recruit"
+Function Recruit() global
+    Quest min02 = Game.GetFormFromFile(0x0003A457, "Fallout4.esm") as Quest
+    string text = "Min02 found " + (min02 != None)
+    if min02
+        text += ", running " + min02.IsRunning() + ", completed " + min02.IsCompleted() + ", stage " + min02.GetStage() + ", stage1000 " + min02.GetStageDone(1000)
+    endif
+    DPLC:Plugin.NoteDiagnostic(text)
+    int count = DPLC:Plugin.DestinationCount("")
+    int i = 0
+    while i < count
+        string node = DPLC:Plugin.DestinationAt("", i)
+        ObjectReference ref = Game.GetFormFromFile(DPLC:Plugin.NodeFormID(node), DPLC:Plugin.NodeFormFile(node)) as ObjectReference
+        WorkshopScript ws = ref as WorkshopScript
+        string line = node + ": ref " + (ref != None) + ", workshop " + (ws != None)
+        if ws
+            line += ", owned " + ws.OwnedByPlayer
+        endif
+        DPLC:Plugin.NoteDiagnostic(line)
+        text += "\n" + line
+        i += 1
+    endwhile
+    text += "\nManpower " + DPLC:Plugin.Manpower() + ", bonus " + DPLC:Plugin.RecruitBonus()
+    DPLC:Plugin.NoteDiagnostic("manpower " + DPLC:Plugin.Manpower())
+    Debug.MessageBox(text)
+EndFunction
+
 ; Console tests only: soldiers into the pools without waiting.
 ;     cgf "DPLC:Debug.Troops" 30 0
 Function Troops(float afMinutemen = 30.0, float afSynths = 0.0) global

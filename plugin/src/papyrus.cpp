@@ -480,7 +480,21 @@ bool ResolveZoneBattle(std::monostate, std::int32_t a_zone, bool a_won, float a_
 void SetRecruitment(std::monostate, std::int32_t a_settlements, float a_bonus) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    if (rt.Loaded()) rt.Sim().setRecruitment(a_settlements, a_bonus);
+    if (!rt.Loaded()) return;
+    static std::int32_t lastSettlements = -1;
+    static float lastBonus = -1.0f;
+    if (a_settlements != lastSettlements || a_bonus != lastBonus) {  // log changes only
+        Log("Recruitment: " + std::to_string(a_settlements) + " settlements, bonus " + std::to_string(a_bonus) +
+            ", manpower " + std::to_string(rt.Sim().manpower()));
+        lastSettlements = a_settlements;
+        lastBonus = a_bonus;
+    }
+    rt.Sim().setRecruitment(a_settlements, a_bonus);
+}
+
+// Diagnostics for recruiting (DPLC:Debug.Recruit): one line per check, also logged.
+void NoteDiagnostic(std::monostate, RE::BSFixedString a_line) {
+    Log(std::string("Diag: ") + a_line.c_str());
 }
 
 float Manpower(std::monostate) {
@@ -919,6 +933,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(LatestBattle);
     BIND(NearestZone);
     BIND(AddTroops);
+    BIND(NoteDiagnostic);
     BIND(EventBattle);
     BIND(EventBattleKind);
     BIND(EventOutcome);
