@@ -67,9 +67,12 @@ FO4 leaves `<Alias=...>` on message BUTTONS blank; only message text is
 replaced). Then the main menu text showed `[...]` too, with DestChosen filled:
 alias tokens do not resolve in these messages at all. Cause: messages read
 the quest's stored instance text (only written for "Stores Text" aliases).
-Fix (not yet seen in game): native `SetAliasText` writes that entry on every
-fill; the list menu is back. The owner rejected HUD notifications for the
-destination (they show only after the box closes). CK tip: pick the
+Fix: native `SetAliasText` writes that entry on every fill; verified in game
+2026-10-30 (main menu shows `Destination: Red Rocket Truck Stop`). Message
+BUTTONS never get text replacement (blank), so "Change destination" cycles and
+the main menu names the pick; the list menu, AV and DestSlot aliases are unused.
+The owner rejected HUD notifications for the destination (they show only after
+the box closes). CK tip: pick the
 condition function with the button above the dropdown, then Tab, before
 choosing its parameter, or the parameter picker stays on ObjectID.
 CK prompts: "Rename Confirmation" -> Yes; "Create New Object?" -> No. The owner will change the terminal (part C) later and

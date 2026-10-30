@@ -123,8 +123,14 @@ stored instance text (`TESQuest::instanceData`, `BGSQuestInstanceText::stringDat
 changed nothing on screen. New native `DPLC:Plugin.SetAliasText(quest, aliasID,
 form)` flags the alias and writes the entry (creating the instance entry if
 there is none); the Controller calls it on every slot fill. The list menu is
-back (no notifications). Not yet seen in game. If it still shows `[...]`, tick
-"Stores Text" on the 10 location aliases in the CK and bump `QUEST_VERSION`.
+back (no notifications). In game: the main menu now shows
+`Destination: Red Rocket Truck Stop` (fixed), but the list menu still has 4
+blank buttons (the gap above the highlighted one is three buttons tall): the
+engine does not run text replacement on message buttons, and the raw
+`<Alias=...>` is dropped like an unknown HTML tag. So "Change destination"
+steps to the next settlement and reopens the main menu, which names it.
+`DPLC_ConvoyDestinationMenu`, `DPLC_DestinationSlots` and DestSlot1..9 are
+unused (can be deleted in the CK later). Cycling not yet seen in game.
 
 ## Suggested order
 1. Finish the crate: open problem above, then confirm cargo in the workbench.

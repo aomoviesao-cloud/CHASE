@@ -1,7 +1,7 @@
 Scriptname DPLC:ConvoyCrate extends ObjectReference
 {Convoy crate, buildable in any settlement workshop. Activating it opens a menu:
- send everything inside as one convoy, pick the destination from a list of the other
- settlements, open the crate, or cancel. The crate finds its own settlement (the
+ send everything inside as one convoy, step to the next of the other settlements as
+ the destination, open the crate, or cancel. The crate finds its own settlement (the
  nearest settlement node in roads.json) and the list is built at run time, so neither
  needs a Creation Kit change when settlements are added or lost. Requires F4SE
  (GetInventoryItems).}
@@ -10,11 +10,10 @@ Message Property DPLC_ConvoyCrateMenu Auto Const Mandatory
 {Buttons in this order: 0 Dispatch convoy, 1 Change destination, 2 Open crate, 3 Cancel.
  Owner quest DPLC_Controller; the text can show <Alias=DestChosen>.}
 Message Property DPLC_ConvoyDestinationMenu Auto Const Mandatory
-{Owner quest DPLC_Controller. Buttons 0-8 read <Alias=DestSlot1>..<Alias=DestSlot9>,
- each shown only while the player's DPLC_DestinationSlots > its index; button 9 is Back.}
+{Unused: its <Alias=DestSlotN> buttons come out blank in game (no text replacement on
+ message buttons). Kept so DPLC.esp's property values still match the script.}
 ActorValue Property DPLC_DestinationSlots Auto Const Mandatory
-{How many destination buttons the menu shows, set on the player before it opens.
- An actor value because this Creation Kit cannot pick a Global in a button condition.}
+{Unused, see DPLC_ConvoyDestinationMenu.}
 Quest Property DPLC_Controller Auto Const Mandatory
 {Owns the alias slots the menus print (DPLC:Controller.FillDestinationSlots).}
 int Property Carrier = 0 Auto
@@ -60,7 +59,10 @@ Event OnActivate(ObjectReference akActionRef)
 
     int choice = DPLC_ConvoyCrateMenu.Show()
     while choice == BUTTON_CHANGE
-        PickDestination(ctl, origin)
+        ; Fallout 4 replaces <Alias=...> in message text but not on buttons (they come
+        ; out blank), so this steps to the next settlement and the main menu text,
+        ; "Destination: <Alias=DestChosen>", names it.
+        DestinationNode = NextDestination(origin, DestinationNode)
         ctl.SetChosenDestination(DestinationNode)
         Utility.Wait(0.1)  ; let the previous box close before the next one opens
         choice = DPLC_ConvoyCrateMenu.Show()
@@ -92,19 +94,17 @@ bool Function IsDestination(string asOrigin, string asNode)
     return false
 EndFunction
 
-; Destination list: slot n is DestinationAt(origin, n); the button after the shown
-; slots (and any index past DEST_SLOTS) is Back.
-Function PickDestination(DPLC:Controller akCtl, string asOrigin)
-    Game.GetPlayer().SetValue(DPLC_DestinationSlots, akCtl.FillDestinationSlots(asOrigin) as float)
-    Utility.Wait(0.1)
-    int choice = DPLC_ConvoyDestinationMenu.Show()
-    if choice < 0 || choice >= akCtl.DEST_SLOTS
-        return  ; Back
-    endif
-    string picked = DPLC:Plugin.DestinationAt(asOrigin, choice)
-    if picked != ""
-        DestinationNode = picked  ; the main menu shows it next
-    endif
+; The destination after asNode in the list for asOrigin, wrapping to the first.
+string Function NextDestination(string asOrigin, string asNode)
+    int count = DPLC:Plugin.DestinationCount(asOrigin)
+    int i = 0
+    while i < count
+        if DPLC:Plugin.DestinationAt(asOrigin, i) == asNode
+            return DPLC:Plugin.DestinationAt(asOrigin, (i + 1) % count)
+        endif
+        i += 1
+    endwhile
+    return DPLC:Plugin.DestinationAt(asOrigin, 0)
 EndFunction
 
 ; Returns the convoy id, or a negative error code from DPLC:Plugin.Dispatch.
