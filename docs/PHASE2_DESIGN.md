@@ -24,8 +24,9 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
   flanked; rarely defect and shoot their commander (actor with the Boss loc ref type).
 
 ## 3. Forces (Minutemen and others)
-- **Manpower pool**, refilled daily by settlements held x Minutemen progress
-  (Minutemen available after "When Freedom Calls"). Casualties are lost for good.
+- **Manpower pool**: 0.5 recruits per owned settlement per day x (1 + progress),
+  progress = 1/3 each for Taking Independence, Old Guns, Defend the Castle;
+  recruiting starts at The First Step (General). Casualties are lost for good. Casualties are lost for good.
 - Sectors hold a **garrison** taken from the pool; checkpoints add defense.
 - On an attack the player chooses **Defend** (garrison fights; the player may come
   and fight in 3D) or **Withdraw** (sector and its checkpoints lost, garrison saved).
@@ -48,8 +49,8 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
   gear" (new crate menu button opening a second container).
 
 ## Rank rule and morale (owner's decisions, 2026-10-30)
-- The player commands only troops of a faction he leads: Minutemen after When
-  Freedom Calls (General; also while in the Brotherhood), synths after Nuclear
+- The player commands only troops of a faction he leads: Minutemen after The First
+  Step (Preston names him General; also while in the Brotherhood or Railroad), synths after Nuclear
   Family (Inst308, Director). Brotherhood (never Elder) and Railroad: settlers only.
 - Minutemen and synths are separate pools (synths: `synthPerDay` for a Director)
   and may march together, at a morale cost: Minutemen mistrust synths.

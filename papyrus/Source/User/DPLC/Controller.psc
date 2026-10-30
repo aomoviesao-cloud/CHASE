@@ -74,10 +74,9 @@ int EVENT_CHECKPOINT_LOST = 11 Const
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int RECRUIT_EVERY_TICKS = 12 Const
 int TicksToRecruit = 0
-; Vanilla Minutemen quests (read only): Minutemen exist after When Freedom Calls;
-; each later milestone adds recruits.
+; Vanilla Minutemen quests (read only): recruiting starts when Preston names the
+; player General (The First Step); each later milestone adds a third more.
 ; IDs checked against the quest names in Fallout4.esm + its strings file.
-int MIN00_WHEN_FREEDOM_CALLS = 0x001A001C Const
 int MINRECRUIT00_THE_FIRST_STEP = 0x0011B36E Const
 int MIN02_TAKING_INDEPENDENCE = 0x0003A457 Const
 int MIN03_OLD_GUNS = 0x000AA778 Const
@@ -632,7 +631,7 @@ EndFunction
 Function UpdateRecruitment()
     int settlements = 0
     float bonus = 0.0
-    if QuestDone(MIN00_WHEN_FREEDOM_CALLS)
+    if QuestDone(MINRECRUIT00_THE_FIRST_STEP)  ; Preston names the player General
         int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
         int i = 0
         while i < count
@@ -642,17 +641,14 @@ Function UpdateRecruitment()
             endif
             i += 1
         endwhile
-        if QuestDone(MINRECRUIT00_THE_FIRST_STEP)
-            bonus += 0.25
-        endif
         if QuestDone(MIN02_TAKING_INDEPENDENCE)
-            bonus += 0.25
+            bonus += 1.0 / 3.0
         endif
         if QuestDone(MIN03_OLD_GUNS)
-            bonus += 0.25
+            bonus += 1.0 / 3.0
         endif
         if QuestDone(MINDEFENDCASTLE_DEFEND_THE_CASTLE)
-            bonus += 0.25
+            bonus += 1.0 / 3.0
         endif
     endif
     DPLC:Plugin.SetRecruitment(settlements, bonus)
