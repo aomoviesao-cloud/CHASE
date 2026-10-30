@@ -232,6 +232,8 @@ public:
     // nearest zone of its faction that covers it), or -1.
     int zoneOfLair(NodeIndex lair) const;
     int findZone(const std::string& zoneId) const;
+    // Display name of a sector: its lair's name (the game's location name), else the id.
+    std::string zoneName(int zone) const;
 
     // ----- war layer (docs/PHASE2_DESIGN.md) -----
     // The player cleared a lair: its sector is the player's until retaken. Organized

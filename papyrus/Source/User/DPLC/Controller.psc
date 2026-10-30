@@ -143,7 +143,6 @@ Function Boot()
     NoteMods()
     TicksToRecruit = 0  ; refresh recruiting at the first tick after a load
     StartTimer(TickSeconds, TickTimer)
-    DPLC:Plugin.NoteDiagnostic("boot: timer started, quest running " + IsRunning() + ", version " + RunningVersion)  ; TEMP
 EndFunction
 
 ; Other mods DPLC will work with (docs/DESIGN.md); Phase 1 only logs them.
@@ -172,9 +171,7 @@ Event OnTimer(int aiTimerID)
     float gameTime = Utility.GetCurrentGameTime()
     TicksToRecruit -= 1
     if TicksToRecruit <= 0 || (gameTime - LastTickGameTime) * 24.0 > 0.5
-        DPLC:Plugin.NoteDiagnostic("recruit tick")  ; TEMP: why recruiting stays at 0
         UpdateRecruitment()
-        DPLC:Plugin.NoteDiagnostic("recruit done")
         TicksToRecruit = RECRUIT_EVERY_TICKS
     endif
     LastTickGameTime = gameTime
@@ -691,7 +688,6 @@ Function UpdateRecruitment()
         i += 1
     endwhile
     DPLC:Plugin.SetOwnedSettlements(owned)
-    DPLC:Plugin.NoteDiagnostic("owned " + owned.Length + " of " + count + ", general " + IsGeneral())  ; TEMP
 
     int settlements = 0
     float bonus = 0.0

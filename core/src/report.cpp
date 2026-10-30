@@ -148,23 +148,27 @@ std::string statsReport(const LogisticsSim& sim) {
 // Plain status lines (no Chase voice: the writer's war reports come later).
 std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
     std::string out = "SECTOR STATUS\n";
-    out += "Manpower ............. " + fmt("%.0f", sim.manpower()) + "\n\n";
+    out += "Minutemen in reserve . " + fmt("%.0f", sim.manpower()) + "\n";
+    if (sim.synths() >= 1.0) out += "Synths in reserve .... " + fmt("%.0f", sim.synths()) + "\n";
+    out += "\n";
     const auto& zones = sim.threat().zones();
     std::size_t lines = 0;
     for (std::size_t i = 0; i < zones.size() && lines < maxLines; ++i) {
         const auto& z = zones[i];
         const int zi = static_cast<int>(i);
-        std::string line = z.playerHeld ? "[OURS] " : "[" + titleCase(z.faction) + "] ";
-        line += z.id;
-        if (z.playerHeld) {
-            line += " G" + fmt("%.0f", z.garrison);
-            if (sim.isFrontline(zi)) line += " FRONT";
-        }
-        out += fit(line, kTerminalWidth) + "\n";
+        if (z.activity <= 0.0 && !z.playerHeld) continue;  // a faction not at war with us
+        out += fit((z.playerHeld ? std::string("OURS: ") : titleCase(z.faction) + ": ") + sim.zoneName(zi),
+                   kTerminalWidth) + "\n";
         ++lines;
+        if (z.playerHeld && lines < maxLines) {
+            out += fit("  garrison " + fmt("%.0f", z.garrison) + (sim.isFrontline(zi) ? ", frontline" : ", rear"),
+                       kTerminalWidth) + "\n";
+            ++lines;
+        }
         if (z.underAttack && lines < maxLines) {
             const double h = std::max(0.0, z.attackDeadline - sim.now());
-            out += fit("  ATTACK " + (z.playerDefending ? std::string("- you defend") : "in " + fmt("%.1f", h) + "h"),
+            out += fit(z.playerDefending ? std::string("  UNDER ATTACK: you defend")
+                                         : "  UNDER ATTACK in " + fmt("%.1f", h) + " hours",
                        kTerminalWidth) + "\n";
             ++lines;
         }
@@ -175,19 +179,17 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
 // Battles under way: what the radio says (estimates under fog of war come from
 // the BattleReport events; this page shows our side, which we know).
 std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
-    static const char* kinds[] = {"DEFENSE", "ASSAULT", "RAID", "CHECKPOINT", "SPOILING"};
+    static const char* kinds[] = {"Defense of", "Assault on", "Raid on", "Checkpoint near", "Spoiling attack,"};
     std::string out = "FIELD REPORTS\n";
     std::size_t lines = 0;
     for (const auto& b : sim.battles()) {
-        if (b.outcome != BattleOutcome::Ongoing || lines + 2 > maxLines) continue;
-        const auto& zones = sim.threat().zones();
-        const std::string where = b.zone >= 0 && static_cast<std::size_t>(b.zone) < zones.size()
-                                      ? zones[static_cast<std::size_t>(b.zone)].id : std::string("?");
-        out += fit("#" + std::to_string(b.id) + " " + kinds[static_cast<int>(b.kind)] + " " + where +
-                       " R" + std::to_string(b.round), kTerminalWidth) + "\n";
-        out += fit("  " + std::string(planName(b.plan)) + ", " + fmt("%.0f", b.ours()) + " men, morale " +
-                       fmt("%.0f", b.hasPeople() ? b.morale : 100.0), kTerminalWidth) + "\n";
-        lines += 2;
+        if (b.outcome != BattleOutcome::Ongoing || lines + 3 > maxLines) continue;
+        out += fit("#" + std::to_string(b.id) + " " + kinds[static_cast<int>(b.kind)] + " " + sim.zoneName(b.zone),
+                   kTerminalWidth) + "\n";
+        out += fit("  Hour " + std::to_string(b.round) + ", plan: " + planName(b.plan), kTerminalWidth) + "\n";
+        out += fit("  " + fmt("%.0f", b.ours()) + " men, morale " + fmt("%.0f", b.hasPeople() ? b.morale : 100.0),
+                   kTerminalWidth) + "\n";
+        lines += 3;
     }
     if (lines == 0) out += "No battles under way.\n";
     return out;

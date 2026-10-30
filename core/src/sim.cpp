@@ -340,6 +340,14 @@ int LogisticsSim::findZone(const std::string& zoneId) const {
     return -1;
 }
 
+std::string LogisticsSim::zoneName(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return "?";
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
+        if (zoneOfLair(n) == zone) return graph_.node(n).name;
+    return zones[static_cast<std::size_t>(zone)].id;
+}
+
 // ---------------------------------------------------------------- war layer
 
 bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {

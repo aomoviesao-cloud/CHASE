@@ -1443,7 +1443,7 @@ TEST(reports_fit_the_terminal) {
     sim.threat().zones().push_back(far);
     sim.returnTroops(10.0);
     CHECK(sim.orderAssault(1, 10, 0, BattlePlan::FeignedRetreat).has_value());
-    CHECK(battleReport(sim).find("ASSAULT") != std::string::npos);
+    CHECK(battleReport(sim).find("Assault on a_rather_long") != std::string::npos);
     for (const std::string& text : {threatReport(sim, g), convoyReport(sim, g), statsReport(sim),
                                     chokepointReport(g), warReport(sim), battleReport(sim)}) {
         CHECK(!text.empty());
@@ -1458,8 +1458,8 @@ TEST(reports_fit_the_terminal) {
     CHECK(threatReport(sim, g).find("Raiders") != std::string::npos);
     CHECK(chokepointReport(g).find("[BRIDGE] Old Bridge") != std::string::npos);
     CHECK(fit("abcdef", 4) == "abc.");
-    CHECK(warReport(sim).find("[OURS] bridge_raiders G0") != std::string::npos);
-    CHECK(warReport(sim).find("ATTACK in") != std::string::npos);
+    CHECK(warReport(sim).find("OURS: Raider Camp") != std::string::npos);
+    CHECK(warReport(sim).find("UNDER ATTACK in") != std::string::npos);
 }
 
 int main() {
