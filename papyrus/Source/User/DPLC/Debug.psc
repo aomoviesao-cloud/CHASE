@@ -170,8 +170,13 @@ Function Troops(float afMinutemen = 30.0, float afSynths = 0.0) global
 EndFunction
 
 Function Raid(string asZone, float afMinutemen = 6.0, int aiPlan = 4) global
-    int id = DPLC:Plugin.OrderRaid(DPLC:Plugin.FindZone(asZone), afMinutemen, 0.0, aiPlan)
-    Debug.MessageBox("Raid: battle #" + id + " (0 = refused)")
+    int zone = DPLC:Plugin.FindZone(asZone)
+    int id = DPLC:Plugin.OrderRaid(zone, afMinutemen, 0.0, aiPlan)
+    if id <= 0
+        Debug.MessageBox(Refused(zone))
+        return
+    endif
+    Debug.MessageBox("Raid: battle #" + id)
 EndFunction
 
 Function Spoil(string asZone, float afMinutemen = 8.0) global
