@@ -48,7 +48,10 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
   gear" (new crate menu button opening a second container).
 
 ## Status
-- Round 1 code done 2026-10-30, not yet seen in game: core (31 unit tests, save
+- Console test passed in game 2026-10-30: ClearLair quincy (gunners fall back,
+  Quincy roads [5] -> [1]), Attack (counterattack in 6 h), 7 h wait with no
+  garrison -> "has fallen", sector back to the gunners, manpower rose 1 -> 2.
+- Round 1 code done 2026-10-30: core (31 unit tests, save
   v3; v1/v2 saves load, a v2 cleared lair becomes a held sector), natives, Controller
   (OnLocationChange: leaving a cleared lair takes it, entering a held lair that is
   no longer cleared = counterattack; recruitment from owned workshops among the
