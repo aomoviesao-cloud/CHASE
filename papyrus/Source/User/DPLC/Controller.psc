@@ -78,6 +78,7 @@ int EVENT_COMMANDER_WOUNDED = 15 Const
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int RECRUIT_EVERY_TICKS = 12 Const
 int TicksToRecruit = 0
+float LastTickGameTime = 0.0  ; game days at the last tick
 ; Vanilla Minutemen quests (read only): recruiting starts when the player is General,
 ; checked the way the game itself does (QF_RR01: "Min02.GetStageDone(1000) ; PC is
 ; general of Minutemen", end of Taking Independence); later milestones add half each.
@@ -140,6 +141,7 @@ Function Boot()
     endif
     RegisterForRemoteEvent(Game.GetPlayer(), "OnLocationChange")  ; lairs, see below
     NoteMods()
+    TicksToRecruit = 0  ; refresh recruiting at the first tick after a load
     StartTimer(TickSeconds, TickTimer)
     DPLC:Plugin.NoteDiagnostic("boot: timer started, quest running " + IsRunning() + ", version " + RunningVersion)  ; TEMP
 EndFunction
@@ -164,14 +166,19 @@ Event OnTimer(int aiTimerID)
     if aiTimerID != TickTimer
         return
     endif
+    ; Recruiting is refreshed once a minute, and always before the simulation catches
+    ; up on a jump in game time (waiting, sleeping, fast travel, the first tick after a
+    ; load): otherwise those hours would be simulated with the old settlement count.
+    float gameTime = Utility.GetCurrentGameTime()
     TicksToRecruit -= 1
-    if TicksToRecruit <= 0
+    if TicksToRecruit <= 0 || (gameTime - LastTickGameTime) * 24.0 > 0.5
         DPLC:Plugin.NoteDiagnostic("recruit tick")  ; TEMP: why recruiting stays at 0
         UpdateRecruitment()
         DPLC:Plugin.NoteDiagnostic("recruit done")
         TicksToRecruit = RECRUIT_EVERY_TICKS
     endif
-    DPLC:Plugin.Advance(Utility.GetCurrentGameTime())
+    LastTickGameTime = gameTime
+    DPLC:Plugin.Advance(gameTime)
     ProcessEvents()
     UpdateActiveSOS()
     CheckLairs()
