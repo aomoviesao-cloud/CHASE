@@ -47,9 +47,9 @@ int BUTTON_GEAR = 3 Const
 int BUTTON_OPEN6 = 4 Const
 
 ; Rank rule (owner's decision): the player commands only the troops of a faction he
-; leads. Minutemen after The First Step (Preston names him General), synths after Nuclear Family
+; leads. Minutemen once General (Taking Independence stage 1000, as the game checks), synths after Nuclear Family
 ; (Director). Brotherhood and Railroad ranks command nobody. Settlers: everyone.
-int MINRECRUIT00_THE_FIRST_STEP = 0x0011B36E Const
+int MIN02_TAKING_INDEPENDENCE = 0x0003A457 Const  ; stage 1000: the player is General
 int INST308_NUCLEAR_FAMILY = 0x000BAD00 Const
 int WORKSHOP_PARENT = 0x0002058E Const
 
@@ -112,7 +112,8 @@ bool Function QuestDone(int aiFormID)
 EndFunction
 
 float Function MinutemenAvailable()
-    if !QuestDone(MINRECRUIT00_THE_FIRST_STEP)
+    Quest min02 = Game.GetFormFromFile(MIN02_TAKING_INDEPENDENCE, "Fallout4.esm") as Quest
+    if !min02 || !min02.GetStageDone(1000)
         return 0.0
     endif
     return Math.Floor(DPLC:Plugin.Manpower()) as float

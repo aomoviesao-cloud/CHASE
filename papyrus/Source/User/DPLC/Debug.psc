@@ -156,8 +156,10 @@ string Function Refused(int aiZone) global
     if aiZone < 0
         return "Refused: no such sector (see cgf \"DPLC:Debug.War\")."
     endif
+    Quest min02 = Game.GetFormFromFile(0x0003A457, "Fallout4.esm") as Quest  ; Taking Independence
+    bool general = min02 && min02.GetStageDone(1000)
     string text = "Refused. Minutemen in the pool: " + (DPLC:Plugin.Manpower() as int) + " (need at least 1).\n"
-    text += "Recruiting starts after The First Step, from owned settlements in roads.json.\n"
+    text += "General (Taking Independence done): " + general + ". Recruits come from owned settlements in roads.json, about once a minute.\n"
     text += "For a test: cgf \"DPLC:Debug.Troops\" 30\n\n"
     return text + DPLC:Plugin.WarReport()
 EndFunction

@@ -78,11 +78,12 @@ int EVENT_COMMANDER_WOUNDED = 15 Const
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int RECRUIT_EVERY_TICKS = 12 Const
 int TicksToRecruit = 0
-; Vanilla Minutemen quests (read only): recruiting starts when Preston names the
-; player General (The First Step); each later milestone adds a third more.
+; Vanilla Minutemen quests (read only): recruiting starts when the player is General,
+; checked the way the game itself does (QF_RR01: "Min02.GetStageDone(1000) ; PC is
+; general of Minutemen", end of Taking Independence); later milestones add half each.
 ; IDs checked against the quest names in Fallout4.esm + its strings file.
-int MINRECRUIT00_THE_FIRST_STEP = 0x0011B36E Const
 int MIN02_TAKING_INDEPENDENCE = 0x0003A457 Const
+int MIN02_GENERAL_STAGE = 1000 Const
 int MIN03_OLD_GUNS = 0x000AA778 Const
 int MINDEFENDCASTLE_DEFEND_THE_CASTLE = 0x000BDB04 Const
 int INST308_NUCLEAR_FAMILY = 0x000BAD00 Const  ; the player becomes Director
@@ -683,16 +684,13 @@ Function UpdateRecruitment()
 
     int settlements = 0
     float bonus = 0.0
-    if QuestDone(MINRECRUIT00_THE_FIRST_STEP)  ; Preston names the player General
+    if IsGeneral()
         settlements = owned.Length
-        if QuestDone(MIN02_TAKING_INDEPENDENCE)
-            bonus += 1.0 / 3.0
-        endif
         if QuestDone(MIN03_OLD_GUNS)
-            bonus += 1.0 / 3.0
+            bonus += 0.5
         endif
         if QuestDone(MINDEFENDCASTLE_DEFEND_THE_CASTLE)
-            bonus += 1.0 / 3.0
+            bonus += 0.5
         endif
     endif
     DPLC:Plugin.SetRecruitment(settlements, bonus)
@@ -770,6 +768,11 @@ EndFunction
 bool Function QuestStarted(int aiFormID)
     Quest q = Game.GetFormFromFile(aiFormID, "Fallout4.esm") as Quest
     return q && (q.IsRunning() || q.IsCompleted())
+EndFunction
+
+bool Function IsGeneral()
+    Quest q = Game.GetFormFromFile(MIN02_TAKING_INDEPENDENCE, "Fallout4.esm") as Quest
+    return q && q.GetStageDone(MIN02_GENERAL_STAGE)
 EndFunction
 
 bool Function QuestDone(int aiFormID)
