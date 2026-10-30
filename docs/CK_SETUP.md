@@ -325,15 +325,16 @@ CK รุ่นนี้เลือก Global ในเงื่อนไขข
 1. **Miscellaneous → Message** → คลิกขวา → **New**
 2. **ID:** `DPLC_ConvoyEscortMenu`, ติ๊ก **Message Box**, **Owner Quest:** `DPLC_Controller`
    (Title ปล่อยว่าง)
-3. **Message Text** (4 บรรทัด):
+3. **Message Text** (5 บรรทัด):
    ```
-   Soldiers: %.0f (%.0f available)
-   Settlers: %.0f
-   Next settler: level %.0f, gear %.0f
+   Minutemen: %.0f (%.0f available)
+   Synths: %.0f (%.0f available)
+   Settlers: %.0f. Next settler: level %.0f, gear %.0f
    Escort power: %.0f
+   Morale: %.0f
    ```
-4. **Menu Buttons** 6 ปุ่ม ตามลำดับ: `Add soldier`, `Remove soldier`, `Next settler`,
-   `Take this settler`, `Clear settlers`, `Back`
+4. **Menu Buttons** 8 ปุ่ม ตามลำดับ: `Add Minuteman`, `Remove Minuteman`, `Add synth`,
+   `Remove synth`, `Next settler`, `Take this settler`, `Clear settlers`, `Back`
 5. **OK**
 
 ### F3. แก้เมนูกล่องเดิม `DPLC_ConvoyCrateMenu`
@@ -342,7 +343,7 @@ CK รุ่นนี้เลือก Global ในเงื่อนไขข
    ```
    C.H.A.S.E. supply crate.
    Destination: <Alias=DestChosen>
-   Escort power: %.0f
+   Escort power: %.0f. Morale: %.0f
    ```
 3. **Menu Buttons** ต้องเป็น 6 ปุ่มตามลำดับนี้ (แก้ข้อความปุ่มเดิมที่ Item Text แล้วเพิ่มใหม่ 2 ปุ่ม):
    `Dispatch convoy`, `Change destination`, `Escort`, `Escort gear`, `Open crate`, `Cancel`

@@ -231,6 +231,14 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "escortPerLevel", out.escortPerLevel, report);
     readNumber(j, "escortProgressBonus", out.escortProgressBonus, report);
     readNumber(j, "escortGearCap", out.escortGearCap, report);
+    readNumber(j, "synthPerDay", out.synthPerDay, report);
+    readNumber(j, "synthCap", out.synthCap, report);
+    readNumber(j, "moraleMinutemen", out.moraleMinutemen, report);
+    readNumber(j, "moraleSettler", out.moraleSettler, report);
+    readNumber(j, "moraleProgressBonus", out.moraleProgressBonus, report);
+    readNumber(j, "moraleGearBonus", out.moraleGearBonus, report);
+    readNumber(j, "moraleMixedPenalty", out.moraleMixedPenalty, report);
+    readNumber(j, "routMorale", out.routMorale, report);
     if (j.contains("doctrine") && j["doctrine"].is_object()) {
         for (const auto& [faction, d] : j["doctrine"].items()) {
             if (!d.is_object()) continue;

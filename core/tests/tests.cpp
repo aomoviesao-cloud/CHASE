@@ -532,7 +532,7 @@ TEST(escort_power_from_people_level_progress_and_gear) {
     CHECK_NEAR(escortPower(b, kitOnly), 0.0, 1e-12);
 
     EscortSpec mm;
-    mm.soldiers = 2;
+    mm.minutemen = 2;
     mm.playerLevel = 10;
     const double base = escortPower(b, mm);
     CHECK_NEAR(base, 2 * (b.escortSoldierPower + b.escortPerLevel * 10), 1e-9);
@@ -542,8 +542,9 @@ TEST(escort_power_from_people_level_progress_and_gear) {
     mm.playerLevel = 30;
     CHECK(escortPower(b, mm) > base);  // stronger with the player's level
 
-    EscortSpec synth = mm;
-    synth.synths = true;
+    EscortSpec synth;
+    synth.synths = 2;
+    synth.playerLevel = 30;
     synth.progressBonus = 1.0;  // Minutemen progress does not help synths
     CHECK_NEAR(escortPower(b, synth), 2 * (b.escortSynthPower + b.escortPerLevel * 30), 1e-9);
 
@@ -557,6 +558,96 @@ TEST(escort_power_from_people_level_progress_and_gear) {
     settlers.settlers = 1;
     settlers.settlerGear = 1000.0;
     CHECK_NEAR(escortPower(b, settlers), b.escortSettlerPower + b.escortPerLevel * 0.5 + b.escortGearCap, 1e-9);
+}
+
+TEST(escort_morale_by_kind_mixing_and_gear) {
+    Balance b;
+    EscortSpec synths;
+    synths.synths = 3;
+    CHECK_NEAR(escortMorale(b, synths), 100.0, 1e-12);  // no fear
+
+    EscortSpec mm;
+    mm.minutemen = 2;
+    CHECK_NEAR(escortMorale(b, mm), b.moraleMinutemen, 1e-9);
+    mm.progressBonus = 1.0;
+    CHECK_NEAR(escortMorale(b, mm), b.moraleMinutemen + b.moraleProgressBonus, 1e-9);
+    EscortSpec mixed = mm;
+    mixed.synths = 2;  // Minutemen do not trust synths
+    CHECK_NEAR(escortMorale(b, mixed), escortMorale(b, mm) - b.moraleMixedPenalty, 1e-9);
+
+    EscortSpec settlers;
+    settlers.settlers = 2;
+    CHECK_NEAR(escortMorale(b, settlers), b.moraleSettler, 1e-9);
+    settlers.gear = 1000.0;  // well armed: braver, up to the bonus
+    CHECK_NEAR(escortMorale(b, settlers), b.moraleSettler + b.moraleGearBonus, 1e-9);
+
+    CHECK_NEAR(moraleFactor(50.0), 1.0, 1e-12);
+    CHECK(moraleFactor(90.0) > 1.0 && moraleFactor(10.0) < 1.0);
+}
+
+TEST(synth_pool_and_morale_ride_with_the_caravan) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;
+    b.synthPerDay = 2.0;
+    LogisticsSim sim(g, b);
+    sim.advance(24.0);
+    CHECK_NEAR(sim.synths(), 0.0, 1e-12);  // not the Director: no production
+    sim.setSynthProduction(true);
+    sim.advance(24.0);
+    CHECK_NEAR(sim.synths(), 2.0, 1e-9);
+
+    DispatchOrder o = order("sanctuary", "depot", someCargo());
+    o.escortSynths = 5.0;  // only 2 exist
+    o.morale = 100.0;
+    auto r = sim.dispatch(o);
+    CHECK(r);
+    CHECK_NEAR(sim.caravan(r.id)->escortSynths, 2.0, 1e-9);
+    CHECK_NEAR(sim.caravan(r.id)->escortPower, o.escortPower * moraleFactor(100.0), 1e-9);
+    CHECK_NEAR(sim.synths(), 0.0, 1e-9);
+
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim restored(g, b);
+    ByteReader rd(w.data());
+    CHECK(restored.load(rd));
+    CHECK_NEAR(restored.caravan(r.id)->escortSynths, 2.0, 1e-9);
+    CHECK_NEAR(restored.caravan(r.id)->morale, 100.0, 1e-12);
+    restored.advance(24.0);  // production survives the save too
+    CHECK(restored.synths() > 1.9);
+
+    CHECK(sim.cancel(r.id));
+    CHECK_NEAR(sim.synths(), 2.0, 1e-9);
+}
+
+TEST(low_morale_escort_routs_when_raided) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;
+    for (auto& a : b.ambushPerHour) a = 50.0;  // ambushed as soon as there is any threat
+    b.ambushPerHour[0] = 0.0;
+    b.attackPerStrength = 1e7;                 // and always beaten
+    for (double morale : {80.0, 10.0}) {
+        LogisticsSim sim(g, b, 4);
+        sim.threat().zones().push_back(raiderZone());
+        sim.threat().rebuild();
+        sim.returnTroops(10.0);
+        DispatchOrder o = order("sanctuary", "depot", someCargo());
+        o.escortTroops = 10.0;
+        o.morale = morale;
+        CHECK(sim.dispatch(o));
+        sim.advance(48.0);
+        bool raided = false, routed = false;
+        for (const auto& e : sim.drainEvents()) {
+            if (e.type != EventType::Raided) continue;
+            raided = true;
+            routed = e.flag;
+        }
+        CHECK(raided);
+        CHECK(routed == (morale < b.routMorale));
+        const double back = 10.0 * b.garrisonSurviveOnLoss * (routed ? 0.5 : 1.0);
+        CHECK_NEAR(sim.manpower(), back, 1e-9);
+    }
 }
 
 TEST(escort_soldiers_leave_and_return_to_the_pool) {

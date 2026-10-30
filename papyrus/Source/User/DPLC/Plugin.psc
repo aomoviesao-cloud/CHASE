@@ -12,12 +12,16 @@ Function Advance(float afGameDaysPassed) global native
 ; Returns the convoy id (> 0) or a negative error:
 ;  -1 unknown node, -2 same node, -3 no route, -4 over capacity,
 ;  -5 no carriers, -6 empty cargo, -100 plugin data not loaded
-int Function Dispatch(string asLabel, string asOrigin, string asDestination, int aiCarrier, int aiCarrierCount, float afEscortPower, Form[] akItems, int[] aiCounts, float afEscortTroops = 0.0) global native
-; Escorts: gear power = weapon damage + armor rating per piece; escort power per
-; docs/PHASE2_DESIGN.md (balance.json escort*); RecruitBonus = Minutemen progress 0..1.
+int Function Dispatch(string asLabel, string asOrigin, string asDestination, int aiCarrier, int aiCarrierCount, float afEscortPower, Form[] akItems, int[] aiCounts, float afEscortTroops = 0.0, float afEscortSynths = 0.0, float afMorale = 50.0) global native
+; Escorts: gear power = weapon damage + armor rating per piece; escort power and
+; morale per docs/PHASE2_DESIGN.md (balance.json escort*, morale*); RecruitBonus =
+; Minutemen progress 0..1. Synths: a separate pool, produced while SetSynthProduction.
 float Function GearPower(Form[] akItems, int[] aiCounts) global native
-float Function EscortPower(float afSoldiers, bool abSynths, float afSettlers, float afSettlerGear, int aiPlayerLevel, float afProgressBonus, float afGear) global native
+float Function EscortPower(float afMinutemen, float afSynths, float afSettlers, float afSettlerGear, int aiPlayerLevel, float afProgressBonus, float afGear) global native
+float Function EscortMorale(float afMinutemen, float afSynths, float afSettlers, float afSettlerGear, float afProgressBonus, float afGear) global native
 float Function RecruitBonus() global native
+Function SetSynthProduction(bool abOn) global native
+float Function Synths() global native
 bool Function CancelConvoy(int aiConvoy) global native
 bool Function PlayerEngaged(int aiConvoy) global native
 bool Function ResolveByPlayer(int aiConvoy, bool abWon, float afCargoSurvival) global native

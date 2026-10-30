@@ -31,15 +31,41 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
 }
 
 double escortPower(const Balance& b, const EscortSpec& e) {
-    const double soldiers = std::max(0.0, e.soldiers);
+    const double minutemen = std::max(0.0, e.minutemen);
+    const double synths = std::max(0.0, e.synths);
     const double settlers = std::max(0.0, e.settlers);
     const double level = std::max(1, e.playerLevel);
-    double perSoldier = (e.synths ? b.escortSynthPower : b.escortSoldierPower) + b.escortPerLevel * level;
-    if (!e.synths) perSoldier *= 1.0 + std::clamp(e.progressBonus, 0.0, 1.0) * b.escortProgressBonus;
+    const double perMinuteman = (b.escortSoldierPower + b.escortPerLevel * level) *
+                                (1.0 + std::clamp(e.progressBonus, 0.0, 1.0) * b.escortProgressBonus);
+    const double perSynth = b.escortSynthPower + b.escortPerLevel * level;
     const double perSettler = b.escortSettlerPower + b.escortPerLevel * level * 0.5;
     const double settlerGear = std::min(std::max(0.0, e.settlerGear), b.escortGearCap * settlers);
-    const double kit = std::min(std::max(0.0, e.gear), b.escortGearCap * (soldiers + settlers));
-    return soldiers * perSoldier + settlers * perSettler + settlerGear + kit;
+    const double kit = std::min(std::max(0.0, e.gear), b.escortGearCap * (minutemen + synths + settlers));
+    return minutemen * perMinuteman + synths * perSynth + settlers * perSettler + settlerGear + kit;
+}
+
+double escortMorale(const Balance& b, const EscortSpec& e) {
+    const double minutemen = std::max(0.0, e.minutemen);
+    const double settlers = std::max(0.0, e.settlers);
+    const double people = minutemen + settlers + std::max(0.0, e.synths);
+    const double humans = minutemen + settlers;
+    if (humans <= 0.0) return 100.0;  // synths alone (or nobody): no fear
+    double m = (minutemen * (b.moraleMinutemen + std::clamp(e.progressBonus, 0.0, 1.0) * b.moraleProgressBonus) +
+                settlers * b.moraleSettler) / humans;
+    if (minutemen > 0.0 && e.synths > 0.0) m -= b.moraleMixedPenalty;
+    if (b.escortGearCap > 0.0) {
+        const double gearEach = (std::max(0.0, e.gear) + std::max(0.0, e.settlerGear)) / people;
+        m += b.moraleGearBonus * std::min(1.0, gearEach / b.escortGearCap);
+    }
+    return std::clamp(m, 0.0, 100.0);
+}
+
+double moraleFactor(double morale) {
+    return 0.75 + 0.5 * std::clamp(morale, 0.0, 100.0) / 100.0;
+}
+
+void LogisticsSim::returnSynths(double n) {
+    synths_ = std::min(balance_.synthCap, synths_ + std::max(0.0, n));
 }
 
 DispatchResult LogisticsSim::dispatch(const DispatchOrder& order) {
@@ -81,9 +107,12 @@ DispatchResult LogisticsSim::dispatch(const DispatchOrder& order) {
     c.route = std::move(*route);
     c.carrier = order.carrier;
     c.carrierCount = order.carrierCount;
-    c.escortPower = std::max(0.0, order.escortPower);
+    c.morale = std::clamp(order.morale, 0.0, 100.0);
+    c.escortPower = std::max(0.0, order.escortPower) * moraleFactor(c.morale);
     c.escortTroops = std::clamp(order.escortTroops, 0.0, manpower_);  // soldiers leave the pool
     manpower_ -= c.escortTroops;
+    c.escortSynths = std::clamp(order.escortSynths, 0.0, synths_);
+    synths_ -= c.escortSynths;
     c.cargo = order.cargo;
     c.cargo.compact();
     c.departedAt = now_;
@@ -118,6 +147,7 @@ bool LogisticsSim::cancel(CaravanId id) {
     e.cargo = c->cargo;
     emit(std::move(e));
     returnTroops(c->escortTroops);
+    returnSynths(c->escortSynths);
     finished_.push_back(id);
     removeFinished();
     return true;
@@ -422,6 +452,7 @@ void LogisticsSim::stepWar(double dt) {
     manpower_ = std::min(balance_.manpowerCap,
                          manpower_ + dt / 24.0 * balance_.manpowerPerSettlementDay *
                                          recruitSettlements_ * (1.0 + recruitBonus_));
+    if (synthProduction_) returnSynths(dt / 24.0 * balance_.synthPerDay);
     auto& zones = threat_.zones();
     bool changed = false;
     for (std::size_t i = 0; i < zones.size(); ++i) {
@@ -606,10 +637,11 @@ void LogisticsSim::resolveAmbush(Caravan& c, bool won, double survival, GameHour
     c.state = CaravanState::EnRoute;
     c.attackerZone = -1;
     // The escort pays for the win; the survivors march on with less power.
-    if (c.escortTroops > 0.0) {
+    if (c.escortTroops + c.escortSynths > 0.0) {
         const double kept = std::clamp(1.0 - balance_.garrisonLossOnWin * (1.0 - c.winChance) * 2.0, 0.0, 1.0);
         c.escortPower *= kept;
         c.escortTroops *= kept;
+        c.escortSynths *= kept;
     }
 
     SimEvent e;
@@ -621,6 +653,7 @@ void LogisticsSim::resolveAmbush(Caravan& c, bool won, double survival, GameHour
 
     if (c.cargo.empty()) {  // won the fight but nothing left to deliver
         returnTroops(c.escortTroops);
+        returnSynths(c.escortSynths);
         finished_.push_back(c.id);
     }
 }
@@ -650,10 +683,14 @@ void LogisticsSim::raid(Caravan& c, GameHours when) {
     e.node = entry.lair;
     e.faction = faction;
     e.cargo = c.cargo;
+    // People with low morale rout instead of falling back: fewer get home. Synths
+    // never retreat, so none come back.
+    const bool hasPeople = c.escortTroops > 0.0 || c.morale < 100.0;
+    e.flag = hasPeople && c.morale < balance_.routMorale;
     emit(std::move(e));
 
     if (!entry.cargo.empty()) loot_.push_back(std::move(entry));
-    returnTroops(c.escortTroops * balance_.garrisonSurviveOnLoss);  // a few escape
+    returnTroops(c.escortTroops * balance_.garrisonSurviveOnLoss * (e.flag ? 0.5 : 1.0));  // a few escape
     finished_.push_back(c.id);
 }
 
@@ -669,6 +706,7 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
     e.cargo = c.cargo;
     emit(std::move(e));
     returnTroops(c.escortTroops);
+    returnSynths(c.escortSynths);
     finished_.push_back(c.id);
 }
 
@@ -749,6 +787,8 @@ void LogisticsSim::reset() {
     manpower_ = 0.0;
     recruitSettlements_ = 0;
     recruitBonus_ = 0.0;
+    synths_ = 0.0;
+    synthProduction_ = false;
     threat_.rebuild();
 }
 
@@ -811,6 +851,8 @@ void LogisticsSim::save(ByteWriter& w) const {
     w.f64(manpower_);
     w.u32(static_cast<std::uint32_t>(recruitSettlements_));
     w.f64(recruitBonus_);
+    w.f64(synths_);  // v5
+    w.u8(synthProduction_ ? 1 : 0);
 
     // zones: modifier and war state
     w.u32(static_cast<std::uint32_t>(threat_.zones().size()));
@@ -859,6 +901,8 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.f64(c.winChance);
         w.f64(c.lostToAttrition);
         w.f64(c.escortTroops);  // v4
+        w.f64(c.escortSynths);  // v5
+        w.f64(c.morale);
     }
 
     // loot ledger
@@ -899,6 +943,11 @@ bool LogisticsSim::load(ByteReader& r) {
         std::uint32_t settlements = 0;
         if (!r.f64(manpower_) || !r.u32(settlements) || !r.f64(recruitBonus_)) return fail();
         recruitSettlements_ = static_cast<int>(std::min<std::uint32_t>(settlements, 10000));
+    }
+    if (version >= 5) {
+        std::uint8_t production = 0;
+        if (!r.f64(synths_) || !r.u8(production)) return fail();
+        synthProduction_ = production != 0;
     }
 
     std::uint32_t n = 0;
@@ -961,6 +1010,7 @@ bool LogisticsSim::load(ByteReader& r) {
             !r.f64(c.attackPower) || !r.f64(c.winChance) || !r.f64(c.lostToAttrition))
             return fail();
         if (version >= 4 && !r.f64(c.escortTroops)) return fail();
+        if (version >= 5 && (!r.f64(c.escortSynths) || !r.f64(c.morale))) return fail();
         if (carrier > static_cast<std::uint8_t>(CarrierKind::Robot) ||
             state > static_cast<std::uint8_t>(CaravanState::Relieved))
             return fail();

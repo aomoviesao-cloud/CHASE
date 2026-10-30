@@ -84,6 +84,17 @@ struct Balance {
     double escortPerLevel = 0.2;
     double escortProgressBonus = 0.5;
     double escortGearCap = 15.0;
+    double synthPerDay = 1.0;        // Institute production for a Director player
+    double synthCap = 100.0;
+
+    // Morale 0..100 (escortMorale): base per kind, + Minutemen progress, + gear,
+    // - Minutemen marching with synths. Below routMorale a beaten escort routs.
+    double moraleMinutemen = 60.0;
+    double moraleSettler = 40.0;
+    double moraleProgressBonus = 20.0;
+    double moraleGearBonus = 10.0;
+    double moraleMixedPenalty = 25.0;
+    double routMorale = 35.0;
 
     std::vector<Doctrine> doctrines{
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8},

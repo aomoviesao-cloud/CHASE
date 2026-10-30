@@ -91,13 +91,15 @@ std::int32_t Dispatch(std::monostate, RE::BSFixedString a_label, RE::BSFixedStri
                       RE::BSFixedString a_destination, std::int32_t a_carrier,
                       std::int32_t a_carrierCount, float a_escortPower,
                       std::vector<RE::TESForm*> a_items, std::vector<std::int32_t> a_counts,
-                      float a_escortTroops) {
+                      float a_escortTroops, float a_escortSynths, float a_morale) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return -100;
 
     DispatchOrder order;
     order.escortTroops = a_escortTroops;
+    order.escortSynths = a_escortSynths;
+    order.morale = a_morale;
     order.label = a_label.c_str();
     order.originId = a_origin.c_str();
     order.destinationId = a_destination.c_str();
@@ -132,19 +134,45 @@ float GearPower(std::monostate, std::vector<RE::TESForm*> a_items, std::vector<s
     return static_cast<float>(power);
 }
 
-float EscortPower(std::monostate, float a_soldiers, bool a_synths, float a_settlers, float a_settlerGear,
-                  std::int32_t a_playerLevel, float a_progressBonus, float a_gear) {
-    auto& rt = Runtime::Get();
-    std::scoped_lock lock(rt.Mutex());
+EscortSpec MakeEscort(float a_minutemen, float a_synths, float a_settlers, float a_settlerGear,
+                      std::int32_t a_playerLevel, float a_progressBonus, float a_gear) {
     EscortSpec e;
-    e.soldiers = a_soldiers;
+    e.minutemen = a_minutemen;
     e.synths = a_synths;
     e.settlers = a_settlers;
     e.settlerGear = a_settlerGear;
     e.playerLevel = a_playerLevel;
     e.progressBonus = a_progressBonus;
     e.gear = a_gear;
-    return static_cast<float>(escortPower(rt.BalanceData(), e));
+    return e;
+}
+
+float EscortPower(std::monostate, float a_minutemen, float a_synths, float a_settlers, float a_settlerGear,
+                  std::int32_t a_playerLevel, float a_progressBonus, float a_gear) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return static_cast<float>(escortPower(
+        rt.BalanceData(), MakeEscort(a_minutemen, a_synths, a_settlers, a_settlerGear, a_playerLevel, a_progressBonus, a_gear)));
+}
+
+float EscortMorale(std::monostate, float a_minutemen, float a_synths, float a_settlers, float a_settlerGear,
+                   float a_progressBonus, float a_gear) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return static_cast<float>(escortMorale(
+        rt.BalanceData(), MakeEscort(a_minutemen, a_synths, a_settlers, a_settlerGear, 1, a_progressBonus, a_gear)));
+}
+
+void SetSynthProduction(std::monostate, bool a_on) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setSynthProduction(a_on);
+}
+
+float Synths(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().synths()) : 0.0f;
 }
 
 float RecruitBonus(std::monostate) {
@@ -692,6 +720,9 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SetAliasText);
     BIND(GearPower);
     BIND(EscortPower);
+    BIND(EscortMorale);
+    BIND(SetSynthProduction);
+    BIND(Synths);
     BIND(RecruitBonus);
     BIND(LairCleared);
     BIND(LairRespawned);

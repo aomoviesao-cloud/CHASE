@@ -76,11 +76,13 @@ int RECRUIT_EVERY_TICKS = 12 Const
 int TicksToRecruit = 0
 ; Vanilla Minutemen quests (read only): Minutemen exist after When Freedom Calls;
 ; each later milestone adds recruits.
+; IDs checked against the quest names in Fallout4.esm + its strings file.
 int MIN00_WHEN_FREEDOM_CALLS = 0x001A001C Const
-int MIN01_THE_FIRST_STEP = 0x0005DEE4 Const
-int MIN03_TAKING_INDEPENDENCE = 0x000AA778 Const
-int MIN207_OLD_GUNS = 0x00136329 Const
-int MIN301_DEFEND_THE_CASTLE = 0x000DDFDB Const
+int MINRECRUIT00_THE_FIRST_STEP = 0x0011B36E Const
+int MIN02_TAKING_INDEPENDENCE = 0x0003A457 Const
+int MIN03_OLD_GUNS = 0x000AA778 Const
+int MINDEFENDCASTLE_DEFEND_THE_CASTLE = 0x000BDB04 Const
+int INST308_NUCLEAR_FAMILY = 0x000BAD00 Const  ; the player becomes Director
 
 ; The one ambush currently marked on the map (Phase 1 tracks the latest SOS).
 ObjectReference SOSMarker  ; placed at the first SOS, then moved for every later one
@@ -194,6 +196,9 @@ Function ProcessEvents()
         elseif type == EVENT_RAIDED
             string who = DPLC:Plugin.EventFaction(i)
             Debug.Notification("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
+            if DPLC:Plugin.EventFlag(i)
+                Debug.Notification("Convoy #" + convoy + "'s escort broke and ran.")
+            endif
             ReturnSettlers(convoy, true)
             if convoy == ActiveSOS
                 ClearSOS(false)
@@ -637,20 +642,21 @@ Function UpdateRecruitment()
             endif
             i += 1
         endwhile
-        if QuestDone(MIN01_THE_FIRST_STEP)
+        if QuestDone(MINRECRUIT00_THE_FIRST_STEP)
             bonus += 0.25
         endif
-        if QuestDone(MIN03_TAKING_INDEPENDENCE)
+        if QuestDone(MIN02_TAKING_INDEPENDENCE)
             bonus += 0.25
         endif
-        if QuestDone(MIN207_OLD_GUNS)
+        if QuestDone(MIN03_OLD_GUNS)
             bonus += 0.25
         endif
-        if QuestDone(MIN301_DEFEND_THE_CASTLE)
+        if QuestDone(MINDEFENDCASTLE_DEFEND_THE_CASTLE)
             bonus += 0.25
         endif
     endif
     DPLC:Plugin.SetRecruitment(settlements, bonus)
+    DPLC:Plugin.SetSynthProduction(QuestDone(INST308_NUCLEAR_FAMILY))
 EndFunction
 
 bool Function QuestDone(int aiFormID)

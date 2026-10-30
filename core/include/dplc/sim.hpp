@@ -36,7 +36,9 @@ struct Caravan {
     CarrierKind carrier = CarrierKind::Brahmin;
     std::uint32_t carrierCount = 1;
     double escortPower = 0.0;  // computed by the game layer from real gear
-    double escortTroops = 0.0; // soldiers from the manpower pool; survivors return
+    double escortTroops = 0.0; // Minutemen from the manpower pool; survivors return
+    double escortSynths = 0.0; // synths from the Institute pool; they never retreat
+    double morale = 50.0;
     Cargo cargo;
 
     CaravanState state = CaravanState::EnRoute;
@@ -58,7 +60,9 @@ struct DispatchOrder {
     CarrierKind carrier = CarrierKind::Brahmin;
     std::uint32_t carrierCount = 1;
     double escortPower = 0.0;
-    double escortTroops = 0.0;  // taken from manpower() (clamped to what is there)
+    double escortTroops = 0.0;  // Minutemen taken from manpower() (clamped to what is there)
+    double escortSynths = 0.0;  // taken from synths() (clamped)
+    double morale = 50.0;       // escortMorale(); scales escortPower, low = rout when beaten
     Cargo cargo;
 };
 
@@ -66,8 +70,8 @@ struct DispatchOrder {
 // Minutemen, or synths for Institute players; settlers are real unnamed settlers
 // whose own gear the game layer measures; gear = the crate's optional escort kit.
 struct EscortSpec {
-    double soldiers = 0.0;
-    bool synths = false;
+    double minutemen = 0.0;
+    double synths = 0.0;
     double settlers = 0.0;
     double settlerGear = 0.0;    // summed gear power of the settlers' own equipment
     int playerLevel = 1;
@@ -77,6 +81,11 @@ struct EscortSpec {
 // Escort power for DispatchOrder::escortPower. Gear only counts as far as there are
 // people to carry it (Balance::escortGearCap each).
 double escortPower(const Balance& b, const EscortSpec& e);
+// Morale 0..100 of the people in an escort. Synths feel nothing (100 when alone and
+// never rout), Minutemen mistrust marching with them, settlers scare easily.
+double escortMorale(const Balance& b, const EscortSpec& e);
+// Multiplier on escort power from morale: 50 = x1.
+double moraleFactor(double morale);
 
 enum class DispatchError : std::uint8_t {
     None,
@@ -211,6 +220,11 @@ public:
     void setRecruitment(int settlements, double bonus);
     double manpower() const { return manpower_; }
     double recruitBonus() const { return recruitBonus_; }
+    // Institute synths: a separate pool, produced at Balance::synthPerDay once the
+    // player is the Institute's Director.
+    void setSynthProduction(bool on) { synthProduction_ = on; }
+    double synths() const { return synths_; }
+    void returnSynths(double n);
     // Moves soldiers between the pool and a player sector's garrison (negative =
     // back to the pool). Returns how many actually moved.
     double assignGarrison(int zone, double troops);
@@ -238,7 +252,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 4;  // 2: zone clearedUntil, 3: war, 4: escorts
+    static constexpr std::uint32_t kSaveVersion = 5;  // 2: clearedUntil, 3: war, 4: escorts, 5: synths/morale
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -277,6 +291,8 @@ private:
     double manpower_ = 0.0;
     int recruitSettlements_ = 0;
     double recruitBonus_ = 0.0;
+    double synths_ = 0.0;
+    bool synthProduction_ = false;
 };
 
 }  // namespace dplc

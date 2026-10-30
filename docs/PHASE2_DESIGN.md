@@ -47,7 +47,23 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
   rules above; power from player level + Minutemen progress + optional "Escort
   gear" (new crate menu button opening a second container).
 
+## Rank rule and morale (owner's decisions, 2026-10-30)
+- The player commands only troops of a faction he leads: Minutemen after When
+  Freedom Calls (General; also while in the Brotherhood), synths after Nuclear
+  Family (Inst308, Director). Brotherhood (never Elder) and Railroad: settlers only.
+- Minutemen and synths are separate pools (synths: `synthPerDay` for a Director)
+  and may march together, at a morale cost: Minutemen mistrust synths.
+- Morale 0..100 per escort (`escortMorale`): Minutemen 60 (+ progress), settlers
+  40, synths feel nothing (100 alone, never rout, never come back from a lost fight),
+  + gear, - mixing. Power x (0.75 + 0.5 x morale/100). Beaten below `routMorale`:
+  the escort routs (half as many get home; "escort broke and ran"). Round 3 adds
+  morale in the 3D fights (our soldiers can flee too) and for garrisons/assaults.
+
 ## Status
+- Round 2b code done 2026-10-30 (rank rule, synth pool, morale; save v5, 36 unit
+  tests); CK part F updated: escort menu 5 lines / 8 buttons, crate menu shows
+  power and morale. Quest IDs re-checked against the strings file (the old
+  milestone IDs were wrong: Min01 is "Sanctuary", Min207 "Inside Job").
 - Round 2 code done 2026-10-30, not yet seen in game: `escortPower` (core, tested),
   soldiers travel with the caravan (taken from manpower, back on delivery/cancel,
   some lost on a won ambush, 30% back after a raid; save v4), natives GearPower /
