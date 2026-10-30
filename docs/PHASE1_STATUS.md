@@ -1,0 +1,96 @@
+# Phase 1 status (2026-10-30)
+
+Legend: DONE = built and seen working · PARTIAL = built, open problem or not yet
+verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
+
+## 1. Foundation
+| Item | Status |
+|---|---|
+| core sim: roads/A*, threat, attrition, ambush, raids, loot ledger, checkpoints, save, config, reports | DONE (23 unit tests) |
+| DLL builds and loads on AE 1.11.240 | DONE (Level 1) |
+| co-save save/load | DONE (seen in game) |
+| Papyrus: 5 scripts compile | DONE |
+| Controller quest pumps the sim by itself | DONE |
+| Package + Vortex install | DONE (but `DPLC.esp` is still a loose file in Data, not in the zip) |
+
+## 2. Convoy crate
+| Item | Status |
+|---|---|
+| Buildable crate, 4-button menu, dispatch | DONE |
+| Crate finds its own settlement | DONE |
+| Dynamic destination list menu | PARTIAL: names show `[...]` and only one blank button (see "Open problem") |
+| Cargo reaches the destination workbench | PARTIAL: fixed via Game.GetFormFromFile, not yet seen in game |
+| Brahmin / robot choice | TODO (fixed to 1 brahmin) |
+| Escort power from real gear | TODO (placeholder 10) |
+
+## 3. SOS and ambush
+| Item | Status |
+|---|---|
+| Objective + map marker | DONE |
+| Dynamic hold (distance x escort) | DONE |
+| No flashing objective while sleeping/waiting | DONE |
+| Red flare | TODO (set `RedFlareExplosion` = `FlareGunExplosionNEW`) |
+| Green flare, radio SOS sound | TODO (VFX/sound: human work) |
+| 3D fight on arrival | TODO in game (code written; needs real coordinates) |
+
+## 4. Raided gear
+| Item | Status |
+|---|---|
+| Loot ledger + expiry | DONE (console test) |
+| Lair residents equip stolen gear, rest in boss chest | TODO in game (code written; lair `form` = boss containers not set) |
+| Clearing a lair lowers zone threat | TODO (native exists, nothing calls it) |
+
+## 5. Checkpoints
+| Item | Status |
+|---|---|
+| Threat cover | DONE (console test) |
+| "Establish checkpoint here" from the terminal | PARTIAL (code; waits for the terminal) |
+| Cost (materials + 2 settlers) | TODO |
+| 3D static set (sandbags, flag, turret) | TODO |
+
+## 6. Map data (CK_SETUP part D)
+| Item | Status |
+|---|---|
+| 5 settlements: real position, workshop `form`, `location` | DONE |
+| Junctions, bridges, lairs: real positions | TODO (placeholders; SOS spots can be wrong or underground) |
+
+## 7. Terminal and holotape (CK_SETUP part C)
+| Item | Status |
+|---|---|
+| C.H.A.S.E. text (writer) | DONE |
+| Terminal script | DONE |
+| Holotape in the CK, given on install | TODO (owner will describe terminal changes first) |
+
+## 8. Compatibility and release
+| Item | Status |
+|---|---|
+| No vanilla record edits | DONE (esp checked each time) |
+| Runtime detection: UFO4P, WATM, YAWA2, Addictol, SS2 | TODO |
+| Uninstall mid-game test | TODO |
+| Esp in the zip, ESL flag | TODO |
+| Restart DPLC_Controller when the mod updates (see open problem) | TODO |
+| Old-Gen / Next-Gen builds | Later (owner's decision) |
+
+## Human work still needed
+Quest name, button labels, menu texts (placeholders now), green flare, radio
+sound, holotape logs, icons.
+
+## Open problem (next session starts here)
+In game the crate's main menu shows `Destination: [...]` and the destination
+menu shows one blank button + Back. `[...]` means `<Alias=...>` text
+replacement works but the alias is empty. Most likely cause: DPLC_Controller
+was already running in the owner's save before the location aliases
+(DestSlot1..9, DestChosen) were added in the CK, and a running quest does not
+pick up new aliases. Check with `sqv DPLC_Controller`; quick test:
+`stopquest DPLC_Controller` then `startquest DPLC_Controller`. Proper fix: the
+Controller restarts the quest (or re-inits) when a stored mod version changes.
+If names appear but there are still fewer than 4 buttons, look at how
+`DPLC_DestinationSlots` is set (player SetValue) vs the `GetValue > n`
+conditions.
+
+## Suggested order
+1. Finish the crate: open problem above, then confirm cargo in the workbench.
+2. Part D: real road coordinates (unblocks the 3D fight and raided gear).
+3. Test the 3D fight and raided gear.
+4. Part C: terminal + holotape (after the owner's input).
+5. Checkpoint 3D set, mod detection, uninstall test, release packaging.

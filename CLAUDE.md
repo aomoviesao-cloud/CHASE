@@ -20,6 +20,9 @@ in-game text are in English.
 - `docs/` — DESIGN.md (architecture, phases), TESTING.md (4 test levels),
   CHASE_TERMINAL.md (holotape text).
 
+**Start here:** `docs/PHASE1_STATUS.md` has the full Phase 1 checklist and the
+open problem the next session should fix first (crate menu shows `[...]`).
+
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the
 CK following `docs/CK_SETUP.md` (Thai, one part at a time: A Controller quest,
 B crate, C terminal, D real road coordinates). Part A is done in the CK
