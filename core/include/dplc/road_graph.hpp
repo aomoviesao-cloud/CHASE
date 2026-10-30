@@ -21,7 +21,8 @@ struct RoadNode {
     double z = 0.0;       // height, only used by the game layer for markers
     std::string form;     // optional "Plugin.esm|0xFORMID" for the game layer
     std::string faction;  // for lairs: owning hostile faction id
-    std::string location; // settlements: "Plugin.esm|0xFORMID" of the LCTN, for menu names
+    std::string location; // "Plugin.esm|0xFORMID" of the LCTN: settlement menu names, lair clearing
+    std::string zone;     // lairs: zones.json id of the zone they feed (optional)
 };
 
 struct RoadEdge {

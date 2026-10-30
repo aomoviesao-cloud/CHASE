@@ -108,6 +108,7 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
         node.form = n.value("form", std::string());
         node.faction = n.value("faction", std::string());
         node.location = n.value("location", std::string());
+        node.zone = n.value("zone", std::string());
         if (node.kind == NodeKind::Lair && node.faction.empty())
             report.warnings.push_back("roads.json: lair '" + node.id + "' has no faction");
         if (node.kind == NodeKind::Settlement && node.location.empty())
@@ -213,6 +214,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "checkpointRange", out.checkpointRange, report, 1.0);
     readNumber(j, "checkpointCover", out.checkpointCover, report);
     readNumber(j, "lootExpiryDays", out.lootExpiryDays, report, 0.01);
+    readNumber(j, "clearedZoneModifier", out.clearedZoneModifier, report);
+    readNumber(j, "lairRespawnDays", out.lairRespawnDays, report, 0.01);
     readNumber(j, "maxStepHours", out.maxStepHours, report, 0.01);
     readCarrier(j, "brahmin", out.brahmin, report);
     readCarrier(j, "robot", out.robot, report);

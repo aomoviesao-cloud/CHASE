@@ -25,6 +25,11 @@
   "checkpointCover": 2.0,
 
   "lootExpiryDays": 14,
+
+  // Clearing a lair (roads.json lair with "location" and "zone"): the zone's
+  // strength x clearedZoneModifier until the lair respawns.
+  "clearedZoneModifier": 0.3,
+  "lairRespawnDays": 20,
   "maxStepHours": 0.25,
 
   "brahmin": {"capacity": 250, "speedMult": 1.0, "armor": 1.0},

@@ -17,13 +17,13 @@
     {"id": "lexington_n",      "name": "Lexington North",        "kind": "junction",   "pos": [-30000, 70000, 0]},
     {"id": "lexington",        "name": "Lexington",              "kind": "junction",   "pos": [-24000, 62000, 0]},
     {"id": "corvega_bridge",   "name": "Corvega Overpass",       "kind": "bridge",     "pos": [-20000, 54000, 0]},
-    {"id": "corvega_lair",     "name": "Corvega Assembly Plant", "kind": "lair",       "pos": [-14000, 52000, 0], "faction": "raiders"},
+    {"id": "corvega_lair",     "name": "Corvega Assembly Plant", "kind": "lair",       "pos": [-14000, 52000, 0], "faction": "raiders", "zone": "corvega", "location": "Fallout4.esm|0x00024F93"},
     {"id": "starlight",        "name": "Starlight Drive-In",     "kind": "settlement", "pos": [-40650, 60418, 3906], "form": "Fallout4.esm|0x0001D0E2", "location": "Fallout4.esm|0x00024F96"},
     {"id": "starlight_jct",    "name": "Starlight Junction",     "kind": "junction",   "pos": [-30000, 52000, 0]},
     {"id": "abernathy",        "name": "Abernathy Farm",         "kind": "settlement", "pos": [-76967, 67778, 7529], "form": "Fallout4.esm|0x0006F5C5", "location": "Fallout4.esm|0x0006B4D0"},
     {"id": "south_road",       "name": "Old South Road",         "kind": "junction",   "pos": [-46000, 40000, 0]},
     {"id": "quincy",           "name": "Quincy",                 "kind": "junction",   "pos": [40000, -80000, 0]},
-    {"id": "quincy_lair",      "name": "Quincy Gunner Camp",     "kind": "lair",       "pos": [42000, -76000, 0], "faction": "gunners"},
+    {"id": "quincy_lair",      "name": "Quincy Gunner Camp",     "kind": "lair",       "pos": [42000, -76000, 0], "faction": "gunners", "zone": "quincy", "location": "Fallout4.esm|0x0005A5DD"},
     {"id": "castle",           "name": "The Castle",             "kind": "settlement", "pos": [49563, -46795, 832], "form": "Fallout4.esm|0x00066EB6", "location": "Fallout4.esm|0x00066EBA"}
   ],
   "edges": [

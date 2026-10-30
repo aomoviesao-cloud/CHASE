@@ -48,6 +48,11 @@ struct Balance {
     // Loot ledger: raided cargo the lair still holds expires after this many days.
     double lootExpiryDays = 14.0;
 
+    // Clearing a lair: its zone's strength is multiplied by this until it respawns
+    // (the game respawns cleared locations after about 20 days).
+    double clearedZoneModifier = 0.3;
+    double lairRespawnDays = 20.0;
+
     // Simulation sub-step, so sleeping 24h gives the same results as playing 24h.
     double maxStepHours = 0.25;
 

@@ -174,6 +174,42 @@ bool SetZoneModifier(std::monostate, RE::BSFixedString a_zone, float a_modifier)
     return rt.Loaded() && rt.Sim().setZoneModifier(a_zone.c_str(), a_modifier);
 }
 
+// The player cleared a lair (its Location reports IsCleared). True only the first
+// time per respawn, so the game layer can announce it once.
+bool LairCleared(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().lairCleared(a_lair.c_str())) return false;
+    Log(std::string("Lair cleared: ") + a_lair.c_str());
+    return true;
+}
+
+// Lairs, in roads.json order (a handful, so the Controller can match a Location).
+std::int32_t LairCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::int32_t n = 0;
+    for (NodeIndex i = 0; i < rt.Graph().nodeCount(); ++i) n += rt.Graph().node(i).kind == NodeKind::Lair;
+    return n;
+}
+
+RE::BSFixedString LairAt(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::int32_t n = 0;
+    for (NodeIndex i = 0; i < rt.Graph().nodeCount(); ++i) {
+        if (rt.Graph().node(i).kind != NodeKind::Lair) continue;
+        if (n++ == a_index) return rt.Graph().node(i).id.c_str();
+    }
+    return "";
+}
+
+// Other mods (docs/DESIGN.md, compatibility). Phase 1 only records and logs them;
+// the Controller reports plugins found with Game.IsPluginInstalled.
+void NoteMod(std::monostate, RE::BSFixedString a_name) {
+    Log(std::string("Compatibility: found ") + a_name.c_str());
+}
+
 // ------------------------------------------------------------- events
 
 std::int32_t EventCount(std::monostate) {
@@ -491,6 +527,10 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NodeLocationID);
     BIND(NodeName);
     BIND(SetAliasText);
+    BIND(LairCleared);
+    BIND(LairCount);
+    BIND(LairAt);
+    BIND(NoteMod);
     BIND(LairWithLootNear);
     BIND(TakeLootItems);
     BIND(LastLootCounts);
@@ -500,6 +540,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ChokepointReport);
 #undef BIND
     Log("Papyrus natives registered");
+    // Addictol is an F4SE DLL, not a plugin: Game.IsPluginInstalled cannot see it.
+    if (REX::W32::GetModuleHandleW(L"Addictol.dll")) Log("Compatibility: found Addictol.dll");
     return true;
 }
 

@@ -157,8 +157,15 @@ public:
 
     std::optional<CheckpointId> addCheckpoint(const std::string& nodeId, double strength = 1.0);
     bool removeCheckpoint(CheckpointId id);
-    // E.g. a lair was cleared: setZoneModifier("corvega", 0.3). 1.0 restores.
+    // Manual override (console, terminal): stays until changed. 1.0 restores.
     bool setZoneModifier(const std::string& zoneId, double modifier);
+    // The player cleared a lair: its zone drops to Balance::clearedZoneModifier until
+    // the lair respawns (Balance::lairRespawnDays). False if the lair feeds no zone
+    // or its zone is already cleared (reporting it again does not delay the respawn).
+    bool lairCleared(const std::string& lairId);
+    // Index into threat().zones() of the zone a lair feeds (roads.json "zone", else the
+    // nearest zone of its faction that covers it), or -1.
+    int zoneOfLair(NodeIndex lair) const;
 
     // ----- simulation -----
     void advance(GameHours delta);
@@ -179,7 +186,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 1;
+    static constexpr std::uint32_t kSaveVersion = 2;  // 2: zone clearedUntil
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);

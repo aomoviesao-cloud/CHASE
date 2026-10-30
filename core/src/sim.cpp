@@ -174,11 +174,47 @@ bool LogisticsSim::setZoneModifier(const std::string& zoneId, double modifier) {
     for (auto& z : threat_.zones()) {
         if (sameId(z.id, zoneId)) {
             z.modifier = std::max(0.0, modifier);
+            z.clearedUntil = 0.0;  // a manual value stays until changed again
             threat_.rebuild();
             return true;
         }
     }
     return false;
+}
+
+int LogisticsSim::zoneOfLair(NodeIndex lair) const {
+    if (lair == kInvalidNode || lair >= graph_.nodeCount()) return -1;
+    const RoadNode& node = graph_.node(lair);
+    if (node.kind != NodeKind::Lair) return -1;
+    const auto& zones = threat_.zones();
+    if (!node.zone.empty()) {
+        for (std::size_t i = 0; i < zones.size(); ++i)
+            if (sameId(zones[i].id, node.zone)) return static_cast<int>(i);
+        return -1;
+    }
+    // No "zone" in roads.json: the nearest zone of the lair's faction that covers it.
+    int best = -1;
+    double bestDist = 0.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const double d = distance(zones[i].center, node.pos);
+        if (!sameId(zones[i].faction, node.faction) || d > zones[i].radius) continue;
+        if (best < 0 || d < bestDist) {
+            best = static_cast<int>(i);
+            bestDist = d;
+        }
+    }
+    return best;
+}
+
+bool LogisticsSim::lairCleared(const std::string& lairId) {
+    const int zi = zoneOfLair(graph_.find(lairId));
+    if (zi < 0) return false;
+    auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
+    if (z.clearedUntil > now_) return false;  // already cleared; the respawn date stands
+    z.modifier = std::min(z.modifier, balance_.clearedZoneModifier);
+    z.clearedUntil = now_ + balance_.lairRespawnDays * 24.0;
+    threat_.rebuild();
+    return true;
 }
 
 // ---------------------------------------------------------------- simulation
@@ -212,6 +248,17 @@ void LogisticsSim::advance(GameHours delta) {
                 ++it;
             }
         }
+
+        // Cleared lairs respawn: their zone goes back to full strength.
+        bool respawned = false;
+        for (auto& z : threat_.zones()) {
+            if (z.clearedUntil > 0.0 && z.clearedUntil <= now_) {
+                z.modifier = 1.0;
+                z.clearedUntil = 0.0;
+                respawned = true;
+            }
+        }
+        if (respawned) threat_.rebuild();
     }
 }
 
@@ -460,7 +507,10 @@ void LogisticsSim::reset() {
     events_.clear();
     stats_ = {};
     threat_.checkpoints().clear();
-    for (auto& z : threat_.zones()) z.modifier = 1.0;
+    for (auto& z : threat_.zones()) {
+        z.modifier = 1.0;
+        z.clearedUntil = 0.0;
+    }
     threat_.rebuild();
 }
 
@@ -524,6 +574,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     for (const auto& z : threat_.zones()) {
         w.str(z.id);
         w.f64(z.modifier);
+        w.f64(z.clearedUntil);
     }
 
     // checkpoints
@@ -598,10 +649,15 @@ bool LogisticsSim::load(ByteReader& r) {
     if (!r.count(n)) return fail();
     for (std::uint32_t i = 0; i < n; ++i) {
         std::string id;
-        double mod = 1.0;
+        double mod = 1.0, until = 0.0;
         if (!r.str(id) || !r.f64(mod)) return fail();
-        for (auto& z : threat_.zones())
-            if (z.id == id) z.modifier = std::max(0.0, mod);  // unknown zones are dropped
+        if (version >= 2 && !r.f64(until)) return fail();
+        for (auto& z : threat_.zones()) {
+            if (z.id == id) {  // unknown zones are dropped
+                z.modifier = std::max(0.0, mod);
+                z.clearedUntil = std::max(0.0, until);
+            }
+        }
     }
 
     if (!r.count(n)) return fail();

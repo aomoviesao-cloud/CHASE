@@ -109,7 +109,25 @@ Function Boot()
         Debug.Trace("DPLC: C.H.A.S.E. failed to initialize. See F4SE/DPLC.log")
         return
     endif
+    RegisterForRemoteEvent(Game.GetPlayer(), "OnLocationChange")  ; lairs, see below
+    NoteMods()
     StartTimer(TickSeconds, TickTimer)
+EndFunction
+
+; Other mods DPLC will work with (docs/DESIGN.md); Phase 1 only logs them.
+Function NoteMods()
+    string[] plugins = new string[4]
+    plugins[0] = "Unofficial Fallout 4 Patch.esp"
+    plugins[1] = "W.A.T.Minutemen.esp"
+    plugins[2] = "YouAndWhatArmy2.esm"
+    plugins[3] = "SS2.esm"
+    int i = 0
+    while i < plugins.Length
+        if Game.IsPluginInstalled(plugins[i])
+            DPLC:Plugin.NoteMod(plugins[i])
+        endif
+        i += 1
+    endwhile
 EndFunction
 
 Event OnTimer(int aiTimerID)
@@ -452,6 +470,34 @@ Function CleanupSpawns()
     endwhile
     SpawnedAttackers = new Actor[0]
     SpawnedConvoy = new Actor[0]
+EndFunction
+
+; ---------------------------------------------------------------- cleared lairs
+
+; Leaving a lair the game marks as cleared weakens its zone until it respawns
+; (DPLC:Plugin.LairCleared; balance.json clearedZoneModifier / lairRespawnDays).
+Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLoc)
+    if !akOldLoc || !akOldLoc.IsCleared()
+        return
+    endif
+    string lair = LairAtLocation(akOldLoc)
+    if lair != "" && DPLC:Plugin.LairCleared(lair)
+        Debug.Notification(DPLC:Plugin.NodeName(lair) + " cleared. Nearby roads are safer.")
+    endif
+EndEvent
+
+; The lair whose roads.json "location" is akLoc, or "". Only lairs are checked.
+string Function LairAtLocation(Location akLoc)
+    int count = DPLC:Plugin.LairCount()
+    int i = 0
+    while i < count
+        string lair = DPLC:Plugin.LairAt(i)
+        if NodeLocation(lair) == akLoc
+            return lair
+        endif
+        i += 1
+    endwhile
+    return ""
 EndFunction
 
 ; ---------------------------------------------------------------- raided gear

@@ -104,6 +104,16 @@ Function CrateMenu(string asOrigin = "sanctuary") global
     Debug.MessageBox(text)
 EndFunction
 
+; Acts as if the player had cleared a lair, then shows the threat map.
+;     cgf "DPLC:Debug.ClearLair" "corvega_lair"
+Function ClearLair(string asLair = "corvega_lair") global
+    if !DPLC:Plugin.LairCleared(asLair)
+        Debug.MessageBox("DPLC: " + asLair + " is not a lair with a zone, or is already cleared")
+        return
+    endif
+    Debug.MessageBox(DPLC:Plugin.ThreatReport())
+EndFunction
+
 Function Status() global
     if !DPLC:Plugin.Initialize()
         Debug.MessageBox("DPLC: plugin not loaded. Check F4SE/DPLC.log")

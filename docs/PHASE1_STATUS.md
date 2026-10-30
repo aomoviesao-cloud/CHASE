@@ -6,7 +6,7 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 ## 1. Foundation
 | Item | Status |
 |---|---|
-| core sim: roads/A*, threat, attrition, ambush, raids, loot ledger, checkpoints, save, config, reports | DONE (23 unit tests) |
+| core sim: roads/A*, threat, attrition, ambush, raids, loot ledger, checkpoints, save, config, reports | DONE (27 unit tests; save format v2, v1 saves still load) |
 | DLL builds and loads on AE 1.11.240 | DONE (Level 1) |
 | co-save save/load | DONE (seen in game) |
 | Papyrus: 5 scripts compile | DONE |
@@ -38,7 +38,7 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 |---|---|
 | Loot ledger + expiry | DONE (console test) |
 | Lair residents equip stolen gear, rest in boss chest | TODO in game (code written; lair `form` = boss containers not set) |
-| Clearing a lair lowers zone threat | TODO (native exists, nothing calls it) |
+| Clearing a lair lowers zone threat | PARTIAL 2026-10-30: leaving a lair Location that `IsCleared()` sets its zone to x0.3 for 20 days (balance.json); unit-tested, not yet seen in game. Console: `cgf "DPLC:Debug.ClearLair" "corvega_lair"` |
 
 ## 5. Checkpoints
 | Item | Status |
@@ -65,7 +65,7 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 | Item | Status |
 |---|---|
 | No vanilla record edits | DONE (esp checked each time) |
-| Runtime detection: UFO4P, WATM, YAWA2, Addictol, SS2 | TODO |
+| Runtime detection: UFO4P, WATM, YAWA2, Addictol, SS2 | PARTIAL: detected and logged in DPLC.log (plugins via Game.IsPluginInstalled, Addictol.dll in the DLL); no behaviour change yet (Phase 2 design) |
 | Uninstall mid-game test | TODO |
 | Esp in the zip, ESL flag | TODO |
 | Restart DPLC_Controller when the mod updates | DONE (`QUEST_VERSION`; the owner's save restarted and the aliases work) |

@@ -237,6 +237,107 @@ TEST(zone_modifier_clears_threat) {
     CHECK(!sim.setZoneModifier("nope", 0.5));
 }
 
+TEST(cleared_lair_lowers_its_zone_until_respawn) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.clearedZoneModifier = 0.3;
+    b.lairRespawnDays = 2.0;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    EdgeIndex abEdge = kInvalidEdge;
+    for (EdgeIndex e = 0; e < g.edgeCount(); ++e)
+        if (g.edge(e).other(g.find("a")) == g.find("bridge")) abEdge = e;
+    const double before = sim.threat().edgeThreat(abEdge);
+    CHECK(before > 0.0);
+
+    CHECK(!sim.lairCleared("sanctuary"));  // not a lair
+    CHECK(!sim.lairCleared("nowhere"));
+    CHECK(sim.zoneOfLair(g.find("lair")) == 0);  // no "zone": nearest raider zone covering it
+    CHECK(sim.lairCleared("lair"));
+    CHECK_NEAR(sim.threat().edgeThreat(abEdge), before * 0.3, 1e-9);
+
+    sim.advance(20.0);
+    CHECK(!sim.lairCleared("lair"));  // left the cleared lair again: no new 48 h
+    sim.advance(27.0);
+    CHECK_NEAR(sim.threat().edgeThreat(abEdge), before * 0.3, 1e-9);
+    sim.advance(2.0);  // past 48 h: the lair respawned
+    CHECK_NEAR(sim.threat().edgeThreat(abEdge), before, 1e-9);
+    CHECK_NEAR(sim.threat().zones()[0].clearedUntil, 0.0, 1e-12);
+}
+
+TEST(lair_zone_from_roads_json_wins) {
+    RoadGraph g;
+    g.addNode({"camp", "Camp", NodeKind::Lair, {40000, -10000}, 0.0, "", "raiders", "", "far_zone"});
+    Balance b;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    InfluenceZone far = raiderZone();
+    far.id = "far_zone";
+    far.center = {900000, 900000};
+    sim.threat().zones().push_back(far);
+    CHECK(sim.zoneOfLair(g.find("camp")) == 1);
+
+    RoadGraph g2;
+    g2.addNode({"camp", "Camp", NodeKind::Lair, {40000, -10000}, 0.0, "", "raiders", "", "missing"});
+    LogisticsSim sim2(g2, b);
+    sim2.threat().zones().push_back(raiderZone());
+    CHECK(sim2.zoneOfLair(g2.find("camp")) == -1);  // a typo in "zone" is not guessed around
+}
+
+TEST(cleared_lair_survives_save_load) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.lairRespawnDays = 1.0;
+    LogisticsSim a(g, b);
+    a.threat().zones().push_back(raiderZone());
+    a.threat().rebuild();
+    a.advance(5.0);
+    CHECK(a.lairCleared("lair"));
+
+    ByteWriter w;
+    a.save(w);
+    LogisticsSim restored(g, b);
+    restored.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(r.atEnd());
+    CHECK_NEAR(restored.threat().zones()[0].modifier, b.clearedZoneModifier, 1e-12);
+    CHECK_NEAR(restored.threat().zones()[0].clearedUntil, 29.0, 1e-9);
+    restored.advance(25.0);
+    CHECK_NEAR(restored.threat().zones()[0].modifier, 1.0, 1e-12);
+}
+
+// Saves from before lair clearing (version 1) have no clearedUntil per zone.
+TEST(version1_save_still_loads) {
+    ByteWriter w;
+    w.u32(LogisticsSim::kSaveMagic);
+    w.u32(1);
+    w.u64(7);       // rng
+    w.f64(100.0);   // now
+    w.u32(3);       // next caravan id
+    w.u32(1);       // next checkpoint id
+    for (int i = 0; i < 4; ++i) w.u32(0);
+    for (int i = 0; i < 3; ++i) w.f64(0.0);
+    w.u32(1);       // zones
+    w.str("bridge_raiders");
+    w.f64(0.5);
+    w.u32(0);       // checkpoints
+    w.u32(0);       // caravans
+    w.u32(0);       // loot
+
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(sim.load(r));
+    CHECK(r.atEnd());
+    CHECK_NEAR(sim.now(), 100.0, 1e-12);
+    CHECK_NEAR(sim.threat().zones()[0].modifier, 0.5, 1e-12);
+    CHECK_NEAR(sim.threat().zones()[0].clearedUntil, 0.0, 1e-12);
+}
+
 // ------------------------------------------------------------------ sim
 
 TEST(dispatch_validation) {

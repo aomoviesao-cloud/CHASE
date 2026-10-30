@@ -24,6 +24,10 @@ float Function SetSOSDistance(int aiConvoy, float afDistance, float afTimeScale)
 int Function AddCheckpoint(string asNode, float afStrength) global native
 bool Function RemoveCheckpoint(int aiCheckpoint) global native
 bool Function SetZoneModifier(string asZone, float afModifier) global native
+bool Function LairCleared(string asLair) global native  ; true only the first time per respawn
+int Function LairCount() global native
+string Function LairAt(int aiIndex) global native
+Function NoteMod(string asPlugin) global native  ; logs a detected compatibility mod
 
 ; ---------------------------------------------------------------- events
 ; Event types (match dplc::EventType):

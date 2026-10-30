@@ -8,7 +8,8 @@ in-game text are in English.
 
 - `core/` — pure C++20 simulation, no game headers. Road graph + A*, threat zones,
   cargo, caravans, ambush/SOS, raids → loot ledger, checkpoints, save format,
-  JSON config, terminal reports. 19 unit tests, ASan/UBSan clean.
+  JSON config, terminal reports, lair clearing (zone x0.3 until respawn).
+  27 unit tests, ASan/UBSan clean.
 - `plugin/` — F4SE DLL on libxse CommonLibF4 (git submodule `plugin/lib/commonlibf4`,
   built with xmake). Co-save, Papyrus natives. **Compiles (AE 1.11.x); loads in
   game (Level 1 passed 2026-10-26 on 1.11.240, F4SE 0.7.9).**
@@ -22,7 +23,10 @@ in-game text are in English.
 
 **Start here:** `docs/PHASE1_STATUS.md` has the full Phase 1 checklist and the
 suggested order. The crate is done (2026-10-30: destination name in the menu,
-cycling, cargo seen in the workbench); next is CK part D (real road coordinates).
+cycling, cargo seen in the workbench). Code-only items done 2026-10-30 (not yet
+seen in game): lair clearing via the player's OnLocationChange + IsCleared, mod
+detection logged. Remaining code needs owner decisions (escort power from gear,
+brahmin/robot choice) or CK work; next is CK part D (real road coordinates).
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the
 CK following `docs/CK_SETUP.md` (Thai, one part at a time: A Controller quest,

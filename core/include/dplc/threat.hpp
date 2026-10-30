@@ -16,6 +16,7 @@ struct InfluenceZone {
     double radius = 8192.0;
     double strength = 3.0;   // 0..5 at full influence
     double modifier = 1.0;   // runtime: lowered when lairs are cleared, saved
+    GameHours clearedUntil = 0.0;  // runtime, saved: modifier returns to 1.0 then (0 = never)
 };
 
 struct Checkpoint {
