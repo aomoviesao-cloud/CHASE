@@ -23,7 +23,7 @@
     {"id": "abernathy",        "name": "Abernathy Farm",         "kind": "settlement", "pos": [-76967, 67778, 7529], "form": "Fallout4.esm|0x0006F5C5", "location": "Fallout4.esm|0x0006B4D0"},
     {"id": "south_road",       "name": "Old South Road",         "kind": "junction",   "pos": [-46000, 40000, 0]},
     {"id": "quincy",           "name": "Quincy",                 "kind": "junction",   "pos": [40000, -80000, 0]},
-    {"id": "quincy_lair",      "name": "Quincy Gunner Camp",     "kind": "lair",       "pos": [42000, -76000, 0], "faction": "gunners", "zone": "quincy", "location": "Fallout4.esm|0x0005A5DD"},
+    {"id": "quincy_lair",      "name": "Quincy Ruins",           "kind": "lair",       "pos": [42000, -76000, 0], "faction": "gunners", "zone": "quincy", "location": "Fallout4.esm|0x0005A5DD"},
     {"id": "castle",           "name": "The Castle",             "kind": "settlement", "pos": [49563, -46795, 832], "form": "Fallout4.esm|0x00066EB6", "location": "Fallout4.esm|0x00066EBA"}
   ],
   "edges": [
