@@ -26,7 +26,7 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
 ## 3. Forces (Minutemen and others)
 - **Manpower pool**: 0.5 recruits per owned settlement per day x (1 + progress),
   progress = 1/3 each for Taking Independence, Old Guns, Defend the Castle;
-  recruiting starts at The First Step (General). Casualties are lost for good. Casualties are lost for good.
+  recruiting starts at The First Step (General). Casualties are lost for good.
 - Sectors hold a **garrison** taken from the pool; checkpoints add defense.
 - On an attack the player chooses **Defend** (garrison fights; the player may come
   and fight in 3D) or **Withdraw** (sector and its checkpoints lost, garrison saved).
