@@ -593,27 +593,44 @@ float SettlementAttackers(std::monostate, RE::BSFixedString a_node) {
     return rt.Loaded() ? static_cast<float>(rt.Sim().settlementAttackers(a_node.c_str())) : 0.0f;
 }
 
-// Pip-Boy map: an occupied settlement's marker reads "<Name> - OCCUPIED" (owner's
-// decision 2026-10-31). The name lives in the marker reference's map data and is
-// not saved by the game, so the Controller sets it again after every load. Runs on
-// the main thread (bound non-tasklet).
+// Pip-Boy map: an occupied settlement reads "<Name> - OCCUPIED" (owner's decision
+// 2026-10-31). Settlement markers show the Location's name (with its population and
+// happiness), so both the Location and the marker's own map data are renamed.
+// Assigned directly, never with TESFullName::SetFullName: that flags the form as
+// changed and the game would save the name for good. Not saved, so the Controller
+// sets it again after every load. Runs on the main thread (bound non-tasklet).
 constexpr std::string_view kOccupiedSuffix = " - OCCUPIED";
+
+// Adds or strips the suffix; returns whether the name changed.
+bool SetOccupiedName(RE::BGSLocalizedString& a_name, bool a_occupied) {
+    const std::string current(a_name.c_str() ? a_name.c_str() : "");
+    if (current.empty()) return false;  // the marker has no name of its own
+    const bool marked = current.ends_with(kOccupiedSuffix);
+    if (a_occupied && !marked) {
+        a_name = current + std::string(kOccupiedSuffix);
+    } else if (!a_occupied && marked) {
+        a_name = current.substr(0, current.size() - kOccupiedSuffix.size());
+    } else {
+        return false;
+    }
+    return true;
+}
 
 bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, bool a_occupied) {
     if (!a_loc) return false;
-    const auto marker = a_loc->worldLocMarker.get();
-    if (!marker || !marker->extraList) return false;
-    auto* extra = marker->extraList->GetByType<RE::ExtraMapMarker>();
-    if (!extra || !extra->mapMarkerData) return false;
-    auto& name = extra->mapMarkerData->fullName;
-    std::string current(name.c_str() ? name.c_str() : "");
-    if (current.empty()) current = RE::TESFullName::GetFullName(*a_loc);  // marker shows the location's name
-    const bool marked = current.ends_with(kOccupiedSuffix);
-    if (a_occupied && !marked) {
-        name = current + std::string(kOccupiedSuffix);
-    } else if (!a_occupied && marked) {
-        name = current.substr(0, current.size() - kOccupiedSuffix.size());
+    auto& locName = static_cast<RE::TESFullName*>(a_loc)->fullName;
+    const bool locChanged = SetOccupiedName(locName, a_occupied);
+    bool markerFound = false, markerChanged = false;
+    if (const auto marker = a_loc->worldLocMarker.get(); marker && marker->extraList) {
+        if (auto* extra = marker->extraList->GetByType<RE::ExtraMapMarker>(); extra && extra->mapMarkerData) {
+            markerFound = true;
+            markerChanged = SetOccupiedName(extra->mapMarkerData->fullName, a_occupied);
+        }
     }
+    if (locChanged || markerChanged || (a_occupied && !markerFound))
+        Log(std::string("MarkOccupied ") + (a_occupied ? "on" : "off") + ": location '" +
+            (locName.c_str() ? locName.c_str() : "") + "', marker " +
+            (markerFound ? (markerChanged ? "renamed" : "has no own name") : "not found"));
     return true;
 }
 
