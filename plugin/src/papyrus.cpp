@@ -616,6 +616,53 @@ bool SetOccupiedName(RE::BGSLocalizedString& a_name, bool a_occupied) {
     return true;
 }
 
+// The Pip-Boy copies marker names into its own map data at load, so a rename after
+// that only shows after the next load. This changes the copied "Name" of one marker
+// in place. Rebuilding the whole map data froze the Pip-Boy (2026-10-31), so it only
+// reads the data and writes one string; every object is checked against its vtable
+// first and anything unexpected is logged and left alone.
+void UpdatePipboyMarkerName(const RE::MapMarkerData* a_data, const std::string& a_name) {
+    auto* mgr = RE::PipboyDataManager::GetSingleton();
+    if (!mgr || !a_data) return;
+    const auto& markers = mgr->mapData.travelLocationsMarkers;
+    const auto it = markers.find(a_data);
+    if (it == markers.end() || !it->second) {
+        Log("Pip-Boy: marker not in the map data (not discovered yet?)");
+        return;
+    }
+    auto* obj = it->second;
+    const auto vtableOf = [](const void* a_p) { return *static_cast<const std::uintptr_t*>(a_p); };
+    if (vtableOf(obj) != RE::VTABLE::PipboyObject[0].address()) {
+        Log("Pip-Boy: unexpected marker object, name not changed");
+        return;
+    }
+    const auto member = obj->memberMap.find(RE::BSFixedString("Name"));
+    if (member == obj->memberMap.end() || !member->second) {
+        std::string keys;
+        for (const auto& [key, value] : obj->memberMap) keys += std::string(key.c_str()) + " ";
+        Log("Pip-Boy: no Name member; members: " + keys);
+        return;
+    }
+    auto* value = member->second;
+    auto* text = reinterpret_cast<std::byte*>(value) + sizeof(RE::PipboyValue);  // the string after the base
+    const auto vt = vtableOf(value);
+    if (vt == RE::VTABLE::PipboyPrimitiveValue_BSFixedString_[0].address()) {
+        *reinterpret_cast<RE::BSFixedString*>(text) = a_name;
+    } else if (vt == RE::VTABLE::PipboyPrimitiveValue_BSFixedStringCS_[0].address()) {
+        *reinterpret_cast<RE::BSFixedStringCS*>(text) = a_name;
+    } else if (vt == RE::VTABLE::PipboyPrimitiveValue_BGSLocalizedString_[0].address()) {
+        *reinterpret_cast<RE::BGSLocalizedString*>(text) = std::string_view(a_name);
+    } else {
+        Log("Pip-Boy: Name is not a known string type, not changed");
+        return;
+    }
+    for (auto* v = value; v; v = v->m_parent) {  // let the Pip-Boy see the change
+        v->m_isDirtyGame = true;
+        v->m_isDirtyToCompanion = true;
+    }
+    Log("Pip-Boy: marker name set to '" + a_name + "'");
+}
+
 // a_marker: the workshop's own map marker (WorkshopScript.myMapMarker); the
 // Location's worldLocMarker is used if it is None.
 bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, RE::TESObjectREFR* a_marker, bool a_occupied) {
@@ -632,6 +679,10 @@ bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, RE::TESObjectREFR* a_m
         if (auto* extra = a_marker->extraList->GetByType<RE::ExtraMapMarker>(); extra && extra->mapMarkerData) {
             markerFound = true;
             markerChanged = SetOccupiedName(extra->mapMarkerData->fullName, a_occupied);
+            if (markerChanged) {
+                const char* shown = extra->mapMarkerData->fullName.c_str();
+                UpdatePipboyMarkerName(extra->mapMarkerData, shown ? shown : "");
+            }
         }
     }
     if (locChanged || markerChanged || (a_occupied && !markerFound))
