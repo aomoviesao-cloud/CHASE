@@ -191,6 +191,12 @@ Agreed, to build in packages after the CK work, testing each in game:
   2026-10-31: crate lists only owned unoccupied settlements (all 29 Commonwealth
   settlements in roads.json), delivery Slog -> Finch Farm works, Warwick occupied
   and its liberation fight seen (settlers/turrets help: package A will fix).
+  Seen in game 2026-10-31: the Liberate objective lists the occupied settlement and
+  the Pip-Boy map shows `Warwick Homestead - OCCUPIED` on the first load. How: the
+  Location and the workshop's `myMapMarker` names are changed in memory (not
+  saved; reapplied on load) and the Pip-Boy's copied marker name is changed in
+  place (PipboyMapData.travelLocationsMarkers -> "Name", vtable-checked). Do NOT
+  rebuild the Pip-Boy map data (DoClearData + Populate froze the Pip-Boy).
 - Settlements + lair sweep code done 2026-10-31, installed, not yet seen in game
   (save v8, 53 unit tests). No CK change needed. Console: DPLC:Debug
   SettlementAttack / Occupy / Liberate / SettlementGarrison. In-game checks to do:
