@@ -385,7 +385,8 @@ no CK needed.)
 1. Double-click quest **DPLC_Controller** → tab **Quest Aliases**
 2. Right-click the table → **New Ref Collection Alias**
 3. **Alias Name:** `OccupiedWorkshops`
-4. Tick **Optional** and **Allow Reserved**, leave the Fill Type empty → **OK**
+4. Tick **Optional**, leave the Fill Type empty → **OK** (Allow Reserved is greyed out for
+   script-filled aliases; not needed)
 5. The table has 13 rows, the last is `OccupiedWorkshops` (ID 12) → send a screenshot
    of the table
 
@@ -404,7 +405,7 @@ settlement falls. Arriving before the deadline starts the fight in 3D.
 **Create the two aliases in this order** (scripts use their IDs 13 and 14):
 1. Tab **Quest Aliases** → right-click → **New Reference Alias**
    - **Alias Name:** `DefendTarget`
-   - Tick **Optional**, **Allow Reserved** and **Allow Disabled**
+   - Tick **Optional** and **Allow Disabled** (Allow Reserved is greyed out; not needed)
    - **Fill Type:** **Specific Reference**, left empty (NONE) → **OK**
 2. Right-click → **New Location Alias**
    - **Alias Name:** `DefendLocation`, tick **Optional**, fill left empty → **OK**
