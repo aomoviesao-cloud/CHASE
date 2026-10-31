@@ -208,7 +208,12 @@ Agreed, to build in packages after the CK work, testing each in game:
   lair's Location; at Corvega he stood in "Lexington" and the sweep was marked done
   with nobody killed). Now it starts when the lair's cells load. Seen working by
   hand 2026-10-31 (`Debug.Sweep` at Corvega: 19 alive inside, 19 killed, none
-  named or in quests); the automatic run after a new assault is not yet seen.
+  named or in quests). Automatic sweep seen working 2026-10-31 at Corvega (all
+  generic raiders dead on arrival). The long hunt was a binding bug: `BIND(LairNeedsSweep)`
+  had been glued onto a comment line, so the native was unbound and Papyrus got
+  False; found with the Papyrus log (now enabled in Fallout4Custom.ini, backup
+  `Fallout4Custom.ini.dplc-backup`). Check that every native in Plugin.psc is bound
+  after editing the BIND list.
 - Settlements + lair sweep code done 2026-10-31, installed, not yet seen in game
   (save v8, 53 unit tests). No CK change needed. Console: DPLC:Debug
   SettlementAttack / Occupy / Liberate / SettlementGarrison. In-game checks to do:
