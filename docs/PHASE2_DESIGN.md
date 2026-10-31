@@ -203,6 +203,86 @@ Agreed, to build in packages after the CK work, testing each in game:
   settlers die). Not decided: looting the workbench into the lair's loot ledger.
 - Not decided: lower `settlementAttackRate` while zones are placeholders.
 
+## Roadmap agreed 2026-10-31 (evening talk with the owner and his team)
+Order of work: **holotape → automatic checkpoints → combat styles + Gunner plans
+→ enemy counters to our plans → unrest/revolution + army support → creeping
+barrage → vertibirds.** "Agreed" items get built; "later" items are ideas kept.
+A team member asked whether all this is overpowered: every tool has a cost, the
+enemy can answer it, effects have caps, and every number lives in balance.json.
+
+### Holotape (next)
+- Holotape only for now (no terminal in the world). Placed in the inventory on
+  install, as before; a quest gives it later.
+- Writer's text (pages, Field Notes) is NOT put in yet: the writer is rewriting
+  it. Menus use plain system text; spots for the writer are marked `[TBD]`.
+  (Owner allowed re-wrapping Field Notes 11-12 to 40 columns when they go in.)
+- Orders: target starts at the nearest one and a "next target" button cycles;
+  troops by preset buttons (5 / 10 / 20 / half the pool / all); a confirm page
+  shows target, plan, troops and win chance before anything is sent.
+
+### Automatic checkpoints (agreed)
+- C.H.A.S.E. builds checkpoints by itself where convoys get hit most (the
+  chokepoint report), when the pool has soldiers to spare and a settlement has
+  the materials; capped in number; on/off from the holotape.
+- 3D set spawned from vanilla objects by script (layout table in JSON, deleted
+  when the checkpoint falls) after CK part D gives real road coordinates.
+
+### Smarter enemies in 3D (agreed: Gunners first)
+- Spawn out of sight on the road from their sector and walk in
+  (PathToReference), in squads with a leader, in waves.
+- Morale in 3D: half dead or the leader dead = the rest fall back.
+- New DPLC combat styles (CK, new records only) per role:
+  marksman (long range, high ground, relocates after 3-4 shots, falls back if
+  rushed), support (suppressing fire from cover at 1500-2500 units, the
+  "anchor"), assault (two squads bounding cover to cover, flanking; stop 20-30 s
+  when their leader dies), leader (picks the plan, calls the radio for a second
+  wave). Raiders: chem-crazed chargers, knife runners, molotov throwers, no
+  leader, loot when they break. Super mutants: suiciders, hounds ahead, bulk
+  walks in without cover.
+- Gunner plans: pincer with overwatch, suppress-and-advance, feint, night
+  attack, decapitation (turrets/generators/leader first), siege, heavy weapons.
+  They attack the side with the fewest turrets, remember which plans failed,
+  and fall back to regroup instead of dying to the last man. Later: Gunners
+  demand caps before attacking (writer's lines).
+- Script controls where/when/which wave; the game's combat AI does the moving
+  under fire (scripting moves mid-fight fights the AI).
+
+### Enemy counters to our plans (agreed)
+- Frontal into Gunners/Brotherhood: Fat Man / mines on our line; Flank: a flank
+  guard waiting; Night raid: flares; Siege: a breakout; a Feigned retreat they
+  have seen: they do not follow.
+- Fair: a visible warning first (the nuke carrier, a radio call), killing the
+  carrier ends it, once per battle, gated by player level (grenades and mines
+  first), by faction (raiders molotovs, mutants suiciders). Spread-out plans
+  are hit less.
+
+### Unrest and revolution, our army (agreed: small set first)
+- Like 1830 (Paris, Brussels). Agreed first: an **unrest** meter per occupied
+  settlement replaces the plain daily chance (time occupied, Happiness);
+  uprisings **spread** to nearby occupied settlements only when one wins; our
+  army can **send Minutemen** into an uprising under way; part of the freed
+  settlers (10-20%) **join the pool**. Built with package B (doctrine
+  suppression, reinforcements) so the enemy can answer.
+- Caps: spread to neighbours only, one army support at a time, a settlement
+  cannot rise again for a week.
+- Later: martyrs (reprisals raise unrest nearby), volunteers from our nearby
+  settlements, barricades and a three-day fight, agents stirring unrest (may be
+  caught), smuggled arms by convoy, timed double attack (outside + inside),
+  the enemy pulling troops from its sector to crush an uprising.
+
+### Army-wide morale (later)
+- Today morale exists per battle and per escort. Later: a streak of wins or
+  losses moves the whole army's morale.
+
+### Artillery and vertibirds (later, in this order)
+- Creeping barrage in the sim (needs guns in range, uses shells, the enemy
+  learns to spread out); then artillery in 3D (vanilla artillery explosions,
+  smoke warning first, friendly fire possible).
+- Vertibirds for the Minutemen only after the Brotherhood is destroyed:
+  salvaged and repaired (materials, fusion cores, a pilot); fast
+  reinforcements and air support in the sim; can be shot down (all aboard
+  lost). 3D vertibirds last (CK, heavy testing).
+
 ## Open questions for the owner
 - The Institute counts as hostile whenever its faction is the player's enemy,
   which may be early in the game (round 4).
