@@ -1443,10 +1443,14 @@ Location Function OrderTargetLocation(string asTarget)
     if OrderKind == ORDER_LIBERATE
         return NodeLocation(asTarget)
     endif
-    int zone = DPLC:Plugin.FindZone(asTarget)
-    Location loc = NodeLocation(DPLC:Plugin.ZoneLair(zone))
-    if !loc && DPLC:Plugin.ZoneLocationID(zone) != 0
-        loc = Game.GetFormFromFile(DPLC:Plugin.ZoneLocationID(zone), DPLC:Plugin.ZoneLocationFile(zone)) as Location
+    return ZoneLocation(DPLC:Plugin.FindZone(asTarget))
+EndFunction
+
+; A sector's Location: its lair's, else its own (zones.json "location"), else None.
+Location Function ZoneLocation(int aiZone)
+    Location loc = NodeLocation(DPLC:Plugin.ZoneLair(aiZone))
+    if !loc && DPLC:Plugin.ZoneLocationID(aiZone) != 0
+        loc = Game.GetFormFromFile(DPLC:Plugin.ZoneLocationID(aiZone), DPLC:Plugin.ZoneLocationFile(aiZone)) as Location
     endif
     return loc
 EndFunction
@@ -1624,6 +1628,9 @@ Function HoloNextBattle()
     int battle = ids[OrderBattleIndex]
     string place = DPLC:Plugin.BattlePlace(battle)
     Location loc = NodeLocation(place)
+    if !loc
+        loc = ZoneLocation(DPLC:Plugin.BattleZone(battle))  ; a sector with no lair node
+    endif
     ObjectReference ref = NodeRef(place)
     if !ref && loc
         ref = DPLC:Plugin.LocationMarker(loc)
@@ -1637,7 +1644,12 @@ EndFunction
 
 Function ShowBattle(int aiBattle, string asNote)
     string text = "BATTLE " + (OrderBattleIndex + 1) + " of " + DPLC:Plugin.BattleIds().Length + "\n"
-    text += DPLC:Plugin.NodeName(DPLC:Plugin.BattlePlace(aiBattle)) + "\n"
+    string place = DPLC:Plugin.BattlePlace(aiBattle)
+    if place != ""
+        text += DPLC:Plugin.NodeName(place) + "\n"
+    else
+        text += DPLC:Plugin.ZoneName(DPLC:Plugin.BattleZone(aiBattle)) + "\n"
+    endif
     text += DPLC:Plugin.BattleLine(aiBattle) + "\n"
     text += "New plan: " + DPLC:Plugin.PlanName(OrderBattlePlan)
     if asNote != ""

@@ -422,6 +422,13 @@ std::vector<std::int32_t> BattleIds(std::monostate) {
     return out;
 }
 
+std::int32_t BattleZone(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    return b ? b->zone : -1;
+}
+
 RE::BSFixedString BattlePlace(std::monostate, std::int32_t a_battle) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1469,6 +1476,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EffectiveOrderPlan);
     BIND(BattleIds);
     BIND(BattlePlace);
+    BIND(BattleZone);
     BIND(BattleLine);
     BIND(ZonePosition);
     BIND(BattlePosition);

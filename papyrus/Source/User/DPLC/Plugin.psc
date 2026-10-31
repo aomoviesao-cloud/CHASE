@@ -59,6 +59,7 @@ float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, flo
 int Function EffectiveOrderPlan(int aiKind, string asTarget, int aiPlan) global native  ; Barrage with no guns in range -> Frontal
 int[] Function BattleIds() global native  ; battles under way, oldest first
 string Function BattlePlace(int aiBattle) global native  ; node id: settlement, checkpoint or the sector's lair
+int Function BattleZone(int aiBattle) global native  ; its sector, -1 if none
 string Function BattleLine(int aiBattle) global native
 float[] Function ZonePosition(int aiZone) global native      ; [x, y, 0], empty if none
 string Function ZoneLocationFile(int aiZone) global native   ; zones.json "location" (sectors with no lair node)
