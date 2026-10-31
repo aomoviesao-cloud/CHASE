@@ -738,17 +738,32 @@ std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
     auto* lists = RE::ProcessLists::GetSingleton();
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!a_lair || !lists || !player) return out;
+    int inside = 0, named = 0, quest = 0, friendly = 0;
     for (const auto& handle : lists->highActorHandles) {
         const auto ptr = handle.get();
         RE::Actor* a = ptr.get();
         if (!a || a == player || a->IsDead(false)) continue;
         if (!Within(a->GetCurrentLocation(), a_lair)) continue;
+        ++inside;
         const auto* npc = a->GetNPC();
-        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) continue;
-        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) continue;
-        if (!a->GetHostileToActor(player)) continue;
+        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) {
+            ++named;
+            continue;
+        }
+        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) {
+            ++quest;
+            continue;
+        }
+        if (!a->GetHostileToActor(player)) {
+            ++friendly;
+            continue;
+        }
         out.push_back(a);
     }
+    if (inside > 0)  // only when something is there, not every tick
+        Log("Sweep " + std::string(RE::TESFullName::GetFullName(*a_lair)) + ": " + std::to_string(inside) +
+            " alive inside, " + std::to_string(out.size()) + " to kill, skipped " + std::to_string(named) +
+            " named/essential, " + std::to_string(quest) + " in quests, " + std::to_string(friendly) + " not hostile");
     return out;
 }
 

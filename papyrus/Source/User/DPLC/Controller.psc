@@ -1040,27 +1040,25 @@ EndFunction
 ; ---------------------------------------------------------------- lair sweep
 ; Owner's decision 2026-10-31: a lair taken by an ordered assault while the player was
 ; away is found with its generic enemies dead. Named, unique, essential and quest
-; actors are left alone. The sweep repeats each tick while the player stays inside
-; (interior cells load later); leaving marks it done. The lair then counts as cleared
-; for the game, so a later respawn is a counterattack as usual.
+; actors are left alone. The sweep starts as soon as the lair's cells are loaded
+; (its residents can be seen from a neighbouring location: at Corvega the player
+; stood in "Lexington") and repeats each tick while they stay loaded (interior cells
+; load later); once they unload it is done. The lair then counts as cleared for the
+; game, so a later respawn is a counterattack as usual.
 string SweepLair = ""
 
 Function CheckSweep()
     if SweepLair == "" && DPLC:Plugin.SweepPendingCount() <= 0
         return
     endif
-    Location here = Game.GetPlayer().GetCurrentLocation()
     if SweepLair != ""
         Location sweeping = NodeLocation(SweepLair)
-        if DPLC:Plugin.LocationWithin(here, sweeping)
+        if sweeping && sweeping.IsLoaded()
             SweepNow(sweeping)
         else
             DPLC:Plugin.LairSwept(SweepLair)
             SweepLair = ""
         endif
-        return
-    endif
-    if !here
         return
     endif
     int count = DPLC:Plugin.LairCount()
@@ -1069,7 +1067,7 @@ Function CheckSweep()
         string lair = DPLC:Plugin.LairAt(i)
         if DPLC:Plugin.LairNeedsSweep(lair)
             Location lairLoc = NodeLocation(lair)
-            if lairLoc && DPLC:Plugin.LocationWithin(here, lairLoc)
+            if lairLoc && lairLoc.IsLoaded()
                 SweepLair = lair
                 SweepNow(lairLoc)
                 lairLoc.SetCleared(true)

@@ -228,6 +228,24 @@ Function DumpWorkshops() global
     Debug.MessageBox("DPLC: " + wp.Workshops.Length + " workshops written to DPLC.log")
 EndFunction
 
+; Lair sweep (assault-taken lairs): is one pending, is the lair loaded, and sweep it
+; now. The counts go to DPLC.log ("Sweep ...").
+;     cgf "DPLC:Debug.Sweep" "corvega_lair"
+Function Sweep(string asLair = "corvega_lair") global
+    Location loc = Game.GetFormFromFile(DPLC:Plugin.NodeLocationID(asLair), DPLC:Plugin.NodeLocationFile(asLair)) as Location
+    if !loc
+        Debug.MessageBox("DPLC: " + asLair + " has no location in roads.json")
+        return
+    endif
+    Actor[] targets = DPLC:Plugin.SweepTargets(loc)
+    int k = 0
+    while k < targets.Length
+        targets[k].Kill()
+        k += 1
+    endwhile
+    Debug.MessageBox(loc.GetName() + ": pending " + DPLC:Plugin.LairNeedsSweep(asLair) + ", loaded " + loc.IsLoaded() + ", cleared " + loc.IsCleared() + ", killed " + targets.Length + ". Details in DPLC.log.")
+EndFunction
+
 ; Console tests only: soldiers into the pools without waiting.
 ;     cgf "DPLC:Debug.Troops" 30 0
 Function Troops(float afMinutemen = 30.0, float afSynths = 0.0) global
