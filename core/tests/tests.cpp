@@ -1360,6 +1360,51 @@ TEST(assault_taken_lair_waits_for_the_player_sweep) {
     CHECK(!cleared.lairNeedsSweep("lair"));
 }
 
+// Holotape orders: targets nearest first, a forecast that changes nothing, battle places.
+TEST(holotape_order_targets_and_forecast) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    sim.threat().rebuild();
+    using K = LogisticsSim::OrderKind;
+
+    auto near = sim.orderTargets(K::Assault, {60000, 0});
+    CHECK(near.size() == 2);
+    CHECK(near[0] == "gz");
+    CHECK(sim.orderTargets(K::Liberation, {0, 0}).empty());  // nothing occupied
+
+    CHECK_NEAR(sim.forecastOrder(K::Assault, "gz", 10, 0, BattlePlan::Flank), -1.0, 1e-12);  // nobody to send
+    sim.returnTroops(500.0);
+    const double pool = sim.manpower();
+    const double strong = sim.forecastOrder(K::Assault, near[1], pool, 0, BattlePlan::Flank);
+    const double weak = sim.forecastOrder(K::Assault, near[1], 1, 0, BattlePlan::Frontal);
+    CHECK(strong > 0.9);
+    CHECK(weak < 0.2);
+    CHECK(sim.forecastOrder(K::Raid, near[1], 20, 0, BattlePlan::HitAndRun) >= 0.0);
+    CHECK_NEAR(sim.forecastOrder(K::Assault, "nowhere", 10, 0, BattlePlan::Flank), -1.0, 1e-12);
+    CHECK_NEAR(sim.manpower(), pool, 1e-12);  // nothing sent
+    CHECK(sim.battles().empty());
+    CHECK_NEAR(sim.planFamiliarity("raiders", BattlePlan::Flank), 0.0, 1e-12);  // nothing learnt
+
+    // The same order for real, and where it is fought.
+    const int zone = near[1] == "gz" ? 1 : 0;
+    auto id = sim.orderAssault(zone, 40, 0, BattlePlan::Flank);
+    CHECK(id.has_value());
+    CHECK(sim.battleIds().size() == 1 && sim.battleIds()[0] == *id);
+    CHECK(sim.battlePlace(*id) == "lair");  // the raider sector's lair node
+    CHECK(sim.battlePlace(9999).empty());
+
+    // An occupied settlement is a liberation target.
+    sim.setSettlementDefense("depot", 0.0, 0.0);
+    CHECK(sim.attackSettlement("depot"));
+    CHECK(sim.withdrawSettlement("depot"));
+    auto free = sim.orderTargets(K::Liberation, {0, 0});
+    CHECK(free.size() == 1 && free[0] == "depot");
+    CHECK(sim.forecastOrder(K::Liberation, "depot", 30, 0, BattlePlan::Flank) >= 0.0);
+}
+
 // Saves from before the war layer still load; a lair cleared in v2 is now held.
 TEST(old_saves_still_load) {
     RoadGraph g = makeGraph();

@@ -8,8 +8,8 @@ Do one part at a time and test it in game before moving on:
 - **Part A: quest `DPLC_Controller`.** The system runs on its own (no typing Tick)
   and an SOS shows on the map. CK work is only a quest, no cells.
 - Part B: the convoy crate (ConvoyCrate), buildable in a workshop.
-- Part C: the C.H.A.S.E. holotape, using the text of `docs/CHASE_TERMINAL.md`
-  exactly as written.
+- Part C: the C.H.A.S.E. holotape (orders, battles, reports). Plain system text
+  for now; the writer's pages (`docs/CHASE_TERMINAL.md`) go in later.
 - Part D: real road positions captured in game, and `form` entries in `roads.json`.
 - Parts E, F, G: Phase 2 (war menu, escorts, Liberate objective).
 
@@ -18,7 +18,7 @@ record or only *refers* to a game record.
 
 If the screen does not match what is written, send a screenshot.
 
-Status (2026-10-31): A, B, B6, E done. F and G to do. C and D later.
+Status (2026-10-31): A, B, B6, E, F, G done. C next (below), D later.
 
 ---
 
@@ -419,3 +419,127 @@ settlement falls. Arriving before the deadline starts the fight in 3D.
 5. **OK** → **OK**
 6. **File → Save**, close the CK and tell Claude (QUEST_VERSION becomes 4 so the
    quest picks up the new slots).
+
+## C. The C.H.A.S.E. holotape (orders, battles, reports)
+
+The holotape plays in the Pip-Boy (no terminal in the world: owner's decision
+2026-10-31). Choosing a target puts a quest marker on it, so you see it on the
+Pip-Boy map; "Next target" moves the marker. All texts here are plain system text
+(placeholders); the writer's pages go in later.
+
+One script, `DPLC:Holotape`, runs every menu item. It tells them apart by their
+**Item ID**, so the IDs below must be exactly right.
+
+⚠️ Open the CK as in **B0** only (never A0-A4). Do C1-C3, save, then C4-C7.
+
+### C1. Two slots in the quest
+1. Double-click quest **DPLC_Controller** → tab **Quest Aliases**
+2. Right-click → **New Reference Alias**
+   - **Alias Name:** `OrderTarget`
+   - Tick **Optional** and **Allow Disabled**
+   - **Fill Type:** **Specific Reference**, left empty (NONE) → **OK**
+3. Right-click → **New Location Alias**
+   - **Alias Name:** `OrderLocation`, tick **Optional**, fill left empty → **OK**
+4. The table has 17 rows: ..., `DefendLocation` (14), `OrderTarget` (15),
+   `OrderLocation` (16) → send a screenshot of the table
+
+### C2. Objective 40 (the target marker)
+1. Tab **Quest Objectives** → right-click → **New**
+2. **Objective Index:** `40`
+3. **Display Text:** `C.H.A.S.E. target: <Alias=OrderLocation>`
+4. **Quest Targets**: right-click → **New** → **Target Alias:** `OrderTarget`
+5. **OK** → **OK**
+
+### C3. Confirm menu (Message)
+1. **Miscellaneous → Message** → right-click → **New**
+2. **ID:** `DPLC_OrderConfirmMenu`, tick **Message Box**, **Owner Quest:** `DPLC_Controller`
+3. **Message Text** (4 lines):
+   ```
+   C.H.A.S.E. order.
+   Target: <Alias=OrderLocation>
+   Troops: %.0f Minutemen. Win chance about %.0f percent.
+   Send it?
+   ```
+4. **Menu Buttons**, 2 in order: `Send`, then `Cancel`
+5. **OK**, then **File → Save** (keep the CK open)
+
+### C4. The menus (Terminal records)
+Object Window → **Miscellaneous → Terminal** → right-click → **New**. Make the
+three sub-menus first, then the main menu (it links to them).
+
+For **every** terminal below:
+- **ID** as written; **Body Text** as written (one line).
+- Each menu item: right-click the **Menu Items** list → **New**. Fill **Item Text**
+  and **Item ID**. Type for an action: the one that runs the item and stays on the
+  same screen (likely **Submenu - Force Redraw** with no target). For a link to
+  another menu: **Submenu - Terminal** and pick that terminal.
+- Tab **Scripts** → **Add** → `DPLC:Holotape` → **Properties** → **Auto-Fill All**
+  (`DPLC_Controller` must have a value) → **OK**.
+- **Send a screenshot of the first menu item window** before doing the rest: the
+  names of the types may differ from this guide.
+
+**C4.1 `DPLC_HolotapeReports`** — Body Text: `C.H.A.S.E. reports.`
+
+| Item Text | Item ID |
+|---|---|
+| `Sectors` | 40 |
+| `Battles` | 41 |
+| `Threat assessment` | 42 |
+| `Convoys` | 43 |
+| `Checkpoints` | 44 |
+| `Logistics summary` | 45 |
+
+**C4.2 `DPLC_HolotapeOrders`** — Body Text:
+`Orders. Pick the kind, then target, plan and troops. Send.`
+
+| Item Text | Item ID |
+|---|---|
+| `Assault an enemy sector` | 10 |
+| `Raid an enemy sector` | 11 |
+| `Liberate a settlement` | 12 |
+| `Next target` | 13 |
+| `Next plan` | 14 |
+| `Troops: 5` | 15 |
+| `Troops: 10` | 16 |
+| `Troops: 20` | 17 |
+| `Troops: half the pool` | 18 |
+| `Troops: all` | 19 |
+| `Send order` | 20 |
+| `Clear target marker` | 21 |
+
+**C4.3 `DPLC_HolotapeBattles`** — Body Text: `Battles under way.`
+
+| Item Text | Item ID |
+|---|---|
+| `Next battle` | 30 |
+| `Next plan` | 31 |
+| `Send the new plan` | 32 |
+| `Retreat` | 33 |
+| `Field commander: none` | 34 |
+| `Field commander: Preston Garvey` | 35 |
+| `Field commander: Ronnie Shaw` | 36 |
+
+**C4.4 `DPLC_HolotapeMain`** — Body Text: `C.H.A.S.E. command holotape.`
+
+| Item Text | Item ID | Type |
+|---|---|---|
+| `Orders` | 1 | Submenu - Terminal → `DPLC_HolotapeOrders` |
+| `Battles under way` | 2 | Submenu - Terminal → `DPLC_HolotapeBattles` |
+| `Reports` | 3 | Submenu - Terminal → `DPLC_HolotapeReports` |
+| `Establish checkpoint here` | 4 | action |
+
+### C5. The holotape (Holotape record)
+1. Object Window → **Items → Holotape** → right-click → **New**
+2. **ID:** `DPLC_ChaseHolotape`, **Name:** `C.H.A.S.E. Holotape` (placeholder)
+3. **Type:** **Terminal** → `DPLC_HolotapeMain`
+4. Weight 0, Value 0 → **OK**
+
+### C6. Link to the quest script
+1. Quest **DPLC_Controller** → tab **Scripts** → `DPLC:Controller` → **Properties**
+2. **Auto-Fill All** (`DPLC_OrderConfirmMenu` and `DPLC_ChaseHolotape` must have values)
+   → **OK** → **OK**
+
+### C7. Save
+**File → Save**, close the CK and tell Claude (Claude backs `DPLC.esp` up in
+`esp/`; QUEST_VERSION becomes 5 so the quest picks up the new slots; the holotape is
+then put in your inventory once).

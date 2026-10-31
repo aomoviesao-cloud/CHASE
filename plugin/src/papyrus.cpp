@@ -380,6 +380,67 @@ std::int32_t LatestBattle(std::monostate) {
     return id;
 }
 
+// ---- holotape orders (0 assault, 1 raid, 2 liberation)
+LogisticsSim::OrderKind OrderKindOf(std::int32_t a_kind) {
+    return a_kind == 1 ? LogisticsSim::OrderKind::Raid
+                       : a_kind == 2 ? LogisticsSim::OrderKind::Liberation : LogisticsSim::OrderKind::Assault;
+}
+
+// Sector ids (assault, raid) or occupied settlement node ids (liberation), nearest first.
+std::vector<RE::BSFixedString> OrderTargets(std::monostate, std::int32_t a_kind, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& id : rt.Sim().orderTargets(OrderKindOf(a_kind), {a_x, a_y})) out.emplace_back(id.c_str());
+    return out;
+}
+
+// 0..1, -1 if the order would be refused.
+float ForecastOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_minutemen, float a_synths,
+                    std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1.0f;
+    return static_cast<float>(
+        rt.Sim().forecastOrder(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan)));
+}
+
+std::vector<std::int32_t> BattleIds(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (auto id : rt.Sim().battleIds()) out.push_back(static_cast<std::int32_t>(id));
+    return out;
+}
+
+RE::BSFixedString BattlePlace(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().battlePlace(static_cast<std::uint32_t>(a_battle)).c_str() : "";
+}
+
+// One line on a battle: plan, enemy, round, ours and morale (the enemy's numbers stay
+// in the field reports, which carry the fog of war).
+RE::BSFixedString BattleLine(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b) return "";
+    char buf[200];
+    std::snprintf(buf, sizeof(buf), "#%u %s against %s, hour %d. Ours %.0f, morale %.0f.", b->id,
+                  planName(b->plan), b->faction.c_str(), b->round, b->ours(), b->hasPeople() ? b->morale : 100.0);
+    return buf;
+}
+
+// The map marker of a Location (its worldLocMarker), for quest markers on lairs.
+RE::TESObjectREFR* LocationMarker(std::monostate, RE::BGSLocation* a_loc) {
+    if (!a_loc) return nullptr;
+    const auto ptr = a_loc->worldLocMarker.get();
+    return ptr.get();
+}
+
 bool RemoveCheckpoint(std::monostate, std::int32_t a_id) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1349,6 +1410,12 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SetSettlementHappiness);
     BIND(SettlementUprising);
     BIND(SettlementUprisingUnderWay);
+    BIND(OrderTargets);
+    BIND(ForecastOrder);
+    BIND(BattleIds);
+    BIND(BattlePlace);
+    BIND(BattleLine);
+    a_vm->BindNativeMethod(kScript, "LocationMarker", LocationMarker, false);  // main thread
     BIND(AssignSettlementGarrison);
     BIND(AttackSettlement);
     BIND(WithdrawSettlement);

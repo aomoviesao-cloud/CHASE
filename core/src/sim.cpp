@@ -9,6 +9,7 @@ namespace dplc {
 
 namespace {
 constexpr double kEps = 1e-9;
+std::string nodeId(const RoadGraph& g, NodeIndex n);  // below, with the save code
 }
 
 LogisticsSim::LogisticsSim(const RoadGraph& graph, const Balance& balance, std::uint64_t seed)
@@ -872,13 +873,20 @@ bool LogisticsSim::withdrawSettlement(const std::string& nodeId) {
 
 std::optional<std::uint32_t> LogisticsSim::orderLiberation(const std::string& nodeId, double minutemen,
                                                            double synths, BattlePlan plan) {
-    SettlementState* s = findSettlement(nodeId);
+    auto b = liberationBattle(nodeId, minutemen, synths, plan);
+    if (!b) return std::nullopt;
+    manpower_ -= b->minutemen;
+    synths_ -= b->synths;
+    return startBattle(*b);
+}
+
+std::optional<Battle> LogisticsSim::liberationBattle(const std::string& nodeId, double minutemen, double synths,
+                                                     BattlePlan plan) const {
+    const SettlementState* s = settlement(nodeId);
     if (!s || !s->occupied || plan >= BattlePlan::Count || settlementInBattle(s->node)) return std::nullopt;
     minutemen = std::clamp(minutemen, 0.0, manpower_);
     synths = std::clamp(synths, 0.0, synths_);
     if (minutemen + synths < 1.0) return std::nullopt;
-    manpower_ -= minutemen;
-    synths_ -= synths;
     Battle b;
     b.kind = BattleKind::Liberation;
     b.zone = s->attackerZone;
@@ -892,7 +900,7 @@ std::optional<std::uint32_t> LogisticsSim::orderLiberation(const std::string& no
     b.artillery = artilleryAt(b.pos);
     b.enemy = s->occupiers;
     b.plan = plan;
-    return startBattle(b);
+    return b;
 }
 
 bool LogisticsSim::damageOccupiers(const std::string& nodeId, double share) {
@@ -1329,6 +1337,15 @@ void LogisticsSim::usePlan(Battle& b, BattlePlan plan) {
     f = std::min(1.0, f + balance_.planMemoryPerUse * balance_.doctrine(b.faction).learning);
 }
 
+// Fog of war: how far off our estimate of the enemy can be, unless there is intel nearby.
+double LogisticsSim::fogOfWarAt(Vec2 p) const {
+    bool intel = standingOf("railroad") == FactionStanding::Friendly;
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange)
+            intel = true;
+    return intel ? balance_.fogOfWar * 0.25 : balance_.fogOfWar;
+}
+
 void LogisticsSim::emitBattle(EventType type, const Battle& b) {
     SimEvent e;
     e.type = type;
@@ -1343,12 +1360,7 @@ void LogisticsSim::emitBattle(EventType type, const Battle& b) {
     e.round = b.round;
     e.ours = b.ours();
     e.morale = b.hasPeople() ? b.morale : 100.0;
-    // Fog of war: estimates unless there is intel nearby.
-    bool intel = standingOf("railroad") == FactionStanding::Friendly;
-    for (const auto& cp : threat_.checkpoints())
-        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, b.pos) <= balance_.homeRange)
-            intel = true;
-    const double err = intel ? balance_.fogOfWar * 0.25 : balance_.fogOfWar;
+    const double err = fogOfWarAt(b.pos);
     e.enemyEstimate = std::max(0.0, b.enemy * (1.0 + err * (2.0 * rng_.uniform() - 1.0)));
     emit(std::move(e));
 }
@@ -1419,13 +1431,11 @@ bool pickTroops(double& minutemen, double& synths, double poolMinutemen, double 
 }
 }  // namespace
 
-std::optional<std::uint32_t> LogisticsSim::orderAssault(int zone, double minutemen, double synths, BattlePlan plan) {
-    auto& zones = threat_.zones();
+std::optional<Battle> LogisticsSim::assaultBattle(int zone, double minutemen, double synths, BattlePlan plan) const {
+    const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || plan >= BattlePlan::Count) return std::nullopt;
     const auto& z = zones[static_cast<std::size_t>(zone)];
     if (z.playerHeld || zoneInBattle(zone) || !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
-    manpower_ -= minutemen;
-    synths_ -= synths;
     Battle b;
     b.kind = BattleKind::Assault;
     b.zone = zone;
@@ -1439,16 +1449,14 @@ std::optional<std::uint32_t> LogisticsSim::orderAssault(int zone, double minutem
     b.enemy = enemyTroops(z.strength * z.modifier * z.activity * (1.0 - z.suppression) *
                           balance_.attackPerStrength * balance_.doctrine(z.faction).attackMult);
     b.plan = plan;
-    return startBattle(b);
+    return b;
 }
 
-std::optional<std::uint32_t> LogisticsSim::orderRaid(int zone, double minutemen, double synths, BattlePlan plan) {
-    auto& zones = threat_.zones();
+std::optional<Battle> LogisticsSim::raidBattle(int zone, double minutemen, double synths, BattlePlan plan) const {
+    const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || plan >= BattlePlan::Count) return std::nullopt;
     const auto& z = zones[static_cast<std::size_t>(zone)];
     if (z.playerHeld || !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
-    manpower_ -= minutemen;
-    synths_ -= synths;
     Battle b;
     b.kind = BattleKind::Raid;
     b.zone = zone;
@@ -1461,7 +1469,92 @@ std::optional<std::uint32_t> LogisticsSim::orderRaid(int zone, double minutemen,
     // Only the supply train and its guards: a third of the sector's strength.
     b.enemy = enemyTroops(z.strength * z.modifier * z.activity * balance_.attackPerStrength) / 3.0;
     b.plan = plan;
-    return startBattle(b);
+    return b;
+}
+
+std::optional<std::uint32_t> LogisticsSim::orderAssault(int zone, double minutemen, double synths, BattlePlan plan) {
+    auto b = assaultBattle(zone, minutemen, synths, plan);
+    if (!b) return std::nullopt;
+    manpower_ -= b->minutemen;
+    synths_ -= b->synths;
+    return startBattle(*b);
+}
+
+std::optional<std::uint32_t> LogisticsSim::orderRaid(int zone, double minutemen, double synths, BattlePlan plan) {
+    auto b = raidBattle(zone, minutemen, synths, plan);
+    if (!b) return std::nullopt;
+    manpower_ -= b->minutemen;
+    synths_ -= b->synths;
+    return startBattle(*b);
+}
+
+std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) const {
+    std::vector<std::pair<double, std::string>> found;
+    if (kind == OrderKind::Liberation) {
+        for (const auto& s : settlements_)
+            if (s.occupied) found.emplace_back(distance(graph_.node(s.node).pos, from), nodeId(graph_, s.node));
+    } else {
+        for (const auto& z : threat_.zones())
+            if (!z.playerHeld && z.activity > 0.0) found.emplace_back(distance(z.center, from), z.id);
+    }
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::string> out;
+    for (auto& f : found) out.push_back(std::move(f.second));
+    return out;
+}
+
+double LogisticsSim::forecastOrder(OrderKind kind, const std::string& target, double minutemen, double synths,
+                                   BattlePlan plan) const {
+    std::optional<Battle> b;
+    if (kind == OrderKind::Liberation) {
+        b = liberationBattle(target, minutemen, synths, plan);
+    } else {
+        int zone = -1;
+        for (std::size_t i = 0; i < threat_.zones().size(); ++i)
+            if (sameId(threat_.zones()[i].id, target)) zone = static_cast<int>(i);
+        b = kind == OrderKind::Assault ? assaultBattle(zone, minutemen, synths, plan)
+                                       : raidBattle(zone, minutemen, synths, plan);
+    }
+    if (!b) return -1.0;
+    // As startBattle would set it up, without touching the plan memory.
+    Battle base = *b;
+    if (base.plan == BattlePlan::Barrage && base.artillery <= 0.0) base.plan = BattlePlan::Frontal;
+    base.enemyMorale = balance_.enemyMorale;
+    base.startMinutemen = base.minutemen;
+    base.startSynths = base.synths;
+    if (commander_ == FieldCommander::Preston && !commanderWounded()) base.morale += balance_.prestonMorale;
+    base.morale = std::clamp(base.morale + base.moraleBonus, 0.0, 100.0);
+    base.planFactor = planEffect(base.plan, planFamiliarity(base.faction, base.plan), base.backfire);
+    // What we think they have: their real numbers somewhere within the fog.
+    const double err = fogOfWarAt(base.pos);
+    constexpr int kSamples = 9;
+    int won = 0;
+    for (int k = 0; k < kSamples; ++k) {
+        Battle t = base;
+        t.enemy = base.enemy * (1.0 - err + 2.0 * err * k / (kSamples - 1));
+        t.startEnemy = t.enemy;
+        for (int r = 0; r < 200 && fightRound(t, balance_) == BattleOutcome::Ongoing; ++r) {
+        }
+        won += t.outcome == BattleOutcome::Won ? 1 : 0;
+    }
+    return static_cast<double>(won) / kSamples;
+}
+
+std::vector<std::uint32_t> LogisticsSim::battleIds() const {
+    std::vector<std::uint32_t> out;
+    for (const auto& b : battles_)
+        if (b.outcome == BattleOutcome::Ongoing) out.push_back(b.id);
+    return out;
+}
+
+std::string LogisticsSim::battlePlace(std::uint32_t id) const {
+    const Battle* b = battle(id);
+    if (!b) return {};
+    if (b->node != kInvalidNode && b->node < graph_.nodeCount()) return nodeId(graph_, b->node);
+    if (b->zone >= 0)
+        for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
+            if (zoneOfLair(n) == b->zone) return nodeId(graph_, n);
+    return {};
 }
 
 std::optional<std::uint32_t> LogisticsSim::spoilingAttack(int zone, double minutemen, double synths) {

@@ -219,6 +219,16 @@ enemy can answer it, effects have caps, and every number lives in balance.json.
 - Orders: target starts at the nearest one and a "next target" button cycles;
   troops by preset buttons (5 / 10 / 20 / half the pool / all); a confirm page
   shows target, plan, troops and win chance before anything is sent.
+- The owner would like to pick targets on a map of the Commonwealth. A custom
+  map menu (Scaleform SWF opened by the DLL, art by the team) is the long-term
+  goal, after CK part D. For now (owner's choice): each target choice moves a
+  quest marker (objective 40) so the Pip-Boy map shows it.
+- *Code done 2026-10-31, waits for CK part C (`docs/CK_SETUP.md`):*
+  `DPLC:Holotape` (extends Terminal; one script on every menu, items by Item ID,
+  no fragments), order state and markers in `DPLC:Controller` (Holo* functions),
+  natives OrderTargets, ForecastOrder (the battle fought out in advance over the
+  fog-of-war range, nothing changes), BattleIds, BattlePlace, BattleLine,
+  LocationMarker. Minutemen only for now (no synths in orders).
 
 ### Automatic checkpoints (agreed)
 - C.H.A.S.E. builds checkpoints by itself where convoys get hit most (the

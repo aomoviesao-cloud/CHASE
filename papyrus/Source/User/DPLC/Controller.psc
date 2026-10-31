@@ -39,6 +39,11 @@ Group War
     {Optional until CK round 1 is done. Text uses <Alias=WarSector>, %.0f (hold chance %)
      and %.1f (hours); buttons 0 Defend, 1 Withdraw. Without it attacks are only reported
      and the garrison defends.}
+    Message Property DPLC_OrderConfirmMenu Auto Const
+    {Optional until CK part C. Text uses <Alias=OrderLocation>, %.0f (troops) and %.0f
+     (win chance %); buttons 0 Send, 1 Cancel. Without it orders go out at once.}
+    Holotape Property DPLC_ChaseHolotape Auto Const
+    {Optional until CK part C. Given to the player once.}
 EndGroup
 
 Group Tuning
@@ -88,8 +93,11 @@ int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
 int DEFEND_TARGET_ALIAS = 13 Const     ; workshop of the settlement the player defends
 int DEFEND_LOCATION_ALIAS = 14 Const   ; its name in "Defend <Alias=DefendLocation>"
+int ORDER_TARGET_ALIAS = 15 Const     ; holotape: the chosen target's marker (CK part C)
+int ORDER_LOCATION_ALIAS = 16 Const   ; its name in "<Alias=OrderLocation>"
 int LIBERATE_OBJECTIVE = 20 Const
 int DEFEND_OBJECTIVE = 30 Const
+int ORDER_OBJECTIVE = 40 Const
 int RECRUIT_EVERY_TICKS = 12 Const
 int TicksToRecruit = 0
 float LastTickGameTime = 0.0  ; game days at the last tick
@@ -165,6 +173,7 @@ Function Boot()
         StartDefense(node, NodeLocation(node))  ; aliases are empty after a quest restart
     endif
     TicksToRecruit = 0  ; refresh recruiting at the first tick after a load
+    GiveHolotape()
     StartTimer(TickSeconds, TickTimer)
 EndFunction
 
@@ -1285,6 +1294,285 @@ int Function SweepNow(Location akLair)
         k += 1
     endwhile
     return killed
+EndFunction
+
+; ---------------------------------------------------------------- holotape orders
+; Owner's decisions 2026-10-31 (docs/PHASE2_DESIGN.md "Holotape"): holotape only; the
+; target starts at the nearest and "Next target" cycles, each choice moving a quest
+; marker (objective 40) so the Pip-Boy map shows it; troops by presets; a confirm
+; menu with C.H.A.S.E.'s win estimate before anything is sent. Plain system text:
+; the writer's pages come later. DPLC:Holotape calls these from the menu items.
+int Property ORDER_ASSAULT = 0 AutoReadOnly
+int Property ORDER_RAID = 1 AutoReadOnly
+int Property ORDER_LIBERATE = 2 AutoReadOnly
+int OrderKind = 0
+string[] OrderTargetIds
+int OrderIndex = 0
+int OrderPlan = 1        ; Flank
+int OrderTroops = 10     ; > 0 a number, -1 half the pool, -2 all of it
+int OrderBattleIndex = -1
+int OrderBattlePlan = 1
+int PLAN_COUNT = 9 Const
+bool HolotapeGiven = false
+
+Function GiveHolotape()
+    if DPLC_ChaseHolotape && !HolotapeGiven
+        HolotapeGiven = true
+        if Game.GetPlayer().GetItemCount(DPLC_ChaseHolotape) == 0
+            Game.GetPlayer().AddItem(DPLC_ChaseHolotape)
+        endif
+    endif
+EndFunction
+
+Function HoloSetKind(int aiKind)
+    OrderKind = aiKind
+    Actor player = Game.GetPlayer()
+    OrderTargetIds = DPLC:Plugin.OrderTargets(aiKind, player.GetPositionX(), player.GetPositionY())
+    OrderIndex = 0
+    MarkOrderTarget()
+    ShowOrder()
+EndFunction
+
+Function HoloNextTarget()
+    if !OrderTargetIds || OrderTargetIds.Length == 0
+        HoloSetKind(OrderKind)
+        return
+    endif
+    OrderIndex = (OrderIndex + 1) % OrderTargetIds.Length
+    MarkOrderTarget()
+    ShowOrder()
+EndFunction
+
+Function HoloNextPlan()
+    OrderPlan = (OrderPlan + 1) % PLAN_COUNT
+    ShowOrder()
+EndFunction
+
+Function HoloSetTroops(int aiPreset)
+    OrderTroops = aiPreset
+    ShowOrder()
+EndFunction
+
+string Function OrderTarget()
+    if !OrderTargetIds || OrderIndex >= OrderTargetIds.Length
+        return ""
+    endif
+    return OrderTargetIds[OrderIndex]
+EndFunction
+
+string Function OrderKindName(int aiKind)
+    if aiKind == ORDER_RAID
+        return "Raid"
+    elseif aiKind == ORDER_LIBERATE
+        return "Liberate"
+    endif
+    return "Assault"
+EndFunction
+
+string Function OrderTargetName(string asTarget)
+    if OrderKind == ORDER_LIBERATE
+        return DPLC:Plugin.NodeName(asTarget)
+    endif
+    return DPLC:Plugin.ZoneName(DPLC:Plugin.FindZone(asTarget))
+EndFunction
+
+; Where an order target is: a sector by its lair's Location, a settlement by its own.
+Location Function OrderTargetLocation(string asTarget)
+    if OrderKind == ORDER_LIBERATE
+        return NodeLocation(asTarget)
+    endif
+    return NodeLocation(DPLC:Plugin.ZoneLair(DPLC:Plugin.FindZone(asTarget)))
+EndFunction
+
+float Function OrderTroopCount()
+    float pool = DPLC:Plugin.Manpower()
+    float n = OrderTroops as float
+    if OrderTroops == -1
+        n = Math.Floor(pool / 2.0) as float
+    elseif OrderTroops == -2 || n > pool
+        n = Math.Floor(pool) as float
+    endif
+    return n
+EndFunction
+
+Function ShowOrder()
+    string target = OrderTarget()
+    string text = "ORDER: " + OrderKindName(OrderKind) + "\n"
+    if target == ""
+        if OrderKind == ORDER_LIBERATE
+            text += "Target: none (no settlement is occupied)\n"
+        else
+            text += "Target: none (no enemy sector)\n"
+        endif
+    else
+        text += "Target: " + OrderTargetName(target) + " (" + (OrderIndex + 1) + " of " + OrderTargetIds.Length + ")\n"
+    endif
+    text += "Plan: " + DPLC:Plugin.PlanName(OrderPlan) + "\n"
+    text += "Troops: " + (OrderTroopCount() as int) + " Minutemen (pool " + (DPLC:Plugin.Manpower() as int) + ")\n"
+    if target != ""
+        float chance = DPLC:Plugin.ForecastOrder(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
+        if chance < 0.0
+            text += "Win chance: refused (no troops, or already under way)"
+        else
+            text += "Win chance: about " + ((chance * 100.0) as int) + " percent"
+        endif
+    endif
+    Debug.MessageBox(text)
+EndFunction
+
+Function HoloSend()
+    string target = OrderTarget()
+    if target == ""
+        ShowOrder()
+        return
+    endif
+    float troops = OrderTroopCount()
+    float chance = DPLC:Plugin.ForecastOrder(OrderKind, target, troops, 0.0, OrderPlan)
+    if chance < 0.0
+        Debug.MessageBox("C.H.A.S.E.: order refused. No troops to send, or it is already under way.")
+        return
+    endif
+    if DPLC_OrderConfirmMenu
+        Location loc = OrderTargetLocation(target)
+        LocationAlias where = GetAlias(ORDER_LOCATION_ALIAS) as LocationAlias
+        if where && loc
+            where.ForceLocationTo(loc)
+            DPLC:Plugin.SetAliasText(self, ORDER_LOCATION_ALIAS, loc)
+        endif
+        if DPLC_OrderConfirmMenu.Show(troops, chance * 100.0) != 0
+            return  ; Cancel
+        endif
+    endif
+    int id = 0
+    if OrderKind == ORDER_LIBERATE
+        id = DPLC:Plugin.OrderLiberation(target, troops, 0.0, OrderPlan)
+    elseif OrderKind == ORDER_RAID
+        id = DPLC:Plugin.OrderRaid(DPLC:Plugin.FindZone(target), troops, 0.0, OrderPlan)
+    else
+        id = DPLC:Plugin.OrderAssault(DPLC:Plugin.FindZone(target), troops, 0.0, OrderPlan)
+    endif
+    if id <= 0
+        Debug.MessageBox("C.H.A.S.E.: order refused.")
+        return
+    endif
+    Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + " under way (#" + id + ", " + DPLC:Plugin.PlanName(OrderPlan) + ", " + (troops as int) + " Minutemen).")
+EndFunction
+
+Function MarkOrderTarget()
+    string target = OrderTarget()
+    if target == ""
+        HoloClearMarker()
+        return
+    endif
+    Location loc = OrderTargetLocation(target)
+    ObjectReference ref = None
+    if OrderKind == ORDER_LIBERATE
+        ref = NodeRef(target)
+    endif
+    if !ref && loc
+        ref = DPLC:Plugin.LocationMarker(loc)
+    endif
+    ShowMarker(ref, loc)
+EndFunction
+
+; The objective's marker on akRef (none if akRef is None), its text naming akLoc.
+Function ShowMarker(ObjectReference akRef, Location akLoc)
+    ReferenceAlias target = GetAlias(ORDER_TARGET_ALIAS) as ReferenceAlias
+    LocationAlias where = GetAlias(ORDER_LOCATION_ALIAS) as LocationAlias
+    if !target || !where
+        return  ; CK part C not done yet
+    endif
+    if akLoc
+        where.ForceLocationTo(akLoc)
+        DPLC:Plugin.SetAliasText(self, ORDER_LOCATION_ALIAS, akLoc)
+    endif
+    if !akRef
+        target.Clear()
+        SetObjectiveDisplayed(ORDER_OBJECTIVE, false)
+        return
+    endif
+    target.ForceRefTo(akRef)
+    SetObjectiveCompleted(ORDER_OBJECTIVE, false)
+    SetObjectiveDisplayed(ORDER_OBJECTIVE, true, true)
+EndFunction
+
+Function HoloClearMarker()
+    ReferenceAlias target = GetAlias(ORDER_TARGET_ALIAS) as ReferenceAlias
+    if target
+        target.Clear()
+    endif
+    SetObjectiveDisplayed(ORDER_OBJECTIVE, false)
+EndFunction
+
+; Battles under way: cycle through them (the marker follows), change the plan, retreat.
+int Function OrderBattle()
+    int[] ids = DPLC:Plugin.BattleIds()
+    if ids.Length == 0
+        OrderBattleIndex = -1
+        return 0
+    endif
+    if OrderBattleIndex < 0 || OrderBattleIndex >= ids.Length
+        OrderBattleIndex = ids.Length - 1  ; the newest
+    endif
+    return ids[OrderBattleIndex]
+EndFunction
+
+Function HoloNextBattle()
+    int[] ids = DPLC:Plugin.BattleIds()
+    if ids.Length == 0
+        OrderBattleIndex = -1
+        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
+        return
+    endif
+    OrderBattleIndex = (OrderBattleIndex + 1) % ids.Length
+    int battle = ids[OrderBattleIndex]
+    string place = DPLC:Plugin.BattlePlace(battle)
+    Location loc = NodeLocation(place)
+    ObjectReference ref = NodeRef(place)
+    if !ref && loc
+        ref = DPLC:Plugin.LocationMarker(loc)
+    endif
+    ShowMarker(ref, loc)
+    ShowBattle(battle, "")
+EndFunction
+
+Function ShowBattle(int aiBattle, string asNote)
+    string text = "BATTLE " + (OrderBattleIndex + 1) + " of " + DPLC:Plugin.BattleIds().Length + "\n"
+    text += DPLC:Plugin.NodeName(DPLC:Plugin.BattlePlace(aiBattle)) + "\n"
+    text += DPLC:Plugin.BattleLine(aiBattle) + "\n"
+    text += "New plan: " + DPLC:Plugin.PlanName(OrderBattlePlan)
+    if asNote != ""
+        text += "\n" + asNote
+    endif
+    Debug.MessageBox(text)
+EndFunction
+
+Function HoloNextBattlePlan()
+    OrderBattlePlan = (OrderBattlePlan + 1) % PLAN_COUNT
+    int battle = OrderBattle()
+    if battle <= 0
+        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
+        return
+    endif
+    ShowBattle(battle, "")
+EndFunction
+
+Function HoloSendBattlePlan()
+    int battle = OrderBattle()
+    if battle <= 0 || !DPLC:Plugin.OrderPlan(battle, OrderBattlePlan)
+        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
+        return
+    endif
+    ShowBattle(battle, "Orders sent by radio.")
+EndFunction
+
+Function HoloRetreat()
+    int battle = OrderBattle()
+    if battle <= 0 || !DPLC:Plugin.OrderRetreat(battle)
+        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
+        return
+    endif
+    ShowBattle(battle, "Retreat ordered by radio.")
 EndFunction
 
 ; Recruits per day follow the settlements the player owns and Minutemen progress.

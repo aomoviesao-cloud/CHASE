@@ -318,6 +318,21 @@ public:
     const std::vector<Battle>& battles() const { return battles_; }
     const Battle* battle(std::uint32_t id) const;
 
+    // Holotape orders (docs/PHASE2_DESIGN.md "Holotape"). Kinds of order:
+    enum class OrderKind : std::uint8_t { Assault, Raid, Liberation };
+    // Targets for an order, nearest to `from` first: sector ids (enemy sectors) for
+    // an assault or raid, settlement node ids (occupied) for a liberation.
+    std::vector<std::string> orderTargets(OrderKind kind, Vec2 from) const;
+    // C.H.A.S.E.'s estimate (0..1) that the order would win: the battle is fought out
+    // in advance against the enemy numbers spread over the fog of war (intel narrows
+    // it). Nothing changes (no troops, no plan memory). -1 if the order is refused.
+    double forecastOrder(OrderKind kind, const std::string& target, double minutemen, double synths,
+                         BattlePlan plan) const;
+    // Battles under way, oldest first, and where each is fought: a node id
+    // (settlement, checkpoint) or the sector's lair node id, "" if none.
+    std::vector<std::uint32_t> battleIds() const;
+    std::string battlePlace(std::uint32_t id) const;
+
     void setFieldCommander(FieldCommander c) { commander_ = c; }
     FieldCommander fieldCommander() const { return commander_; }
     bool commanderWounded() const { return commanderWoundedUntil_ > now_; }
@@ -428,6 +443,12 @@ private:
     void finishBattle(Battle& b);
     void emitBattle(EventType type, const Battle& b);
     void usePlan(Battle& b, BattlePlan plan);
+    // The battle an order would start (troops clamped to the pools), or nothing.
+    std::optional<Battle> assaultBattle(int zone, double minutemen, double synths, BattlePlan plan) const;
+    std::optional<Battle> raidBattle(int zone, double minutemen, double synths, BattlePlan plan) const;
+    std::optional<Battle> liberationBattle(const std::string& nodeId, double minutemen, double synths,
+                                           BattlePlan plan) const;
+    double fogOfWarAt(Vec2 p) const;
     void takeZone(int zone, bool decisive);
     bool zoneInBattle(int zone) const;
     double enemyTroops(double attackPower) const;

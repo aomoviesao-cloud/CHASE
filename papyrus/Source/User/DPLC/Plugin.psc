@@ -52,6 +52,14 @@ Function SetOwnedSettlements(string[] asNodes) global native
 string Function PlanName(int aiPlan) global native
 string Function BattleReport() global native
 int Function LatestBattle() global native
+; Holotape orders. Kinds: 0 assault, 1 raid (target = sector id), 2 liberation
+; (target = occupied settlement node id). Targets come nearest to (afX, afY) first.
+string[] Function OrderTargets(int aiKind, float afX, float afY) global native
+float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; 0..1, -1 refused
+int[] Function BattleIds() global native  ; battles under way, oldest first
+string Function BattlePlace(int aiBattle) global native  ; node id: settlement, checkpoint or the sector's lair
+string Function BattleLine(int aiBattle) global native
+ObjectReference Function LocationMarker(Location akLoc) global native  ; its world map marker
 int Function NearestZone(float afX, float afY, bool abEnemyOnly) global native
 Function AddTroops(float afMinutemen, float afSynths) global native  ; console tests only
 Function NoteDiagnostic(string asLine) global native  ; writes "Diag: ..." to DPLC.log
