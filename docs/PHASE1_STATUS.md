@@ -52,6 +52,7 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 | Item | Status |
 |---|---|
 | 5 settlements: real position, workshop `form`, `location` | DONE |
+| All 29 Commonwealth settlements (2026-10-31, from `DPLC:Debug.DumpWorkshops` in game) | DONE; their roads are placeholders (each joins its two nearest nodes). DLC / other worldspaces left out. The crate lists only owned, unoccupied settlements |
 | Junctions, bridges, lairs: real positions | TODO (placeholders; SOS spots can be wrong or underground) |
 
 ## 7. Terminal and holotape (CK_SETUP part C)

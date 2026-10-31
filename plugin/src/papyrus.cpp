@@ -881,13 +881,19 @@ RE::BSFixedString NearestSettlementId(std::monostate, float a_x, float a_y, floa
 
 // Destinations a crate in settlement `a_origin` can send to (RoadGraph::destinationsFrom):
 // how many, and the one behind slot `a_index` of the destination menu ("" past the end).
-// A crate's list leaves out settlements the enemy occupies; "" (every settlement, for
+// A crate's list leaves out settlements the enemy occupies and, once the Controller
+// has reported them, ones the player does not own; "" (every settlement, for
 // recruiting) lists them all.
 std::vector<NodeIndex> Destinations(Runtime& rt, const char* a_origin) {
     const auto& g = rt.Graph();
     auto list = g.destinationsFrom(g.find(a_origin));
-    if (*a_origin && rt.Loaded())
-        std::erase_if(list, [&](NodeIndex n) { return rt.Sim().isOccupied(n); });
+    if (*a_origin && rt.Loaded()) {
+        const auto& owned = rt.Sim().ownedSettlements();
+        std::erase_if(list, [&](NodeIndex n) {
+            return rt.Sim().isOccupied(n) ||
+                   (!owned.empty() && std::find(owned.begin(), owned.end(), n) == owned.end());
+        });
+    }
     return list;
 }
 

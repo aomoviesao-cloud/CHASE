@@ -320,6 +320,7 @@ public:
     // Supply: 1 near home (owned settlements, checkpoints, settlements a convoy
     // reached lately), Balance::outOfSupply beyond.
     void setOwnedSettlements(const std::vector<std::string>& nodeIds);
+    const std::vector<NodeIndex>& ownedSettlements() const { return ownedSettlements_; }
     double supplyAt(Vec2 p) const;
     // How well an enemy faction knows a plan (0..1), and a road's ambush memory.
     double planFamiliarity(const std::string& faction, BattlePlan plan) const;
