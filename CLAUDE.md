@@ -35,7 +35,7 @@ did CK part E 2026-10-30 (`QUEST_VERSION` 3); the attack menu works in game. Rou
 (real coordinates) is still needed before the 3D parts.
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the
-CK following `docs/CK_SETUP.md` (Thai, one part at a time: A Controller quest,
+CK following `docs/CK_SETUP.md` (English since 2026-10-31, owner's request; one part at a time: A Controller quest,
 B crate, C terminal, D real road coordinates). Part A is done in the CK
 (2026-10-26): `DPLC.esp` = one new QUST, master Fallout4.esm only; backup in
 `esp/` (see `esp/README.md`). A4 in-game check passed: the quest ticks by itself

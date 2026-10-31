@@ -1,331 +1,348 @@
 # Creation Kit setup, step by step (TESTING.md Level 3)
 
-คู่มือนี้เขียนเป็นภาษาไทยสำหรับเจ้าของโปรเจกต์ ส่วนชื่อปุ่ม เมนู และ ID
-ใน Creation Kit (CK) จะคงเป็นภาษาอังกฤษตามที่เห็นบนหน้าจอ
+Step-by-step guide for the project owner. Button, menu and ID names are written
+exactly as the Creation Kit (CK) shows them.
 
-ทำทีละส่วน ทดสอบในเกมให้ผ่านก่อน แล้วค่อยไปส่วนถัดไป:
+Do one part at a time and test it in game before moving on:
 
-- **ส่วน A: quest `DPLC_Controller`** (เอกสารนี้) ทำให้ระบบทำงานเองโดยไม่ต้องพิมพ์ Tick
-  และมี SOS พร้อมจุดหมายบนแผนที่ งานใน CK มีแค่สร้าง quest ไม่ต้องสร้าง cell
-- ส่วน B: กล่อง convoy (ConvoyCrate) ที่สร้างได้ใน workshop
-- ส่วน C: terminal ของ C.H.A.S.E. ใช้ข้อความจาก `docs/CHASE_TERMINAL.md` ตามต้นฉบับทุกตัวอักษร
-- ส่วน D: เก็บพิกัดจริงของถนนในเกม และใส่ `form` ใน `roads.json`
+- **Part A: quest `DPLC_Controller`.** The system runs on its own (no typing Tick)
+  and an SOS shows on the map. CK work is only a quest, no cells.
+- Part B: the convoy crate (ConvoyCrate), buildable in a workshop.
+- Part C: the C.H.A.S.E. holotape, using the text of `docs/CHASE_TERMINAL.md`
+  exactly as written.
+- Part D: real road positions captured in game, and `form` entries in `roads.json`.
+- Parts E, F, G: Phase 2 (war menu, escorts, Liberate objective).
 
-กฎ: ห้ามแก้ record ของเกม (vanilla) ใน `DPLC.esp` ทุกอย่างในคู่มือนี้เป็น record ใหม่
-หรือแค่ "อ้างถึง" ของเกม ไม่ได้แก้ของเกม
+Rule: never edit vanilla records in `DPLC.esp`. Everything in this guide is a new
+record or only *refers* to a game record.
 
-ถ้าหน้าจอไม่ตรงกับที่เขียน ให้ถ่ายรูปหน้าจอส่งมา
+If the screen does not match what is written, send a screenshot.
+
+Status (2026-10-31): A, B, B6, E done. F and G to do. C and D later.
 
 ---
 
-## ก่อนเริ่ม
+## Before you start
 
-1. Vortex ต้องติดตั้ง mod `DPLC-0.1.0` เวอร์ชันล่าสุดแล้ว (มี `Scripts\DPLC\*.pex` และ
-   `Scripts\Source\User\DPLC\*.psc`)
-2. ห้าม compile script ใน CK (ปุ่ม Compile หรือ "Edit Source" แล้วกดเซฟ) เพราะ CK
-   หา script ของ F4SE ไม่เจอ ให้ผม compile ด้วย `xmake dplc-papyrus` แทน
+1. Vortex must have the latest `DPLC-0.1.0` installed (with `Scripts\DPLC\*.pex`
+   and `Scripts\Source\User\DPLC\*.psc`).
+2. Never compile scripts in the CK (the Compile button, or "Edit Source" then save):
+   the CK cannot find the F4SE scripts. Claude compiles them with
+   `xmake dplc-papyrus`.
+3. Close the game before Claude installs a new build (the running game locks
+   `DPLC.dll` and Vortex stops half way).
 
-## A0. เปิด CK และโหลด Fallout4.esm
+## A0. Open the CK with Fallout4.esm
 
 1. Steam → Library → **Fallout 4: Creation Kit** → **Play**
-2. ถ้ามีกล่องถามเรื่องแตกไฟล์ script (extract scripts) กด **Yes** ได้ ไม่มีผลกับ mod
-3. เมนู **File → Data...**
-4. ในรายการ ดับเบิลคลิก **Fallout4.esm** ให้มีเครื่องหมาย ✓ หน้าชื่อ
-   - ไม่ต้องติ๊กไฟล์อื่น และไม่ต้องกด "Set as Active File"
-5. กด **OK** รอโหลด 1–5 นาที
-6. ถ้ามีหน้าต่าง Warnings เด้งขึ้นมา กด **Yes to All**
+2. If it asks to extract scripts, **Yes** is fine; it does not affect the mod.
+3. Menu **File → Data...**
+4. Double-click **Fallout4.esm** so it has a ✓
+   - Tick nothing else and do not press "Set as Active File".
+5. **OK**, wait 1-5 minutes for loading.
+6. If a Warnings window pops up, press **Yes to All**.
 
-## A1. (ไม่ต้องทำแล้ว)
+## A1. (no longer needed)
 
-เดิมขั้นนี้คือสร้าง holding cell และ marker ของ SOS ใน CK ตอนนี้ script
-`DPLC:Controller` สร้าง marker เองตอนเกิด SOS ครั้งแรก (จาก `XMarkerHeading`
-ของเกม ข้าง `SanctuaryWorkshopREF`) จึงไม่ต้องสร้าง cell เลย
+This step used to create a holding cell and the SOS marker. The
+`DPLC:Controller` script now places the marker itself at the first SOS (from the
+game's `XMarkerHeading`, next to `SanctuaryWorkshopREF`), so no cell is needed.
 
-**ห้ามแตะ cell ของเกม** ใน Cell View หรือหน้าต่าง Cell (World → Cells) ถ้าเผลอเปิด
-ให้ปิดด้วย Cancel หรือ X
+**Do not touch game cells** in the Cell View or the Cell window (World → Cells).
+If one opens by accident, close it with Cancel or X.
 
 ## A2. Quest `DPLC_Controller`
 
-### A2.1 สร้าง quest
+### A2.1 Create the quest
 
-1. Object Window → ต้นไม้ด้านซ้าย **Character → Quest**
-2. คลิกขวาที่รายการด้านขวา → **New**
-3. แท็บ **Quest Data**:
+1. Object Window → tree on the left **Character → Quest**
+2. Right-click the list on the right → **New**
+3. Tab **Quest Data**:
    - **ID:** `DPLC_Controller`
-   - **Quest Name:** `DPLC Convoy SOS` (ชื่อชั่วคราว แสดงใน Pip-Boy ตอนมี SOS
-     writer เปลี่ยนทีหลังได้)
-   - **Type:** `Misc` (หรือ Miscellaneous)
+   - **Quest Name:** `DPLC Convoy SOS` (placeholder, shown in the Pip-Boy during an
+     SOS; the writer can change it later)
+   - **Type:** `Misc` (or Miscellaneous)
    - **Priority:** `50`
-   - ติ๊ก **Start Game Enabled**
-   - **ไม่**ติ๊ก **Run Once**
-4. ถ้า CK ถามว่าจะสร้าง quest ใหม่ไหม กด **Yes**
+   - Tick **Start Game Enabled**
+   - Do **not** tick **Run Once**
+4. If the CK asks whether to create a new quest, **Yes**.
 
 ### A2.2 Alias `SOSTarget`
 
-1. แท็บ **Quest Aliases** → คลิกขวาที่รายการว่าง → **New Reference Alias**
-2. ตั้งค่า:
+1. Tab **Quest Aliases** → right-click the empty list → **New Reference Alias**
+2. Set:
    - **Alias Name:** `SOSTarget`
-   - ติ๊ก **Optional**
-   - ติ๊ก **Allow Disabled**
-   - **Fill Type:** เลือก **Specific Reference** แล้วปล่อยว่าง (NONE)
-   - กด **OK**
+   - Tick **Optional**
+   - Tick **Allow Disabled**
+   - **Fill Type:** **Specific Reference**, left empty (NONE)
+   - **OK**
 
 ### A2.3 Objective 10
 
-1. แท็บ **Quest Objectives** → คลิกขวาที่รายการ objective → **New**
-2. ตั้งค่า:
+1. Tab **Quest Objectives** → right-click the objective list → **New**
+2. Set:
    - **Objective Index:** `10`
    - **Display Text:** `Answer the convoy's distress call`
-3. ช่อง **Target** ด้านล่าง คลิกขวา → **New** → **Target Alias:** `SOSTarget`
-4. กด **OK** ปิดหน้าต่าง quest เพื่อบันทึก quest ก่อนผูก script
+3. In **Target** below, right-click → **New** → **Target Alias:** `SOSTarget`
+4. **OK** to close the quest window and save the quest before adding the script.
 
-### A2.4 ผูก script และใส่ค่า property
+### A2.4 Script and properties
 
-1. ดับเบิลคลิก `DPLC_Controller` เปิดใหม่ → แท็บ **Scripts**
-2. กด **Add** → พิมพ์ `DPLC:Controller` ในช่องค้นหา → เลือก → **OK**
-3. เลือก `DPLC:Controller` ในรายการ → กด **Properties**
-4. กด **Auto-Fill All** ค่าเหล่านี้จะถูกเติมให้เอง:
+1. Double-click `DPLC_Controller` again → tab **Scripts**
+2. **Add** → type `DPLC:Controller` in the search box → select it → **OK**
+3. Select `DPLC:Controller` in the list → **Properties**
+4. **Auto-Fill All** fills these by itself:
    `XMarkerHeading`, `LvlRaider`, `LvlGunner`, `ActorTypeHuman`, `ActorTypeSuperMutant`
-5. ใส่ค่าที่เหลือด้วยมือ คลิกชื่อ property แล้วเลือกค่าทางขวา:
+5. Fill the rest by hand: click the property name, pick the value on the right:
 
-   | Property | ค่า |
+   | Property | Value |
    |---|---|
    | `SOSAlias` | Quest `DPLC_Controller`, Alias `SOSTarget` |
    | `LvlSuperMutant` | `LvlSupermutantMixed` |
    | `LvlBrahmin` | `EncBrahminPack` |
    | `LvlConvoyGuard` | `LvlMinuteman` |
-   | `RedFlareExplosion` | `FlareGunExplosionNEW` (ไม่ใส่ก็ได้) |
-   | `GreenFlareExplosion` | เว้นว่าง (พลุสีเขียวเป็นงาน VFX ที่ต้องให้คนทำ) |
-   | `RadioSOSSound` | เว้นว่าง |
+   | `RedFlareExplosion` | `FlareGunExplosionNEW` (optional) |
+   | `GreenFlareExplosion` | empty (the green flare is VFX work for a person) |
+   | `RadioSOSSound` | empty |
 
-   property ที่มีค่าตั้งต้นอยู่แล้ว (`AttackersMin`, `TickSeconds` ฯลฯ) ไม่ต้องแตะ
-6. กด **OK** (ปิด Properties) → **OK** (ปิด quest)
+   Properties that already have a default (`AttackersMin`, `TickSeconds`, ...) stay
+   as they are.
+6. **OK** (close Properties) → **OK** (close the quest)
 
 ## A3. Save
 
-1. เมนู **File → Save**
-2. ตั้งชื่อ `DPLC.esp` → **Save** ไฟล์จะไปอยู่ที่ `Fallout 4\Data\DPLC.esp`
-3. ปิด CK
-4. บอกผม แล้วผมจะเช็กว่าใน esp มีแต่ record ใหม่ ไม่มีการแก้ record ของเกม
+1. **File → Save**
+2. Name it `DPLC.esp` → **Save**. It goes to `Fallout 4\Data\DPLC.esp`.
+3. Close the CK.
+4. Tell Claude, who checks that the esp has only new records.
 
-## A4. เปิดใช้ esp และทดสอบ
+## A4. Enable the esp and test
 
-1. Vortex → แท็บ **Plugins** → หา `DPLC.esp` → **Enable**
-   - ไฟล์นี้ CK สร้างไว้ตรงๆ ใน Data Vortex จึงไม่ได้จัดการเอง ซึ่งไม่เป็นไรระหว่างพัฒนา
-2. เข้าเกมผ่าน F4SE แล้วโหลด save ทดสอบ เช่น Save70
-3. เปิดคอนโซล → `sqv DPLC_Controller`
-   ควรเห็น quest **running** และ property ของ `DPLC:Controller` มีค่าตามข้างบน
+1. Vortex → tab **Plugins** → find `DPLC.esp` → **Enable**
+   - The CK wrote this file straight into Data, so Vortex does not manage it. That
+     is fine during development.
+2. Start the game through F4SE and load a test save (e.g. Save70).
+3. Console → `sqv DPLC_Controller`: the quest is **running** and the
+   `DPLC:Controller` properties have the values above.
 4. `cgf "DPLC:Debug.SendTestConvoy" "sanctuary" "castle"`
-5. กด `T` รอ 6–12 ชั่วโมง **ไม่ต้องพิมพ์ Tick** ภายในไม่กี่วินาทีหลังรอเสร็จ ควรมีข้อความ
-   convoy ขึ้นมุมซ้ายบนเอง
-6. ถ้าเกิด SOS ควรมีกล่องข้อความ SOS และ objective
-   **"Answer the convoy's distress call"** พร้อมจุดหมายบนแผนที่
+5. Press `T`, wait 6-12 hours. **No need to type Tick**: a few seconds after waiting,
+   convoy messages appear top left by themselves.
+6. If an SOS happens there is an SOS message box and the objective
+   **"Answer the convoy's distress call"** with a map marker.
 
-ข้อจำกัดตอนนี้: พิกัดถนนใน `roads.json` ยังเป็นค่าชั่วคราว และค่า z = 0 จุดหมายของ SOS
-จึงอาจอยู่ผิดที่หรือจมใต้ดิน ส่วนนี้แค่ทดสอบว่ามีจุดหมายขึ้นบนแผนที่ การต่อสู้แบบ 3D
-ค่อยทดสอบหลังเก็บพิกัดจริงในส่วน D
+Known limit: road positions in `roads.json` are placeholders with z = 0, so the
+SOS marker can be in the wrong place or underground. This part only tests that a
+marker appears; the 3D fight is tested after the real positions of part D.
 
 ---
 
-# ส่วน B: กล่อง convoy (สร้างได้ใน workshop)
+# Part B: convoy crate (buildable in a workshop)
 
-ผลลัพธ์: ผู้เล่นสร้าง "Convoy Crate" ได้ใน workshop ของ settlement ไหนก็ได้
-(Furniture → Containers) กดใช้แล้วมีเมนู 4 ปุ่ม: ส่ง convoy, เปลี่ยนปลายทาง,
-เปิดกล่อง, ยกเลิก กล่องรู้เองว่าอยู่ settlement ไหน ไม่ต้องตั้งค่าอะไรต่อกล่อง
+Result: the player can build a "Convoy Crate" in any settlement's workshop
+(Furniture → Containers). Using it opens a menu: dispatch convoy, change
+destination, open crate, cancel. The crate finds its own settlement; nothing is set
+per crate.
 
-ทุกอย่างในส่วนนี้เป็น record ใหม่ หรือก๊อปจากของเกมด้วยคำสั่ง **Duplicate**
-(ได้ record ใหม่ ของเดิมไม่ถูกแก้)
+Everything here is a new record or a copy of a game record made with **Duplicate**
+(a new record; the original is not changed).
 
-## B0. เปิด CK พร้อม DPLC.esp
+## B0. Open the CK with DPLC.esp
 
 1. **File → Data...**
-2. ดับเบิลคลิก **Fallout4.esm** ให้มี ✓
-3. ดับเบิลคลิก **DPLC.esp** ให้มี ✓ แล้วกด **Set as Active File**
-   (ครั้งนี้ต้องกด เพื่อให้ของใหม่บันทึกลง DPLC.esp)
-4. **OK** แล้วรอโหลด
+2. Double-click **Fallout4.esm** so it has a ✓
+3. Double-click **DPLC.esp** so it has a ✓, then **Set as Active File**
+   (needed so new things are saved into DPLC.esp)
+4. **OK** and wait for loading.
 
-## B1. เมนู 4 ปุ่ม (Message)
+## B1. 4-button menu (Message)
 
-1. Object Window → **Miscellaneous → Message** → คลิกขวารายการด้านขวา → **New**
-2. ตั้งค่า:
-   - **ID:** `DPLC_ConvoyCrateMenu` (ต้องสะกดตรงนี้ เพื่อให้ Auto-Fill หาเจอ)
-   - **Message Text:** `C.H.A.S.E. supply crate.` (ข้อความชั่วคราว เปลี่ยนทีหลังได้)
-   - ติ๊ก **Message Box** (ถ้าไม่ติ๊ก ข้อความจะขึ้นมุมจอแทนกล่องที่มีปุ่ม)
-3. ช่อง **Menu Buttons**: คลิกขวา → **New** ทีละปุ่ม **เรียงตามลำดับนี้**
-   (script ใช้ลำดับปุ่ม 0–3):
+1. Object Window → **Miscellaneous → Message** → right-click the list → **New**
+2. Set:
+   - **ID:** `DPLC_ConvoyCrateMenu` (exactly this, so Auto-Fill finds it)
+   - **Message Text:** `C.H.A.S.E. supply crate.` (placeholder)
+   - Tick **Message Box** (otherwise it shows in the corner instead of a box with buttons)
+3. **Menu Buttons**: right-click → **New**, one button at a time, **in this order**
+   (the script uses button numbers 0-3):
    1. `Dispatch convoy`
    2. `Change destination`
    3. `Open crate`
    4. `Cancel`
 4. **OK**
 
-## B2. ตัวกล่อง (Container)
+## B2. The crate (Container)
 
 1. Object Window → **WorldObjects → Container**
-2. ช่อง **Filter** พิมพ์ `FootLocker01`
-3. คลิกขวาที่ **FootLocker01** → **Duplicate**
-   จะได้แถวใหม่ชื่อประมาณ `FootLocker01DUPLICATE001`
-4. ดับเบิลคลิก**แถวใหม่ที่ก๊อปมา** (ห้ามเปิดตัวเดิม)
-5. ตั้งค่า:
+2. **Filter**: type `FootLocker01`
+3. Right-click **FootLocker01** → **Duplicate**.
+   A new row appears, named like `FootLocker01DUPLICATE001`.
+4. Double-click **the new copied row** (never open the original).
+5. Set:
    - **ID:** `DPLC_ConvoyCrate`
-   - **Name:** `Convoy Crate` (ชื่อชั่วคราว เปลี่ยนทีหลังได้)
-   - ถ้ารายการของในกล่อง (Inventory) มีของอยู่ ให้คลิกขวาลบออกให้ว่าง
-6. ช่อง **Scripts** (ในหน้าต่างเดียวกัน) → **Add** → พิมพ์ `DPLC` → เลือก
-   **DPLC:ConvoyCrate** → **OK**
-7. เลือก `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**
-   `DPLC_ConvoyCrateMenu` ต้องเลิกเป็นสีแดง ค่าอื่นไม่ต้องแตะ
+   - **Name:** `Convoy Crate` (placeholder)
+   - If the Inventory list has items, right-click and remove them.
+6. **Scripts** (same window) → **Add** → type `DPLC` → select **DPLC:ConvoyCrate** → **OK**
+7. Select `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**.
+   `DPLC_ConvoyCrateMenu` must no longer be red. Leave the others.
 8. **OK** (Properties) → **OK** (Container)
-   - ถ้า CK ถามว่าจะสร้าง object ใหม่ไหมเพราะเปลี่ยน ID ให้ตอบ **No**
-     (แค่เปลี่ยนชื่อตัวที่ก๊อปมา)
+   - If the CK asks whether to create a new object because the ID changed, answer
+     **No** (it only renames the copy).
 
-## B3. สูตรสร้างใน workshop (Constructible Object)
+## B3. Workshop recipe (Constructible Object)
 
 1. Object Window → **Items → Constructible Object**
-2. ช่อง **Filter** พิมพ์ `workshop_co_FootLocker01`
-3. คลิกขวา **workshop_co_FootLocker01** → **Duplicate**
-4. ดับเบิลคลิก**แถวใหม่ที่ก๊อปมา**
-5. ตั้งค่า:
+2. **Filter**: type `workshop_co_FootLocker01`
+3. Right-click **workshop_co_FootLocker01** → **Duplicate**
+4. Double-click **the new copied row**
+5. Set:
    - **ID:** `DPLC_co_ConvoyCrate`
-   - **Created Object:** `DPLC_ConvoyCrate` (ใช้ Filter หรือพิมพ์ชื่อใน dropdown)
-   - ช่องอื่นคงไว้ตามที่ก๊อปมา: Workbench Keyword, Category
-     `WorkshopRecipeFilterFurniture02Containers`, วัตถุดิบ Steel 2 / Wood 4
-6. **OK** (ถ้าถามเรื่องสร้าง object ใหม่ ตอบ **No** เหมือนเดิม)
+   - **Created Object:** `DPLC_ConvoyCrate` (use Filter or type in the dropdown)
+   - Keep the rest as copied: Workbench Keyword, Category
+     `WorkshopRecipeFilterFurniture02Containers`, components Steel 2 / Wood 4
+6. **OK** (if asked about a new object, **No** as before)
 
 ## B4. Save
 
-1. **File → Save** (บันทึกลง DPLC.esp เพราะตั้งเป็น Active File แล้ว)
-2. ปิด CK แล้วบอกผม ผมจะตรวจ esp ว่ามีแต่ record ใหม่
+1. **File → Save** (goes into DPLC.esp, the Active File)
+2. Close the CK and tell Claude, who checks the esp.
 
-## B5. ทดสอบในเกม
+## B5. Test in game
 
-1. ไปที่ Sanctuary เข้าโหมด workshop → **Furniture → Containers** → **Convoy Crate**
-2. วางกล่อง ออกจากโหมด workshop
-3. กดใช้กล่อง → มุมจอขึ้น "Destination: not set" และเมนู 4 ปุ่ม
-4. **Open crate** → ใส่ของ เช่น กระสุน ยา
-5. กดใช้กล่องอีกครั้ง → **Change destination** จนขึ้น "Destination: Red Rocket Truck Stop"
-6. **Dispatch convoy** → ควรขึ้น "Convoy #… departs for Red Rocket Truck Stop."
-7. เดินเล่นหรือรอ (ระบบเดินเวลาเอง) เมื่อขึ้นว่าส่งถึง ของควรอยู่ใน workbench ของ Red Rocket
+1. Go to Sanctuary, workshop mode → **Furniture → Containers** → **Convoy Crate**
+2. Place it, leave workshop mode.
+3. Use the crate → the menu opens.
+4. **Open crate** → put items in (ammo, aid).
+5. Use the crate again → **Change destination** until "Destination: Red Rocket Truck Stop".
+6. **Dispatch convoy** → "Convoy #… departs for Red Rocket Truck Stop."
+7. Walk around or wait (time runs by itself). When it says delivered, the items are
+   in Red Rocket's workbench.
 
-## B6. เมนูเลือกปลายทางแบบ dynamic
+## B6. Dynamic destination menu
 
-ปุ่ม "Change destination" เปิดเมนูรายชื่อ settlement ที่ส่งไปได้ **ตอนนั้น**
-(ไม่รวม settlement ที่กล่องตั้งอยู่) รายชื่อมาจาก `roads.json` ตอนเกมรัน
-เพิ่ม/ลบ settlement ภายหลังไม่ต้องกลับมาแก้ CK (ได้สูงสุด 9 แห่งต่อหน้า)
-และเมนูหลักแสดงปลายทางปัจจุบันด้วย
+The main menu names the current destination; the list comes from `roads.json` at
+run time, so adding or removing settlements never needs a CK change.
 
-ชื่อบนปุ่มใช้ตัวแทน `<Alias=...>` ที่ script เติมชื่อจริงให้ตอนเปิดเมนู
-**ลำดับการสร้าง alias สำคัญ** (script อ้างถึงตามลำดับ)
+Message buttons never get `<Alias=...>` text in game, so in the end "Change
+destination" steps to the next settlement and the main menu text names it. The
+list menu, the AV and DestSlot1..9 below are unused but **must not be deleted**:
+deleting aliases shifts the IDs of the later ones and the scripts lose them.
 
-เปิด CK แบบ B0 (Fallout4.esm + DPLC.esp เป็น Active File)
+**The order in which aliases are created matters** (scripts use their IDs).
 
-### B6.1 ตัวนับ (Actor Value)
+Open the CK as in B0 (Fallout4.esm + DPLC.esp as Active File).
 
-CK รุ่นนี้เลือก Global ในเงื่อนไขของปุ่มไม่ได้ จึงใช้ Actor Value บนตัวผู้เล่นแทน
+### B6.1 Counter (Actor Value)
 
-1. Object Window → **Miscellaneous → Actor Value** → คลิกขวา → **New**
-2. **ID:** `DPLC_DestinationSlots` (ชื่ออื่นไม่ได้ เพื่อให้ Auto-Fill หาเจอ)
-   ช่องอื่นปล่อยตามค่าตั้งต้น → **OK**
+This CK cannot pick a Global in a button condition, so an Actor Value on the player
+is used instead.
 
-(ถ้าเคยสร้าง Global `DPLC_DestinationCount` ไว้ ไม่ได้ใช้แล้ว คลิกขวา → Delete ได้)
+1. Object Window → **Miscellaneous → Actor Value** → right-click → **New**
+2. **ID:** `DPLC_DestinationSlots` (exactly this, for Auto-Fill), the rest default → **OK**
 
-### B6.2 ช่องชื่อ 10 ช่องใน quest
+(An old Global `DPLC_DestinationCount`, if any, is unused: right-click → Delete.)
 
-1. ดับเบิลคลิก quest **DPLC_Controller** → แท็บ **Quest Aliases**
-2. คลิกขวาในตาราง → **New Location Alias** ทำ 10 ครั้ง **ตามลำดับนี้**:
+### B6.2 Ten name slots in the quest
+
+1. Double-click quest **DPLC_Controller** → tab **Quest Aliases**
+2. Right-click the table → **New Location Alias**, 10 times **in this order**:
    `DestSlot1`, `DestSlot2`, `DestSlot3`, `DestSlot4`, `DestSlot5`, `DestSlot6`,
    `DestSlot7`, `DestSlot8`, `DestSlot9`, `DestChosen`
-3. แต่ละช่อง: พิมพ์ **Alias Name**, ติ๊ก **Optional**, ช่องเติมค่า (fill) ปล่อยว่าง
-   แบบเดียวกับ SOSTarget → **OK**
-4. ตารางควรมี 11 แถว: SOSTarget แล้วตามด้วย 10 ช่องเรียงตามลำดับข้างบน → **OK**
+3. For each: type the **Alias Name**, tick **Optional**, leave the fill empty, like
+   SOSTarget → **OK**
+4. The table has 11 rows: SOSTarget, then the 10 slots in the order above → **OK**
 
-### B6.3 เมนูหลักแสดงปลายทาง
+### B6.3 Main menu shows the destination
 
-1. เปิด Message **DPLC_ConvoyCrateMenu**
+1. Open Message **DPLC_ConvoyCrateMenu**
 2. **Owner Quest:** `DPLC_Controller`
-3. **Message Text:** แก้เป็น 2 บรรทัด (กด Enter ขึ้นบรรทัดใหม่):
+3. **Message Text**, 2 lines (Enter for a new line):
    ```
    C.H.A.S.E. supply crate.
    Destination: <Alias=DestChosen>
    ```
-4. ปุ่มเดิมไม่ต้องแตะ → **OK**
+4. Leave the buttons → **OK**
 
-### B6.4 เมนูรายชื่อปลายทาง
+### B6.4 Destination list menu (unused, keep it)
 
-1. Object Window → **Miscellaneous → Message** → คลิกขวา → **New**
-2. **ID:** `DPLC_ConvoyDestinationMenu`, ติ๊ก **Message Box**,
+1. Object Window → **Miscellaneous → Message** → right-click → **New**
+2. **ID:** `DPLC_ConvoyDestinationMenu`, tick **Message Box**,
    **Owner Quest:** `DPLC_Controller`, **Message Text:** `Choose a destination.`
-3. **Menu Buttons** เพิ่ม 10 ปุ่ม **ตามลำดับ** (Item Text):
-   `<Alias=DestSlot1>` ... `<Alias=DestSlot9>` แล้ว `Back`
-4. **เงื่อนไขซ่อนช่องว่าง** ทำกับ 9 ปุ่มแรก (Back ไม่ต้อง):
-   เลือกปุ่ม → ใต้ **Item Conditions** กด **New** →
-   - **Condition Function:** `GetValue`
-   - **Parameters** (ปุ่ม INVALID): เลือก Actor Value `DPLC_DestinationSlots`
-   - **Run on:** `Subject` (ผู้เล่น)
+3. **Menu Buttons**, 10 **in order** (Item Text):
+   `<Alias=DestSlot1>` ... `<Alias=DestSlot9>`, then `Back`
+4. **Condition hiding empty slots**, on the first 9 buttons (not Back):
+   select the button → under **Item Conditions** press **New** →
+   - **Condition Function:** `GetValue` (pick the function with the button above the
+     dropdown, then Tab, before the parameter, or the parameter picker stays on ObjectID)
+   - **Parameters** (the INVALID button): Actor Value `DPLC_DestinationSlots`
+   - **Run on:** `Subject` (the player)
    - **Comparison:** `>`
-   - **Value:** เลข index ของปุ่มนั้น (Index 0 → `0`, Index 1 → `1`, ..., Index 8 → `8`)
+   - **Value:** the button's index (Index 0 → `0`, Index 1 → `1`, ..., Index 8 → `8`)
    - **OK**
 5. **OK**
 
-### B6.5 ผูกกับกล่อง
+### B6.5 Link to the crate
 
 1. WorldObjects → Container → **DPLC_ConvoyCrate** → Scripts →
-   `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**
-   ต้องไม่มีสีแดง (`DPLC_ConvoyDestinationMenu`, `DPLC_DestinationSlots`,
-   `DPLC_Controller` ถูกเติม) → **OK** → **OK**
-   (ถ้ายังเห็น property ชื่อ `DPLC_DestinationCount` แปลว่า CK ยังจำ script
-   ตัวเก่า: Save, ปิด CK, เปิดใหม่ แล้วทำข้อนี้อีกครั้ง)
-2. **File → Save** แล้วปิด CK
+   `DPLC:ConvoyCrate` → **Properties** → **Auto-Fill All**.
+   Nothing may be red (`DPLC_ConvoyDestinationMenu`, `DPLC_DestinationSlots`,
+   `DPLC_Controller` filled) → **OK** → **OK**
+   (If a property `DPLC_DestinationCount` still shows, the CK remembers the old
+   script: Save, close the CK, reopen and do this step again.)
+2. **File → Save**, close the CK.
 
-## E. สงคราม รอบ 1 (Phase 2, docs/PHASE2_DESIGN.md)
+CK prompts: "Rename Confirmation" → **Yes**; "Create New Object?" → **No**.
 
-เมนูตอนศัตรูบุกกลับ: เลือก **Defend** (ทหารรักษาการณ์สู้) หรือ **Withdraw** (ถอนทัพ)
-ยังไม่ทำส่วนนี้ mod ก็ใช้ได้ แค่ขึ้นข้อความแจ้งแล้วทหารสู้เอง
+## E. War, round 1 (Phase 2, docs/PHASE2_DESIGN.md)
 
-⚠️ **ห้ามทำ A0-A4 อีก** (นั่นสำหรับครั้งแรกเท่านั้น ถ้าทำซ้ำจะได้ quest ใหม่ที่ว่างเปล่า)
-เปิด CK แบบ **B0** เท่านั้น: File → Data → ✓ Fallout4.esm, ✓ DPLC.esp →
-เลือก DPLC.esp → **Set as Active File** → OK แล้วข้ามมาที่ E1 เลย
+Menu when the enemy attacks a sector or a settlement: **Defend** (the garrison
+fights) or **Withdraw**. Without it the mod still works: it only reports, and the
+garrison fights.
 
-### E1. ช่องชื่อเขตใน quest
-1. ดับเบิลคลิก quest **DPLC_Controller** → แท็บ **Quest Aliases**
-2. คลิกขวาในตาราง → **New Location Alias**
-3. **Alias Name:** `WarSector`, ติ๊ก **Optional**, ช่องเติมค่าปล่อยว่าง → **OK**
-4. ตารางควรมี 12 แถว: แถวสุดท้ายคือ `WarSector` → **OK**
+⚠️ **Never do A0-A4 again** (first time only; doing them again makes a new empty
+quest). Open the CK as in **B0** only: File → Data → ✓ Fallout4.esm, ✓ DPLC.esp →
+select DPLC.esp → **Set as Active File** → OK, then go straight to E1.
 
-### E2. เมนูศัตรูบุก (Message)
-1. Object Window → **Miscellaneous → Message** → คลิกขวา → **New**
-2. **ID:** `DPLC_ZoneAttackMenu`, ติ๊ก **Message Box**, **Owner Quest:** `DPLC_Controller`
-3. **Message Text** (3 บรรทัด กด Enter ขึ้นบรรทัดใหม่):
+### E1. Sector name slot in the quest
+1. Double-click quest **DPLC_Controller** → tab **Quest Aliases**
+2. Right-click the table → **New Location Alias**
+3. **Alias Name:** `WarSector`, tick **Optional**, fill left empty → **OK**
+4. The table has 12 rows, the last is `WarSector` → **OK**
+
+### E2. Attack menu (Message)
+1. Object Window → **Miscellaneous → Message** → right-click → **New**
+2. **ID:** `DPLC_ZoneAttackMenu`, tick **Message Box**, **Owner Quest:** `DPLC_Controller`
+3. **Message Text** (3 lines, Enter for a new line):
    ```
    C.H.A.S.E. war alert.
    Counterattack on <Alias=WarSector>.
    Hold chance %.0f percent. Fight in %.1f hours.
    ```
-4. **Menu Buttons** เพิ่ม 2 ปุ่ม **ตามลำดับ**: `Defend` แล้ว `Withdraw` (ไม่ต้องใส่เงื่อนไข)
+4. **Menu Buttons**, 2 **in order**: `Defend`, then `Withdraw` (no conditions)
 5. **OK**
 
-### E3. ผูกกับ script
-1. quest **DPLC_Controller** → แท็บ **Scripts** → `DPLC:Controller` → **Properties**
-2. เลือก `DPLC_ZoneAttackMenu` → **Edit Value** → เลือก `DPLC_ZoneAttackMenu` → **OK** → **OK**
-3. **File → Save** แล้วปิด CK แล้วบอก Claude (จะเปลี่ยน QUEST_VERSION เป็น 3 ให้ quest รับช่องใหม่)
+### E3. Link to the script
+1. Quest **DPLC_Controller** → tab **Scripts** → `DPLC:Controller` → **Properties**
+2. Select `DPLC_ZoneAttackMenu` → **Edit Value** → pick `DPLC_ZoneAttackMenu` → **OK** → **OK**
+3. **File → Save**, close the CK and tell Claude (QUEST_VERSION becomes 3 so the
+   quest picks up the new slot).
 
-## F. คุ้มกันขบวน รอบ 2 (Phase 2)
+## F. Convoy escorts, round 2 (Phase 2)
 
-⚠️ เปิด CK แบบ **B0** เท่านั้น (ห้ามทำ A0-A4) แล้วทำตามนี้
+⚠️ Open the CK as in **B0** only (never A0-A4), then:
 
-### F1. ตู้อุปกรณ์คุ้มกัน (Container)
-1. Object Window → **WorldObjects → Container** → Filter พิมพ์ `FootLocker01`
-2. คลิกขวาที่ **FootLocker01** → **Duplicate**
-3. ดับเบิลคลิก**แถวใหม่ที่ก๊อปมา** (ห้ามเปิดตัวเดิม)
+### F1. Escort gear locker (Container)
+1. Object Window → **WorldObjects → Container** → Filter: `FootLocker01`
+2. Right-click **FootLocker01** → **Duplicate**
+3. Double-click **the new copied row** (never open the original)
 4. **ID:** `DPLC_EscortLocker`, **Name:** `Escort gear`
-   - Inventory ถ้ามีของ ให้คลิกขวาลบออกให้ว่าง
-   - ช่อง Scripts **ไม่ต้องใส่อะไร**
-5. **OK** (ถ้าถามสร้าง object ใหม่ ตอบ **No**)
+   - If the Inventory has items, right-click and remove them
+   - **Scripts: leave empty**
+5. **OK** (if asked to create a new object, **No**)
 
-### F2. เมนูคุ้มกัน (Message)
-1. **Miscellaneous → Message** → คลิกขวา → **New**
-2. **ID:** `DPLC_ConvoyEscortMenu`, ติ๊ก **Message Box**, **Owner Quest:** `DPLC_Controller`
-   (Title ปล่อยว่าง)
-3. **Message Text** (5 บรรทัด):
+### F2. Escort menu (Message)
+1. **Miscellaneous → Message** → right-click → **New**
+2. **ID:** `DPLC_ConvoyEscortMenu`, tick **Message Box**, **Owner Quest:** `DPLC_Controller`
+   (Title empty)
+3. **Message Text** (5 lines):
    ```
    Minutemen: %.0f (%.0f available)
    Synths: %.0f (%.0f available)
@@ -333,46 +350,50 @@ CK รุ่นนี้เลือก Global ในเงื่อนไขข
    Escort power: %.0f
    Morale: %.0f
    ```
-4. **Menu Buttons** 8 ปุ่ม ตามลำดับ: `Add Minuteman`, `Remove Minuteman`, `Add synth`,
+4. **Menu Buttons**, 8 in order: `Add Minuteman`, `Remove Minuteman`, `Add synth`,
    `Remove synth`, `Next settler`, `Take this settler`, `Clear settlers`, `Back`
 5. **OK**
 
-### F3. แก้เมนูกล่องเดิม `DPLC_ConvoyCrateMenu`
-1. ดับเบิลคลิก **DPLC_ConvoyCrateMenu**
-2. **Message Text** เพิ่มบรรทัดที่ 3:
+### F3. Change the crate menu `DPLC_ConvoyCrateMenu`
+1. Double-click **DPLC_ConvoyCrateMenu**
+2. **Message Text**, add a 3rd line:
    ```
    C.H.A.S.E. supply crate.
    Destination: <Alias=DestChosen>
    Escort power: %.0f. Morale: %.0f
    ```
-3. **Menu Buttons** ต้องเป็น 6 ปุ่มตามลำดับนี้ (แก้ข้อความปุ่มเดิมที่ Item Text แล้วเพิ่มใหม่ 2 ปุ่ม):
+3. **Menu Buttons** must be 6, in this order (edit the old buttons' Item Text and add
+   2 new ones):
    `Dispatch convoy`, `Change destination`, `Escort`, `Escort gear`, `Open crate`, `Cancel`
 4. **OK**
 
-### F4. ผูกกับกล่อง
+### F4. Link to the crate
 1. **WorldObjects → Container → DPLC_ConvoyCrate** → Scripts → `DPLC:ConvoyCrate` →
    **Properties** → **Auto-Fill All**
-   (`DPLC_ConvoyEscortMenu` และ `DPLC_EscortLocker` ต้องมีค่า)
-2. **OK** → **OK** → **File → Save** → ปิด CK แล้วบอก Claude
+   (`DPLC_ConvoyEscortMenu` and `DPLC_EscortLocker` must have values)
+2. **OK** → **OK** → **File → Save** → close the CK and tell Claude.
 
-## G. เควสต์ Liberate สำหรับนิคมที่ถูกยึด (Phase 2)
+## G. Liberate objective for occupied settlements (Phase 2)
 
-ทำให้นิคมที่ถูกยึดขึ้นเป็นเป้าหมายเควสต์ใน Pip-Boy พร้อมหมุดบนแผนที่และเข็มทิศ
-(การเปลี่ยนชื่อหมุดเป็น `<ชื่อ> - OCCUPIED` ทำใน DLL ไม่ต้องใช้ CK)
+Occupied settlements become a quest objective in the Pip-Boy, with markers on the
+map and compass. (Renaming the map marker to `<Name> - OCCUPIED` is done in the DLL,
+no CK needed.)
 
-⚠️ เปิด CK แบบ **B0** เท่านั้น (ห้ามทำ A0-A4)
+⚠️ Open the CK as in **B0** only (never A0-A4)
 
-### G1. ช่องรายการนิคมที่ถูกยึด (Ref Collection Alias)
-1. ดับเบิลคลิก quest **DPLC_Controller** → แท็บ **Quest Aliases**
-2. คลิกขวาในตาราง → **New Ref Collection Alias**
+### G1. List of occupied settlements (Ref Collection Alias)
+1. Double-click quest **DPLC_Controller** → tab **Quest Aliases**
+2. Right-click the table → **New Ref Collection Alias**
 3. **Alias Name:** `OccupiedWorkshops`
-4. ติ๊ก **Optional** และ **Allow Reserved**, ช่องเติมค่า (Fill Type) ปล่อยว่าง → **OK**
-5. ตารางควรมี 13 แถว: แถวสุดท้ายคือ `OccupiedWorkshops` (ID 12) → ถ่ายรูปตารางส่งมา
+4. Tick **Optional** and **Allow Reserved**, leave the Fill Type empty → **OK**
+5. The table has 13 rows, the last is `OccupiedWorkshops` (ID 12) → send a screenshot
+   of the table
 
-### G2. เป้าหมายเควสต์ 20
-1. แท็บ **Quest Objectives** → คลิกขวา → **New**
+### G2. Quest objective 20
+1. Tab **Quest Objectives** → right-click → **New**
 2. **Objective Index:** `20`
-3. **Display Text:** `Liberate occupied settlements` (ข้อความชั่วคราว นักเขียนแก้ทีหลังได้)
-4. ช่อง **Quest Targets** คลิกขวา → **New** → **Target Alias:** `OccupiedWorkshops`
+3. **Display Text:** `Liberate occupied settlements` (placeholder; the writer can change it)
+4. **Quest Targets**: right-click → **New** → **Target Alias:** `OccupiedWorkshops`
 5. **OK** → **OK**
-6. **File → Save** แล้วปิด CK แล้วบอก Claude (จะเปลี่ยน QUEST_VERSION เป็น 4 ให้ quest รับช่องใหม่)
+6. **File → Save**, close the CK and tell Claude (QUEST_VERSION becomes 4 so the
+   quest picks up the new slot).
