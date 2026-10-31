@@ -74,6 +74,12 @@ int EVENT_BATTLE_STARTED = 12 Const
 int EVENT_BATTLE_REPORT = 13 Const
 int EVENT_BATTLE_ENDED = 14 Const
 int EVENT_COMMANDER_WOUNDED = 15 Const
+int EVENT_SETTLEMENT_ATTACKED = 16 Const
+int EVENT_SETTLEMENT_HELD = 17 Const
+int EVENT_SETTLEMENT_OCCUPIED = 18 Const
+int EVENT_SETTLEMENT_LIBERATED = 19 Const
+int BATTLE_SETTLEMENT_DEFENSE = 5 Const
+int BATTLE_LIBERATION = 6 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int RECRUIT_EVERY_TICKS = 12 Const
@@ -179,6 +185,8 @@ Event OnTimer(int aiTimerID)
     ProcessEvents()
     UpdateActiveSOS()
     CheckLairs()
+    CheckSweep()
+    CheckOccupied()
     StartTimer(TickSeconds, TickTimer)
 EndEvent
 
@@ -224,6 +232,8 @@ Function ProcessEvents()
             Debug.Notification("Convoy #" + convoy + " returned its cargo.")
         elseif type >= EVENT_ZONE_TAKEN && type <= EVENT_COMMANDER_WOUNDED
             OnWarEvent(i, type)
+        elseif type >= EVENT_SETTLEMENT_ATTACKED && type <= EVENT_SETTLEMENT_LIBERATED
+            OnSettlementEvent(i, type)
         endif
         i += 1
     endwhile
@@ -632,6 +642,10 @@ int ReportEveryRounds = 3
 Function OnBattleEvent(int i, int aiType, string asSector)
     int battle = DPLC:Plugin.EventBattle(i)
     float[] n = DPLC:Plugin.EventBattleNumbers(i)
+    int kind = DPLC:Plugin.EventBattleKind(i)
+    if kind == BATTLE_SETTLEMENT_DEFENSE || kind == BATTLE_LIBERATION
+        asSector = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
+    endif
     if aiType == EVENT_BATTLE_STARTED
         Debug.Notification("Battle #" + battle + " begins at " + asSector + ".")
     elseif aiType == EVENT_BATTLE_REPORT && n.Length >= 3
@@ -673,9 +687,207 @@ Function OnZoneAttacked(int i, int aiZone, string asName)
     endif
 EndFunction
 
+; ---------------------------------------------------------------- settlements
+; Owner's decision 2026-10-31: a settlement that falls is occupied in our system only.
+; The workshop keeps its owner and its settlers; it gives no recruits, sends and takes
+; no convoys and feeds no one until an assault (holotape) or the player frees it.
+; Placeholder texts until the writer's.
+
+Function OnSettlementEvent(int i, int aiType)
+    string node = DPLC:Plugin.EventNodeId(i)
+    string name = DPLC:Plugin.NodeName(node)
+    string enemy = DPLC:Plugin.EventFaction(i)
+    if aiType == EVENT_SETTLEMENT_ATTACKED
+        OnSettlementAttacked(i, node, name)
+    elseif aiType == EVENT_SETTLEMENT_HELD
+        Debug.Notification(name + " held. The " + enemy + " were beaten off.")
+    elseif aiType == EVENT_SETTLEMENT_OCCUPIED
+        if DPLC:Plugin.EventFlag(i)
+            Debug.Notification("We left " + name + " to the " + enemy + ". The garrison is safe.")
+        else
+            Debug.Notification(name + " has fallen to the " + enemy + ".")
+        endif
+    elseif aiType == EVENT_SETTLEMENT_LIBERATED
+        Debug.Notification(name + " is free again.")
+    endif
+EndFunction
+
+; Same menu as a sector attack (its text names <Alias=WarSector>): Defend or Withdraw.
+Function OnSettlementAttacked(int i, string asNode, string asName)
+    float hours = DPLC:Plugin.EventHoldHours(i)
+    if !DPLC_ZoneAttackMenu
+        Debug.Notification("Attack on " + asName + " in " + (hours as int) + " h.")
+        return
+    endif
+    LocationAlias sector = GetAlias(WAR_SECTOR_ALIAS) as LocationAlias
+    Location loc = NodeLocation(asNode)
+    if sector && loc
+        sector.ForceLocationTo(loc)
+    endif
+    DPLC:Plugin.SetAliasText(self, WAR_SECTOR_ALIAS, loc)
+    if DPLC_ZoneAttackMenu.Show(DPLC:Plugin.EventWinChance(i) * 100.0, hours) == 1
+        DPLC:Plugin.WithdrawSettlement(asNode)  ; SettlementOccupied (withdrawn) follows
+    endif
+EndFunction
+
+; Liberating in person: walking into an occupied settlement brings its occupiers out
+; around the workbench (spawned, deleted afterwards). All dead = liberated; leaving
+; early counts the dead as a share of the occupiers.
+string OccupiedNode = ""
+Actor[] OccupierActors
+int OCCUPIERS_MIN = 3 Const
+int OCCUPIERS_MAX = 8 Const
+
+Function CheckOccupied()
+    if OccupiedNode == "" && DPLC:Plugin.OccupiedCount() <= 0
+        return
+    endif
+    Actor player = Game.GetPlayer()
+    Location here = player.GetCurrentLocation()
+    if OccupiedNode != ""
+        if !DPLC:Plugin.LocationWithin(here, NodeLocation(OccupiedNode))
+            EndOccupierFight()  ; left before it was over
+            return
+        endif
+        int alive = 0
+        int k = 0
+        while k < OccupierActors.Length
+            if OccupierActors[k] && !OccupierActors[k].IsDead()
+                alive += 1
+            endif
+            k += 1
+        endwhile
+        if alive == 0
+            EndOccupierFight()  ; DamageOccupiers(1.0): SettlementLiberated follows
+        endif
+        return
+    endif
+    if !here
+        return
+    endif
+    int count = DPLC:Plugin.DestinationCount("")
+    int i = 0
+    while i < count
+        string node = DPLC:Plugin.DestinationAt("", i)
+        if DPLC:Plugin.SettlementOccupied(node) && DPLC:Plugin.LocationWithin(here, NodeLocation(node))
+            StartOccupierFight(node)
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function StartOccupierFight(string asNode)
+    ObjectReference workbench = NodeRef(asNode)
+    if !workbench || !workbench.Is3DLoaded()
+        return  ; next tick, once the cell is loaded
+    endif
+    string enemy = DPLC:Plugin.SettlementEnemy(asNode)
+    ActorBase base = LvlRaider
+    if enemy == "gunners"
+        base = LvlGunner
+    elseif enemy == "supermutants"
+        base = LvlSuperMutant
+    endif
+    int n = Math.Ceiling(DPLC:Plugin.Occupiers(asNode))
+    if n < OCCUPIERS_MIN
+        n = OCCUPIERS_MIN
+    elseif n > OCCUPIERS_MAX
+        n = OCCUPIERS_MAX
+    endif
+    OccupiedNode = asNode
+    OccupierActors = new Actor[0]
+    int k = 0
+    while k < n
+        Actor a = workbench.PlaceActorAtMe(base)
+        if a
+            float angle = Utility.RandomFloat(0.0, 360.0)
+            float dist = Utility.RandomFloat(400.0, 1500.0)
+            a.MoveTo(workbench, dist * Math.Cos(angle), dist * Math.Sin(angle), 0.0)
+            OccupierActors.Add(a)
+        endif
+        k += 1
+    endwhile
+    Debug.Notification("The " + enemy + " hold " + DPLC:Plugin.NodeName(asNode) + ".")
+EndFunction
+
+Function EndOccupierFight()
+    int dead = 0
+    int k = 0
+    while k < OccupierActors.Length
+        if OccupierActors[k]
+            if OccupierActors[k].IsDead()
+                dead += 1
+            endif
+            OccupierActors[k].Delete()  ; dead or alive: no save bloat
+        endif
+        k += 1
+    endwhile
+    if OccupierActors.Length > 0 && dead > 0
+        DPLC:Plugin.DamageOccupiers(OccupiedNode, dead as float / OccupierActors.Length as float)
+    endif
+    OccupierActors = new Actor[0]
+    OccupiedNode = ""
+EndFunction
+
+; ---------------------------------------------------------------- lair sweep
+; Owner's decision 2026-10-31: a lair taken by an ordered assault while the player was
+; away is found with its generic enemies dead. Named, unique, essential and quest
+; actors are left alone. The sweep repeats each tick while the player stays inside
+; (interior cells load later); leaving marks it done. The lair then counts as cleared
+; for the game, so a later respawn is a counterattack as usual.
+string SweepLair = ""
+
+Function CheckSweep()
+    if SweepLair == "" && DPLC:Plugin.SweepPendingCount() <= 0
+        return
+    endif
+    Location here = Game.GetPlayer().GetCurrentLocation()
+    if SweepLair != ""
+        Location sweeping = NodeLocation(SweepLair)
+        if DPLC:Plugin.LocationWithin(here, sweeping)
+            SweepNow(sweeping)
+        else
+            DPLC:Plugin.LairSwept(SweepLair)
+            SweepLair = ""
+        endif
+        return
+    endif
+    if !here
+        return
+    endif
+    int count = DPLC:Plugin.LairCount()
+    int i = 0
+    while i < count
+        string lair = DPLC:Plugin.LairAt(i)
+        if DPLC:Plugin.LairNeedsSweep(lair)
+            Location lairLoc = NodeLocation(lair)
+            if lairLoc && DPLC:Plugin.LocationWithin(here, lairLoc)
+                SweepLair = lair
+                SweepNow(lairLoc)
+                lairLoc.SetCleared(true)
+                return
+            endif
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function SweepNow(Location akLair)
+    Actor[] targets = DPLC:Plugin.SweepTargets(akLair)
+    int k = 0
+    while k < targets.Length
+        if targets[k] && !targets[k].IsDead()
+            targets[k].Kill()
+        endif
+        k += 1
+    endwhile
+EndFunction
+
 ; Recruits per day follow the settlements the player owns and Minutemen progress.
 Function UpdateRecruitment()
-    ; Owned settlements also feed troops nearby (supply, round 5).
+    ; Owned settlements also feed troops nearby (supply, round 5), and defend
+    ; themselves with their Defense rating and settlers when attacked.
     string[] owned = new string[0]
     int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
     int i = 0
@@ -684,6 +896,12 @@ Function UpdateRecruitment()
         WorkshopScript ws = NodeRef(node) as WorkshopScript
         if ws && ws.OwnedByPlayer
             owned.Add(node)
+            WorkshopParentScript wp = ws.WorkshopParent
+            if wp
+                float defense = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingSafety].resourceValue)
+                float settlers = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingPopulation].resourceValue)
+                DPLC:Plugin.SetSettlementDefense(node, defense, settlers)
+            endif
         endif
         i += 1
     endwhile

@@ -92,6 +92,37 @@ Function RaidNearest(float afMinutemen = 6.0, float afSynths = 0.0, int aiPlan =
     Debug.MessageBox(OperationText(id, "Raid", zone, aiPlan))
 EndFunction
 
+; Free the occupied settlement nearest to the player (placeholder texts until the writer's).
+Function LiberateNearest(float afMinutemen = 10.0, float afSynths = 0.0, int aiPlan = 1) global
+    Actor player = Game.GetPlayer()
+    string node = ""
+    float best = 0.0
+    int count = DPLC:Plugin.DestinationCount("")
+    int i = 0
+    while i < count
+        string candidate = DPLC:Plugin.DestinationAt("", i)
+        ObjectReference ref = Game.GetFormFromFile(DPLC:Plugin.NodeFormID(candidate), DPLC:Plugin.NodeFormFile(candidate)) as ObjectReference
+        if DPLC:Plugin.SettlementOccupied(candidate) && ref
+            float d = player.GetDistance(ref)
+            if node == "" || d < best
+                node = candidate
+                best = d
+            endif
+        endif
+        i += 1
+    endwhile
+    if node == ""
+        Debug.MessageBox("(No settlement is occupied.)")
+        return
+    endif
+    int id = DPLC:Plugin.OrderLiberation(node, afMinutemen, afSynths, aiPlan)
+    if id <= 0
+        Debug.MessageBox("(Liberation refused. Not enough soldiers, or a battle is under way there.)")
+        return
+    endif
+    Debug.MessageBox("(Liberation of " + DPLC:Plugin.NodeName(node) + " under way, #" + id + ", " + DPLC:Plugin.PlanName(aiPlan) + ".)")
+EndFunction
+
 string Function OperationText(int aiBattle, string asWhat, int aiZone, int aiPlan) global
     if aiBattle <= 0
         return "C.H.A.S.E.: " + asWhat + " refused. Not enough soldiers, or it is already under way."

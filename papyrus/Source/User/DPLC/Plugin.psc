@@ -11,7 +11,8 @@ Function Advance(float afGameDaysPassed) global native
 ; aiCarrier: 0 = Brahmin, 1 = Robot.
 ; Returns the convoy id (> 0) or a negative error:
 ;  -1 unknown node, -2 same node, -3 no route, -4 over capacity,
-;  -5 no carriers, -6 empty cargo, -100 plugin data not loaded
+;  -5 no carriers, -6 empty cargo, -7 origin or destination occupied,
+;  -100 plugin data not loaded
 int Function Dispatch(string asLabel, string asOrigin, string asDestination, int aiCarrier, int aiCarrierCount, float afEscortPower, Form[] akItems, int[] aiCounts, float afEscortTroops = 0.0, float afEscortSynths = 0.0, float afMorale = 50.0) global native
 ; Escorts: gear power = weapon damage + armor rating per piece; escort power and
 ; morale per docs/PHASE2_DESIGN.md (balance.json escort*, morale*); RecruitBonus =
@@ -55,7 +56,7 @@ int Function NearestZone(float afX, float afY, bool abEnemyOnly) global native
 Function AddTroops(float afMinutemen, float afSynths) global native  ; console tests only
 Function NoteDiagnostic(string asLine) global native  ; writes "Diag: ..." to DPLC.log
 int Function EventBattle(int i) global native
-int Function EventBattleKind(int i) global native  ; 0 defense, 1 assault, 2 raid, 3 checkpoint, 4 spoiling
+int Function EventBattleKind(int i) global native  ; 0 defense, 1 assault, 2 raid, 3 checkpoint, 4 spoiling, 5 settlement defense, 6 liberation
 int Function EventOutcome(int i) global native     ; 0 ongoing, 1 won, 2 lost, 3 routed, 4 withdrew
 int Function EventRound(int i) global native
 float[] Function EventBattleNumbers(int i) global native  ; [ours, enemy estimate, morale]
@@ -83,12 +84,32 @@ float Function EventHoldHours(int i) global native
 float Function EventWinChance(int i) global native
 int Function LairCount() global native
 string Function LairAt(int aiIndex) global native
+; Settlements (by roads.json node id). Occupied only in the simulation: the workshop
+; keeps its owner and settlers, but gives no recruits, convoys or supply.
+bool Function SettlementOccupied(string asNode) global native
+int Function OccupiedCount() global native
+string Function SettlementEnemy(string asNode) global native  ; attacking or occupying faction
+float Function Occupiers(string asNode) global native
+Function SetSettlementDefense(string asNode, float afDefenseRating, float afSettlers) global native
+float Function AssignSettlementGarrison(string asNode, float afTroops) global native  ; negative = back to the pool
+bool Function AttackSettlement(string asNode) global native  ; console tests: attack coming now
+bool Function WithdrawSettlement(string asNode) global native
+int Function OrderLiberation(string asNode, float afMinutemen, float afSynths, int aiPlan) global native  ; battle id, 0 = refused
+bool Function DamageOccupiers(string asNode, float afShare) global native  ; 3D fight: share killed, 1 = liberated
+; Lairs taken by an ordered assault: generic enemies are found dead when the player
+; walks in (SweepTargets lists them; the caller kills them), then LairSwept.
+bool Function LairNeedsSweep(string asLair) global native
+bool Function LairSwept(string asLair) global native
+int Function SweepPendingCount() global native
+Actor[] Function SweepTargets(Location akLair) global native
+bool Function LocationWithin(Location akLoc, Location akParent) global native  ; akLoc is akParent or inside it
 Function NoteMod(string asPlugin) global native  ; logs a detected compatibility mod
 
 ; ---------------------------------------------------------------- events
 ; Event types (match dplc::EventType):
 ;  0 departed, 1 ambush (SOS), 2 repelled, 3 raided,
-;  4 delivered, 5 cancelled, 6 loot expired
+;  4 delivered, 5 cancelled, 6 loot expired, 7..11 sectors, 12..15 battles,
+;  16 settlement attacked, 17 held, 18 occupied, 19 liberated
 
 int Function EventCount() global native
 ; Removes the first aiCount events (the ones you just handled).

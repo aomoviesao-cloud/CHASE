@@ -30,6 +30,7 @@ struct InfluenceZone {
     std::uint8_t defensePlan = 0;   // BattlePlan the garrison uses (round 5)
     double suppression = 0.0;       // a raid on this enemy sector: strength x (1 - this)
     GameHours suppressedUntil = 0.0;
+    bool sweepPending = false;      // taken by an ordered assault, the player not yet there
 };
 
 struct Checkpoint {

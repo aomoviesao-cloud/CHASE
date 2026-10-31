@@ -133,6 +133,15 @@ struct Balance {
     double ronnieArtillery = 1.5;     // Ronnie leads: artillery x this
     double commanderWoundDays = 3.0;
 
+    // Settlements (owner's decision 2026-10-31): owned settlements within frontlineGap
+    // of an enemy sector are attacked at doctrine attackPerDay x settlementAttackRate;
+    // defense = workshop Defense rating x defensePerRating + settlers x settlerMilitia
+    // (as fighters) + garrison + checkpoints within homeRange.
+    double settlementAttackRate = 0.5;
+    double settlementAttackPower = 1.0;
+    double defensePerRating = 1.0;
+    double settlerMilitia = 0.5;
+
     std::vector<Doctrine> doctrines{
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},
         {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2, 1.0},

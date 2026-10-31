@@ -268,6 +268,10 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "prestonMorale", out.prestonMorale, report);
     readNumber(j, "ronnieArtillery", out.ronnieArtillery, report);
     readNumber(j, "commanderWoundDays", out.commanderWoundDays, report);
+    readNumber(j, "settlementAttackRate", out.settlementAttackRate, report);
+    readNumber(j, "settlementAttackPower", out.settlementAttackPower, report);
+    readNumber(j, "defensePerRating", out.defensePerRating, report);
+    readNumber(j, "settlerMilitia", out.settlerMilitia, report);
     if (j.contains("checkpointTroops") && j["checkpointTroops"].is_number_integer())
         out.checkpointTroops = std::max(0, j["checkpointTroops"].get<int>());
     if (j.contains("artilleryNode") && j["artilleryNode"].is_string())

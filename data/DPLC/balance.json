@@ -95,6 +95,15 @@
   "prestonMorale": 15,
   "ronnieArtillery": 1.5,
   "commanderWoundDays": 3,
+  // Settlements: owned ones within frontlineGap of an enemy sector are attacked at
+  // doctrine attackPerDay x settlementAttackRate. A fallen one is occupied in our
+  // system only (no recruits, convoys or supply; settlers stay) until liberated.
+  // Defense = workshop Defense x defensePerRating + settlers x settlerMilitia
+  // fighters + garrison + checkpoints.
+  "settlementAttackRate": 0.5,
+  "settlementAttackPower": 1.0,
+  "defensePerRating": 1.0,
+  "settlerMilitia": 0.5,
   // residual: threat left in a lost sector; retreatShare: strength that regroups
   // in the faction's nearest sector (organized armies); routResidual: stragglers
   // after a decisive defeat; attackPerDay: frontline counterattacks per day.

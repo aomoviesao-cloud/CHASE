@@ -173,18 +173,37 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
             ++lines;
         }
     }
+    for (const auto& s : sim.settlements()) {
+        if (lines >= maxLines) break;
+        const std::string name = sim.graph().node(s.node).name;
+        if (s.occupied) {
+            out += fit("LOST: " + name + " (" + s.attacker + ", ~" + fmt("%.0f", s.occupiers) + ")", kTerminalWidth) + "\n";
+            ++lines;
+        } else if (s.underAttack) {
+            const double h = std::max(0.0, s.attackDeadline - sim.now());
+            out += fit("ATTACK on " + name + " in " + fmt("%.1f", h) + " h", kTerminalWidth) + "\n";
+            ++lines;
+        } else if (s.garrison >= 0.5) {
+            out += fit("OURS: " + name + ", garrison " + fmt("%.0f", s.garrison), kTerminalWidth) + "\n";
+            ++lines;
+        }
+    }
     return out;
 }
 
 // Battles under way: what the radio says (estimates under fog of war come from
 // the BattleReport events; this page shows our side, which we know).
 std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
-    static const char* kinds[] = {"Defense of", "Assault on", "Raid on", "Checkpoint near", "Spoiling attack,"};
+    static const char* kinds[] = {"Defense of", "Assault on",  "Raid on",       "Checkpoint near",
+                                  "Spoiling attack,", "Defense of", "Liberation of"};
     std::string out = "FIELD REPORTS\n";
     std::size_t lines = 0;
     for (const auto& b : sim.battles()) {
         if (b.outcome != BattleOutcome::Ongoing || lines + 3 > maxLines) continue;
-        out += fit("#" + std::to_string(b.id) + " " + kinds[static_cast<int>(b.kind)] + " " + sim.zoneName(b.zone),
+        const bool atSettlement = b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::Liberation;
+        const std::string where = atSettlement && b.node < sim.graph().nodeCount() ? sim.graph().node(b.node).name
+                                                                                   : sim.zoneName(b.zone);
+        out += fit("#" + std::to_string(b.id) + " " + kinds[static_cast<int>(b.kind)] + " " + where,
                    kTerminalWidth) + "\n";
         out += fit("  Hour " + std::to_string(b.round) + ", plan: " + planName(b.plan), kTerminalWidth) + "\n";
         out += fit("  " + fmt("%.0f", b.ours()) + " men, morale " + fmt("%.0f", b.hasPeople() ? b.morale : 100.0),

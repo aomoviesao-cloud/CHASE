@@ -47,6 +47,8 @@ enum class BattleKind : std::uint8_t {
     Raid,              // we hit an enemy sector's supply (a few rounds)
     CheckpointDefense, // an enemy raid on one of our checkpoints
     Spoiling,          // we hit the staging area of a coming attack
+    SettlementDefense, // an enemy attack on one of our settlements (node)
+    Liberation,        // we free an occupied settlement (node)
 };
 
 enum class BattleOutcome : std::uint8_t {

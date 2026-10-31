@@ -97,6 +97,7 @@ enum class DispatchError : std::uint8_t {
     OverCapacity,
     NoCarriers,
     EmptyCargo,
+    Occupied,  // origin or destination is held by the enemy
 };
 
 struct DispatchResult {
@@ -125,6 +126,11 @@ enum class EventType : std::uint8_t {
     BattleReport,     // after each round: ours, enemyEstimate, morale, round
     BattleEnded,      // outcome
     CommanderWounded, // the field commander was hurt in a lost battle (never killed)
+    // Settlements (node = the settlement, zone = the attacking sector or -1).
+    SettlementAttacked,  // attack coming: holdHours, winChance
+    SettlementHeld,
+    SettlementOccupied,  // flag = withdrawn by order
+    SettlementLiberated,
 };
 
 struct SimEvent {
@@ -172,6 +178,24 @@ struct FactionState {
     std::string id;
     FactionStanding standing = FactionStanding::Absent;
     double remnant = 0.0;  // 1 when destroyed, fades to 0
+};
+
+// A settlement's war state (docs/PHASE2_DESIGN.md, "Settlements"). Occupied only in
+// our system: the game's workshop keeps its owner and its settlers (owner's decision
+// 2026-10-31), but it gives no recruits, sends and takes no convoys and feeds no one
+// until it is liberated.
+struct SettlementState {
+    NodeIndex node = kInvalidNode;
+    double defenseRating = 0.0;  // the workshop's Defense rating (game layer)
+    double settlers = 0.0;       // population (game layer); they man the walls
+    double garrison = 0.0;       // soldiers from the pool
+    bool underAttack = false;
+    GameHours attackDeadline = 0.0;
+    double attackPower = 0.0;
+    int attackerZone = -1;
+    std::string attacker;        // faction attacking or occupying
+    bool occupied = false;
+    double occupiers = 0.0;      // enemy troops holding it
 };
 
 struct LootEntry {
@@ -310,6 +334,32 @@ public:
     double takeTroops(double troops);
     void returnTroops(double troops);
 
+    // ----- settlements (owner's decision 2026-10-31) -----
+    // Owned settlements (setOwnedSettlements) near an enemy sector get attacked; one
+    // that falls is occupied until an assault or the player in 3D frees it.
+    const std::vector<SettlementState>& settlements() const { return settlements_; }
+    const SettlementState* settlement(const std::string& nodeId) const;
+    bool isOccupied(NodeIndex n) const;
+    int occupiedCount() const;
+    // From the game: the workshop's Defense rating and population.
+    bool setSettlementDefense(const std::string& nodeId, double rating, double settlers);
+    double assignSettlementGarrison(const std::string& nodeId, double troops);
+    // The enemy sector next to it attacks now (console tests). False if none in reach.
+    bool attackSettlement(const std::string& nodeId);
+    // Answer to SettlementAttacked: leave it to them now, the garrison returns.
+    bool withdrawSettlement(const std::string& nodeId);
+    std::optional<std::uint32_t> orderLiberation(const std::string& nodeId, double minutemen, double synths,
+                                                 BattlePlan plan);
+    // The player fought the occupiers in 3D: `share` of them died (1 = all, liberated).
+    bool damageOccupiers(const std::string& nodeId, double share);
+
+    // A lair taken by an ordered assault: when the player first walks in, its
+    // generic enemies are found dead (game layer), then lairSwept.
+    bool lairNeedsSweep(const std::string& lairId) const;
+    bool lairSwept(const std::string& lairId);
+
+    const RoadGraph& graph() const { return graph_; }
+
     // ----- simulation -----
     void advance(GameHours delta);
     std::vector<SimEvent> drainEvents();
@@ -329,7 +379,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 7;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles
+    static constexpr std::uint32_t kSaveVersion = 8;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -363,6 +413,16 @@ private:
     void startZoneAttack(int zone, double rateFactor);
     void loseZone(int zone, bool withdrawn);
     double zoneDefense(int zone) const;
+    SettlementState* findSettlement(const std::string& nodeId);
+    int settlementFront(NodeIndex n) const;
+    double settlementDefense(const SettlementState& s) const;
+    bool settlementInBattle(NodeIndex n) const;
+    void stepSettlements(double dt);
+    void startSettlementAttack(SettlementState& s, int zone);
+    void defendSettlement(SettlementState& s);
+    void occupy(SettlementState& s, const std::string& faction, double occupiers, bool withdrawn);
+    void liberate(SettlementState& s);
+    void emitSettlement(EventType type, const SettlementState& s, bool flag = false);
     void emitZone(EventType type, int zone, bool flag = false);
     void emit(SimEvent e) { events_.push_back(std::move(e)); }
     void reset();
@@ -397,6 +457,7 @@ private:
     std::vector<double> routeMemory_;          // per edge
     std::vector<GameHours> lastDelivery_;      // per node, -1 = never
     std::vector<NodeIndex> ownedSettlements_;  // set by the game layer, not saved
+    std::vector<SettlementState> settlements_; // one per settlement node
     FieldCommander commander_ = FieldCommander::None;
     GameHours commanderWoundedUntil_ = 0.0;
 };

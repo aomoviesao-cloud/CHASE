@@ -477,6 +477,140 @@ bool ResolveZoneBattle(std::monostate, std::int32_t a_zone, bool a_won, float a_
     return rt.Loaded() && rt.Sim().resolveZoneBattle(a_zone, a_won, a_garrisonLost);
 }
 
+// ------------------------------------------------------------- settlements
+// Occupied only in the simulation (owner's decision 2026-10-31): the workshop keeps
+// its owner and settlers. Settlements are addressed by roads.json node id.
+
+bool SettlementOccupied(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().isOccupied(rt.Graph().find(a_node.c_str()));
+}
+
+std::int32_t OccupiedCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().occupiedCount() : 0;
+}
+
+RE::BSFixedString SettlementEnemy(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* s = rt.Loaded() ? rt.Sim().settlement(a_node.c_str()) : nullptr;
+    return s ? s->attacker.c_str() : "";
+}
+
+float Occupiers(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* s = rt.Loaded() ? rt.Sim().settlement(a_node.c_str()) : nullptr;
+    return s && s->occupied ? static_cast<float>(s->occupiers) : 0.0f;
+}
+
+void SetSettlementDefense(std::monostate, RE::BSFixedString a_node, float a_rating, float a_settlers) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setSettlementDefense(a_node.c_str(), a_rating, a_settlers);
+}
+
+float AssignSettlementGarrison(std::monostate, RE::BSFixedString a_node, float a_troops) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().assignSettlementGarrison(a_node.c_str(), a_troops)) : 0.0f;
+}
+
+bool AttackSettlement(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().attackSettlement(a_node.c_str())) return false;
+    FlushEvents(rt);
+    return true;
+}
+
+bool WithdrawSettlement(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().withdrawSettlement(a_node.c_str())) return false;
+    FlushEvents(rt);
+    return true;
+}
+
+std::int32_t OrderLiberation(std::monostate, RE::BSFixedString a_node, float a_minutemen, float a_synths, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().orderLiberation(a_node.c_str(), a_minutemen, a_synths, PlanOf(a_plan));
+    FlushEvents(rt);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+bool DamageOccupiers(std::monostate, RE::BSFixedString a_node, float a_share) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().damageOccupiers(a_node.c_str(), a_share)) return false;
+    FlushEvents(rt);
+    return true;
+}
+
+// ------------------------------------------------------------- lair sweep
+// A lair taken by an ordered assault while the player was away: when he walks in,
+// its generic enemies are found dead (owner's decision 2026-10-31).
+
+bool LairNeedsSweep(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().lairNeedsSweep(a_lair.c_str());
+}
+
+bool LairSwept(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().lairSwept(a_lair.c_str());
+}
+
+std::int32_t SweepPendingCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::int32_t n = 0;
+    for (const auto& z : rt.Sim().threat().zones()) n += z.sweepPending ? 1 : 0;
+    return n;
+}
+
+// a_loc is a_parent or inside it (walks the parent chain; Papyrus' IsChild is
+// ambiguous about its direction).
+bool Within(const RE::BGSLocation* a_loc, const RE::BGSLocation* a_parent) {
+    int depth = 0;
+    for (auto* l = a_loc; l && depth < 32; l = l->parentLoc, ++depth)
+        if (l == a_parent) return true;
+    return false;
+}
+
+bool LocationWithin(std::monostate, RE::BGSLocation* a_loc, RE::BGSLocation* a_parent) {
+    return a_loc && a_parent && Within(a_loc, a_parent);
+}
+
+// Loaded, living, generic (not unique, essential, protected or in a quest alias)
+// actors hostile to the player, standing in a_lair or a location inside it. The
+// caller kills them. Runs on the main thread (bound non-latent, not tasklet-safe).
+std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
+    std::vector<RE::Actor*> out;
+    auto* lists = RE::ProcessLists::GetSingleton();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!a_lair || !lists || !player) return out;
+    for (const auto& handle : lists->highActorHandles) {
+        const auto ptr = handle.get();
+        RE::Actor* a = ptr.get();
+        if (!a || a == player || a->IsDead(false)) continue;
+        if (!Within(a->GetCurrentLocation(), a_lair)) continue;
+        const auto* npc = a->GetNPC();
+        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) continue;
+        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) continue;
+        if (!a->GetHostileToActor(player)) continue;
+        out.push_back(a);
+    }
+    return out;
+}
+
 void SetRecruitment(std::monostate, std::int32_t a_settlements, float a_bonus) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -732,18 +866,27 @@ RE::BSFixedString NearestSettlementId(std::monostate, float a_x, float a_y, floa
 
 // Destinations a crate in settlement `a_origin` can send to (RoadGraph::destinationsFrom):
 // how many, and the one behind slot `a_index` of the destination menu ("" past the end).
+// A crate's list leaves out settlements the enemy occupies; "" (every settlement, for
+// recruiting) lists them all.
+std::vector<NodeIndex> Destinations(Runtime& rt, const char* a_origin) {
+    const auto& g = rt.Graph();
+    auto list = g.destinationsFrom(g.find(a_origin));
+    if (*a_origin && rt.Loaded())
+        std::erase_if(list, [&](NodeIndex n) { return rt.Sim().isOccupied(n); });
+    return list;
+}
+
 std::int32_t DestinationCount(std::monostate, RE::BSFixedString a_origin) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    const auto& g = rt.Graph();
-    return static_cast<std::int32_t>(g.destinationsFrom(g.find(a_origin.c_str())).size());
+    return static_cast<std::int32_t>(Destinations(rt, a_origin.c_str()).size());
 }
 
 RE::BSFixedString DestinationAt(std::monostate, RE::BSFixedString a_origin, std::int32_t a_index) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     const auto& g = rt.Graph();
-    const auto list = g.destinationsFrom(g.find(a_origin.c_str()));
+    const auto list = Destinations(rt, a_origin.c_str());
     if (a_index < 0 || static_cast<std::size_t>(a_index) >= list.size()) return "";
     return g.node(list[static_cast<std::size_t>(a_index)]).id.c_str();
 }
@@ -968,6 +1111,22 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EventWinChance);
     BIND(LairCount);
     BIND(LairAt);
+    BIND(SettlementOccupied);
+    BIND(OccupiedCount);
+    BIND(SettlementEnemy);
+    BIND(Occupiers);
+    BIND(SetSettlementDefense);
+    BIND(AssignSettlementGarrison);
+    BIND(AttackSettlement);
+    BIND(WithdrawSettlement);
+    BIND(OrderLiberation);
+    BIND(DamageOccupiers);
+    BIND(LairNeedsSweep);
+    BIND(LairSwept);
+    BIND(SweepPendingCount);
+    BIND(LocationWithin);
+    // Walks the process lists: must run on the main thread, not a VM tasklet.
+    a_vm->BindNativeMethod(kScript, "SweepTargets", SweepTargets, false);
     BIND(NoteMod);
     BIND(LairWithLootNear);
     BIND(TakeLootItems);

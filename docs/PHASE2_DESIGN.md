@@ -73,8 +73,6 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
 - Zones of quest factions (`faction` brotherhood/railroad/institute in zones.json)
   only threaten while hostile or as a fading remnant. None exist yet: they need
   real positions (CK part D).
-- Open question for the owner: the Institute counts as hostile whenever its
-  faction is the player's enemy, which may be early in the game.
 
 ## Round 5: battles, plans, supply, checkpoints (owner's decisions 2026-10-31)
 - **Holotape only** (no terminal furniture): all orders and reports in the
@@ -114,20 +112,36 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
 - **Synth raids** start once the player has been to the Institute (MQ207
   Institutionalized, 0x229EC), hostile or destroyed rules as in round 4.
 
-## Open questions for the owner (2026-10-31, asked, not yet answered)
-1. Settlements captured by the enemy: proposed "occupied" state in our system only
-   (no recruits, no convoys to/from it, no supply; liberate by assault or by
-   clearing the occupiers in 3D), NOT changing real workshop ownership (SS2/WATM
-   risk). Owner to choose occupied vs real loss, and whether settlers vanish
-   while occupied. Frontline settlements get attacked; defense = the game's
-   workshop Defense rating + garrison + checkpoints.
-2. Lair taken by an ordered assault while the player is away (e.g. Corvega): when
-   the player walks in, generic (unnamed, non-quest) enemies are found dead.
-   Proposed, awaiting a yes.
-3. Player-led 3D assaults into interiors: followers through doors (CK), 4-6 at a
-   time, plans limited indoors; needs entry points (CK part D). Round 3.
+## Settlements and swept lairs (owner's decisions 2026-10-31)
+1. **Occupied, settlers stay.** A settlement that falls is occupied in our system
+   only: the workshop keeps its owner (no SS2/WATM risk) and its settlers stay. It
+   gives no recruits, sends and takes no convoys (crate error -7, convoys on the way
+   turn back, it drops off the crate's destination list) and feeds no one (supply).
+   Owned settlements within `frontlineGap` of an enemy sector are attacked at
+   doctrine attackPerDay x `settlementAttackRate`; same Defend / Withdraw menu as a
+   sector. Defense = workshop Defense rating x `defensePerRating` + settlers x
+   `settlerMilitia` (fighters) + garrison + checkpoints within homeRange + artillery.
+   Liberate by an ordered assault (holotape `LiberateNearest`) or in person:
+   walking in brings 3-8 occupiers out around the workbench (spawned, deleted
+   after); all dead = free, leaving early counts the dead as a share.
+2. **Lair taken by an ordered assault**: when the player walks in, generic enemies
+   (not unique, essential, protected or in a quest alias, hostile to the player)
+   are found dead; the sweep repeats while he stays inside, the lair is marked
+   cleared, and from then on a respawn is a counterattack as usual. No
+   counterattack fires before the sweep.
+3. **Interior assaults led by the player**: as proposed (followers through doors,
+   4-6 at a time, plans limited indoors), later, in round 3, after CK part D.
+
+## Open questions for the owner
+- The Institute counts as hostile whenever its faction is the player's enemy,
+  which may be early in the game (round 4).
 
 ## Status
+- Settlements + lair sweep code done 2026-10-31, installed, not yet seen in game
+  (save v8, 53 unit tests). No CK change needed. Console: DPLC:Debug
+  SettlementAttack / Occupy / Liberate / SettlementGarrison. In-game checks to do:
+  occupied settlement drops off the crate list; walking into it spawns occupiers;
+  an assault-taken lair is found with its generic enemies dead.
 - In game 2026-10-31: recruiting works (10 Minutemen after a day; bugs fixed: the
   General check is Taking Independence stage 1000 like the game's own QF_RR01, and
   recruiting refreshes on load and before simulating a time jump); an ordered

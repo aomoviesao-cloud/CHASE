@@ -377,6 +377,8 @@ string Function ErrorText(int aiError)
         return "Assign a carrier or walk it yourself."
     elseif aiError == -6
         return "Mules do not carry ambition."
+    elseif aiError == -7
+        return "(The enemy holds this settlement or the destination. Liberate it first.)"  ; placeholder for the writer
     endif
     return "Uplink dead. Blame the Pentagon.\n\n(See F4SE/DPLC.log.)"
 EndFunction

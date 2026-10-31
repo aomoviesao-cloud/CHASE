@@ -1021,6 +1021,194 @@ TEST(battles_survive_save_load) {
     if (x2 && y2) CHECK_NEAR(x2->enemy, y2->enemy, 1e-9);
 }
 
+// ------------------------------------------------------------------ settlements
+// Owner's decisions 2026-10-31: a fallen settlement is occupied in our system only
+// (settlers stay, the workshop keeps its owner); a lair taken by an ordered assault
+// is swept (generic enemies found dead) when the player first walks in.
+
+namespace {
+Balance noAmbushBalance() {
+    Balance b = quietBalance();
+    b.ambushPerHour.fill(0.0);
+    b.attritionPerHour.fill(0.0);
+    return b;
+}
+}  // namespace
+
+TEST(fallen_settlement_is_occupied_and_cut_off) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    b.manpowerPerSettlementDay = 1.0;
+    LogisticsSim sim(g, b, 4);
+    sim.threat().zones().push_back(gunnerZone("gz", {60000, 0}));  // next to the depot
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    const NodeIndex depot = g.find("depot");
+
+    CHECK(sim.attackSettlement("depot"));
+    CHECK(!sim.attackSettlement("depot"));  // already coming
+    auto ev = sim.drainEvents();
+    CHECK(ev.size() == 1 && ev[0].type == EventType::SettlementAttacked);
+    CHECK(ev[0].node == depot && ev[0].faction == "gunners" && ev[0].zone == 0);
+    CHECK_NEAR(ev[0].holdHours, b.zoneHoldHours, 1e-9);
+
+    // Nobody defends it. A convoy on its way there turns back when it falls.
+    sim.advance(3.0);
+    CHECK(sim.dispatch(order("sanctuary", "depot", someCargo())));
+    sim.advance(4.0);
+    CHECK(sim.isOccupied(depot));
+    CHECK(sim.settlement("depot")->occupiers >= 1.0);
+    CHECK(sim.caravans().empty());
+    bool occupied = false, turned = false;
+    for (const auto& e : sim.drainEvents()) {
+        occupied |= e.type == EventType::SettlementOccupied && e.node == depot && !e.flag;
+        turned |= e.type == EventType::Cancelled && e.node == g.find("sanctuary");
+    }
+    CHECK(occupied && turned);
+
+    // No convoys to or from it, no recruits, no supply; no garrison can go there.
+    CHECK(sim.dispatch(order("sanctuary", "depot", someCargo())).error == DispatchError::Occupied);
+    CHECK(sim.dispatch(order("depot", "sanctuary", someCargo())).error == DispatchError::Occupied);
+    sim.setRecruitment(2, 0.0);
+    const double before = sim.manpower();
+    sim.advance(24.0);
+    CHECK_NEAR(sim.manpower() - before, 1.0, 1e-6);  // Sanctuary only
+    CHECK_NEAR(sim.supplyAt(g.node(depot).pos), b.outOfSupply, 1e-12);
+    CHECK_NEAR(sim.assignSettlementGarrison("depot", 1.0), 0.0, 1e-12);
+    CHECK(sim.occupiedCount() == 1);
+
+    // An ordered assault frees it; the victors stay as its garrison.
+    sim.returnTroops(40.0);
+    CHECK(!sim.orderLiberation("sanctuary", 10, 0, BattlePlan::Frontal).has_value());  // not occupied
+    CHECK(sim.orderLiberation("depot", 30, 0, BattlePlan::Flank).has_value());
+    sim.advance(12.0);
+    CHECK(!sim.isOccupied(depot));
+    CHECK(sim.settlement("depot")->garrison > 20.0);
+    bool liberated = false;
+    for (const auto& e : sim.drainEvents()) liberated |= e.type == EventType::SettlementLiberated && e.node == depot;
+    CHECK(liberated);
+    CHECK(sim.dispatch(order("sanctuary", "depot", someCargo())));
+}
+
+TEST(settlement_defense_withdraw_and_3d_liberation) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    LogisticsSim sim(g, b, 6);
+    sim.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    sim.threat().rebuild();
+    const NodeIndex depot = g.find("depot");
+
+    // Walls, settlers and a garrison hold.
+    CHECK(sim.setSettlementDefense("depot", 80.0, 10.0));
+    sim.returnTroops(10.0);
+    CHECK_NEAR(sim.assignSettlementGarrison("depot", 10.0), 10.0, 1e-12);
+    CHECK(sim.attackSettlement("depot"));
+    CHECK(sim.drainEvents()[0].winChance > 0.6);
+    sim.advance(b.zoneHoldHours + 14.0);
+    CHECK(!sim.isOccupied(depot));
+    const double garrison = sim.settlement("depot")->garrison;
+    CHECK(garrison > 0.0 && garrison <= 10.0);
+    bool held = false;
+    for (const auto& e : sim.drainEvents()) held |= e.type == EventType::SettlementHeld;
+    CHECK(held);
+
+    // Withdraw: occupied at once, the garrison marches home.
+    CHECK(sim.attackSettlement("depot"));
+    const double pool = sim.manpower();
+    CHECK(sim.withdrawSettlement("depot"));
+    CHECK(sim.isOccupied(depot));
+    CHECK_NEAR(sim.manpower(), pool + garrison, 1e-9);
+    CHECK(!sim.withdrawSettlement("depot"));
+    bool withdrawn = false;
+    for (const auto& e : sim.drainEvents()) withdrawn |= e.type == EventType::SettlementOccupied && e.flag;
+    CHECK(withdrawn);
+
+    // Survives a save.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim restored(g, b, 1);
+    restored.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(r.atEnd());
+    CHECK(restored.isOccupied(depot));
+    CHECK_NEAR(restored.settlement("depot")->occupiers, sim.settlement("depot")->occupiers, 1e-12);
+    CHECK_NEAR(restored.settlement("depot")->defenseRating, 80.0, 1e-12);
+    CHECK(restored.settlement("depot")->attacker == "gunners");
+
+    // The player fights them in 3D: half killed, then the rest.
+    const double occupiers = restored.settlement("depot")->occupiers;
+    CHECK(restored.damageOccupiers("depot", 0.5));
+    CHECK(restored.isOccupied(depot));
+    CHECK_NEAR(restored.settlement("depot")->occupiers, occupiers * 0.5, 1e-9);
+    CHECK(restored.damageOccupiers("depot", 1.0));
+    CHECK(!restored.isOccupied(depot));
+    CHECK(!restored.damageOccupiers("depot", 1.0));
+}
+
+TEST(only_owned_frontline_settlements_are_attacked) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    for (auto& d : b.doctrines) d.attackPerDay = 0.25;
+    b.settlementAttackRate = 1.0;
+    LogisticsSim sim(g, b, 9);
+    sim.threat().zones().push_back(gunnerZone("gz", {60000, 0}));  // depot frontline, sanctuary rear
+    sim.threat().rebuild();
+    sim.setSettlementDefense("depot", 500.0, 20.0);  // holds every time
+    sim.setSettlementDefense("sanctuary", 500.0, 20.0);
+
+    int depot = 0, sanctuary = 0;
+    auto run = [&](int days) {
+        for (int h = 0; h < days * 24; ++h) {
+            sim.advance(1.0);
+            for (const auto& e : sim.drainEvents()) {
+                if (e.type != EventType::SettlementAttacked) continue;
+                (e.node == g.find("depot") ? depot : sanctuary) += 1;
+            }
+        }
+    };
+    run(40);
+    CHECK(depot == 0 && sanctuary == 0);  // not ours: the game's own business
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    run(80);
+    CHECK(depot > 0);
+    CHECK(sanctuary == 0);
+    CHECK(!sim.isOccupied(g.find("depot")));
+}
+
+TEST(assault_taken_lair_waits_for_the_player_sweep) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(60.0);
+    CHECK(sim.orderAssault(0, 40, 0, BattlePlan::Flank).has_value());
+    sim.advance(12.0);
+    CHECK(sim.threat().zones()[0].playerHeld);
+    CHECK(sim.lairNeedsSweep("lair"));
+    CHECK(!sim.lairRespawned("lair"));  // the game never cleared it: no counterattack
+
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim restored(g, b);
+    restored.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(restored.lairNeedsSweep("lair"));
+
+    CHECK(restored.lairSwept("lair"));
+    CHECK(!restored.lairNeedsSweep("lair"));
+    CHECK(!restored.lairSwept("lair"));
+    CHECK(restored.lairRespawned("lair"));  // from now on a respawn is a counterattack
+
+    // Cleared by the player in person: nothing to sweep.
+    LogisticsSim cleared(g, b);
+    cleared.threat().zones().push_back(raiderZone());
+    CHECK(cleared.lairCleared("lair"));
+    CHECK(!cleared.lairNeedsSweep("lair"));
+}
+
 // Saves from before the war layer still load; a lair cleared in v2 is now held.
 TEST(old_saves_still_load) {
     RoadGraph g = makeGraph();

@@ -106,7 +106,8 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
     } else if (b.round >= spec.maxRounds) {
         // Time is up: a defender held; a raid that hurt them more than us did its
         // job; an attack falls back.
-        const bool defending = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense;
+        const bool defending = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense ||
+                               b.kind == BattleKind::SettlementDefense;
         const double theyLost = b.startEnemy - b.enemy;
         const double weLost = b.startMinutemen + b.startSynths - b.ours();
         const bool raidDone = (b.kind == BattleKind::Raid || b.kind == BattleKind::Spoiling) && theyLost > weLost;

@@ -11,8 +11,9 @@ in-game text are in English.
   JSON config, terminal reports, Phase 2 war layer (sectors held until retaken,
   frontline, faction doctrine, counterattacks, defend/withdraw, manpower,
   garrisons), escorts (rank rule, morale), quest factions/remnants, battles in
-  rounds (battle.hpp: plans, enemy learning, supply, checkpoints, commanders).
-  49 unit tests (sanitizers last run before the war layer).
+  rounds (battle.hpp: plans, enemy learning, supply, checkpoints, commanders),
+  occupied settlements and liberation, assault-taken lair sweep.
+  53 unit tests (sanitizers last run before the war layer).
 - `plugin/` — F4SE DLL on libxse CommonLibF4 (git submodule `plugin/lib/commonlibf4`,
   built with xmake). Co-save, Papyrus natives. **Compiles (AE 1.11.x); loads in
   game (Level 1 passed 2026-10-26 on 1.11.240, F4SE 0.7.9).**
@@ -30,7 +31,7 @@ cycling, cargo seen in the workbench). Mod detection is logged. **Phase 2** is
 agreed with the owner: `docs/PHASE2_DESIGN.md` (territory/frontline war, faction
 doctrine, Minutemen manpower, escorts by faction, player-led assaults; Brahmin
 only). Round 1 (war layer) code done 2026-10-30, not yet seen in game; the owner
-did CK part E 2026-10-30 (`QUEST_VERSION` 3); the attack menu works in game. Round 2 (escorts) code done 2026-10-30, waits for CK part F. Rounds 4 (quest factions) and 5 (battles in rounds) code done 2026-10-31; recruiting and an ordered assault seen working in game 2026-10-31. **Next session: read the 'Open questions' and 'Status' in docs/PHASE2_DESIGN.md first.** Console test commands: DPLC:Debug (War, Troops, Assault, Raid, Battles, Recruit...). CK part D
+did CK part E 2026-10-30 (`QUEST_VERSION` 3); the attack menu works in game. Round 2 (escorts) code done 2026-10-30, waits for CK part F. Rounds 4 (quest factions) and 5 (battles in rounds) code done 2026-10-31; recruiting and an ordered assault seen working in game 2026-10-31. Owner answered the 3 open questions 2026-10-31 (occupied settlements in our system only, settlers stay; assault-taken lairs swept of generic enemies; interior assaults later): code done, installed, 53 tests, not yet seen in game. **Next session: read the 'Open questions' and 'Status' in docs/PHASE2_DESIGN.md first.** Console test commands: DPLC:Debug (War, Troops, Assault, Raid, Battles, Recruit...). CK part D
 (real coordinates) is still needed before the 3D parts.
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the

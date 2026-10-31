@@ -238,6 +238,39 @@ Function Battles() global
     Debug.MessageBox(DPLC:Plugin.BattleReport())
 EndFunction
 
+; Settlements (owner's decision 2026-10-31): occupied in our system only; settlers stay.
+;     cgf "DPLC:Debug.SettlementAttack" "sanctuary"     (attack coming now: the menu)
+;     cgf "DPLC:Debug.Occupy" "sanctuary"               (falls at once, to test liberating)
+;     cgf "DPLC:Debug.Liberate" "sanctuary" 10 1        (10 Minutemen, flank)
+;     cgf "DPLC:Debug.SettlementGarrison" "sanctuary" 5
+Function SettlementAttack(string asNode = "sanctuary") global
+    if !DPLC:Plugin.AttackSettlement(asNode)
+        Debug.MessageBox("DPLC: " + asNode + " is not a settlement node, is occupied or under attack already, or no enemy sector is active.")
+    endif
+EndFunction
+
+Function Occupy(string asNode = "sanctuary") global
+    if !DPLC:Plugin.AttackSettlement(asNode) || !DPLC:Plugin.WithdrawSettlement(asNode)
+        Debug.MessageBox("DPLC: could not occupy " + asNode + ".")
+        return
+    endif
+    Debug.MessageBox(DPLC:Plugin.WarReport())
+EndFunction
+
+Function Liberate(string asNode = "sanctuary", float afMinutemen = 10.0, int aiPlan = 1) global
+    int id = DPLC:Plugin.OrderLiberation(asNode, afMinutemen, 0.0, aiPlan)
+    if id <= 0
+        Debug.MessageBox("Refused: " + asNode + " is not occupied, a battle is under way there, or no soldiers.\n\n" + DPLC:Plugin.WarReport())
+        return
+    endif
+    Debug.MessageBox("Liberation: battle #" + id + "\n\n" + DPLC:Plugin.BattleReport())
+EndFunction
+
+Function SettlementGarrison(string asNode = "sanctuary", float afTroops = 5.0) global
+    float moved = DPLC:Plugin.AssignSettlementGarrison(asNode, afTroops)
+    Debug.MessageBox("Moved " + moved + " soldiers.\n\n" + DPLC:Plugin.WarReport())
+EndFunction
+
 Function Status() global
     if !DPLC:Plugin.Initialize()
         Debug.MessageBox("DPLC: plugin not loaded. Check F4SE/DPLC.log")

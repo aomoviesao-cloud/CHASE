@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace dplc {
 
@@ -12,6 +13,8 @@ constexpr double kEps = 1e-9;
 
 LogisticsSim::LogisticsSim(const RoadGraph& graph, const Balance& balance, std::uint64_t seed)
     : graph_(graph), balance_(balance), threat_(graph, balance), rng_(seed) {
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
+        if (graph_.node(n).kind == NodeKind::Settlement) settlements_.push_back({n});
     threat_.rebuild();
 }
 
@@ -158,6 +161,10 @@ DispatchResult LogisticsSim::dispatch(const DispatchOrder& order) {
     }
     if (a == b) {
         result.error = DispatchError::SameNode;
+        return result;
+    }
+    if (isOccupied(a) || isOccupied(b)) {
+        result.error = DispatchError::Occupied;
         return result;
     }
     if (order.carrierCount == 0) {
@@ -394,7 +401,8 @@ bool LogisticsSim::lairRespawned(const std::string& lairId) {
     const int zi = zoneOfLair(graph_.find(lairId));
     if (zi < 0) return false;
     const auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
-    if (!z.playerHeld || z.underAttack) return false;
+    // Taken by an assault the player has not seen yet: the game never cleared it.
+    if (!z.playerHeld || z.underAttack || z.sweepPending) return false;
     startZoneAttack(zi, 1.0);
     return true;
 }
@@ -476,6 +484,7 @@ void LogisticsSim::loseZone(int zone, bool withdrawn) {
     z.playerHeld = false;
     z.underAttack = false;
     z.playerDefending = false;
+    z.sweepPending = false;
     z.strayUntil = 0.0;
     z.modifier = 1.0;
     threat_.rebuild();
@@ -546,9 +555,11 @@ void LogisticsSim::returnTroops(double troops) {
 }
 
 void LogisticsSim::stepWar(double dt) {
+    // Occupied settlements are still owned in the game, but give no recruits.
+    const int recruiting = std::max(0, recruitSettlements_ - occupiedCount());
     manpower_ = std::min(balance_.manpowerCap,
                          manpower_ + dt / 24.0 * balance_.manpowerPerSettlementDay *
-                                         recruitSettlements_ * (1.0 + recruitBonus_));
+                                         recruiting * (1.0 + recruitBonus_));
     if (synthProduction_) returnSynths(dt / 24.0 * balance_.synthPerDay);
     auto& zones = threat_.zones();
     bool changed = false;
@@ -618,6 +629,256 @@ void LogisticsSim::stepWar(double dt) {
         }
     }
     if (changed) threat_.rebuild();
+    stepSettlements(dt);
+}
+
+// ---------------------------------------------------------------- settlements
+
+const SettlementState* LogisticsSim::settlement(const std::string& nodeId) const {
+    const NodeIndex n = graph_.find(nodeId);
+    for (const auto& s : settlements_)
+        if (s.node == n) return &s;
+    return nullptr;
+}
+
+SettlementState* LogisticsSim::findSettlement(const std::string& nodeId) {
+    return const_cast<SettlementState*>(std::as_const(*this).settlement(nodeId));
+}
+
+bool LogisticsSim::isOccupied(NodeIndex n) const {
+    for (const auto& s : settlements_)
+        if (s.node == n) return s.occupied;
+    return false;
+}
+
+int LogisticsSim::occupiedCount() const {
+    int n = 0;
+    for (const auto& s : settlements_) n += s.occupied ? 1 : 0;
+    return n;
+}
+
+bool LogisticsSim::setSettlementDefense(const std::string& nodeId, double rating, double settlers) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s) return false;
+    s->defenseRating = std::max(0.0, rating);
+    s->settlers = std::max(0.0, settlers);
+    return true;
+}
+
+double LogisticsSim::assignSettlementGarrison(const std::string& nodeId, double troops) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || s->occupied) return 0.0;
+    const double moved = troops >= 0.0 ? std::min(troops, manpower_) : -std::min(-troops, s->garrison);
+    manpower_ -= moved;
+    s->garrison += moved;
+    return moved;
+}
+
+// The strongest active enemy sector whose edge is within frontlineGap, or -1 (rear).
+int LogisticsSim::settlementFront(NodeIndex n) const {
+    const Vec2 p = graph_.node(n).pos;
+    const auto& zones = threat_.zones();
+    int best = -1;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (z.playerHeld || z.activity <= 0.0 || distance(z.center, p) - z.radius > balance_.frontlineGap) continue;
+        if (best < 0 || z.strength * z.modifier > zones[best].strength * zones[best].modifier)
+            best = static_cast<int>(i);
+    }
+    return best;
+}
+
+// Walls and turrets, the settlers manning them, the garrison and checkpoints nearby.
+double LogisticsSim::settlementDefense(const SettlementState& s) const {
+    const Vec2 p = graph_.node(s.node).pos;
+    double defense = s.defenseRating * balance_.defensePerRating +
+                     (s.garrison + s.settlers * balance_.settlerMilitia) * balance_.troopPower +
+                     artilleryAt(p);
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange)
+            defense += cp.strength * balance_.checkpointDefense;
+    return defense;
+}
+
+bool LogisticsSim::settlementInBattle(NodeIndex n) const {
+    for (const auto& b : battles_)
+        if (b.node == n && b.outcome == BattleOutcome::Ongoing &&
+            (b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::Liberation))
+            return true;
+    return false;
+}
+
+void LogisticsSim::emitSettlement(EventType type, const SettlementState& s, bool flag) {
+    SimEvent e;
+    e.type = type;
+    e.time = now_;
+    e.node = s.node;
+    e.pos = graph_.node(s.node).pos;
+    e.zone = s.attackerZone;
+    e.faction = s.attacker;
+    e.flag = flag;
+    if (type == EventType::SettlementAttacked) {
+        e.holdHours = s.attackDeadline - now_;
+        const double defense = settlementDefense(s);
+        e.winChance = defense + s.attackPower > 0.0 ? defense / (defense + s.attackPower) : 0.0;
+    }
+    emit(std::move(e));
+}
+
+void LogisticsSim::startSettlementAttack(SettlementState& s, int zone) {
+    const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
+    s.underAttack = true;
+    s.attackerZone = zone;
+    s.attacker = z.faction;
+    s.attackDeadline = now_ + balance_.zoneHoldHours;
+    const Vec2 p = graph_.node(s.node).pos;
+    for (const auto& cp : threat_.checkpoints())  // a checkpoint sees them coming
+        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange) {
+            s.attackDeadline += balance_.checkpointWarningHours;
+            break;
+        }
+    s.attackPower = z.strength * z.modifier * z.activity * (1.0 - z.suppression) * balance_.attackPerStrength *
+                    balance_.doctrine(z.faction).attackMult * balance_.settlementAttackPower;
+    emitSettlement(EventType::SettlementAttacked, s);
+}
+
+bool LogisticsSim::attackSettlement(const std::string& nodeId) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || s->occupied || s->underAttack || settlementInBattle(s->node)) return false;
+    int zone = settlementFront(s->node);
+    if (zone < 0) {  // console tests: the nearest active enemy sector, however far
+        const auto& zones = threat_.zones();
+        double bestDist = 0.0;
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            if (zones[i].playerHeld || zones[i].activity <= 0.0) continue;
+            const double d = distance(zones[i].center, graph_.node(s->node).pos);
+            if (zone < 0 || d < bestDist) {
+                zone = static_cast<int>(i);
+                bestDist = d;
+            }
+        }
+    }
+    if (zone < 0) return false;
+    startSettlementAttack(*s, zone);
+    return true;
+}
+
+// The attack arrives: garrison and settlers fight from behind the walls, in rounds.
+void LogisticsSim::defendSettlement(SettlementState& s) {
+    Battle b;
+    b.kind = BattleKind::SettlementDefense;
+    b.zone = s.attackerZone;
+    b.node = s.node;
+    b.faction = s.attacker;
+    b.pos = graph_.node(s.node).pos;
+    const double militia = s.settlers * balance_.settlerMilitia;
+    b.minutemen = s.garrison + militia;
+    b.morale = b.minutemen > 0.0
+                   ? (s.garrison * (balance_.moraleMinutemen + recruitBonus_ * balance_.moraleProgressBonus) +
+                      militia * balance_.moraleSettler) / b.minutemen
+                   : balance_.moraleSettler;
+    b.artillery = artilleryAt(b.pos);
+    b.fixedDefense = std::max(0.0, settlementDefense(s) - b.minutemen * balance_.troopPower - b.artillery);
+    b.supply = 1.0;  // at home
+    b.enemy = enemyTroops(s.attackPower);
+    b.plan = b.artillery > 0.0 ? BattlePlan::Barrage : BattlePlan::Frontal;
+    s.underAttack = false;
+    startBattle(b);
+}
+
+void LogisticsSim::occupy(SettlementState& s, const std::string& faction, double occupiers, bool withdrawn) {
+    s.occupied = true;
+    s.underAttack = false;
+    s.attacker = faction;
+    s.occupiers = std::max(1.0, occupiers);
+    // Convoys on the way there turn back; ones leaving it carry on.
+    std::vector<CaravanId> turning;
+    for (const auto& c : caravans_)
+        if (c.destination == s.node && c.state == CaravanState::EnRoute) turning.push_back(c.id);
+    for (CaravanId id : turning) cancel(id);  // cancel() removes it from caravans_
+    emitSettlement(EventType::SettlementOccupied, s, withdrawn);
+}
+
+void LogisticsSim::liberate(SettlementState& s) {
+    s.occupied = false;
+    s.occupiers = 0.0;
+    s.underAttack = false;
+    emitSettlement(EventType::SettlementLiberated, s);
+    s.attacker.clear();
+    s.attackerZone = -1;
+}
+
+bool LogisticsSim::withdrawSettlement(const std::string& nodeId) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || !s->underAttack) return false;
+    returnTroops(s->garrison);  // the garrison marches out intact
+    s->garrison = 0.0;
+    occupy(*s, s->attacker, enemyTroops(s->attackPower), true);
+    return true;
+}
+
+std::optional<std::uint32_t> LogisticsSim::orderLiberation(const std::string& nodeId, double minutemen,
+                                                           double synths, BattlePlan plan) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || !s->occupied || plan >= BattlePlan::Count || settlementInBattle(s->node)) return std::nullopt;
+    minutemen = std::clamp(minutemen, 0.0, manpower_);
+    synths = std::clamp(synths, 0.0, synths_);
+    if (minutemen + synths < 1.0) return std::nullopt;
+    manpower_ -= minutemen;
+    synths_ -= synths;
+    Battle b;
+    b.kind = BattleKind::Liberation;
+    b.zone = s->attackerZone;
+    b.node = s->node;
+    b.faction = s->attacker;
+    b.pos = graph_.node(s->node).pos;
+    b.minutemen = minutemen;
+    b.synths = synths;
+    b.morale = balance_.moraleMinutemen + recruitBonus_ * balance_.moraleProgressBonus;
+    b.supply = supplyAt(b.pos);
+    b.artillery = artilleryAt(b.pos);
+    b.enemy = s->occupiers;
+    b.plan = plan;
+    return startBattle(b);
+}
+
+bool LogisticsSim::damageOccupiers(const std::string& nodeId, double share) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || !s->occupied || settlementInBattle(s->node)) return false;
+    s->occupiers *= 1.0 - std::clamp(share, 0.0, 1.0);
+    if (s->occupiers < 0.5) liberate(*s);
+    return true;
+}
+
+void LogisticsSim::stepSettlements(double dt) {
+    for (auto& s : settlements_) {
+        if (s.occupied || settlementInBattle(s.node)) continue;
+        if (s.underAttack) {
+            if (now_ >= s.attackDeadline) defendSettlement(s);
+            continue;
+        }
+        // Only settlements the player owns, and only on the frontline.
+        if (std::find(ownedSettlements_.begin(), ownedSettlements_.end(), s.node) == ownedSettlements_.end())
+            continue;
+        const int zone = settlementFront(s.node);
+        if (zone < 0) continue;
+        const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
+        const double perDay = balance_.doctrine(z.faction).attackPerDay * balance_.settlementAttackRate *
+                              z.activity * (1.0 - z.suppression);
+        if (perDay > 0.0 && rng_.chance(Rng::hazard(perDay / 24.0, dt))) startSettlementAttack(s, zone);
+    }
+}
+
+bool LogisticsSim::lairNeedsSweep(const std::string& lairId) const {
+    const int zi = zoneOfLair(graph_.find(lairId));
+    return zi >= 0 && threat_.zones()[static_cast<std::size_t>(zi)].sweepPending;
+}
+
+bool LogisticsSim::lairSwept(const std::string& lairId) {
+    const int zi = zoneOfLair(graph_.find(lairId));
+    if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].sweepPending) return false;
+    threat_.zones()[static_cast<std::size_t>(zi)].sweepPending = false;
+    return true;
 }
 
 // ---------------------------------------------------------------- simulation
@@ -848,6 +1109,20 @@ void LogisticsSim::raid(Caravan& c, GameHours when) {
 }
 
 void LogisticsSim::deliver(Caravan& c, GameHours when) {
+    if (isOccupied(c.destination)) {  // taken while it was on the way: it turns back
+        SimEvent e;
+        e.type = EventType::Cancelled;
+        e.caravan = c.id;
+        e.time = when;
+        e.pos = graph_.node(c.destination).pos;
+        e.node = c.origin;
+        e.cargo = c.cargo;
+        emit(std::move(e));
+        returnTroops(c.escortTroops);
+        returnSynths(c.escortSynths);
+        finished_.push_back(c.id);
+        return;
+    }
     ++stats_.delivered;
     stats_.weightDelivered += c.cargo.totalWeight();
     SimEvent e;
@@ -902,11 +1177,11 @@ void LogisticsSim::setOwnedSettlements(const std::vector<std::string>& nodeIds) 
 
 double LogisticsSim::supplyAt(Vec2 p) const {
     for (NodeIndex n : ownedSettlements_)
-        if (distance(graph_.node(n).pos, p) <= balance_.homeRange) return 1.0;
+        if (!isOccupied(n) && distance(graph_.node(n).pos, p) <= balance_.homeRange) return 1.0;
     for (const auto& cp : threat_.checkpoints())  // relays
         if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange) return 1.0;
     for (NodeIndex n = 0; n < lastDelivery_.size() && n < graph_.nodeCount(); ++n)  // depots
-        if (lastDelivery_[n] >= 0.0 && now_ - lastDelivery_[n] <= balance_.depotDays * 24.0 &&
+        if (lastDelivery_[n] >= 0.0 && now_ - lastDelivery_[n] <= balance_.depotDays * 24.0 && !isOccupied(n) &&
             distance(graph_.node(n).pos, p) <= 2.0 * balance_.homeRange)
             return 1.0;
     return balance_.outOfSupply;
@@ -1158,6 +1433,9 @@ void LogisticsSim::finishBattle(Battle& b) {
             if (won && zoneOk) {
                 takeZone(b.zone, b.enemyRouted || b.plan == BattlePlan::Encircle);
                 zones[b.zone].garrison += b.minutemen;  // the victors hold it
+                // The game never saw this lair cleared: when the player walks in, its
+                // generic enemies are found dead (game layer, lairNeedsSweep).
+                zones[b.zone].sweepPending = true;
                 returnSynths(b.synths);
             } else {
                 returnTroops(b.minutemen);
@@ -1201,6 +1479,42 @@ void LogisticsSim::finishBattle(Battle& b) {
                     threat_.rebuild();
                 }
                 break;
+            }
+            break;
+        }
+        case BattleKind::SettlementDefense:
+        case BattleKind::Liberation: {
+            SettlementState* s = nullptr;
+            for (auto& st : settlements_)
+                if (st.node == b.node) s = &st;
+            if (!s) {
+                returnTroops(b.minutemen);
+                returnSynths(b.synths);
+                break;
+            }
+            if (b.kind == BattleKind::SettlementDefense) {
+                // Survivors: soldiers by their share of the defenders (settlers stay home).
+                const double militia = s->settlers * balance_.settlerMilitia;
+                const double soldiers = b.startMinutemen > 0.0
+                                            ? b.minutemen * std::clamp(1.0 - militia / b.startMinutemen, 0.0, 1.0)
+                                            : 0.0;
+                s->garrison = 0.0;
+                returnSynths(b.synths);
+                if (won) {
+                    s->garrison = soldiers;
+                    emitSettlement(EventType::SettlementHeld, *s);
+                } else {
+                    returnTroops(soldiers);
+                    occupy(*s, b.faction, b.enemy, b.outcome == BattleOutcome::Withdrew);
+                }
+            } else if (won) {
+                liberate(*s);
+                s->garrison += b.minutemen;  // the victors stay
+                returnSynths(b.synths);
+            } else {
+                s->occupiers = std::max(1.0, b.enemy);
+                returnTroops(b.minutemen);
+                returnSynths(b.synths);
             }
             break;
         }
@@ -1338,6 +1652,7 @@ void LogisticsSim::reset() {
     lastDelivery_.assign(graph_.nodeCount(), -1.0);
     commander_ = FieldCommander::None;
     commanderWoundedUntil_ = 0.0;
+    for (auto& s : settlements_) s = SettlementState{s.node};
     updateZoneActivity();
     threat_.rebuild();
 }
@@ -1531,6 +1846,23 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.u8(static_cast<std::uint8_t>((b.playerPresent ? 1 : 0) | (b.retreatOrdered ? 2 : 0) |
                                        (b.backfire ? 4 : 0) | (b.enemyRouted ? 8 : 0)));
         w.u32(static_cast<std::uint32_t>(b.round));
+    }
+
+    // v8: lairs taken by assault the player has not walked into, settlements.
+    std::uint32_t sweeps = 0;
+    for (const auto& z : threat_.zones()) sweeps += z.sweepPending ? 1u : 0u;
+    w.u32(sweeps);
+    for (const auto& z : threat_.zones())
+        if (z.sweepPending) w.str(z.id);
+    w.u32(static_cast<std::uint32_t>(settlements_.size()));
+    for (const auto& s : settlements_) {
+        w.str(nodeId(graph_, s.node));
+        for (double v : {s.defenseRating, s.settlers, s.garrison, s.attackDeadline, s.attackPower, s.occupiers})
+            w.f64(v);
+        w.u8(static_cast<std::uint8_t>((s.underAttack ? 1 : 0) | (s.occupied ? 2 : 0)));
+        w.str(s.attackerZone >= 0 && static_cast<std::size_t>(s.attackerZone) < threat_.zones().size()
+                  ? threat_.zones()[s.attackerZone].id : std::string());
+        w.str(s.attacker);
     }
 }
 
@@ -1774,7 +2106,7 @@ bool LogisticsSim::load(ByteReader& r) {
                               &b.startMinutemen, &b.startSynths, &b.startEnemy})
                 if (!r.f64(*v)) return fail();
             if (!r.u8(plan) || !r.u8(pending) || !r.u8(flags) || !r.u32(round)) return fail();
-            if (kind > static_cast<std::uint8_t>(BattleKind::Spoiling) || plan >= kBattlePlanCount ||
+            if (kind > static_cast<std::uint8_t>(BattleKind::Liberation) || plan >= kBattlePlanCount ||
                 pending >= kBattlePlanCount)
                 return fail();
             b.kind = static_cast<BattleKind>(kind);
@@ -1789,6 +2121,39 @@ bool LogisticsSim::load(ByteReader& r) {
             b.node = node.empty() ? kInvalidNode : graph_.find(node);
             if (!zone.empty() && b.zone < 0) continue;  // its sector left zones.json: drop it
             battles_.push_back(std::move(b));
+        }
+    }
+
+    if (version >= 8) {
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::string id;
+            if (!r.str(id)) return fail();
+            const int zi = findZone(id);
+            if (zi >= 0) threat_.zones()[static_cast<std::size_t>(zi)].sweepPending = true;
+        }
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            SettlementState s;
+            std::string node, zone;
+            std::uint8_t flags = 0;
+            if (!r.str(node)) return fail();
+            for (double* v : {&s.defenseRating, &s.settlers, &s.garrison, &s.attackDeadline, &s.attackPower, &s.occupiers})
+                if (!r.f64(*v)) return fail();
+            if (!r.u8(flags) || !r.str(zone) || !r.str(s.attacker)) return fail();
+            SettlementState* into = findSettlement(node);
+            if (!into) {  // left roads.json: its soldiers come home
+                returnTroops(s.garrison);
+                continue;
+            }
+            s.node = into->node;
+            s.underAttack = flags & 1;
+            s.occupied = flags & 2;
+            s.attackerZone = findZone(zone);
+            if (s.underAttack && s.attackerZone < 0) s.underAttack = false;  // its sector is gone
+            s.garrison = std::max(0.0, s.garrison);
+            s.occupiers = std::max(0.0, s.occupiers);
+            *into = std::move(s);
         }
     }
 
