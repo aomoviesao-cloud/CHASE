@@ -141,6 +141,36 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
    writer). Workshop ownership stays unchanged, so it still lists under DATA >
    Workshops.
 
+## Occupation, uprisings, reinforcements (owner's decisions 2026-10-31, NOT built)
+Seen in game 2026-10-31 at Warwick: settlers and turrets fight the spawned
+occupiers (the workshop is still the player's), which the owner finds unrealistic.
+Agreed, to build in packages after the CK work, testing each in game:
+- **A. Captives and uprisings.** During the liberation fight the settlers are
+  hidden (locked up) and turrets are off until liberated. Settlers may break out
+  and join the fight: chance when the occupiers are close to losing (half dead),
+  higher with settlement Happiness, higher when the player brings Minutemen.
+  Off-screen uprisings too: a small daily chance (Happiness, how long occupied),
+  win = liberated in the sim.
+- **B. The enemy acts.** Occupiers dig in (grow over time to a cap, faster near
+  their own sector); an occupied settlement is a base (roads around it more
+  dangerous, neighbours attacked); occupiers suppress uprisings by doctrine
+  (gunners strict, raiders lax, super mutants careless). **Reinforcements** by
+  doctrine: gunners and Brotherhood call them by radio from their nearest sector
+  (taken from that sector's strength), raiders none (a few drifters), super
+  mutants a few drawn by noise. Counterplay: kill the leader/radio man first,
+  our checkpoints between delay them, raiding their sector first means fewer.
+  Applies in 3D (a second wave walking in from their direction) and to every sim
+  battle.
+- **C. The occupation shows in 3D** (needs CK): `<Name> - OCCUPIED` map marker and
+  a Liberate quest objective (see 4. above), occupation set dressing from vanilla
+  objects (chosen by the owner/team), occupier patrols on nearby roads, radio
+  lines near it (writer). Workbench NOT locked (SS2/WATM risk).
+- **D. Vertibirds** (needs CK, much testing): Brotherhood reinforcements on foot
+  or by vertibird by importance; a vertibird shot down loses its troops.
+- Not decided: reprisal after a failed off-screen uprising (light: sim only, or
+  heavy: 1-2 settlers die), looting the workbench into the lair's loot ledger.
+- Not decided: lower `settlementAttackRate` while zones are placeholders.
+
 ## Open questions for the owner
 - The Institute counts as hostile whenever its faction is the player's enemy,
   which may be early in the game (round 4).

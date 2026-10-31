@@ -354,3 +354,25 @@ CK รุ่นนี้เลือก Global ในเงื่อนไขข
    **Properties** → **Auto-Fill All**
    (`DPLC_ConvoyEscortMenu` และ `DPLC_EscortLocker` ต้องมีค่า)
 2. **OK** → **OK** → **File → Save** → ปิด CK แล้วบอก Claude
+
+## G. เควสต์ Liberate สำหรับนิคมที่ถูกยึด (Phase 2)
+
+ทำให้นิคมที่ถูกยึดขึ้นเป็นเป้าหมายเควสต์ใน Pip-Boy พร้อมหมุดบนแผนที่และเข็มทิศ
+(การเปลี่ยนชื่อหมุดเป็น `<ชื่อ> - OCCUPIED` ทำใน DLL ไม่ต้องใช้ CK)
+
+⚠️ เปิด CK แบบ **B0** เท่านั้น (ห้ามทำ A0-A4)
+
+### G1. ช่องรายการนิคมที่ถูกยึด (Ref Collection Alias)
+1. ดับเบิลคลิก quest **DPLC_Controller** → แท็บ **Quest Aliases**
+2. คลิกขวาในตาราง → **New Ref Collection Alias**
+3. **Alias Name:** `OccupiedWorkshops`
+4. ติ๊ก **Optional** และ **Allow Reserved**, ช่องเติมค่า (Fill Type) ปล่อยว่าง → **OK**
+5. ตารางควรมี 13 แถว: แถวสุดท้ายคือ `OccupiedWorkshops` (ID 12) → ถ่ายรูปตารางส่งมา
+
+### G2. เป้าหมายเควสต์ 20
+1. แท็บ **Quest Objectives** → คลิกขวา → **New**
+2. **Objective Index:** `20`
+3. **Display Text:** `Liberate occupied settlements` (ข้อความชั่วคราว นักเขียนแก้ทีหลังได้)
+4. ช่อง **Quest Targets** คลิกขวา → **New** → **Target Alias:** `OccupiedWorkshops`
+5. **OK** → **OK**
+6. **File → Save** แล้วปิด CK แล้วบอก Claude (จะเปลี่ยน QUEST_VERSION เป็น 4 ให้ quest รับช่องใหม่)
