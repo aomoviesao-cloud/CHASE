@@ -75,7 +75,7 @@ Event OnActivate(ObjectReference akActionRef)
     DPLC:Controller ctl = DPLC_Controller as DPLC:Controller
     string origin = Origin()
     if !IsDestination(origin, DestinationNode)  ; never set, or no longer available
-        DestinationNode = DPLC:Plugin.DestinationAt(origin, 0)
+        DestinationNode = NextDestination(origin, "")
     endif
     ctl.SetChosenDestination(DestinationNode)
 
@@ -277,8 +277,10 @@ string Function Origin()
     return DPLC:Plugin.NearestSettlementId(GetPositionX(), GetPositionY(), SettlementRange)
 EndFunction
 
+; Occupied settlements are skipped here too: a crate outside the known settlements
+; (origin "") gets the full list from the plugin.
 bool Function IsDestination(string asOrigin, string asNode)
-    if asNode == ""
+    if asNode == "" || DPLC:Plugin.SettlementOccupied(asNode)
         return false
     endif
     int count = DPLC:Plugin.DestinationCount(asOrigin)
@@ -292,17 +294,27 @@ bool Function IsDestination(string asOrigin, string asNode)
     return false
 EndFunction
 
-; The destination after asNode in the list for asOrigin, wrapping to the first.
+; The free destination after asNode in the list for asOrigin, wrapping to the first
+; ("" = start from the first). "" if every one is occupied.
 string Function NextDestination(string asOrigin, string asNode)
     int count = DPLC:Plugin.DestinationCount(asOrigin)
+    int start = -1
     int i = 0
-    while i < count
+    while i < count && start < 0
         if DPLC:Plugin.DestinationAt(asOrigin, i) == asNode
-            return DPLC:Plugin.DestinationAt(asOrigin, (i + 1) % count)
+            start = i
         endif
         i += 1
     endwhile
-    return DPLC:Plugin.DestinationAt(asOrigin, 0)
+    int step = 1
+    while step <= count
+        string next = DPLC:Plugin.DestinationAt(asOrigin, (start + step) % count)
+        if !DPLC:Plugin.SettlementOccupied(next)
+            return next
+        endif
+        step += 1
+    endwhile
+    return ""
 EndFunction
 
 ; Returns the convoy id, or a negative error code from DPLC:Plugin.Dispatch.
@@ -313,7 +325,7 @@ int Function DispatchContents()
         return -1
     endif
     if !IsDestination(origin, DestinationNode)
-        DestinationNode = DPLC:Plugin.DestinationAt(origin, 0)  ; first available
+        DestinationNode = NextDestination(origin, "")  ; first available
     endif
 
     Form[] items = GetInventoryItems()
