@@ -153,7 +153,7 @@ Function Boot()
     RegisterForRemoteEvent(Game.GetPlayer(), "OnLocationChange")  ; lairs, see below
     NoteMods()
     RefreshOccupied()  ; map marker names are not saved by the game
-    SweepNoted = new string[0]  ; log waiting lairs again after each load
+    SweepDiagDone = false  ; log a waiting lair again after each load
     if DefendNode != "" && !DefendEngaged && DPLC:Plugin.SettlementUnderAttack(DefendNode)
         string node = DefendNode
         StartDefense(node, NodeLocation(node))  ; aliases are empty after a quest restart
@@ -1048,54 +1048,47 @@ EndFunction
 ; check never started). Interior cells load later, so the sweep only ends a game
 ; day after its last kill; the lair is then marked cleared for the game, so a later
 ; respawn is a counterattack as usual. A few lairs at most, one native call each.
-string[] SweepKillLairs  ; lairs where the sweep has killed someone
-float[] SweepKillDays    ; game day of that lair's last kill
+; Plain variables only (an earlier version kept per-lair arrays and silently did
+; nothing in game). One sweep is tracked at a time; there are only a few lairs.
+string SweepActive = ""        ; lair whose sweep has killed someone, "" if none
+float SweepLastKillDay = 0.0
 float SWEEP_DONE_DAYS = 1.0 Const
-string[] SweepNoted      ; lairs already logged as waiting since the last load
+bool SweepDiagDone = false     ; one diagnostic line per load (reset in Boot)
 
 Function CheckSweep()
-    if DPLC:Plugin.SweepPendingCount() <= 0 && (!SweepKillLairs || SweepKillLairs.Length == 0)
+    if DPLC:Plugin.SweepPendingCount() <= 0
+        SweepActive = ""
         return
-    endif
-    if !SweepKillLairs
-        SweepKillLairs = new string[0]
-        SweepKillDays = new float[0]
-    endif
-    if !SweepNoted
-        SweepNoted = new string[0]
     endif
     float today = Utility.GetCurrentGameTime()
     int count = DPLC:Plugin.LairCount()
     int i = 0
     while i < count
         string lair = DPLC:Plugin.LairAt(i)
-        int slot = SweepKillLairs.Find(lair)
         if DPLC:Plugin.LairNeedsSweep(lair)
-            if SweepNoted.Find(lair) < 0
-                SweepNoted.Add(lair)
-                DPLC:Plugin.NoteDiagnostic("Sweep waiting: " + lair)  ; once per lair and game load
-            endif
             Location lairLoc = NodeLocation(lair)
-            if lairLoc && SweepNow(lairLoc) > 0
-                if slot < 0
-                    SweepKillLairs.Add(lair)
-                    SweepKillDays.Add(today)
+            if !SweepDiagDone
+                SweepDiagDone = true
+                DPLC:Plugin.NoteDiagnostic("Sweep waiting: " + lair + ", location found " + (lairLoc != None) + ", active '" + SweepActive + "'")
+            endif
+            int killed = 0
+            if lairLoc
+                killed = SweepNow(lairLoc)
+            endif
+            if killed > 0
+                if SweepActive != lair
                     DPLC:Plugin.NoteDiagnostic("Sweep started: " + lair)
-                else
-                    SweepKillDays[slot] = today
                 endif
-            elseif slot >= 0 && today - SweepKillDays[slot] >= SWEEP_DONE_DAYS
+                SweepActive = lair
+                SweepLastKillDay = today
+            elseif SweepActive == lair && today - SweepLastKillDay >= SWEEP_DONE_DAYS
                 if lairLoc
                     lairLoc.SetCleared(true)
                 endif
                 DPLC:Plugin.LairSwept(lair)
                 DPLC:Plugin.NoteDiagnostic("Sweep done: " + lair)
-                SweepKillLairs.Remove(slot)
-                SweepKillDays.Remove(slot)
+                SweepActive = ""
             endif
-        elseif slot >= 0  ; lost again before the sweep ended
-            SweepKillLairs.Remove(slot)
-            SweepKillDays.Remove(slot)
         endif
         i += 1
     endwhile
