@@ -223,9 +223,11 @@ enemy can answer it, effects have caps, and every number lives in balance.json.
   map menu (Scaleform SWF opened by the DLL, art by the team) is the long-term
   goal, after CK part D. For now (owner's choice): each target choice moves a
   quest marker (objective 40) so the Pip-Boy map shows it.
-- *Code done 2026-10-31, waits for CK part C (`docs/CK_SETUP.md`):*
-  `DPLC:Holotape` (extends Terminal; one script on every menu, items by Item ID,
-  no fragments), order state and markers in `DPLC:Controller` (Holo* functions),
+- *Code and CK part C done 2026-10-31 (QUEST_VERSION 5), not yet seen in game:*
+  each menu item's fragment calls `DPLC:HoloMenu.Run(page, item)` (vanilla-only, so
+  the CK compiles the fragments; a Terminal-type script cannot go in a TERM's
+  script box), which reaches `DPLC:Controller.HoloRun` by name; order state and
+  markers in `DPLC:Controller` (Holo* functions),
   natives OrderTargets, ForecastOrder (the battle fought out in advance over the
   fog-of-war range, nothing changes), BattleIds, BattlePlace, BattleLine,
   LocationMarker. Minutemen only for now (no synths in orders).
