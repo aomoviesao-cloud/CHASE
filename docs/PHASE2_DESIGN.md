@@ -163,7 +163,9 @@ Agreed, to build in packages after the CK work, testing each in game:
   occupied, never while the player fights there or with no settlers. Rebels =
   settlers x `settlerMilitia` x (0.5 + Happiness/100); win chance = rebels /
   (rebels + occupiers); won = liberated, lost = rebels x `uprisingLoss` occupiers
-  die (no reprisal yet: undecided). Event 20 SettlementUprising (flag = won).
+  die and a heavy reprisal follows (owner's decision 2026-10-31): 1-2 generic
+  settlers are killed (Controller `Reprisal`; never unique, essential, companions
+  or followers). Event 20 SettlementUprising (flag = won).
   Console: `cgf "DPLC:Debug.Uprising" "<node>"`.
 - **B. The enemy acts.** Occupiers dig in (grow over time to a cap, faster near
   their own sector); an occupied settlement is a base (roads around it more
@@ -191,8 +193,8 @@ Agreed, to build in packages after the CK work, testing each in game:
   (e.g. super mutants wandering into a raider lair). The lair sweep then should
   kill only the lair's own faction; today it kills any generic hostile in the
   lair's Location while the sweep is open (up to a game day after its last kill).
-- Not decided: reprisal after a failed off-screen uprising (light: sim only, or
-  heavy: 1-2 settlers die), looting the workbench into the lair's loot ledger.
+- Decided 2026-10-31: heavy reprisal after a failed off-screen uprising (1-2
+  settlers die). Not decided: looting the workbench into the lair's loot ledger.
 - Not decided: lower `settlementAttackRate` while zones are placeholders.
 
 ## Open questions for the owner

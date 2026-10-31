@@ -743,7 +743,50 @@ Function OnSettlementEvent(int i, int aiType)
             Debug.Notification("Uprising at " + name + ": the " + enemy + " are out!")
         else
             Debug.Notification("Uprising at " + name + " crushed by the " + enemy + ".")
+            Reprisal(node, name)
         endif
+    endif
+EndFunction
+
+; Owner's decision 2026-10-31: a crushed uprising is punished hard. REPRISAL_MIN to
+; REPRISAL_MAX generic settlers die (never unique, essential, companions or the
+; player's followers); the workshop's own OnDeath handling removes them.
+int REPRISAL_MIN = 1 Const
+int REPRISAL_MAX = 2 Const
+
+Function Reprisal(string asNode, string asName)
+    ObjectReference workbench = NodeRef(asNode)
+    WorkshopScript ws = workbench as WorkshopScript
+    if !ws || !ws.WorkshopParent
+        return
+    endif
+    ObjectReference[] linked = workbench.GetRefsLinkedToMe(ws.WorkshopParent.WorkshopItemKeyword)
+    Actor[] victims = new Actor[0]
+    int k = 0
+    while k < linked.Length
+        Actor a = linked[k] as Actor
+        if a && (a as WorkshopNPCScript) && !(a as CompanionActorScript) && !a.IsDead() && !a.IsDisabled() && !a.IsEssential() && !a.IsPlayerTeammate()
+            ActorBase base = a.GetLeveledActorBase()
+            if base && !base.IsUnique() && victims.Length < 100
+                victims.Add(a)
+            endif
+        endif
+        k += 1
+    endwhile
+    int n = Utility.RandomInt(REPRISAL_MIN, REPRISAL_MAX)
+    if n > victims.Length
+        n = victims.Length
+    endif
+    int killed = 0
+    while killed < n
+        int pick = Utility.RandomInt(0, victims.Length - 1)
+        victims[pick].Kill()
+        victims.Remove(pick)
+        killed += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Reprisal at " + asNode + ": " + killed + " killed of " + (killed + victims.Length) + " generic settlers")
+    if killed > 0
+        Debug.Notification("Reprisal at " + asName + ": " + killed + " settlers killed.")
     endif
 EndFunction
 
