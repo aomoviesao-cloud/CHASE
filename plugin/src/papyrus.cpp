@@ -1292,7 +1292,8 @@ std::vector<std::int32_t> LastLootCounts(std::monostate) {
 RE::BSFixedString ThreatReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? threatReport(rt.Sim(), rt.Graph()).c_str() : "Uplink dead. Blame the Pentagon.";
+    // 6 roads (2 lines each): the message box must fit on the screen.
+    return rt.Loaded() ? threatReport(rt.Sim(), rt.Graph(), 6).c_str() : "Uplink dead. Blame the Pentagon.";
 }
 
 RE::BSFixedString ConvoyReport(std::monostate) {
@@ -1310,7 +1311,7 @@ RE::BSFixedString StatsReport(std::monostate) {
 RE::BSFixedString ChokepointReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? chokepointReport(rt.Graph()).c_str() : "Uplink dead. Blame the Pentagon.";
+    return rt.Loaded() ? chokepointReport(rt.Sim(), rt.Graph()).c_str() : "Uplink dead. Blame the Pentagon.";
 }
 
 }  // namespace

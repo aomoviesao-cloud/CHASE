@@ -215,19 +215,51 @@ std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
     return out;
 }
 
-std::string chokepointReport(const RoadGraph& graph, std::size_t maxLines) {
-    std::string out = "STRATEGIC CHOKEPOINTS\n";
-    auto cuts = graph.articulationPoints();
-    if (cuts.empty()) return out + "None. Every road has a detour.\n";
-    // Bridges first: they are the ones worth a checkpoint.
-    std::stable_sort(cuts.begin(), cuts.end(), [&](NodeIndex a, NodeIndex b) {
-        return (graph.node(a).kind == NodeKind::Bridge) > (graph.node(b).kind == NodeKind::Bridge);
+// Our checkpoints (with their men), then the chokepoints nobody holds yet, the most
+// dangerous first (worst Threat Index of the roads meeting there), bridges first on ties.
+std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines) {
+    std::string out = "CHECKPOINTS\n";
+    const auto& held = sim.threat().checkpoints();
+    std::size_t lines = 0;
+    if (held.empty()) {
+        out += "None established.\n";
+        ++lines;
+    }
+    for (const auto& cp : held) {
+        if (cp.node >= graph.nodeCount()) continue;
+        if (lines >= maxLines / 2) {
+            out += "...and more\n";
+            ++lines;
+            break;
+        }
+        out += fit("[HELD] " + graph.node(cp.node).name + ", " + fmt("%.0f", cp.troops) + " men", kTerminalWidth) + "\n";
+        ++lines;
+    }
+
+    struct Row {
+        NodeIndex node;
+        int level;
+    };
+    std::vector<Row> open;
+    for (NodeIndex n : graph.articulationPoints()) {
+        bool taken = false;
+        for (const auto& cp : held) taken |= cp.node == n;
+        if (taken) continue;
+        int level = 0;
+        for (EdgeIndex e : graph.edgesAt(n)) level = std::max(level, sim.threat().edgeIndex(e));
+        open.push_back({n, level});
+    }
+    std::stable_sort(open.begin(), open.end(), [&](const Row& a, const Row& b) {
+        if (a.level != b.level) return a.level > b.level;
+        return (graph.node(a.node).kind == NodeKind::Bridge) > (graph.node(b.node).kind == NodeKind::Bridge);
     });
-    std::size_t shown = 0;
-    for (NodeIndex n : cuts) {
-        if (shown++ >= maxLines) break;
-        const RoadNode& node = graph.node(n);
-        out += fit(std::string(node.kind == NodeKind::Bridge ? "[BRIDGE] " : "[ROAD]   ") + node.name,
+    out += "\nCHOKEPOINTS TO HOLD\n";
+    if (open.empty()) out += "None. Every chokepoint is held.\n";
+    for (const auto& r : open) {
+        if (lines++ >= maxLines) break;
+        const RoadNode& node = graph.node(r.node);
+        out += fit(std::string(node.kind == NodeKind::Bridge ? "[BRIDGE] " : "[ROAD]   ") + node.name + " [" +
+                       std::to_string(r.level) + "]",
                    kTerminalWidth) + "\n";
     }
     out += "\nFour men on the right bridge are\nworth a battalion in the wrong valley.\n";

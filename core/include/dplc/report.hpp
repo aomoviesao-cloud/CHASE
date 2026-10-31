@@ -13,7 +13,8 @@ inline constexpr std::size_t kTerminalWidth = 40;
 std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines = 12);
 std::string convoyReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines = 12);
 std::string statsReport(const LogisticsSim& sim);
-std::string chokepointReport(const RoadGraph& graph, std::size_t maxLines = 12);
+// Our checkpoints, then unheld chokepoints by danger.
+std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines = 10);
 // Sectors: owner, garrison, frontline, attacks. Plain lines, no Chase voice.
 std::string warReport(const LogisticsSim& sim, std::size_t maxLines = 12);
 // Battles under way: id, kind, sector, round, plan, men, morale.

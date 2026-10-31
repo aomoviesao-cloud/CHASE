@@ -1829,7 +1829,7 @@ TEST(reports_fit_the_terminal) {
     CHECK(sim.orderAssault(1, 10, 0, BattlePlan::FeignedRetreat).has_value());
     CHECK(battleReport(sim).find("Assault on a_rather_long") != std::string::npos);
     for (const std::string& text : {threatReport(sim, g), convoyReport(sim, g), statsReport(sim),
-                                    chokepointReport(g), warReport(sim), battleReport(sim)}) {
+                                    chokepointReport(sim, g), warReport(sim), battleReport(sim)}) {
         CHECK(!text.empty());
         std::size_t start = 0;
         while (start < text.size()) {
@@ -1840,7 +1840,17 @@ TEST(reports_fit_the_terminal) {
         }
     }
     CHECK(threatReport(sim, g).find("Raiders") != std::string::npos);
-    CHECK(chokepointReport(g).find("[BRIDGE] Old Bridge") != std::string::npos);
+    CHECK(chokepointReport(sim, g).find("[BRIDGE] Old Bridge") != std::string::npos);
+    CHECK(chokepointReport(sim, g).find("None established.") != std::string::npos);
+    // A checkpoint there: listed as held with its men, no longer one to hold.
+    CHECK(sim.addCheckpoint("bridge", 1.0).has_value());
+    const std::string cps = chokepointReport(sim, g);
+    CHECK(cps.find("[HELD] Old Bridge") != std::string::npos);
+    CHECK(cps.find("[BRIDGE] Old Bridge") == std::string::npos);
+    // The threat report stays short enough for a message box.
+    std::size_t rows = 0;
+    for (char c : threatReport(sim, g, 2)) rows += c == '\n';
+    CHECK(rows <= 2 * 2 + 5);
     CHECK(fit("abcdef", 4) == "abc.");
     CHECK(warReport(sim).find("OURS: Raider Camp") != std::string::npos);
     CHECK(warReport(sim).find("UNDER ATTACK in") != std::string::npos);
