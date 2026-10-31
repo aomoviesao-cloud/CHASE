@@ -113,8 +113,15 @@ void Runtime::AdvanceToGameDays(double gameDays) {
     if (!sim_) return;
     // The sim's clock is the game clock in hours and lives in the co-save, so time
     // passed since loading a save (e.g. sleeping before the first tick) is not lost.
-    if (sim_->advanceTo(gameDays * 24.0) > 0.0)
-        for (auto& e : sim_->drainEvents()) pending_.push_back(std::move(e));
+    if (sim_->advanceTo(gameDays * 24.0) > 0.0) {
+        for (auto& e : sim_->drainEvents()) {
+            if ((e.type == EventType::ZoneTaken || e.type == EventType::ZoneLost) && e.zone >= 0 &&
+                static_cast<std::size_t>(e.zone) < sim_->threat().zones().size())
+                Log(std::string(e.type == EventType::ZoneTaken ? "Sector taken: " : "Sector lost: ") +
+                    sim_->threat().zones()[static_cast<std::size_t>(e.zone)].id);
+            pending_.push_back(std::move(e));
+        }
+    }
 }
 
 void Runtime::Save(std::vector<std::uint8_t>& out) {

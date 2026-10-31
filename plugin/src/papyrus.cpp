@@ -706,20 +706,35 @@ bool LairNeedsSweep(std::monostate, RE::BSFixedString a_lair) {
 bool LairSwept(std::monostate, RE::BSFixedString a_lair) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() && rt.Sim().lairSwept(a_lair.c_str());
+    const bool ok = rt.Loaded() && rt.Sim().lairSwept(a_lair.c_str());
+    Log(std::string("Sweep closed: ") + a_lair.c_str() + (ok ? "" : " (was not waiting)"));
+    return ok;
 }
 
 bool RequestSweep(std::monostate, RE::BSFixedString a_lair) {  // console tests
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() && rt.Sim().requestSweep(a_lair.c_str());
+    const bool ok = rt.Loaded() && rt.Sim().requestSweep(a_lair.c_str());
+    Log(std::string("Sweep armed: ") + a_lair.c_str() + (ok ? "" : " (refused: not a lair we hold)"));
+    return ok;
 }
 
+// Logs whenever the number of lairs waiting for a sweep changes (diagnostics).
 std::int32_t SweepPendingCount(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     std::int32_t n = 0;
-    for (const auto& z : rt.Sim().threat().zones()) n += z.sweepPending ? 1 : 0;
+    std::string ids;
+    for (const auto& z : rt.Sim().threat().zones()) {
+        if (!z.sweepPending) continue;
+        ++n;
+        ids += " " + z.id;
+    }
+    static std::int32_t last = -1;
+    if (n != last) {
+        Log("Sweep check (Controller tick): " + std::to_string(n) + " waiting" + ids);
+        last = n;
+    }
     return n;
 }
 
