@@ -1310,7 +1310,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ResolveSettlementBattle);
     BIND(DamageAttackers);
     BIND(SettlementAttackers);
-    a_vm->BindNativeMethod(kScript, "MarkOccupied", MarkOccupied, false);  // main thread    BIND(LairNeedsSweep);
+    a_vm->BindNativeMethod(kScript, "MarkOccupied", MarkOccupied, false);  // main thread
+    BIND(LairNeedsSweep);
     BIND(LairSwept);
     BIND(SweepPendingCount);
     BIND(RequestSweep);
