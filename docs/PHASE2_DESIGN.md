@@ -282,6 +282,29 @@ enemy can answer it, effects have caps, and every number lives in balance.json.
   caught), smuggled arms by convoy, timed double attack (outside + inside),
   the enemy pulling troops from its sector to crush an uprising.
 
+### More enemy factions (owner's decisions 2026-10-31)
+- Only 4 sectors exist today (Phase 1 placeholders). More sectors need only the
+  LCTN id (`help <name> 4` in the console); a debug command will log the
+  Location's map marker position so centres become real coordinates.
+- **Feral ghouls** (agreed): an infestation, not an army. They ambush convoys but
+  carry nothing off (cargo stays on the road, recoverable), never counterattack
+  or occupy, drift back into a cleared sector over time (a checkpoint stops it),
+  more ambushes at night, Glowing Ones raise the danger and hurt escort morale.
+  Lexington is really ghoul ground (Super Duper Mart); undecided: Lexington
+  becomes ghouls, or both. Talking ghouls (Goodneighbor) are neutral.
+- **Mirelurks** (agreed): same system as ghouls, on coastal and river roads;
+  nests multiply unless destroyed.
+- **Deathclaws** (agreed): no sector; a rare roaming threat on any road, very
+  dangerous.
+- **The Forged** (agreed): raiders of Saugus Ironworks with fire weapons (burnt
+  cargo). The owner's idea fits the existing assault + sweep: an ordered assault
+  takes the sector, the sweep kills their generic fighters as the player walks
+  in (interior cells too, while the sweep is open), and Slag (unique, never
+  swept) is left for the player to finish; with him dead the base is broken.
+- **Triggermen**: cut (the gang is finished once Vault 114 is done).
+- Later: Rust Devils only if Automatron is installed; Children of Atom;
+  Nuka-World and Far Harbor factions (outside the Commonwealth).
+
 ### Army-wide morale (later)
 - Today morale exists per battle and per escort. Later: a streak of wins or
   losses moves the whole army's morale.
