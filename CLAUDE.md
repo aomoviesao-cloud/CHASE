@@ -30,7 +30,7 @@ cycling, cargo seen in the workbench). Mod detection is logged. **Phase 2** is
 agreed with the owner: `docs/PHASE2_DESIGN.md` (territory/frontline war, faction
 doctrine, Minutemen manpower, escorts by faction, player-led assaults; Brahmin
 only). Round 1 (war layer) code done 2026-10-30, not yet seen in game; the owner
-did CK part E 2026-10-30 (`QUEST_VERSION` 3); the attack menu works in game. Round 2 (escorts) code done 2026-10-30, waits for CK part F. CK part D
+did CK part E 2026-10-30 (`QUEST_VERSION` 3); the attack menu works in game. Round 2 (escorts) code done 2026-10-30, waits for CK part F. Rounds 4 (quest factions) and 5 (battles in rounds) code done 2026-10-31; recruiting and an ordered assault seen working in game 2026-10-31. **Next session: read the 'Open questions' and 'Status' in docs/PHASE2_DESIGN.md first.** Console test commands: DPLC:Debug (War, Troops, Assault, Raid, Battles, Recruit...). CK part D
 (real coordinates) is still needed before the 3D parts.
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the

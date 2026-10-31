@@ -114,7 +114,25 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
 - **Synth raids** start once the player has been to the Institute (MQ207
   Institutionalized, 0x229EC), hostile or destroyed rules as in round 4.
 
+## Open questions for the owner (2026-10-31, asked, not yet answered)
+1. Settlements captured by the enemy: proposed "occupied" state in our system only
+   (no recruits, no convoys to/from it, no supply; liberate by assault or by
+   clearing the occupiers in 3D), NOT changing real workshop ownership (SS2/WATM
+   risk). Owner to choose occupied vs real loss, and whether settlers vanish
+   while occupied. Frontline settlements get attacked; defense = the game's
+   workshop Defense rating + garrison + checkpoints.
+2. Lair taken by an ordered assault while the player is away (e.g. Corvega): when
+   the player walks in, generic (unnamed, non-quest) enemies are found dead.
+   Proposed, awaiting a yes.
+3. Player-led 3D assaults into interiors: followers through doors (CK), 4-6 at a
+   time, plans limited indoors; needs entry points (CK part D). Round 3.
+
 ## Status
+- In game 2026-10-31: recruiting works (10 Minutemen after a day; bugs fixed: the
+  General check is Taking Independence stage 1000 like the game's own QF_RR01, and
+  recruiting refreshes on load and before simulating a time jump); an ordered
+  assault on Quincy started (#1). Reports use the game's place names. Console
+  messages are developer tools; real UI = holotape pages + writer's text + War Map.
 - Round 5 code done 2026-10-31, not yet seen in game: battle.hpp/.cpp (rounds,
   plans, morale, routs, retreat orders), radio delay, plan and road memory,
   defense plans, spoiling attacks, assaults and raids with supply, checkpoints
