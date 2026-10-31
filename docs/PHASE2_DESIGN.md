@@ -132,6 +132,15 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
 3. **Interior assaults led by the player**: as proposed (followers through doors,
    4-6 at a time, plans limited indoors), later, in round 3, after CK part D.
 
+4. **Pip-Boy shows the loss** (owner's decision 2026-10-31, NOT built yet: test the
+   settlement systems in game first). While occupied: the settlement's map marker
+   is renamed `<Name> - OCCUPIED` (DLL, ExtraMapMarker name; reapplied on load,
+   restored on liberation; icon change not decided, Encampment is the base-game
+   option) and a quest objective "Liberate <Name>" with a quest marker (CK: one
+   objective + a collection alias, bump QUEST_VERSION; objective text by the
+   writer). Workshop ownership stays unchanged, so it still lists under DATA >
+   Workshops.
+
 ## Open questions for the owner
 - The Institute counts as hostile whenever its faction is the player's enemy,
   which may be early in the game (round 4).
