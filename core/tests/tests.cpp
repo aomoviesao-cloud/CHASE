@@ -1387,6 +1387,11 @@ TEST(holotape_order_targets_and_forecast) {
     CHECK_NEAR(sim.manpower(), pool, 1e-12);  // nothing sent
     CHECK(sim.battles().empty());
     CHECK_NEAR(sim.planFamiliarity("raiders", BattlePlan::Flank), 0.0, 1e-12);  // nothing learnt
+    // No guns in range: a Barrage is fought (and forecast) as a Frontal assault.
+    CHECK(sim.effectiveOrderPlan(K::Assault, near[1], BattlePlan::Barrage) == BattlePlan::Frontal);
+    CHECK(sim.effectiveOrderPlan(K::Assault, near[1], BattlePlan::Flank) == BattlePlan::Flank);
+    CHECK_NEAR(sim.forecastOrder(K::Assault, near[1], 5, 0, BattlePlan::Barrage),
+               sim.forecastOrder(K::Assault, near[1], 5, 0, BattlePlan::Frontal), 1e-12);
 
     // The same order for real, and where it is fought.
     const int zone = near[1] == "gz" ? 1 : 0;

@@ -1540,6 +1540,25 @@ double LogisticsSim::forecastOrder(OrderKind kind, const std::string& target, do
     return static_cast<double>(won) / kSamples;
 }
 
+BattlePlan LogisticsSim::effectiveOrderPlan(OrderKind kind, const std::string& target, BattlePlan plan) const {
+    if (plan != BattlePlan::Barrage) return plan;
+    Vec2 p;
+    bool found = false;
+    if (kind == OrderKind::Liberation) {
+        if (const SettlementState* s = settlement(target)) {
+            p = graph_.node(s->node).pos;
+            found = true;
+        }
+    } else {
+        for (const auto& z : threat_.zones())
+            if (sameId(z.id, target)) {
+                p = z.center;
+                found = true;
+            }
+    }
+    return found && artilleryAt(p) > 0.0 ? plan : BattlePlan::Frontal;
+}
+
 std::vector<std::uint32_t> LogisticsSim::battleIds() const {
     std::vector<std::uint32_t> out;
     for (const auto& b : battles_)

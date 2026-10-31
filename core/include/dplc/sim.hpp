@@ -328,6 +328,9 @@ public:
     // it). Nothing changes (no troops, no plan memory). -1 if the order is refused.
     double forecastOrder(OrderKind kind, const std::string& target, double minutemen, double synths,
                          BattlePlan plan) const;
+    // The plan the battle would really use: a Barrage with no guns in range is fought
+    // as a Frontal assault.
+    BattlePlan effectiveOrderPlan(OrderKind kind, const std::string& target, BattlePlan plan) const;
     // Battles under way, oldest first, and where each is fought: a node id
     // (settlement, checkpoint) or the sector's lair node id, "" if none.
     std::vector<std::uint32_t> battleIds() const;

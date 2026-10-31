@@ -56,6 +56,7 @@ int Function LatestBattle() global native
 ; (target = occupied settlement node id). Targets come nearest to (afX, afY) first.
 string[] Function OrderTargets(int aiKind, float afX, float afY) global native
 float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; 0..1, -1 refused
+int Function EffectiveOrderPlan(int aiKind, string asTarget, int aiPlan) global native  ; Barrage with no guns in range -> Frontal
 int[] Function BattleIds() global native  ; battles under way, oldest first
 string Function BattlePlace(int aiBattle) global native  ; node id: settlement, checkpoint or the sector's lair
 string Function BattleLine(int aiBattle) global native

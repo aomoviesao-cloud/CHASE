@@ -406,6 +406,13 @@ float ForecastOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_tar
         rt.Sim().forecastOrder(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan)));
 }
 
+std::int32_t EffectiveOrderPlan(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return a_plan;
+    return static_cast<std::int32_t>(rt.Sim().effectiveOrderPlan(OrderKindOf(a_kind), a_target.c_str(), PlanOf(a_plan)));
+}
+
 std::vector<std::int32_t> BattleIds(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1459,6 +1466,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SettlementUprisingUnderWay);
     BIND(OrderTargets);
     BIND(ForecastOrder);
+    BIND(EffectiveOrderPlan);
     BIND(BattleIds);
     BIND(BattlePlace);
     BIND(BattleLine);

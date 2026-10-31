@@ -1475,6 +1475,9 @@ Function ShowOrder()
         text += "Target: " + OrderTargetName(target) + " (" + (OrderIndex + 1) + " of " + OrderTargetIds.Length + ")\n"
     endif
     text += "Plan: " + DPLC:Plugin.PlanName(OrderPlan) + "\n"
+    if target != "" && DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan) != OrderPlan
+        text += "(No guns in range: fought as " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ")\n"
+    endif
     text += "Troops: " + (OrderTroopCount() as int) + " Minutemen (pool " + (DPLC:Plugin.Manpower() as int) + ")\n"
     if target != ""
         float chance = DPLC:Plugin.ForecastOrder(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
@@ -1522,7 +1525,7 @@ Function HoloSend()
         Debug.MessageBox("C.H.A.S.E.: order refused.")
         return
     endif
-    Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + " under way (#" + id + ", " + DPLC:Plugin.PlanName(OrderPlan) + ", " + (troops as int) + " Minutemen).")
+    Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + " under way (#" + id + ", " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ", " + (troops as int) + " Minutemen).")
 EndFunction
 
 Function MarkOrderTarget()
@@ -1543,8 +1546,6 @@ Function MarkOrderTarget()
         ; A sector without a lair Location (Lexington, Concord): our own marker at its centre.
         ref = PlaceOrderMarker(DPLC:Plugin.ZonePosition(DPLC:Plugin.FindZone(target)))
     endif
-    int zone = DPLC:Plugin.FindZone(target)
-    DPLC:Plugin.NoteDiagnostic("Order target " + target + ": zone " + zone + ", lair '" + DPLC:Plugin.ZoneLair(zone) + "', zone location " + DPLC:Plugin.ZoneLocationFile(zone) + " " + DPLC:Plugin.ZoneLocationID(zone) + ", location found " + (loc != None) + ", marker found " + (ref != None))
     ShowMarker(ref, loc)
 EndFunction
 
