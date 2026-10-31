@@ -173,6 +173,10 @@ Agreed, to build in packages after the CK work, testing each in game:
   arrives before the deadline the attackers spawn in 3D and that fight decides
   (settlers and turrets help: the settlement is still ours); otherwise the sim
   fights it as now.
+- Later (owner's idea 2026-10-31, not now): enemy factions fight each other
+  (e.g. super mutants wandering into a raider lair). The lair sweep then should
+  kill only the lair's own faction; today it kills any generic hostile in the
+  lair's Location while the sweep is open (up to a game day after its last kill).
 - Not decided: reprisal after a failed off-screen uprising (light: sim only, or
   heavy: 1-2 settlers die), looting the workbench into the lair's loot ledger.
 - Not decided: lower `settlementAttackRate` while zones are placeholders.
