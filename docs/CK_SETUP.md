@@ -520,6 +520,9 @@ Items in this order, all Force Redraw:
    owner/writer picks the real name; changing it later needs no code)
 3. **Type:** **Terminal** → `DPLC_HolotapeMain`
 4. Weight 0, Value 0 → **OK**
+5. **Model** (else the Pip-Boy shows no picture): open any vanilla holotape, read its
+   **Model** path and **Cancel** (never OK a vanilla record); then in
+   `DPLC_ChaseHolotape` → Model **Edit** → pick the same file → **OK**
 
 ### C6. Link to the quest script
 1. Quest **DPLC_Controller** → tab **Scripts** → `DPLC:Controller` → **Properties**

@@ -171,6 +171,7 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
         }
         zone.radius = z.value("radius", zone.radius);
         zone.strength = z.value("strength", zone.strength);
+        if (z.contains("location") && z["location"].is_string()) zone.location = z["location"].get<std::string>();
         if (zone.radius <= 0.0 || zone.strength < 0.0 || zone.strength > kMaxThreat) {
             report.errors.push_back("zones.json: zone '" + zone.id +
                                     "' needs radius > 0 and strength 0..5");

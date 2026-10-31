@@ -434,6 +434,25 @@ RE::BSFixedString BattleLine(std::monostate, std::int32_t a_battle) {
     return buf;
 }
 
+// Where a sector or a battle is ([x, y, z]; z 0), for the holotape's own marker when
+// there is no reference to point at. Empty if unknown.
+std::vector<float> ZonePosition(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
+    const auto& c = zones[static_cast<std::size_t>(a_zone)].center;
+    return {static_cast<float>(c.x), static_cast<float>(c.y), 0.0f};
+}
+
+std::vector<float> BattlePosition(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b) return {};
+    return {static_cast<float>(b->pos.x), static_cast<float>(b->pos.y), 0.0f};
+}
+
 // The map marker of a Location (its worldLocMarker), for quest markers on lairs.
 RE::TESObjectREFR* LocationMarker(std::monostate, RE::BGSLocation* a_loc) {
     if (!a_loc) return nullptr;
@@ -1201,6 +1220,31 @@ std::int32_t NodeLocationID(std::monostate, RE::BSFixedString a_node) {
     return static_cast<std::int32_t>(id);
 }
 
+// A sector's own Location (zones.json "location"), for sectors without a lair node.
+RE::BSFixedString ZoneLocationFile(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    std::string file;
+    std::uint32_t id = 0;
+    if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size() ||
+        !ParseFormString(zones[static_cast<std::size_t>(a_zone)].location, file, id))
+        return "";
+    return file.c_str();
+}
+
+std::int32_t ZoneLocationID(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    std::string file;
+    std::uint32_t id = 0;
+    if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size() ||
+        !ParseFormString(zones[static_cast<std::size_t>(a_zone)].location, file, id))
+        return 0;
+    return static_cast<std::int32_t>(id);
+}
+
 // Sets the name `<Alias=...>` prints for one of a quest's aliases (None clears it).
 // Messages do not read the live alias: they read the quest instance's stored text,
 // which the engine only writes for "Stores Text" aliases, so ForceLocationTo alone
@@ -1349,6 +1393,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(DestinationAt);
     BIND(NodeLocationFile);
     BIND(NodeLocationID);
+    BIND(ZoneLocationFile);
+    BIND(ZoneLocationID);
     BIND(NodeName);
     BIND(SetAliasText);
     BIND(OrderAssault);
@@ -1416,6 +1462,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(BattleIds);
     BIND(BattlePlace);
     BIND(BattleLine);
+    BIND(ZonePosition);
+    BIND(BattlePosition);
     a_vm->BindNativeMethod(kScript, "LocationMarker", LocationMarker, false);  // main thread
     BIND(AssignSettlementGarrison);
     BIND(AttackSettlement);

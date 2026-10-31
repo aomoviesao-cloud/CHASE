@@ -1443,7 +1443,12 @@ Location Function OrderTargetLocation(string asTarget)
     if OrderKind == ORDER_LIBERATE
         return NodeLocation(asTarget)
     endif
-    return NodeLocation(DPLC:Plugin.ZoneLair(DPLC:Plugin.FindZone(asTarget)))
+    int zone = DPLC:Plugin.FindZone(asTarget)
+    Location loc = NodeLocation(DPLC:Plugin.ZoneLair(zone))
+    if !loc && DPLC:Plugin.ZoneLocationID(zone) != 0
+        loc = Game.GetFormFromFile(DPLC:Plugin.ZoneLocationID(zone), DPLC:Plugin.ZoneLocationFile(zone)) as Location
+    endif
+    return loc
 EndFunction
 
 float Function OrderTroopCount()
@@ -1534,7 +1539,31 @@ Function MarkOrderTarget()
     if !ref && loc
         ref = DPLC:Plugin.LocationMarker(loc)
     endif
+    if !ref && OrderKind != ORDER_LIBERATE
+        ; A sector without a lair Location (Lexington, Concord): our own marker at its centre.
+        ref = PlaceOrderMarker(DPLC:Plugin.ZonePosition(DPLC:Plugin.FindZone(target)))
+    endif
     ShowMarker(ref, loc)
+EndFunction
+
+; The holotape's own marker (placed once, then moved), like the SOS marker: SetPosition
+; never changes cells, so it is first brought next to a persistent Commonwealth ref.
+ObjectReference OrderMarker
+ObjectReference Function PlaceOrderMarker(float[] afPos)
+    if !afPos || afPos.Length < 3
+        return None
+    endif
+    ObjectReference anchor = Game.GetFormFromFile(WorldAnchorID, "Fallout4.esm") as ObjectReference
+    if !anchor
+        return None
+    endif
+    if OrderMarker
+        OrderMarker.MoveTo(anchor)
+    else
+        OrderMarker = anchor.PlaceAtMe(XMarkerHeading, 1, true)
+    endif
+    OrderMarker.SetPosition(afPos[0], afPos[1], afPos[2])
+    return OrderMarker
 EndFunction
 
 ; The objective's marker on akRef (none if akRef is None), its text naming akLoc.
@@ -1546,8 +1575,10 @@ Function ShowMarker(ObjectReference akRef, Location akLoc)
     endif
     if akLoc
         where.ForceLocationTo(akLoc)
-        DPLC:Plugin.SetAliasText(self, ORDER_LOCATION_ALIAS, akLoc)
+    else
+        where.Clear()  ; no stale name from the previous target
     endif
+    DPLC:Plugin.SetAliasText(self, ORDER_LOCATION_ALIAS, akLoc)
     if !akRef
         target.Clear()
         SetObjectiveDisplayed(ORDER_OBJECTIVE, false)
@@ -1593,6 +1624,9 @@ Function HoloNextBattle()
     ObjectReference ref = NodeRef(place)
     if !ref && loc
         ref = DPLC:Plugin.LocationMarker(loc)
+    endif
+    if !ref
+        ref = PlaceOrderMarker(DPLC:Plugin.BattlePosition(battle))
     endif
     ShowMarker(ref, loc)
     ShowBattle(battle, "")

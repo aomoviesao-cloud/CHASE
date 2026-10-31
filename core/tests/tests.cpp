@@ -1787,11 +1787,13 @@ TEST(config_loads_and_reports_bad_entries) {
 
     std::vector<InfluenceZone> zones;
     ConfigReport zrep;
-    CHECK(loadZones(R"({"zones":[{"id":"z","faction":"gunners","center":[0,0],"radius":5000,"strength":3},
+    CHECK(loadZones(R"({"zones":[{"id":"z","faction":"gunners","center":[0,0],"radius":5000,"strength":3,
+                                   "location":"Fallout4.esm|0x00012345"},
                                   {"id":"bad","faction":"x","center":[0,0],"strength":9}]})",
                     zones, zrep));
     CHECK(zones.size() == 1);
     CHECK(zrep.errors.size() == 1);
+    CHECK(zones[0].location == "Fallout4.esm|0x00012345");
 
     Balance bal;
     ConfigReport brep;

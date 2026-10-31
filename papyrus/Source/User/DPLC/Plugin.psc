@@ -59,6 +59,10 @@ float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, flo
 int[] Function BattleIds() global native  ; battles under way, oldest first
 string Function BattlePlace(int aiBattle) global native  ; node id: settlement, checkpoint or the sector's lair
 string Function BattleLine(int aiBattle) global native
+float[] Function ZonePosition(int aiZone) global native      ; [x, y, 0], empty if none
+string Function ZoneLocationFile(int aiZone) global native   ; zones.json "location" (sectors with no lair node)
+int Function ZoneLocationID(int aiZone) global native
+float[] Function BattlePosition(int aiBattle) global native  ; [x, y, 0], empty if none
 ObjectReference Function LocationMarker(Location akLoc) global native  ; its world map marker
 int Function NearestZone(float afX, float afY, bool abEnemyOnly) global native
 Function AddTroops(float afMinutemen, float afSynths) global native  ; console tests only
