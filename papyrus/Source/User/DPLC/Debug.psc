@@ -193,6 +193,41 @@ Function Recruit() global
     Debug.MessageBox(text)
 EndFunction
 
+; Every workshop the game knows, written to DPLC.log (one "WS|" line each): ref form
+; ID, location name, position, location form ID, worldspace form ID, owned. Used to
+; put all settlements into roads.json.
+;     cgf "DPLC:Debug.DumpWorkshops"
+Function DumpWorkshops() global
+    WorkshopParentScript wp = Game.GetFormFromFile(0x0002058E, "Fallout4.esm") as WorkshopParentScript
+    if !wp
+        Debug.MessageBox("DPLC: WorkshopParent not found")
+        return
+    endif
+    int i = 0
+    while i < wp.Workshops.Length
+        WorkshopScript ws = wp.Workshops[i]
+        if ws
+            Location loc = ws.myLocation
+            if !loc
+                loc = ws.GetCurrentLocation()
+            endif
+            string name = ""
+            int locID = 0
+            if loc
+                name = loc.GetName()
+                locID = loc.GetFormID()
+            endif
+            int world = 0
+            if ws.GetWorldSpace()
+                world = ws.GetWorldSpace().GetFormID()
+            endif
+            DPLC:Plugin.NoteDiagnostic("WS|" + ws.GetFormID() + "|" + name + "|" + ws.GetPositionX() + "|" + ws.GetPositionY() + "|" + ws.GetPositionZ() + "|" + locID + "|" + world + "|" + ws.OwnedByPlayer)
+        endif
+        i += 1
+    endwhile
+    Debug.MessageBox("DPLC: " + wp.Workshops.Length + " workshops written to DPLC.log")
+EndFunction
+
 ; Console tests only: soldiers into the pools without waiting.
 ;     cgf "DPLC:Debug.Troops" 30 0
 Function Troops(float afMinutemen = 30.0, float afSynths = 0.0) global
