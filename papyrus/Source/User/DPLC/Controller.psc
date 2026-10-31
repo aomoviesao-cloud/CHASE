@@ -751,10 +751,15 @@ Function RefreshOccupied()
         string node = DPLC:Plugin.DestinationAt("", i)
         bool isOccupied = DPLC:Plugin.SettlementOccupied(node)
         Location loc = NodeLocation(node)
-        if loc
-            DPLC:Plugin.MarkOccupied(loc, isOccupied)
-        endif
         ObjectReference workshop = NodeRef(node)
+        if loc
+            ObjectReference marker = None
+            WorkshopScript ws = workshop as WorkshopScript
+            if ws
+                marker = ws.myMapMarker
+            endif
+            DPLC:Plugin.MarkOccupied(loc, marker, isOccupied)
+        endif
         if isOccupied && occupied && workshop
             occupied.AddRef(workshop)
             shown += 1

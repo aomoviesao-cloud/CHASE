@@ -616,13 +616,20 @@ bool SetOccupiedName(RE::BGSLocalizedString& a_name, bool a_occupied) {
     return true;
 }
 
-bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, bool a_occupied) {
+// a_marker: the workshop's own map marker (WorkshopScript.myMapMarker); the
+// Location's worldLocMarker is used if it is None.
+bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, RE::TESObjectREFR* a_marker, bool a_occupied) {
     if (!a_loc) return false;
     auto& locName = static_cast<RE::TESFullName*>(a_loc)->fullName;
     const bool locChanged = SetOccupiedName(locName, a_occupied);
     bool markerFound = false, markerChanged = false;
-    if (const auto marker = a_loc->worldLocMarker.get(); marker && marker->extraList) {
-        if (auto* extra = marker->extraList->GetByType<RE::ExtraMapMarker>(); extra && extra->mapMarkerData) {
+    RE::NiPointer<RE::TESObjectREFR> fallback;
+    if (!a_marker) {
+        fallback = a_loc->worldLocMarker.get();
+        a_marker = fallback.get();
+    }
+    if (a_marker && a_marker->extraList) {
+        if (auto* extra = a_marker->extraList->GetByType<RE::ExtraMapMarker>(); extra && extra->mapMarkerData) {
             markerFound = true;
             markerChanged = SetOccupiedName(extra->mapMarkerData->fullName, a_occupied);
         }
