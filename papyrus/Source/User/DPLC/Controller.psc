@@ -745,7 +745,6 @@ Function RefreshOccupied()
         occupied.RemoveAll()
     endif
     int shown = 0
-    bool renamed = false
     int count = DPLC:Plugin.DestinationCount("")
     int i = 0
     while i < count
@@ -759,9 +758,7 @@ Function RefreshOccupied()
             if ws
                 marker = ws.myMapMarker
             endif
-            if DPLC:Plugin.MarkOccupied(loc, marker, isOccupied)
-                renamed = true
-            endif
+            DPLC:Plugin.MarkOccupied(loc, marker, isOccupied)
         endif
         if isOccupied && occupied && workshop
             occupied.AddRef(workshop)
@@ -769,9 +766,8 @@ Function RefreshOccupied()
         endif
         i += 1
     endwhile
-    if renamed
-        DPLC:Plugin.RefreshPipboyMap()  ; the Pip-Boy copied the old names at load
-    endif
+    ; The Pip-Boy copies marker names at load, so a rename shows only after the next
+    ; load. Rebuilding its map data (RefreshPipboyMap) froze the Pip-Boy: not used.
     if shown > 0
         SetObjectiveCompleted(LIBERATE_OBJECTIVE, false)
         SetObjectiveDisplayed(LIBERATE_OBJECTIVE, true)
