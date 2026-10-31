@@ -1233,31 +1233,57 @@ TEST(occupied_settlers_rise_up) {
     CHECK_NEAR(restored.settlement("depot")->occupiedSince, sim.settlement("depot")->occupiedSince, 1e-12);
     CHECK(restored.settlement("depot")->playerDefending);
 
-    // He leaves: 20 happy settlers against a few occupiers rise and, sooner or later, win.
+    // He leaves: 20 happy settlers rise and fight it out in rounds, sooner or later winning.
     CHECK(restored.playerDefendsSettlement("depot", false));
-    bool rose = false, won = false;
-    for (int h = 0; h < 72 && restored.isOccupied(depot); ++h) {
+    bool rose = false, freed = false, crushed = false, fought = false;
+    for (int h = 0; h < 96 && restored.isOccupied(depot); ++h) {
         restored.advance(1.0);
+        fought |= restored.uprisingUnderWay("depot") && restored.isOccupied(depot);
         for (const auto& e : restored.drainEvents()) {
-            if (e.type != EventType::SettlementUprising) continue;
-            rose = true;
-            won |= e.flag;
+            rose |= e.type == EventType::SettlementUprising;
+            freed |= e.type == EventType::SettlementLiberated;
+            crushed |= e.type == EventType::UprisingCrushed;
         }
     }
-    CHECK(rose && won);
+    CHECK(rose && fought && freed);  // 15 rebels against 16: a first one may be crushed (and thin them)
+    (void)crushed;
     CHECK(!restored.isOccupied(depot));
+    CHECK(restored.settlement("depot")->garrison == 0.0);  // settlers, not soldiers
 
-    // Unhappy and few: a lost uprising only thins the occupiers.
-    CHECK(sim.playerDefendsSettlement("depot", false));
+    // The player joins one in 3D: it waits for him, his kills decide.
+    CHECK(sim.settlementUprising("depot"));
+    CHECK(!sim.settlementUprising("depot"));  // one at a time
+    sim.advance(24.0);
+    CHECK(sim.uprisingUnderWay("depot"));
+    CHECK(sim.isOccupied(depot));
+    ByteWriter w2;
+    sim.save(w2);
+    LogisticsSim mid(g, b, 4);
+    mid.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    ByteReader r2(w2.data());
+    CHECK(mid.load(r2));
+    CHECK(mid.uprisingUnderWay("depot"));
+    const double holding = sim.settlement("depot")->occupiers;
+    CHECK(sim.damageOccupiers("depot", 0.5));
+    CHECK(sim.uprisingUnderWay("depot"));
+    CHECK_NEAR(sim.settlement("depot")->occupiers, holding * 0.5, 1e-9);
+    CHECK(sim.damageOccupiers("depot", 1.0));
+    CHECK(!sim.uprisingUnderWay("depot"));
+    CHECK(!sim.isOccupied(depot));
+
+    // Unhappy and few: crushed (the game layer punishes the settlers).
+    CHECK(sim.attackSettlement("depot"));
+    CHECK(sim.withdrawSettlement("depot"));
     CHECK(sim.setSettlementDefense("depot", 0.0, 1.0));
     CHECK(sim.setSettlementHappiness("depot", 0.0));
-    const double before = sim.settlement("depot")->occupiers;
-    CHECK(before > 2.0);
-    CHECK(sim.settlementUprising("depot"));  // 0.25 rebels against them: lost
+    sim.drainEvents();
+    CHECK(sim.settlementUprising("depot"));  // 0.25 rebels: over at once
+    sim.advance(1.0);
     CHECK(sim.isOccupied(depot));
-    CHECK_NEAR(sim.settlement("depot")->occupiers, before - 0.25 * b.uprisingLoss, 1e-9);
+    CHECK(!sim.uprisingUnderWay("depot"));
+    CHECK(sim.settlement("depot")->occupiers >= 1.0);
     bool lost = false;
-    for (const auto& e : sim.drainEvents()) lost |= e.type == EventType::SettlementUprising && !e.flag;
+    for (const auto& e : sim.drainEvents()) lost |= e.type == EventType::UprisingCrushed;
     CHECK(lost);
 
     // Happiness 0 or nobody left: never off-screen.

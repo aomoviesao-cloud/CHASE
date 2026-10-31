@@ -95,6 +95,7 @@ float Function Occupiers(string asNode) global native
 Function SetSettlementDefense(string asNode, float afDefenseRating, float afSettlers) global native
 Function SetSettlementHappiness(string asNode, float afHappiness) global native  ; uprising odds
 bool Function SettlementUprising(string asNode) global native  ; console tests: the settlers rise now
+bool Function SettlementUprisingUnderWay(string asNode) global native  ; its settlers fight the occupiers (a battle)
 float Function AssignSettlementGarrison(string asNode, float afTroops) global native  ; negative = back to the pool
 bool Function AttackSettlement(string asNode) global native  ; console tests: attack coming now
 bool Function WithdrawSettlement(string asNode) global native
@@ -124,7 +125,8 @@ Function NoteMod(string asPlugin) global native  ; logs a detected compatibility
 ; Event types (match dplc::EventType):
 ;  0 departed, 1 ambush (SOS), 2 repelled, 3 raided,
 ;  4 delivered, 5 cancelled, 6 loot expired, 7..11 sectors, 12..15 battles,
-;  16 settlement attacked, 17 held, 18 occupied, 19 liberated, 20 uprising (flag = won)
+;  16 settlement attacked, 17 held, 18 occupied, 19 liberated, 20 uprising (a battle
+;  starts; won = 19), 21 uprising crushed
 
 int Function EventCount() global native
 ; Removes the first aiCount events (the ones you just handled).

@@ -200,7 +200,8 @@ std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
     std::size_t lines = 0;
     for (const auto& b : sim.battles()) {
         if (b.outcome != BattleOutcome::Ongoing || lines + 3 > maxLines) continue;
-        const bool atSettlement = b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::Liberation;
+        const bool atSettlement = b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::Liberation ||
+                                  b.kind == BattleKind::Uprising;
         const std::string where = atSettlement && b.node < sim.graph().nodeCount() ? sim.graph().node(b.node).name
                                                                                    : sim.zoneName(b.zone);
         out += fit("#" + std::to_string(b.id) + " " + kinds[static_cast<int>(b.kind)] + " " + where,

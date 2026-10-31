@@ -534,6 +534,12 @@ void SetSettlementHappiness(std::monostate, RE::BSFixedString a_node, float a_ha
     if (rt.Loaded()) rt.Sim().setSettlementHappiness(a_node.c_str(), a_happiness);
 }
 
+bool SettlementUprisingUnderWay(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().uprisingUnderWay(a_node.c_str());
+}
+
 bool SettlementUprising(std::monostate, RE::BSFixedString a_node) {  // console tests
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1342,6 +1348,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SetSettlementDefense);
     BIND(SetSettlementHappiness);
     BIND(SettlementUprising);
+    BIND(SettlementUprisingUnderWay);
     BIND(AssignSettlementGarrison);
     BIND(AttackSettlement);
     BIND(WithdrawSettlement);

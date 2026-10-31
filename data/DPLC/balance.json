@@ -105,12 +105,11 @@
   "defensePerRating": 1.0,
   "settlerMilitia": 0.5,
   // Uprisings: an occupied settlement's settlers rise at uprisingPerDay x
-  // Happiness/50 (full rate after uprisingRampDays occupied). Rebels = settlers x
-  // settlerMilitia x (0.5 + Happiness/100) against the occupiers; a lost uprising
-  // kills rebels x uprisingLoss occupiers.
+  // Happiness/50 (full rate after uprisingRampDays occupied) and fight the
+  // occupiers in rounds: rebels = settlers x settlerMilitia x (0.5 + Happiness/100).
+  // The player may join in 3D; a crushed uprising is punished (1-2 settlers die).
   "uprisingPerDay": 0.05,
   "uprisingRampDays": 3,
-  "uprisingLoss": 0.5,
   // residual: threat left in a lost sector; retreatShare: strength that regroups
   // in the faction's nearest sector (organized armies); routResidual: stragglers
   // after a decisive defeat; attackPerDay: frontline counterattacks per day.

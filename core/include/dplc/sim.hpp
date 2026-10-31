@@ -131,7 +131,8 @@ enum class EventType : std::uint8_t {
     SettlementHeld,
     SettlementOccupied,  // flag = withdrawn by order
     SettlementLiberated,
-    SettlementUprising,  // the settlers rose against the occupiers: flag = won (Liberated follows)
+    SettlementUprising,  // the settlers rose against the occupiers: a battle (Uprising) starts
+    UprisingCrushed,     // the uprising failed (won: SettlementLiberated instead)
 };
 
 struct SimEvent {
@@ -363,10 +364,12 @@ public:
     // the share of attackers he killed (damageAttackers). On an occupied settlement it
     // marks the 3D liberation fight: no off-screen uprising meanwhile.
     bool playerDefendsSettlement(const std::string& nodeId, bool present);
-    // Off-screen uprising (package A): an occupied settlement's settlers rise at a small
-    // daily chance (Happiness, days occupied); won = liberated, lost = the occupiers
-    // lose some. This one starts it now (console tests). False if not occupied.
+    // Uprising (package A): an occupied settlement's settlers rise at a small daily
+    // chance (Happiness, days occupied) and fight the occupiers in rounds. While the
+    // player is there (playerDefendsSettlement) it waits and damageOccupiers decides.
+    // Won = liberated; lost = UprisingCrushed. This one starts it now (console tests).
     bool settlementUprising(const std::string& nodeId);
+    bool uprisingUnderWay(const std::string& nodeId) const;
     bool resolveSettlementBattle(const std::string& nodeId, bool won);
     bool damageAttackers(const std::string& nodeId, double share);
     // Enemy troops in a coming attack (for the 3D fight), 0 if none.
@@ -444,6 +447,7 @@ private:
     void occupy(SettlementState& s, const std::string& faction, double occupiers, bool withdrawn);
     void liberate(SettlementState& s);
     void rise(SettlementState& s);
+    Battle* uprisingAt(NodeIndex n);
     void emitSettlement(EventType type, const SettlementState& s, bool flag = false);
     void emitZone(EventType type, int zone, bool flag = false);
     void emit(SimEvent e) { events_.push_back(std::move(e)); }

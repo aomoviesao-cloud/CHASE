@@ -710,8 +710,23 @@ double LogisticsSim::settlementDefense(const SettlementState& s) const {
 bool LogisticsSim::settlementInBattle(NodeIndex n) const {
     for (const auto& b : battles_)
         if (b.node == n && b.outcome == BattleOutcome::Ongoing &&
-            (b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::Liberation))
+            (b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::Liberation ||
+             b.kind == BattleKind::Uprising))
             return true;
+    return false;
+}
+
+Battle* LogisticsSim::uprisingAt(NodeIndex n) {
+    for (auto& b : battles_)
+        if (b.node == n && b.kind == BattleKind::Uprising && b.outcome == BattleOutcome::Ongoing) return &b;
+    return nullptr;
+}
+
+bool LogisticsSim::uprisingUnderWay(const std::string& nodeId) const {
+    const SettlementState* s = settlement(nodeId);
+    if (!s) return false;
+    for (const auto& b : battles_)
+        if (b.node == s->node && b.kind == BattleKind::Uprising && b.outcome == BattleOutcome::Ongoing) return true;
     return false;
 }
 
@@ -819,15 +834,24 @@ void LogisticsSim::liberate(SettlementState& s) {
     s.attackerZone = -1;
 }
 
-// The settlers rise against the occupiers, decided at once.
+// The settlers rise against the occupiers: a battle in rounds over a few hours, which
+// the player may join in 3D (it waits while he is there). Won = liberated; anything
+// else = crushed (UprisingCrushed; the game layer punishes the settlers).
 void LogisticsSim::rise(SettlementState& s) {
     const double happiness = std::clamp(s.happiness, 0.0, 100.0);
-    const double rebels = s.settlers * balance_.settlerMilitia * (0.5 + happiness / 100.0);
-    const double chance = rebels + s.occupiers > 0.0 ? rebels / (rebels + s.occupiers) : 0.0;
-    const bool won = rng_.chance(chance);
-    emitSettlement(EventType::SettlementUprising, s, won);
-    if (won) liberate(s);
-    else s.occupiers = std::max(1.0, s.occupiers - rebels * balance_.uprisingLoss);
+    emitSettlement(EventType::SettlementUprising, s);
+    Battle b;
+    b.kind = BattleKind::Uprising;
+    b.zone = s.attackerZone;
+    b.node = s.node;
+    b.faction = s.attacker;
+    b.pos = graph_.node(s.node).pos;
+    b.minutemen = s.settlers * balance_.settlerMilitia * (0.5 + happiness / 100.0);
+    b.morale = balance_.moraleSettler;
+    b.supply = 1.0;  // at home
+    b.enemy = s.occupiers;
+    b.plan = BattlePlan::Frontal;
+    startBattle(b);
 }
 
 bool LogisticsSim::settlementUprising(const std::string& nodeId) {
@@ -873,8 +897,20 @@ std::optional<std::uint32_t> LogisticsSim::orderLiberation(const std::string& no
 
 bool LogisticsSim::damageOccupiers(const std::string& nodeId, double share) {
     SettlementState* s = findSettlement(nodeId);
-    if (!s || !s->occupied || settlementInBattle(s->node)) return false;
-    s->occupiers *= 1.0 - std::clamp(share, 0.0, 1.0);
+    if (!s || !s->occupied) return false;
+    share = std::clamp(share, 0.0, 1.0);
+    if (Battle* b = uprisingAt(s->node)) {  // the player fought alongside the rebels
+        b->enemy *= 1.0 - share;
+        s->occupiers = b->enemy;
+        if (b->enemy < 0.5) {
+            b->outcome = BattleOutcome::Won;
+            b->playerPresent = true;
+            finishBattle(*b);  // liberated; removed at the next step
+        }
+        return true;
+    }
+    if (settlementInBattle(s->node)) return false;
+    s->occupiers *= 1.0 - share;
     if (s->occupiers < 0.5) liberate(*s);
     return true;
 }
@@ -1597,8 +1633,22 @@ void LogisticsSim::finishBattle(Battle& b) {
             }
             break;
         }
+        case BattleKind::Uprising: {  // the rebels are settlers: nobody joins the pool
+            SettlementState* s = nullptr;
+            for (auto& st : settlements_)
+                if (st.node == b.node) s = &st;
+            if (!s || !s->occupied) break;
+            if (won) {
+                liberate(*s);
+            } else {
+                s->occupiers = std::max(1.0, b.enemy);
+                emitSettlement(EventType::UprisingCrushed, *s);
+            }
+            break;
+        }
     }
-    if (!won && !b.playerPresent && commander_ != FieldCommander::None && !commanderWounded() &&
+    if (!won && !b.playerPresent && b.kind != BattleKind::Uprising && commander_ != FieldCommander::None &&
+        !commanderWounded() &&
         (b.outcome == BattleOutcome::Lost || b.outcome == BattleOutcome::Routed)) {
         commanderWoundedUntil_ = now_ + balance_.commanderWoundDays * 24.0;  // hurt, never killed
         emitBattle(EventType::CommanderWounded, b);
@@ -1610,6 +1660,14 @@ void LogisticsSim::stepBattles() {
     for (std::size_t i = 0; i < battles_.size(); ++i) {
         while (battles_[i].outcome == BattleOutcome::Ongoing && battles_[i].nextRound <= now_ + kEps) {
             Battle& b = battles_[i];
+            SettlementState* rebels = nullptr;
+            if (b.kind == BattleKind::Uprising)
+                for (auto& st : settlements_)
+                    if (st.node == b.node) rebels = &st;
+            if (rebels && rebels->playerDefending) {  // the 3D fight decides meanwhile
+                b.nextRound = now_ + 1.0;
+                break;
+            }
             if (b.pendingAt >= 0.0 && b.pendingAt <= b.nextRound) {
                 usePlan(b, b.pendingPlan);
                 b.pendingAt = -1.0;
@@ -1618,6 +1676,7 @@ void LogisticsSim::stepBattles() {
             if (b.retreatAt >= 0.0 && b.retreatAt <= b.nextRound) b.retreatOrdered = true;
             fightRound(b, balance_);
             b.nextRound += 1.0;
+            if (rebels) rebels->occupiers = std::max(0.0, b.enemy);  // the 3D fight spawns what is left
             emitBattle(EventType::BattleReport, b);
             if (b.outcome != BattleOutcome::Ongoing) finishBattle(battles_[i]);
         }
@@ -2187,7 +2246,7 @@ bool LogisticsSim::load(ByteReader& r) {
                               &b.startMinutemen, &b.startSynths, &b.startEnemy})
                 if (!r.f64(*v)) return fail();
             if (!r.u8(plan) || !r.u8(pending) || !r.u8(flags) || !r.u32(round)) return fail();
-            if (kind > static_cast<std::uint8_t>(BattleKind::Liberation) || plan >= kBattlePlanCount ||
+            if (kind > static_cast<std::uint8_t>(BattleKind::Uprising) || plan >= kBattlePlanCount ||
                 pending >= kBattlePlanCount)
                 return fail();
             b.kind = static_cast<BattleKind>(kind);

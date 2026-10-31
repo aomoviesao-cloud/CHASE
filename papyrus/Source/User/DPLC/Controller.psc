@@ -79,8 +79,10 @@ int EVENT_SETTLEMENT_HELD = 17 Const
 int EVENT_SETTLEMENT_OCCUPIED = 18 Const
 int EVENT_SETTLEMENT_LIBERATED = 19 Const
 int EVENT_SETTLEMENT_UPRISING = 20 Const
+int EVENT_UPRISING_CRUSHED = 21 Const
 int BATTLE_SETTLEMENT_DEFENSE = 5 Const
 int BATTLE_LIBERATION = 6 Const
+int BATTLE_UPRISING = 7 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
@@ -248,7 +250,7 @@ Function ProcessEvents()
             Debug.Notification("Convoy #" + convoy + " returned its cargo.")
         elseif type >= EVENT_ZONE_TAKEN && type <= EVENT_COMMANDER_WOUNDED
             OnWarEvent(i, type)
-        elseif type >= EVENT_SETTLEMENT_ATTACKED && type <= EVENT_SETTLEMENT_UPRISING
+        elseif type >= EVENT_SETTLEMENT_ATTACKED && type <= EVENT_UPRISING_CRUSHED
             OnSettlementEvent(i, type)
         endif
         i += 1
@@ -659,7 +661,7 @@ Function OnBattleEvent(int i, int aiType, string asSector)
     int battle = DPLC:Plugin.EventBattle(i)
     float[] n = DPLC:Plugin.EventBattleNumbers(i)
     int kind = DPLC:Plugin.EventBattleKind(i)
-    if kind == BATTLE_SETTLEMENT_DEFENSE || kind == BATTLE_LIBERATION
+    if kind == BATTLE_SETTLEMENT_DEFENSE || kind == BATTLE_LIBERATION || kind == BATTLE_UPRISING
         asSector = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
     endif
     if aiType == EVENT_BATTLE_STARTED
@@ -739,16 +741,18 @@ Function OnSettlementEvent(int i, int aiType)
         Debug.Notification(name + " is free again.")
         RefreshOccupied()
     elseif aiType == EVENT_SETTLEMENT_UPRISING
-        if DPLC:Plugin.EventFlag(i)
-            Debug.Notification("Uprising at " + name + ": the " + enemy + " are out!")
-        else
-            Debug.Notification("Uprising at " + name + " crushed by the " + enemy + ".")
-            Reprisal(node, name)
-        endif
+        ; A battle in rounds; its Liberate marker is already on the map. Getting there
+        ; while it lasts brings the occupiers out and the settlers fight beside you.
+        Debug.Notification("Uprising at " + name + "! The settlers fight the " + enemy + ".")
+        SetObjectiveDisplayed(LIBERATE_OBJECTIVE, true, true)
+    elseif aiType == EVENT_UPRISING_CRUSHED
+        Debug.Notification("Uprising at " + name + " crushed by the " + enemy + ".")
+        Reprisal(node, name)
     endif
 EndFunction
 
-; Owner's decision 2026-10-31: a crushed uprising is punished hard. REPRISAL_MIN to
+; Owner's decision 2026-10-31: a crushed uprising is punished hard (uprisings are
+; battles in rounds the player may join in 3D; see StartOccupierFight). REPRISAL_MIN to
 ; REPRISAL_MAX generic settlers die (never unique, essential, companions or the
 ; player's followers); the workshop's own OnDeath handling removes them.
 int REPRISAL_MIN = 1 Const
@@ -1073,9 +1077,11 @@ Function StartOccupierFight(string asNode)
     endif
     OccupiedNode = asNode
     OccupierActors = new Actor[0]
-    BreakoutRolled = false
-    DPLC:Plugin.PlayerDefendsSettlement(asNode, true)  ; no off-screen uprising meanwhile
-    LockUpSettlement(workbench)
+    ; During an uprising the settlers are already fighting: only the turrets go off.
+    bool uprising = DPLC:Plugin.SettlementUprisingUnderWay(asNode)
+    BreakoutRolled = uprising
+    DPLC:Plugin.PlayerDefendsSettlement(asNode, true)  ; the sim waits (no uprising, or it pauses)
+    LockUpSettlement(workbench, !uprising)
     int k = 0
     while k < n
         Actor a = workbench.PlaceActorAtMe(base)
@@ -1087,7 +1093,11 @@ Function StartOccupierFight(string asNode)
         endif
         k += 1
     endwhile
-    Debug.Notification("The " + enemy + " hold " + DPLC:Plugin.NodeName(asNode) + ".")
+    if uprising
+        Debug.Notification("The settlers of " + DPLC:Plugin.NodeName(asNode) + " are fighting. Help them!")
+    else
+        Debug.Notification("The " + enemy + " hold " + DPLC:Plugin.NodeName(asNode) + ".")
+    endif
 EndFunction
 
 Function EndOccupierFight()
@@ -1113,7 +1123,8 @@ EndFunction
 
 ; Settlers locked up, turrets off: everything linked to the workbench that is an actor.
 ; Settlers carry WorkshopNPCScript; turrets do not. The player's companion is left.
-Function LockUpSettlement(ObjectReference akWorkbench)
+; abSettlers false: settlers stay out (an uprising), only the turrets go off.
+Function LockUpSettlement(ObjectReference akWorkbench, bool abSettlers)
     ReleaseSettlement()  ; anything left from an earlier fight
     WorkshopScript ws = akWorkbench as WorkshopScript
     if !ws || !ws.WorkshopParent
@@ -1126,8 +1137,10 @@ Function LockUpSettlement(ObjectReference akWorkbench)
         Actor a = linked[k] as Actor
         if a && a != player && !a.IsDead() && !a.IsDisabled() && !a.IsPlayerTeammate()
             if a as WorkshopNPCScript
-                a.Disable()
-                CaptiveSettlers.Add(a)
+                if abSettlers
+                    a.Disable()
+                    CaptiveSettlers.Add(a)
+                endif
             elseif a.SetUnconscious(true)
                 TurretsOff.Add(a)
             else

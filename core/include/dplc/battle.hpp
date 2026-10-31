@@ -49,6 +49,7 @@ enum class BattleKind : std::uint8_t {
     Spoiling,          // we hit the staging area of a coming attack
     SettlementDefense, // an enemy attack on one of our settlements (node)
     Liberation,        // we free an occupied settlement (node)
+    Uprising,          // its settlers rise against the occupiers (node); waits while the player is there
 };
 
 enum class BattleOutcome : std::uint8_t {

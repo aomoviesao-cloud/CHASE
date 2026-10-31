@@ -159,14 +159,20 @@ Agreed, to build in packages after the CK work, testing each in game:
   occupiers are dead, one roll: 0.3 + (Happiness - 50)/100, +0.25 with Minutemen
   (MinutemenFaction 0x68043, not yet verified) within 4000 units of the player,
   clamped 0.05-0.9; success re-enables the settlers ("broke out"); turrets stay off.
-  Off-screen: `uprisingPerDay` x Happiness/50, full rate after `uprisingRampDays`
-  occupied, never while the player fights there or with no settlers. Rebels =
-  settlers x `settlerMilitia` x (0.5 + Happiness/100); win chance = rebels /
-  (rebels + occupiers); won = liberated, lost = rebels x `uprisingLoss` occupiers
-  die and a heavy reprisal follows (owner's decision 2026-10-31): 1-2 generic
+  Uprisings start at `uprisingPerDay` x Happiness/50, full rate after
+  `uprisingRampDays` occupied, never while the player fights there or with no
+  settlers. Owner's decision 2026-10-31: an uprising is a battle in rounds
+  (BattleKind Uprising, 7), not decided at once. Rebels = settlers x
+  `settlerMilitia` x (0.5 + Happiness/100) at settler morale against the
+  occupiers; event 20 SettlementUprising at the start (notification, Liberate
+  objective shown again: its marker is already on the workbench). If the player
+  gets there while it lasts, the occupiers spawn, the settlers are NOT locked up
+  (only turrets go off) and the sim battle waits (playerDefending); his kills go
+  through DamageOccupiers into the battle (all dead = liberated, leaving early =
+  the battle resumes weakened). Won = liberated (19); anything else = event 21
+  UprisingCrushed, and a heavy reprisal (owner's decision 2026-10-31): 1-2 generic
   settlers are killed (Controller `Reprisal`; never unique, essential, companions
-  or followers). Event 20 SettlementUprising (flag = won).
-  Console: `cgf "DPLC:Debug.Uprising" "<node>"`.
+  or followers). Console: `cgf "DPLC:Debug.Uprising" "<node>"` starts one now.
 - **B. The enemy acts.** Occupiers dig in (grow over time to a cap, faster near
   their own sector); an occupied settlement is a base (roads around it more
   dangerous, neighbours attacked); occupiers suppress uprisings by doctrine
@@ -227,6 +233,9 @@ Agreed, to build in packages after the CK work, testing each in game:
   Package A built 2026-10-31 (save version 9, 55 unit tests), not yet seen in game:
   settlers locked up and turrets off during the 3D liberation fight, break-out
   roll, off-screen uprisings. Test at Finch Farm (occupied in the owner's save).
+  Seen 2026-10-31: `DPLC:Debug.Uprising "finch_farm"` liberated at once (the first
+  version decided uprisings instantly); the owner then asked for uprisings as
+  battles in rounds the player can join (built, not yet seen in game).
   Lair sweep: first version missed (it waited for the player to stand inside the
   lair's Location; at Corvega he stood in "Lexington" and the sweep was marked done
   with nobody killed). Now it starts when the lair's cells load. Seen working by
