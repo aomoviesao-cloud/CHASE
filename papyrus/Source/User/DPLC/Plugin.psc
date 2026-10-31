@@ -71,6 +71,7 @@ string Function ZoneId(int aiZone) global native
 string Function ZoneName(int aiZone) global native
 string Function ZoneLair(int aiZone) global native
 int Function FindZone(string asZone) global native
+bool Function ZoneUnderAttack(int aiZone) global native  ; attack coming, not yet fought
 bool Function WithdrawZone(int aiZone) global native
 bool Function DefendZone(int aiZone) global native  ; the player fights it in 3D
 bool Function ResolveZoneBattle(int aiZone, bool abWon, float afGarrisonLost) global native
@@ -87,6 +88,7 @@ string Function LairAt(int aiIndex) global native
 ; Settlements (by roads.json node id). Occupied only in the simulation: the workshop
 ; keeps its owner and settlers, but gives no recruits, convoys or supply.
 bool Function SettlementOccupied(string asNode) global native
+bool Function SettlementUnderAttack(string asNode) global native  ; attack coming, not yet fought
 int Function OccupiedCount() global native
 string Function SettlementEnemy(string asNode) global native  ; attacking or occupying faction
 float Function Occupiers(string asNode) global native

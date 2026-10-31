@@ -671,6 +671,9 @@ EndFunction
 
 ; Defend (the garrison and checkpoints fight at the deadline) or withdraw now.
 Function OnZoneAttacked(int i, int aiZone, string asName)
+    if !DPLC:Plugin.ZoneUnderAttack(aiZone)
+        return  ; already settled while the event waited: its own event reports it
+    endif
     float hours = DPLC:Plugin.EventHoldHours(i)
     if !DPLC_ZoneAttackMenu
         Debug.Notification("Counterattack on " + asName + " in " + (hours as int) + " h.")
@@ -714,6 +717,9 @@ EndFunction
 
 ; Same menu as a sector attack (its text names <Alias=WarSector>): Defend or Withdraw.
 Function OnSettlementAttacked(int i, string asNode, string asName)
+    if !DPLC:Plugin.SettlementUnderAttack(asNode)
+        return  ; already settled (withdrawn, or fought while waiting): its own event reports it
+    endif
     float hours = DPLC:Plugin.EventHoldHours(i)
     if !DPLC_ZoneAttackMenu
         Debug.Notification("Attack on " + asName + " in " + (hours as int) + " h.")

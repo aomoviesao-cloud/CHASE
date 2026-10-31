@@ -459,6 +459,14 @@ std::int32_t FindZone(std::monostate, RE::BSFixedString a_zone) {
     return rt.Sim().findZone(a_zone.c_str());
 }
 
+bool ZoneUnderAttack(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size() &&
+           zones[static_cast<std::size_t>(a_zone)].underAttack;
+}
+
 bool WithdrawZone(std::monostate, std::int32_t a_zone) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -485,6 +493,13 @@ bool SettlementOccupied(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     return rt.Loaded() && rt.Sim().isOccupied(rt.Graph().find(a_node.c_str()));
+}
+
+bool SettlementUnderAttack(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* s = rt.Loaded() ? rt.Sim().settlement(a_node.c_str()) : nullptr;
+    return s && s->underAttack;
 }
 
 std::int32_t OccupiedCount(std::monostate) {
@@ -1098,6 +1113,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(FindZone);
     BIND(ZoneLair);
     BIND(ZoneName);
+    BIND(ZoneUnderAttack);
     BIND(WithdrawZone);
     BIND(DefendZone);
     BIND(ResolveZoneBattle);
@@ -1112,6 +1128,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(LairCount);
     BIND(LairAt);
     BIND(SettlementOccupied);
+    BIND(SettlementUnderAttack);
     BIND(OccupiedCount);
     BIND(SettlementEnemy);
     BIND(Occupiers);
