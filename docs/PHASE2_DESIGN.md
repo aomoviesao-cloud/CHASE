@@ -199,8 +199,12 @@ Agreed, to build in packages after the CK work, testing each in game:
   rebuild the Pip-Boy map data (DoClearData + Populate froze the Pip-Boy).
   Defend seen in game 2026-10-31 at The Castle: menu → Defend → objective, gunners
   (one legendary) came in from one side, all dead → "The Castle held" and
-  "Completed: Defend The Castle". Not yet seen: failed Defend, leaving mid-fight,
-  the assault-taken lair sweep.
+  "Completed: Defend The Castle". Not yet seen: failed Defend, leaving mid-fight.
+  Lair sweep: first version missed (it waited for the player to stand inside the
+  lair's Location; at Corvega he stood in "Lexington" and the sweep was marked done
+  with nobody killed). Now it starts when the lair's cells load. Seen working by
+  hand 2026-10-31 (`Debug.Sweep` at Corvega: 19 alive inside, 19 killed, none
+  named or in quests); the automatic run after a new assault is not yet seen.
 - Settlements + lair sweep code done 2026-10-31, installed, not yet seen in game
   (save v8, 53 unit tests). No CK change needed. Console: DPLC:Debug
   SettlementAttack / Occupy / Liberate / SettlementGarrison. In-game checks to do:
