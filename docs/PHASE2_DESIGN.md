@@ -167,6 +167,12 @@ Agreed, to build in packages after the CK work, testing each in game:
   lines near it (writer). Workbench NOT locked (SS2/WATM risk).
 - **D. Vertibirds** (needs CK, much testing): Brotherhood reinforcements on foot
   or by vertibird by importance; a vertibird shot down loses its troops.
+- **Defend a settlement** (decided 2026-10-31): answering Defend shows a quest
+  objective "Defend <Name>" with a marker on its workbench (CK part G3);
+  completed when the attack is beaten off, failed when it falls. If the player
+  arrives before the deadline the attackers spawn in 3D and that fight decides
+  (settlers and turrets help: the settlement is still ours); otherwise the sim
+  fights it as now.
 - Not decided: reprisal after a failed off-screen uprising (light: sim only, or
   heavy: 1-2 settlers die), looting the workbench into the lair's loot ledger.
 - Not decided: lower `settlementAttackRate` while zones are placeholders.

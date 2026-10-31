@@ -395,5 +395,26 @@ no CK needed.)
 3. **Display Text:** `Liberate occupied settlements` (placeholder; the writer can change it)
 4. **Quest Targets**: right-click → **New** → **Target Alias:** `OccupiedWorkshops`
 5. **OK** → **OK**
+
+### G3. "Defend <settlement>" objective
+Shown when the player answers **Defend** to an attack on a settlement, with a
+marker on its workbench; done when the attack is beaten off, **failed** when the
+settlement falls. Arriving before the deadline starts the fight in 3D.
+
+**Create the two aliases in this order** (scripts use their IDs 13 and 14):
+1. Tab **Quest Aliases** → right-click → **New Reference Alias**
+   - **Alias Name:** `DefendTarget`
+   - Tick **Optional**, **Allow Reserved** and **Allow Disabled**
+   - **Fill Type:** **Specific Reference**, left empty (NONE) → **OK**
+2. Right-click → **New Location Alias**
+   - **Alias Name:** `DefendLocation`, tick **Optional**, fill left empty → **OK**
+3. The table has 15 rows: ..., `OccupiedWorkshops` (12), `DefendTarget` (13),
+   `DefendLocation` (14) → send a screenshot of the table
+4. Tab **Quest Objectives** → right-click → **New**
+   - **Objective Index:** `30`
+   - **Display Text:** `Defend <Alias=DefendLocation>` (placeholder; the writer can change
+     the words, but keep `<Alias=DefendLocation>`)
+   - **Quest Targets**: right-click → **New** → **Target Alias:** `DefendTarget`
+5. **OK** → **OK**
 6. **File → Save**, close the CK and tell Claude (QUEST_VERSION becomes 4 so the
-   quest picks up the new slot).
+   quest picks up the new slots).
