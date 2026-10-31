@@ -638,6 +638,22 @@ bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, RE::TESObjectREFR* a_m
         Log(std::string("MarkOccupied ") + (a_occupied ? "on" : "off") + ": location '" +
             (locName.c_str() ? locName.c_str() : "") + "', marker " +
             (markerFound ? (markerChanged ? "renamed" : "has no own name") : "not found"));
+    return locChanged || markerChanged;  // true: the Pip-Boy map needs RefreshPipboyMap
+}
+
+// The Pip-Boy copies marker names into its own map data when a game loads, so a
+// rename after that does not show. This rebuilds that data the way loading does.
+// Never while the Pip-Boy is open. Main thread (bound non-tasklet).
+bool RefreshPipboyMap(std::monostate) {
+    auto* ui = RE::UI::GetSingleton();
+    auto* mgr = RE::PipboyDataManager::GetSingleton();
+    if (!ui || !mgr || ui->GetMenuOpen("PipboyMenu")) return false;
+    auto& map = mgr->mapData;
+    map.LockDataGroup();
+    map.DoClearData();
+    map.Populate(true);
+    map.UnlockDataGroup();
+    Log("Pip-Boy map data rebuilt");
     return true;
 }
 
@@ -1223,6 +1239,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(DamageAttackers);
     BIND(SettlementAttackers);
     a_vm->BindNativeMethod(kScript, "MarkOccupied", MarkOccupied, false);  // main thread
+    a_vm->BindNativeMethod(kScript, "RefreshPipboyMap", RefreshPipboyMap, false);
     BIND(LairNeedsSweep);
     BIND(LairSwept);
     BIND(SweepPendingCount);

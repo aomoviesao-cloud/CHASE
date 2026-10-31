@@ -105,7 +105,8 @@ bool Function ResolveSettlementBattle(string asNode, bool abWon) global native
 bool Function DamageAttackers(string asNode, float afShare) global native
 float Function SettlementAttackers(string asNode) global native  ; enemy troops coming, 0 if none
 ; Map marker and Location read "<Name> - OCCUPIED"; akMarker = the workshop's myMapMarker.
-bool Function MarkOccupied(Location akLoc, ObjectReference akMarker, bool abOccupied) global native
+bool Function MarkOccupied(Location akLoc, ObjectReference akMarker, bool abOccupied) global native  ; true if a name changed
+bool Function RefreshPipboyMap() global native  ; rebuild the Pip-Boy map data (not while it is open)
 ; Lairs taken by an ordered assault: generic enemies are found dead when the player
 ; walks in (SweepTargets lists them; the caller kills them), then LairSwept.
 bool Function LairNeedsSweep(string asLair) global native
