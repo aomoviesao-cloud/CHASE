@@ -910,6 +910,13 @@ bool LogisticsSim::lairNeedsSweep(const std::string& lairId) const {
     return zi >= 0 && threat_.zones()[static_cast<std::size_t>(zi)].sweepPending;
 }
 
+bool LogisticsSim::requestSweep(const std::string& lairId) {
+    const int zi = zoneOfLair(graph_.find(lairId));
+    if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].playerHeld) return false;
+    threat_.zones()[static_cast<std::size_t>(zi)].sweepPending = true;
+    return true;
+}
+
 bool LogisticsSim::lairSwept(const std::string& lairId) {
     const int zi = zoneOfLair(graph_.find(lairId));
     if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].sweepPending) return false;

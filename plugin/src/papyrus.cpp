@@ -709,6 +709,12 @@ bool LairSwept(std::monostate, RE::BSFixedString a_lair) {
     return rt.Loaded() && rt.Sim().lairSwept(a_lair.c_str());
 }
 
+bool RequestSweep(std::monostate, RE::BSFixedString a_lair) {  // console tests
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().requestSweep(a_lair.c_str());
+}
+
 std::int32_t SweepPendingCount(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1292,6 +1298,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     a_vm->BindNativeMethod(kScript, "MarkOccupied", MarkOccupied, false);  // main thread    BIND(LairNeedsSweep);
     BIND(LairSwept);
     BIND(SweepPendingCount);
+    BIND(RequestSweep);
     BIND(LocationWithin);
     // Walks the process lists: must run on the main thread, not a VM tasklet.
     a_vm->BindNativeMethod(kScript, "SweepTargets", SweepTargets, false);

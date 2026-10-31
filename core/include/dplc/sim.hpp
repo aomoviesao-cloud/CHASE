@@ -367,6 +367,8 @@ public:
     // generic enemies are found dead (game layer), then lairSwept.
     bool lairNeedsSweep(const std::string& lairId) const;
     bool lairSwept(const std::string& lairId);
+    // Console tests: a held lair waits for a sweep again.
+    bool requestSweep(const std::string& lairId);
 
     const RoadGraph& graph() const { return graph_; }
 

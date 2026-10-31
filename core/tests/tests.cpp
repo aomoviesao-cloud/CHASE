@@ -1252,6 +1252,8 @@ TEST(assault_taken_lair_waits_for_the_player_sweep) {
     CHECK(!restored.lairNeedsSweep("lair"));
     CHECK(!restored.lairSwept("lair"));
     CHECK(restored.lairRespawned("lair"));  // from now on a respawn is a counterattack
+    CHECK(restored.requestSweep("lair"));  // console test: armed again while held
+    CHECK(restored.lairNeedsSweep("lair"));
 
     // Cleared by the player in person: nothing to sweep.
     LogisticsSim cleared(g, b);

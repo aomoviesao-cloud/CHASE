@@ -246,6 +246,12 @@ Function Sweep(string asLair = "corvega_lair") global
     Debug.MessageBox(loc.GetName() + ": pending " + DPLC:Plugin.LairNeedsSweep(asLair) + ", loaded " + loc.IsLoaded() + ", cleared " + loc.IsCleared() + ", killed " + targets.Length + ". Details in DPLC.log.")
 EndFunction
 
+; A held lair waits for the automatic sweep again (as after an ordered assault).
+;     cgf "DPLC:Debug.ArmSweep" "quincy_lair"
+Function ArmSweep(string asLair = "quincy_lair") global
+    Debug.MessageBox("Sweep armed for " + asLair + ": " + DPLC:Plugin.RequestSweep(asLair) + " (False = not a lair we hold)")
+EndFunction
+
 ; Console tests only: soldiers into the pools without waiting.
 ;     cgf "DPLC:Debug.Troops" 30 0
 Function Troops(float afMinutemen = 30.0, float afSynths = 0.0) global

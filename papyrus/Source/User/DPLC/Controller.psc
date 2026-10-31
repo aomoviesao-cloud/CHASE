@@ -1040,12 +1040,17 @@ EndFunction
 ; ---------------------------------------------------------------- lair sweep
 ; Owner's decision 2026-10-31: a lair taken by an ordered assault while the player was
 ; away is found with its generic enemies dead. Named, unique, essential and quest
-; actors are left alone. The sweep starts as soon as the lair's cells are loaded
-; (its residents can be seen from a neighbouring location: at Corvega the player
-; stood in "Lexington") and repeats each tick while they stay loaded (interior cells
-; load later); once they unload it is done. The lair then counts as cleared for the
-; game, so a later respawn is a counterattack as usual.
+; actors are left alone. The sweep runs each tick while any of the lair's cells are
+; loaded (its residents can be seen from a neighbouring location: at Corvega the
+; player stood in "Lexington"; interior cells load later). Cells at the edge of the
+; loaded area come and go while the player approaches, so the sweep only ends once it
+; has done something (killed someone, or the player was inside the lair) and the
+; lair then stays unloaded for SWEEP_DONE_TICKS ticks. The lair is then marked
+; cleared for the game, so a later respawn is a counterattack as usual.
 string SweepLair = ""
+bool SweepDidWork = false
+int SweepUnloadedTicks = 0
+int SWEEP_DONE_TICKS = 6 Const  ; 30 s at 5 s per tick
 
 Function CheckSweep()
     if SweepLair == "" && DPLC:Plugin.SweepPendingCount() <= 0
@@ -1054,10 +1059,20 @@ Function CheckSweep()
     if SweepLair != ""
         Location sweeping = NodeLocation(SweepLair)
         if sweeping && sweeping.IsLoaded()
-            SweepNow(sweeping)
-        else
-            DPLC:Plugin.LairSwept(SweepLair)
-            SweepLair = ""
+            SweepUnloadedTicks = 0
+            if SweepNow(sweeping) > 0 || DPLC:Plugin.LocationWithin(Game.GetPlayer().GetCurrentLocation(), sweeping)
+                SweepDidWork = true
+            endif
+        elseif !sweeping || !DPLC:Plugin.LairNeedsSweep(SweepLair)
+            SweepLair = ""  ; lost again, or its location is gone
+        elseif SweepDidWork
+            SweepUnloadedTicks += 1
+            if SweepUnloadedTicks >= SWEEP_DONE_TICKS
+                sweeping.SetCleared(true)
+                DPLC:Plugin.LairSwept(SweepLair)
+                DPLC:Plugin.NoteDiagnostic("Sweep done: " + SweepLair)
+                SweepLair = ""
+            endif
         endif
         return
     endif
@@ -1069,8 +1084,12 @@ Function CheckSweep()
             Location lairLoc = NodeLocation(lair)
             if lairLoc && lairLoc.IsLoaded()
                 SweepLair = lair
-                SweepNow(lairLoc)
-                lairLoc.SetCleared(true)
+                SweepDidWork = false
+                SweepUnloadedTicks = 0
+                DPLC:Plugin.NoteDiagnostic("Sweep started: " + lair)
+                if SweepNow(lairLoc) > 0
+                    SweepDidWork = true
+                endif
                 return
             endif
         endif
@@ -1078,15 +1097,19 @@ Function CheckSweep()
     endwhile
 EndFunction
 
-Function SweepNow(Location akLair)
+; Kills the generic enemies loaded in the lair; returns how many.
+int Function SweepNow(Location akLair)
     Actor[] targets = DPLC:Plugin.SweepTargets(akLair)
+    int killed = 0
     int k = 0
     while k < targets.Length
         if targets[k] && !targets[k].IsDead()
             targets[k].Kill()
+            killed += 1
         endif
         k += 1
     endwhile
+    return killed
 EndFunction
 
 ; Recruits per day follow the settlements the player owns and Minutemen progress.

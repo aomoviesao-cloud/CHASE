@@ -110,6 +110,7 @@ bool Function MarkOccupied(Location akLoc, ObjectReference akMarker, bool abOccu
 bool Function LairNeedsSweep(string asLair) global native
 bool Function LairSwept(string asLair) global native
 int Function SweepPendingCount() global native
+bool Function RequestSweep(string asLair) global native  ; console tests: a held lair waits for a sweep again
 Actor[] Function SweepTargets(Location akLair) global native
 bool Function LocationWithin(Location akLoc, Location akParent) global native  ; akLoc is akParent or inside it
 Function NoteMod(string asPlugin) global native  ; logs a detected compatibility mod
