@@ -1,13 +1,16 @@
 Scriptname DPLC:Holotape extends Terminal
 {The C.H.A.S.E. holotape's menus (TERM records DPLC_Holotape*, docs/CK_SETUP.md part C).
- Attach this script to every one of them; menu items are told apart by their Item ID.
+ Attach this script to every one of them and set MenuPage on each. The CK numbers
+ menu items 1, 2, 3... in the order they were added, so the order in the guide matters.
  The work is done by DPLC:Controller (orders, markers) and DPLC:Terminal (reports).
  Plain system text for now: the writer's pages come later.}
 
 Quest Property DPLC_Controller Auto Const Mandatory
+int Property MenuPage = 0 Auto Const
+{0 DPLC_HolotapeMain, 1 DPLC_HolotapeOrders, 2 DPLC_HolotapeBattles, 3 DPLC_HolotapeReports}
 
-; Item IDs (keep in step with docs/CK_SETUP.md part C):
-;  4 Establish checkpoint here
+; Actions by code (page offset + item number):
+;  4 Establish checkpoint here (main menu item 4; items 1-3 open the sub-menus)
 ; 10 Assault, 11 Raid, 12 Liberate (pick the kind: target = the nearest)
 ; 13 Next target, 14 Next plan, 15-19 Troops 5 / 10 / 20 / half / all, 20 Send order,
 ; 21 Clear the target marker
@@ -16,9 +19,16 @@ Quest Property DPLC_Controller Auto Const Mandatory
 ; 40 Sectors, 41 Battles, 42 Threat, 43 Convoys, 44 Checkpoints, 45 Logistics summary
 Event OnMenuItemRun(int auiMenuItemID, ObjectReference akTerminalRef)
     DPLC:Controller ctl = DPLC_Controller as DPLC:Controller
-    int id = auiMenuItemID
     if !ctl
         return
+    endif
+    int id = auiMenuItemID
+    if MenuPage == 1
+        id += 9
+    elseif MenuPage == 2
+        id += 29
+    elseif MenuPage == 3
+        id += 39
     endif
     if id == 4
         DPLC:Terminal.EstablishCheckpointHere()
