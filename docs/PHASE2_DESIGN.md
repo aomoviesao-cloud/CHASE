@@ -223,7 +223,12 @@ enemy can answer it, effects have caps, and every number lives in balance.json.
   map menu (Scaleform SWF opened by the DLL, art by the team) is the long-term
   goal, after CK part D. For now (owner's choice): each target choice moves a
   quest marker (objective 40) so the Pip-Boy map shows it.
-- *Code and CK part C done 2026-10-31 (QUEST_VERSION 5), not yet seen in game:*
+- Seen in game 2026-11-01: holotape in the inventory, every report, target
+  cycling with markers on all 4 sectors and their names, the confirm menu, an
+  assault sent and listed under Battles. Not yet seen: Liberate, Raid, changing
+  a battle's plan, Retreat, Establish checkpoint here; the holotape has no model
+  (CK C5 step 5).
+- *Code and CK part C done 2026-10-31 (QUEST_VERSION 5):*
   each menu item's fragment calls `DPLC:HoloMenu.Run(page, item)` (vanilla-only, so
   the CK compiles the fragments; a Terminal-type script cannot go in a TERM's
   script box), which reaches `DPLC:Controller.HoloRun` by name; order state and
