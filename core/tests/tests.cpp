@@ -1197,6 +1197,78 @@ TEST(player_defends_a_settlement_in_person) {
     CHECK(!restored.settlement("depot")->playerDefending);
 }
 
+// Package A: occupied settlers rise off-screen (Happiness, days occupied).
+TEST(occupied_settlers_rise_up) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    b.uprisingPerDay = 24.0;  // about one an hour at Happiness 50
+    b.uprisingRampDays = 1.0;
+    LogisticsSim sim(g, b, 11);
+    sim.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    sim.threat().rebuild();
+    const NodeIndex depot = g.find("depot");
+    CHECK(!sim.settlementUprising("depot"));  // not occupied
+    CHECK(sim.setSettlementDefense("depot", 0.0, 20.0));
+    CHECK(sim.setSettlementHappiness("depot", 100.0));
+    CHECK(sim.attackSettlement("depot"));
+    CHECK(sim.withdrawSettlement("depot"));
+    CHECK(sim.isOccupied(depot));
+    sim.drainEvents();
+
+    // Not while the player fights there in 3D.
+    CHECK(sim.playerDefendsSettlement("depot", true));
+    sim.advance(48.0);
+    CHECK(sim.isOccupied(depot));
+    for (const auto& e : sim.drainEvents()) CHECK(e.type != EventType::SettlementUprising);
+
+    // Saved with its Happiness and the day it fell.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim restored(g, b, 3);
+    restored.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(r.atEnd());
+    CHECK_NEAR(restored.settlement("depot")->happiness, 100.0, 1e-12);
+    CHECK_NEAR(restored.settlement("depot")->occupiedSince, sim.settlement("depot")->occupiedSince, 1e-12);
+    CHECK(restored.settlement("depot")->playerDefending);
+
+    // He leaves: 20 happy settlers against a few occupiers rise and, sooner or later, win.
+    CHECK(restored.playerDefendsSettlement("depot", false));
+    bool rose = false, won = false;
+    for (int h = 0; h < 72 && restored.isOccupied(depot); ++h) {
+        restored.advance(1.0);
+        for (const auto& e : restored.drainEvents()) {
+            if (e.type != EventType::SettlementUprising) continue;
+            rose = true;
+            won |= e.flag;
+        }
+    }
+    CHECK(rose && won);
+    CHECK(!restored.isOccupied(depot));
+
+    // Unhappy and few: a lost uprising only thins the occupiers.
+    CHECK(sim.playerDefendsSettlement("depot", false));
+    CHECK(sim.setSettlementDefense("depot", 0.0, 1.0));
+    CHECK(sim.setSettlementHappiness("depot", 0.0));
+    const double before = sim.settlement("depot")->occupiers;
+    CHECK(before > 2.0);
+    CHECK(sim.settlementUprising("depot"));  // 0.25 rebels against them: lost
+    CHECK(sim.isOccupied(depot));
+    CHECK_NEAR(sim.settlement("depot")->occupiers, before - 0.25 * b.uprisingLoss, 1e-9);
+    bool lost = false;
+    for (const auto& e : sim.drainEvents()) lost |= e.type == EventType::SettlementUprising && !e.flag;
+    CHECK(lost);
+
+    // Happiness 0 or nobody left: never off-screen.
+    sim.advance(24.0 * 10);
+    CHECK(sim.isOccupied(depot));
+    CHECK(sim.setSettlementDefense("depot", 0.0, 0.0));
+    CHECK(sim.setSettlementHappiness("depot", 80.0));
+    sim.advance(24.0 * 10);
+    CHECK(sim.isOccupied(depot));
+}
+
 TEST(only_owned_frontline_settlements_are_attacked) {
     RoadGraph g = makeGraph();
     Balance b = noAmbushBalance();

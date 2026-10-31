@@ -665,6 +665,13 @@ bool LogisticsSim::setSettlementDefense(const std::string& nodeId, double rating
     return true;
 }
 
+bool LogisticsSim::setSettlementHappiness(const std::string& nodeId, double happiness) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s) return false;
+    s->happiness = std::clamp(happiness, 0.0, 100.0);
+    return true;
+}
+
 double LogisticsSim::assignSettlementGarrison(const std::string& nodeId, double troops) {
     SettlementState* s = findSettlement(nodeId);
     if (!s || s->occupied) return 0.0;
@@ -789,6 +796,7 @@ void LogisticsSim::defendSettlement(SettlementState& s) {
 
 void LogisticsSim::occupy(SettlementState& s, const std::string& faction, double occupiers, bool withdrawn) {
     s.occupied = true;
+    s.occupiedSince = now_;
     s.underAttack = false;
     s.playerDefending = false;
     s.attacker = faction;
@@ -805,9 +813,28 @@ void LogisticsSim::liberate(SettlementState& s) {
     s.occupied = false;
     s.occupiers = 0.0;
     s.underAttack = false;
+    s.playerDefending = false;
     emitSettlement(EventType::SettlementLiberated, s);
     s.attacker.clear();
     s.attackerZone = -1;
+}
+
+// The settlers rise against the occupiers, decided at once.
+void LogisticsSim::rise(SettlementState& s) {
+    const double happiness = std::clamp(s.happiness, 0.0, 100.0);
+    const double rebels = s.settlers * balance_.settlerMilitia * (0.5 + happiness / 100.0);
+    const double chance = rebels + s.occupiers > 0.0 ? rebels / (rebels + s.occupiers) : 0.0;
+    const bool won = rng_.chance(chance);
+    emitSettlement(EventType::SettlementUprising, s, won);
+    if (won) liberate(s);
+    else s.occupiers = std::max(1.0, s.occupiers - rebels * balance_.uprisingLoss);
+}
+
+bool LogisticsSim::settlementUprising(const std::string& nodeId) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || !s->occupied || settlementInBattle(s->node)) return false;
+    rise(*s);
+    return true;
 }
 
 bool LogisticsSim::withdrawSettlement(const std::string& nodeId) {
@@ -854,7 +881,7 @@ bool LogisticsSim::damageOccupiers(const std::string& nodeId, double share) {
 
 bool LogisticsSim::playerDefendsSettlement(const std::string& nodeId, bool present) {
     SettlementState* s = findSettlement(nodeId);
-    if (!s || !s->underAttack) return false;
+    if (!s || !(s->underAttack || s->occupied)) return false;
     s->playerDefending = present;
     return true;
 }
@@ -888,7 +915,16 @@ double LogisticsSim::settlementAttackers(const std::string& nodeId) const {
 
 void LogisticsSim::stepSettlements(double dt) {
     for (auto& s : settlements_) {
-        if (s.occupied || settlementInBattle(s.node)) continue;
+        if (settlementInBattle(s.node)) continue;
+        if (s.occupied) {
+            // Uprisings, never while the player fights there in 3D.
+            if (s.playerDefending || s.settlers < 1.0) continue;
+            const double days = (now_ - s.occupiedSince) / 24.0;
+            const double ramp = balance_.uprisingRampDays > 0.0 ? std::clamp(days / balance_.uprisingRampDays, 0.0, 1.0) : 1.0;
+            const double perDay = balance_.uprisingPerDay * std::clamp(s.happiness, 0.0, 100.0) / 50.0 * ramp;
+            if (perDay > 0.0 && rng_.chance(Rng::hazard(perDay / 24.0, dt))) rise(s);
+            continue;
+        }
         if (s.underAttack) {
             if (!s.playerDefending && now_ >= s.attackDeadline) defendSettlement(s);
             continue;
@@ -1906,6 +1942,8 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.str(s.attackerZone >= 0 && static_cast<std::size_t>(s.attackerZone) < threat_.zones().size()
                   ? threat_.zones()[s.attackerZone].id : std::string());
         w.str(s.attacker);
+        w.f64(s.happiness);  // v9
+        w.f64(s.occupiedSince);
     }
 }
 
@@ -2184,6 +2222,8 @@ bool LogisticsSim::load(ByteReader& r) {
             for (double* v : {&s.defenseRating, &s.settlers, &s.garrison, &s.attackDeadline, &s.attackPower, &s.occupiers})
                 if (!r.f64(*v)) return fail();
             if (!r.u8(flags) || !r.str(zone) || !r.str(s.attacker)) return fail();
+            if (version >= 9 && (!r.f64(s.happiness) || !r.f64(s.occupiedSince))) return fail();
+            s.happiness = std::clamp(s.happiness, 0.0, 100.0);
             SettlementState* into = findSettlement(node);
             if (!into) {  // left roads.json: its soldiers come home
                 returnTroops(s.garrison);
@@ -2192,7 +2232,7 @@ bool LogisticsSim::load(ByteReader& r) {
             s.node = into->node;
             s.underAttack = flags & 1;
             s.occupied = flags & 2;
-            s.playerDefending = (flags & 4) && s.underAttack;
+            s.playerDefending = (flags & 4) && (s.underAttack || s.occupied);
             s.attackerZone = findZone(zone);
             if (s.underAttack && s.attackerZone < 0) s.underAttack = false;  // its sector is gone
             s.garrison = std::max(0.0, s.garrison);

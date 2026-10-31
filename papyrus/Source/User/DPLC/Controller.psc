@@ -78,6 +78,7 @@ int EVENT_SETTLEMENT_ATTACKED = 16 Const
 int EVENT_SETTLEMENT_HELD = 17 Const
 int EVENT_SETTLEMENT_OCCUPIED = 18 Const
 int EVENT_SETTLEMENT_LIBERATED = 19 Const
+int EVENT_SETTLEMENT_UPRISING = 20 Const
 int BATTLE_SETTLEMENT_DEFENSE = 5 Const
 int BATTLE_LIBERATION = 6 Const
 
@@ -153,6 +154,9 @@ Function Boot()
     RegisterForRemoteEvent(Game.GetPlayer(), "OnLocationChange")  ; lairs, see below
     NoteMods()
     RefreshOccupied()  ; map marker names are not saved by the game
+    if OccupiedNode == ""
+        ReleaseSettlement()  ; settlers or turrets left locked up by a fight cut short
+    endif
     SweepDiagDone = false  ; log a waiting lair again after each load
     if DefendNode != "" && !DefendEngaged && DPLC:Plugin.SettlementUnderAttack(DefendNode)
         string node = DefendNode
@@ -244,7 +248,7 @@ Function ProcessEvents()
             Debug.Notification("Convoy #" + convoy + " returned its cargo.")
         elseif type >= EVENT_ZONE_TAKEN && type <= EVENT_COMMANDER_WOUNDED
             OnWarEvent(i, type)
-        elseif type >= EVENT_SETTLEMENT_ATTACKED && type <= EVENT_SETTLEMENT_LIBERATED
+        elseif type >= EVENT_SETTLEMENT_ATTACKED && type <= EVENT_SETTLEMENT_UPRISING
             OnSettlementEvent(i, type)
         endif
         i += 1
@@ -734,6 +738,12 @@ Function OnSettlementEvent(int i, int aiType)
     elseif aiType == EVENT_SETTLEMENT_LIBERATED
         Debug.Notification(name + " is free again.")
         RefreshOccupied()
+    elseif aiType == EVENT_SETTLEMENT_UPRISING
+        if DPLC:Plugin.EventFlag(i)
+            Debug.Notification("Uprising at " + name + ": the " + enemy + " are out!")
+        else
+            Debug.Notification("Uprising at " + name + " crushed by the " + enemy + ".")
+        endif
     endif
 EndFunction
 
@@ -941,10 +951,23 @@ EndFunction
 ; Liberating in person: walking into an occupied settlement brings its occupiers out
 ; around the workbench (spawned, deleted afterwards). All dead = liberated; leaving
 ; early counts the dead as a share of the occupiers.
+; Package A (owner's decision 2026-10-31): during the fight the settlers are locked
+; up (disabled) and the turrets are off (unconscious; disabled if that fails), until
+; the fight ends either way. Once half the occupiers are dead the settlers may break
+; out and join in: BREAKOUT_BASE + (Happiness - 50) / 100, + BREAKOUT_MINUTEMEN when
+; Minutemen are with the player. Turrets stay off until the fight is over.
 string OccupiedNode = ""
 Actor[] OccupierActors
 int OCCUPIERS_MIN = 3 Const
 int OCCUPIERS_MAX = 8 Const
+Actor[] CaptiveSettlers
+Actor[] TurretsOff     ; unconscious
+Actor[] TurretsHidden  ; disabled (SetUnconscious refused)
+bool BreakoutRolled = false
+float BREAKOUT_BASE = 0.3 Const
+float BREAKOUT_MINUTEMEN = 0.25 Const
+float ALLY_RADIUS = 4000.0 Const
+int MINUTEMEN_FACTION = 0x00068043 Const  ; MinutemenFaction, Fallout4.esm
 
 Function CheckOccupied()
     if OccupiedNode == "" && DPLC:Plugin.OccupiedCount() <= 0
@@ -967,6 +990,8 @@ Function CheckOccupied()
         endwhile
         if alive == 0
             EndOccupierFight()  ; DamageOccupiers(1.0): SettlementLiberated follows
+        elseif !BreakoutRolled && (OccupierActors.Length - alive) * 2 >= OccupierActors.Length
+            RollBreakout()
         endif
         return
     endif
@@ -1005,6 +1030,9 @@ Function StartOccupierFight(string asNode)
     endif
     OccupiedNode = asNode
     OccupierActors = new Actor[0]
+    BreakoutRolled = false
+    DPLC:Plugin.PlayerDefendsSettlement(asNode, true)  ; no off-screen uprising meanwhile
+    LockUpSettlement(workbench)
     int k = 0
     while k < n
         Actor a = workbench.PlaceActorAtMe(base)
@@ -1031,11 +1059,105 @@ Function EndOccupierFight()
         endif
         k += 1
     endwhile
+    ReleaseSettlement()
+    DPLC:Plugin.PlayerDefendsSettlement(OccupiedNode, false)
     if OccupierActors.Length > 0 && dead > 0
         DPLC:Plugin.DamageOccupiers(OccupiedNode, dead as float / OccupierActors.Length as float)
     endif
     OccupierActors = new Actor[0]
     OccupiedNode = ""
+EndFunction
+
+; Settlers locked up, turrets off: everything linked to the workbench that is an actor.
+; Settlers carry WorkshopNPCScript; turrets do not. The player's companion is left.
+Function LockUpSettlement(ObjectReference akWorkbench)
+    ReleaseSettlement()  ; anything left from an earlier fight
+    WorkshopScript ws = akWorkbench as WorkshopScript
+    if !ws || !ws.WorkshopParent
+        return
+    endif
+    ObjectReference[] linked = akWorkbench.GetRefsLinkedToMe(ws.WorkshopParent.WorkshopItemKeyword)
+    Actor player = Game.GetPlayer()
+    int k = 0
+    while k < linked.Length
+        Actor a = linked[k] as Actor
+        if a && a != player && !a.IsDead() && !a.IsDisabled() && !a.IsPlayerTeammate()
+            if a as WorkshopNPCScript
+                a.Disable()
+                CaptiveSettlers.Add(a)
+            elseif a.SetUnconscious(true)
+                TurretsOff.Add(a)
+            else
+                a.Disable()
+                TurretsHidden.Add(a)
+            endif
+        endif
+        k += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Locked up at " + OccupiedNode + ": " + CaptiveSettlers.Length + " settlers, turrets " + TurretsOff.Length + " off, " + TurretsHidden.Length + " hidden")
+EndFunction
+
+; Back as they were. Also called on load if a fight was cut short (see Boot).
+Function ReleaseSettlement()
+    FreeCaptives()
+    int k = 0
+    while TurretsOff && k < TurretsOff.Length
+        if TurretsOff[k]
+            TurretsOff[k].SetUnconscious(false)
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while TurretsHidden && k < TurretsHidden.Length
+        if TurretsHidden[k]
+            TurretsHidden[k].Enable()
+        endif
+        k += 1
+    endwhile
+    TurretsOff = new Actor[0]
+    TurretsHidden = new Actor[0]
+EndFunction
+
+Function FreeCaptives()
+    int k = 0
+    while CaptiveSettlers && k < CaptiveSettlers.Length
+        if CaptiveSettlers[k]
+            CaptiveSettlers[k].Enable()
+        endif
+        k += 1
+    endwhile
+    CaptiveSettlers = new Actor[0]
+EndFunction
+
+; Once per fight, when half the occupiers are dead.
+Function RollBreakout()
+    BreakoutRolled = true
+    if !CaptiveSettlers || CaptiveSettlers.Length == 0
+        return
+    endif
+    float happiness = 50.0
+    WorkshopScript ws = NodeRef(OccupiedNode) as WorkshopScript
+    if ws && ws.WorkshopParent
+        WorkshopParentScript wp = ws.WorkshopParent
+        happiness = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingHappiness].resourceValue)
+    endif
+    float chance = BREAKOUT_BASE + (happiness - 50.0) / 100.0
+    Faction minutemen = Game.GetFormFromFile(MINUTEMEN_FACTION, "Fallout4.esm") as Faction
+    int allies = DPLC:Plugin.AlliesNear(minutemen, Game.GetPlayer(), ALLY_RADIUS)
+    if allies > 0
+        chance += BREAKOUT_MINUTEMEN
+    endif
+    if chance < 0.05
+        chance = 0.05
+    elseif chance > 0.9
+        chance = 0.9
+    endif
+    bool out = Utility.RandomFloat(0.0, 1.0) < chance
+    DPLC:Plugin.NoteDiagnostic("Breakout at " + OccupiedNode + ": happiness " + happiness + ", Minutemen " + allies + " (faction found " + (minutemen != None) + "), chance " + chance + ", " + out)
+    if out
+        FreeCaptives()
+        Debug.Notification("The settlers broke out and joined the fight!")
+    endif
 EndFunction
 
 ; ---------------------------------------------------------------- lair sweep
@@ -1126,6 +1248,7 @@ Function UpdateRecruitment()
                 float defense = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingSafety].resourceValue)
                 float settlers = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingPopulation].resourceValue)
                 DPLC:Plugin.SetSettlementDefense(node, defense, settlers)
+                DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingHappiness].resourceValue))
             endif
         endif
         i += 1

@@ -302,6 +302,7 @@ EndFunction
 ;     cgf "DPLC:Debug.Occupy" "sanctuary"               (falls at once, to test liberating)
 ;     cgf "DPLC:Debug.Liberate" "sanctuary" 10 1        (10 Minutemen, flank)
 ;     cgf "DPLC:Debug.SettlementGarrison" "sanctuary" 5
+;     cgf "DPLC:Debug.Uprising" "sanctuary"             (its settlers rise now, off-screen)
 Function SettlementAttack(string asNode = "sanctuary") global
     if !DPLC:Plugin.AttackSettlement(asNode)
         Debug.MessageBox("DPLC: " + asNode + " is not a settlement node, is occupied or under attack already, or no enemy sector is active.")
@@ -323,6 +324,12 @@ Function Liberate(string asNode = "sanctuary", float afMinutemen = 10.0, int aiP
         return
     endif
     Debug.MessageBox("Liberation: battle #" + id + "\n\n" + DPLC:Plugin.BattleReport())
+EndFunction
+
+Function Uprising(string asNode = "sanctuary") global
+    if !DPLC:Plugin.SettlementUprising(asNode)
+        Debug.MessageBox("DPLC: " + asNode + " is not occupied, or a battle is under way there.")
+    endif
 EndFunction
 
 Function SettlementGarrison(string asNode = "sanctuary", float afTroops = 5.0) global

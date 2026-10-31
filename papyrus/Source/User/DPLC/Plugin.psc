@@ -93,25 +93,30 @@ int Function OccupiedCount() global native
 string Function SettlementEnemy(string asNode) global native  ; attacking or occupying faction
 float Function Occupiers(string asNode) global native
 Function SetSettlementDefense(string asNode, float afDefenseRating, float afSettlers) global native
+Function SetSettlementHappiness(string asNode, float afHappiness) global native  ; uprising odds
+bool Function SettlementUprising(string asNode) global native  ; console tests: the settlers rise now
 float Function AssignSettlementGarrison(string asNode, float afTroops) global native  ; negative = back to the pool
 bool Function AttackSettlement(string asNode) global native  ; console tests: attack coming now
 bool Function WithdrawSettlement(string asNode) global native
 int Function OrderLiberation(string asNode, float afMinutemen, float afSynths, int aiPlan) global native  ; battle id, 0 = refused
 bool Function DamageOccupiers(string asNode, float afShare) global native  ; 3D fight: share killed, 1 = liberated
 ; Defend in person: while abPresent the attack waits for ResolveSettlementBattle;
-; leaving hands it back to the simulation, weakened by DamageAttackers.
+; leaving hands it back to the simulation, weakened by DamageAttackers. On an
+; occupied settlement: the player fights its occupiers in 3D (no off-screen uprising).
 bool Function PlayerDefendsSettlement(string asNode, bool abPresent) global native
 bool Function ResolveSettlementBattle(string asNode, bool abWon) global native
 bool Function DamageAttackers(string asNode, float afShare) global native
 float Function SettlementAttackers(string asNode) global native  ; enemy troops coming, 0 if none
 ; Map marker and Location read "<Name> - OCCUPIED"; akMarker = the workshop's myMapMarker.
-bool Function MarkOccupied(Location akLoc, ObjectReference akMarker, bool abOccupied) global native  ; true if a name changed; Lairs taken by an ordered assault: generic enemies are found dead when the player
+bool Function MarkOccupied(Location akLoc, ObjectReference akMarker, bool abOccupied) global native  ; true if a name changed
+; Lairs taken by an ordered assault: generic enemies are found dead when the player
 ; walks in (SweepTargets lists them; the caller kills them), then LairSwept.
 bool Function LairNeedsSweep(string asLair) global native
 bool Function LairSwept(string asLair) global native
 int Function SweepPendingCount() global native
 bool Function RequestSweep(string asLair) global native  ; console tests: a held lair waits for a sweep again
 Actor[] Function SweepTargets(Location akLair) global native
+int Function AlliesNear(Faction akFaction, ObjectReference akCenter, float afRadius) global native  ; living, not hostile, loaded
 bool Function LocationWithin(Location akLoc, Location akParent) global native  ; akLoc is akParent or inside it
 Function NoteMod(string asPlugin) global native  ; logs a detected compatibility mod
 
@@ -119,7 +124,7 @@ Function NoteMod(string asPlugin) global native  ; logs a detected compatibility
 ; Event types (match dplc::EventType):
 ;  0 departed, 1 ambush (SOS), 2 repelled, 3 raided,
 ;  4 delivered, 5 cancelled, 6 loot expired, 7..11 sectors, 12..15 battles,
-;  16 settlement attacked, 17 held, 18 occupied, 19 liberated
+;  16 settlement attacked, 17 held, 18 occupied, 19 liberated, 20 uprising (flag = won)
 
 int Function EventCount() global native
 ; Removes the first aiCount events (the ones you just handled).

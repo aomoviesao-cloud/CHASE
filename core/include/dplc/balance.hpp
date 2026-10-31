@@ -141,6 +141,13 @@ struct Balance {
     double settlementAttackPower = 1.0;
     double defensePerRating = 1.0;
     double settlerMilitia = 0.5;
+    // Uprisings (package A): an occupied settlement's settlers rise at
+    // uprisingPerDay x Happiness/50, ramping up over uprisingRampDays of occupation.
+    // Rebels = settlers x settlerMilitia x (0.5 + Happiness/100); win chance =
+    // rebels / (rebels + occupiers). A lost one kills rebels x uprisingLoss occupiers.
+    double uprisingPerDay = 0.05;
+    double uprisingRampDays = 3.0;
+    double uprisingLoss = 0.5;
 
     std::vector<Doctrine> doctrines{
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},

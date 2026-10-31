@@ -131,6 +131,7 @@ enum class EventType : std::uint8_t {
     SettlementHeld,
     SettlementOccupied,  // flag = withdrawn by order
     SettlementLiberated,
+    SettlementUprising,  // the settlers rose against the occupiers: flag = won (Liberated follows)
 };
 
 struct SimEvent {
@@ -196,7 +197,9 @@ struct SettlementState {
     std::string attacker;        // faction attacking or occupying
     bool occupied = false;
     double occupiers = 0.0;      // enemy troops holding it
-    bool playerDefending = false; // the player is there: the 3D fight decides
+    GameHours occupiedSince = 0.0;
+    double happiness = 50.0;     // the workshop's Happiness (game layer), 0..100
+    bool playerDefending = false; // the player is there: the 3D fight decides (attack or occupation)
 };
 
 struct LootEntry {
@@ -345,6 +348,7 @@ public:
     int occupiedCount() const;
     // From the game: the workshop's Defense rating and population.
     bool setSettlementDefense(const std::string& nodeId, double rating, double settlers);
+    bool setSettlementHappiness(const std::string& nodeId, double happiness);
     double assignSettlementGarrison(const std::string& nodeId, double troops);
     // The enemy sector next to it attacks now (console tests). False if none in reach.
     bool attackSettlement(const std::string& nodeId);
@@ -356,8 +360,13 @@ public:
     bool damageOccupiers(const std::string& nodeId, double share);
     // Defend in person: while the player is there the attack waits for the 3D fight
     // (resolveSettlementBattle); leaving hands it back to the simulation, weakened by
-    // the share of attackers he killed (damageAttackers).
+    // the share of attackers he killed (damageAttackers). On an occupied settlement it
+    // marks the 3D liberation fight: no off-screen uprising meanwhile.
     bool playerDefendsSettlement(const std::string& nodeId, bool present);
+    // Off-screen uprising (package A): an occupied settlement's settlers rise at a small
+    // daily chance (Happiness, days occupied); won = liberated, lost = the occupiers
+    // lose some. This one starts it now (console tests). False if not occupied.
+    bool settlementUprising(const std::string& nodeId);
     bool resolveSettlementBattle(const std::string& nodeId, bool won);
     bool damageAttackers(const std::string& nodeId, double share);
     // Enemy troops in a coming attack (for the 3D fight), 0 if none.
@@ -391,7 +400,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 8;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements
+    static constexpr std::uint32_t kSaveVersion = 9;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -434,6 +443,7 @@ private:
     void defendSettlement(SettlementState& s);
     void occupy(SettlementState& s, const std::string& faction, double occupiers, bool withdrawn);
     void liberate(SettlementState& s);
+    void rise(SettlementState& s);
     void emitSettlement(EventType type, const SettlementState& s, bool flag = false);
     void emitZone(EventType type, int zone, bool flag = false);
     void emit(SimEvent e) { events_.push_back(std::move(e)); }

@@ -528,6 +528,20 @@ void SetSettlementDefense(std::monostate, RE::BSFixedString a_node, float a_rati
     if (rt.Loaded()) rt.Sim().setSettlementDefense(a_node.c_str(), a_rating, a_settlers);
 }
 
+void SetSettlementHappiness(std::monostate, RE::BSFixedString a_node, float a_happiness) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setSettlementHappiness(a_node.c_str(), a_happiness);
+}
+
+bool SettlementUprising(std::monostate, RE::BSFixedString a_node) {  // console tests
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().settlementUprising(a_node.c_str())) return false;
+    FlushEvents(rt);
+    return true;
+}
+
 float AssignSettlementGarrison(std::monostate, RE::BSFixedString a_node, float a_troops) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -786,6 +800,31 @@ std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
             " alive inside, " + std::to_string(out.size()) + " to kill, skipped " + std::to_string(named) +
             " named/essential, " + std::to_string(quest) + " in quests, " + std::to_string(friendly) + " not hostile");
     return out;
+}
+
+// Loaded, living actors of a_faction (by their base's faction list) within a_radius
+// of a_center, not hostile to the player: Minutemen the player brought to a
+// liberation fight. Main thread, like SweepTargets.
+std::int32_t AlliesNear(std::monostate, RE::TESFaction* a_faction, RE::TESObjectREFR* a_center, float a_radius) {
+    auto* lists = RE::ProcessLists::GetSingleton();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!a_faction || !a_center || !lists || !player) return 0;
+    const RE::NiPoint3 center = a_center->data.location;
+    std::int32_t n = 0;
+    for (const auto& handle : lists->highActorHandles) {
+        const auto ptr = handle.get();
+        RE::Actor* a = ptr.get();
+        if (!a || a == player || a->IsDead(false)) continue;
+        auto* npc = a->GetNPC();
+        if (!npc || !npc->IsInFaction(a_faction) || a->GetHostileToActor(player)) continue;
+        if (a->data.location.GetDistance(center) <= a_radius) ++n;
+    }
+    static std::int32_t last = -1;
+    if (n != last) {  // log changes only
+        Log("Allies near (" + std::string(RE::TESFullName::GetFullName(*a_faction)) + "): " + std::to_string(n));
+        last = n;
+    }
+    return n;
 }
 
 void SetRecruitment(std::monostate, std::int32_t a_settlements, float a_bonus) {
@@ -1301,6 +1340,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SettlementEnemy);
     BIND(Occupiers);
     BIND(SetSettlementDefense);
+    BIND(SetSettlementHappiness);
+    BIND(SettlementUprising);
     BIND(AssignSettlementGarrison);
     BIND(AttackSettlement);
     BIND(WithdrawSettlement);
@@ -1318,6 +1359,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(LocationWithin);
     // Walks the process lists: must run on the main thread, not a VM tasklet.
     a_vm->BindNativeMethod(kScript, "SweepTargets", SweepTargets, false);
+    a_vm->BindNativeMethod(kScript, "AlliesNear", AlliesNear, false);
     BIND(NoteMod);
     BIND(LairWithLootNear);
     BIND(TakeLootItems);

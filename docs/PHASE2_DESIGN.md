@@ -141,7 +141,7 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
    writer). Workshop ownership stays unchanged, so it still lists under DATA >
    Workshops.
 
-## Occupation, uprisings, reinforcements (owner's decisions 2026-10-31, NOT built)
+## Occupation, uprisings, reinforcements (owner's decisions 2026-10-31; A built, B-D not)
 Seen in game 2026-10-31 at Warwick: settlers and turrets fight the spawned
 occupiers (the workshop is still the player's), which the owner finds unrealistic.
 Agreed, to build in packages after the CK work, testing each in game:
@@ -151,6 +151,20 @@ Agreed, to build in packages after the CK work, testing each in game:
   higher with settlement Happiness, higher when the player brings Minutemen.
   Off-screen uprisings too: a small daily chance (Happiness, how long occupied),
   win = liberated in the sim.
+  *Built 2026-10-31 (not yet seen in game):* when the 3D liberation fight starts,
+  every actor linked to the workbench (WorkshopItemKeyword) is handled: settlers
+  (WorkshopNPCScript) are disabled, turrets are made unconscious (disabled if the
+  game refuses); the player's companion is left alone. All come back when the
+  fight ends either way (and on load if a fight was cut short). When half the
+  occupiers are dead, one roll: 0.3 + (Happiness - 50)/100, +0.25 with Minutemen
+  (MinutemenFaction 0x68043, not yet verified) within 4000 units of the player,
+  clamped 0.05-0.9; success re-enables the settlers ("broke out"); turrets stay off.
+  Off-screen: `uprisingPerDay` x Happiness/50, full rate after `uprisingRampDays`
+  occupied, never while the player fights there or with no settlers. Rebels =
+  settlers x `settlerMilitia` x (0.5 + Happiness/100); win chance = rebels /
+  (rebels + occupiers); won = liberated, lost = rebels x `uprisingLoss` occupiers
+  die (no reprisal yet: undecided). Event 20 SettlementUprising (flag = won).
+  Console: `cgf "DPLC:Debug.Uprising" "<node>"`.
 - **B. The enemy acts.** Occupiers dig in (grow over time to a cap, faster near
   their own sector); an occupied settlement is a base (roads around it more
   dangerous, neighbours attacked); occupiers suppress uprisings by doctrine
@@ -203,7 +217,14 @@ Agreed, to build in packages after the CK work, testing each in game:
   rebuild the Pip-Boy map data (DoClearData + Populate froze the Pip-Boy).
   Defend seen in game 2026-10-31 at The Castle: menu → Defend → objective, gunners
   (one legendary) came in from one side, all dead → "The Castle held" and
-  "Completed: Defend The Castle". Not yet seen: failed Defend, leaving mid-fight.
+  "Completed: Defend The Castle". Failed Defend seen 2026-10-31 at Finch Farm (no
+  garrison, so the sim battle ended in its first round): "Finch Farm has fallen",
+  "Failed: Defend Finch Farm", Pip-Boy `Finch Farm - OCCUPIED`. Cosmetic: the
+  notification "Battle #1 begins" showed after "has fallen". Not yet seen: leaving
+  a Defend fight early.
+  Package A built 2026-10-31 (save version 9, 55 unit tests), not yet seen in game:
+  settlers locked up and turrets off during the 3D liberation fight, break-out
+  roll, off-screen uprisings. Test at Finch Farm (occupied in the owner's save).
   Lair sweep: first version missed (it waited for the player to stand inside the
   lair's Location; at Corvega he stood in "Lexington" and the sweep was marked done
   with nobody killed). Now it starts when the lair's cells load. Seen working by
