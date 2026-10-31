@@ -1794,6 +1794,18 @@ TEST(config_loads_and_reports_bad_entries) {
     CHECK(zones.size() == 1);
     CHECK(zrep.errors.size() == 1);
     CHECK(zones[0].location == "Fallout4.esm|0x00012345");
+    // Kept through a save and load (load resets the runtime state of every zone).
+    {
+        RoadGraph lg = makeGraph();
+        Balance lb;
+        LogisticsSim s(lg, lb);
+        s.threat().zones() = zones;
+        ByteWriter w;
+        s.save(w);
+        ByteReader r(w.data());
+        CHECK(s.load(r));
+        CHECK(s.threat().zones()[0].location == "Fallout4.esm|0x00012345");
+    }
 
     Balance bal;
     ConfigReport brep;

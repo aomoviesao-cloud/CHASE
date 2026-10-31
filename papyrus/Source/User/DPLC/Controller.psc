@@ -1543,6 +1543,8 @@ Function MarkOrderTarget()
         ; A sector without a lair Location (Lexington, Concord): our own marker at its centre.
         ref = PlaceOrderMarker(DPLC:Plugin.ZonePosition(DPLC:Plugin.FindZone(target)))
     endif
+    int zone = DPLC:Plugin.FindZone(target)
+    DPLC:Plugin.NoteDiagnostic("Order target " + target + ": zone " + zone + ", lair '" + DPLC:Plugin.ZoneLair(zone) + "', zone location " + DPLC:Plugin.ZoneLocationFile(zone) + " " + DPLC:Plugin.ZoneLocationID(zone) + ", location found " + (loc != None) + ", marker found " + (ref != None))
     ShowMarker(ref, loc)
 EndFunction
 

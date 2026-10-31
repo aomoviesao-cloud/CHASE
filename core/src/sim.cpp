@@ -1866,7 +1866,7 @@ void LogisticsSim::reset() {
     stats_ = {};
     threat_.checkpoints().clear();
     for (auto& z : threat_.zones()) {
-        const InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength};
+        const InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength, z.location};
         z = fresh;
     }
     manpower_ = 0.0;
