@@ -182,6 +182,15 @@ Agreed, to build in packages after the CK work, testing each in game:
   which may be early in the game (round 4).
 
 ## Status
+- CK parts F and G done 2026-10-31 (esp checked, backed up in esp/); QUEST_VERSION 4.
+  Code done, installed, not yet seen in game (54 unit tests): Liberate objective
+  (20) lists occupied workshops; map markers renamed `<Name> - OCCUPIED` (DLL,
+  reapplied on load); Defend objective (30) on answering Defend, completed when
+  held, failed when it falls; arriving in time spawns the attackers (3-8, from one
+  side) and that fight decides, leaving early hands the rest to the sim. In game
+  2026-10-31: crate lists only owned unoccupied settlements (all 29 Commonwealth
+  settlements in roads.json), delivery Slog -> Finch Farm works, Warwick occupied
+  and its liberation fight seen (settlers/turrets help: package A will fix).
 - Settlements + lair sweep code done 2026-10-31, installed, not yet seen in game
   (save v8, 53 unit tests). No CK change needed. Console: DPLC:Debug
   SettlementAttack / Occupy / Liberate / SettlementGarrison. In-game checks to do:

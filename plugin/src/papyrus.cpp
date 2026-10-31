@@ -567,6 +567,56 @@ bool DamageOccupiers(std::monostate, RE::BSFixedString a_node, float a_share) {
     return true;
 }
 
+bool PlayerDefendsSettlement(std::monostate, RE::BSFixedString a_node, bool a_present) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().playerDefendsSettlement(a_node.c_str(), a_present);
+}
+
+bool ResolveSettlementBattle(std::monostate, RE::BSFixedString a_node, bool a_won) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().resolveSettlementBattle(a_node.c_str(), a_won)) return false;
+    FlushEvents(rt);
+    return true;
+}
+
+bool DamageAttackers(std::monostate, RE::BSFixedString a_node, float a_share) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().damageAttackers(a_node.c_str(), a_share);
+}
+
+float SettlementAttackers(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().settlementAttackers(a_node.c_str())) : 0.0f;
+}
+
+// Pip-Boy map: an occupied settlement's marker reads "<Name> - OCCUPIED" (owner's
+// decision 2026-10-31). The name lives in the marker reference's map data and is
+// not saved by the game, so the Controller sets it again after every load. Runs on
+// the main thread (bound non-tasklet).
+constexpr std::string_view kOccupiedSuffix = " - OCCUPIED";
+
+bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, bool a_occupied) {
+    if (!a_loc) return false;
+    const auto marker = a_loc->worldLocMarker.get();
+    if (!marker || !marker->extraList) return false;
+    auto* extra = marker->extraList->GetByType<RE::ExtraMapMarker>();
+    if (!extra || !extra->mapMarkerData) return false;
+    auto& name = extra->mapMarkerData->fullName;
+    std::string current(name.c_str() ? name.c_str() : "");
+    if (current.empty()) current = RE::TESFullName::GetFullName(*a_loc);  // marker shows the location's name
+    const bool marked = current.ends_with(kOccupiedSuffix);
+    if (a_occupied && !marked) {
+        name = current + std::string(kOccupiedSuffix);
+    } else if (!a_occupied && marked) {
+        name = current.substr(0, current.size() - kOccupiedSuffix.size());
+    }
+    return true;
+}
+
 // ------------------------------------------------------------- lair sweep
 // A lair taken by an ordered assault while the player was away: when he walks in,
 // its generic enemies are found dead (owner's decision 2026-10-31).
@@ -1144,6 +1194,11 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(WithdrawSettlement);
     BIND(OrderLiberation);
     BIND(DamageOccupiers);
+    BIND(PlayerDefendsSettlement);
+    BIND(ResolveSettlementBattle);
+    BIND(DamageAttackers);
+    BIND(SettlementAttackers);
+    a_vm->BindNativeMethod(kScript, "MarkOccupied", MarkOccupied, false);  // main thread
     BIND(LairNeedsSweep);
     BIND(LairSwept);
     BIND(SweepPendingCount);

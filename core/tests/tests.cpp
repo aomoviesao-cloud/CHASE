@@ -1146,6 +1146,57 @@ TEST(settlement_defense_withdraw_and_3d_liberation) {
     CHECK(!restored.damageOccupiers("depot", 1.0));
 }
 
+// Answering Defend and getting there in time: the 3D fight decides, not the sim.
+TEST(player_defends_a_settlement_in_person) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    LogisticsSim sim(g, b, 8);
+    sim.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    sim.threat().rebuild();
+    const NodeIndex depot = g.find("depot");
+
+    CHECK(!sim.playerDefendsSettlement("depot", true));  // no attack yet
+    CHECK(sim.attackSettlement("depot"));
+    const double attackers = sim.settlementAttackers("depot");
+    CHECK(attackers > 1.0);
+    CHECK(sim.playerDefendsSettlement("depot", true));
+    sim.advance(b.zoneHoldHours * 3);  // past the deadline: no battle while he is there
+    CHECK(sim.settlement("depot")->underAttack);
+    CHECK(sim.battles().empty());
+
+    // Saved mid-fight.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim restored(g, b, 1);
+    restored.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK(restored.settlement("depot")->playerDefending);
+
+    // He killed half of them and left: the sim fights the rest at once.
+    CHECK(sim.damageAttackers("depot", 0.5));
+    CHECK_NEAR(sim.settlementAttackers("depot"), attackers * 0.5, 1e-9);
+    CHECK(sim.playerDefendsSettlement("depot", false));
+    sim.advance(0.5);
+    CHECK(!sim.battles().empty() || !sim.settlement("depot")->underAttack);
+
+    // Won in 3D.
+    sim.drainEvents();
+    CHECK(restored.resolveSettlementBattle("depot", true));
+    CHECK(!restored.settlement("depot")->underAttack);
+    bool held = false;
+    for (const auto& e : restored.drainEvents()) held |= e.type == EventType::SettlementHeld;
+    CHECK(held);
+    CHECK(!restored.resolveSettlementBattle("depot", true));
+
+    // Lost in 3D: occupied.
+    CHECK(restored.attackSettlement("depot"));
+    CHECK(restored.playerDefendsSettlement("depot", true));
+    CHECK(restored.resolveSettlementBattle("depot", false));
+    CHECK(restored.isOccupied(depot));
+    CHECK(!restored.settlement("depot")->playerDefending);
+}
+
 TEST(only_owned_frontline_settlements_are_attacked) {
     RoadGraph g = makeGraph();
     Balance b = noAmbushBalance();

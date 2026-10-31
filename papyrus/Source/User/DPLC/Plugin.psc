@@ -98,6 +98,13 @@ bool Function AttackSettlement(string asNode) global native  ; console tests: at
 bool Function WithdrawSettlement(string asNode) global native
 int Function OrderLiberation(string asNode, float afMinutemen, float afSynths, int aiPlan) global native  ; battle id, 0 = refused
 bool Function DamageOccupiers(string asNode, float afShare) global native  ; 3D fight: share killed, 1 = liberated
+; Defend in person: while abPresent the attack waits for ResolveSettlementBattle;
+; leaving hands it back to the simulation, weakened by DamageAttackers.
+bool Function PlayerDefendsSettlement(string asNode, bool abPresent) global native
+bool Function ResolveSettlementBattle(string asNode, bool abWon) global native
+bool Function DamageAttackers(string asNode, float afShare) global native
+float Function SettlementAttackers(string asNode) global native  ; enemy troops coming, 0 if none
+bool Function MarkOccupied(Location akLoc, bool abOccupied) global native  ; map marker "<Name> - OCCUPIED"
 ; Lairs taken by an ordered assault: generic enemies are found dead when the player
 ; walks in (SweepTargets lists them; the caller kills them), then LairSwept.
 bool Function LairNeedsSweep(string asLair) global native

@@ -196,6 +196,7 @@ struct SettlementState {
     std::string attacker;        // faction attacking or occupying
     bool occupied = false;
     double occupiers = 0.0;      // enemy troops holding it
+    bool playerDefending = false; // the player is there: the 3D fight decides
 };
 
 struct LootEntry {
@@ -353,6 +354,14 @@ public:
                                                  BattlePlan plan);
     // The player fought the occupiers in 3D: `share` of them died (1 = all, liberated).
     bool damageOccupiers(const std::string& nodeId, double share);
+    // Defend in person: while the player is there the attack waits for the 3D fight
+    // (resolveSettlementBattle); leaving hands it back to the simulation, weakened by
+    // the share of attackers he killed (damageAttackers).
+    bool playerDefendsSettlement(const std::string& nodeId, bool present);
+    bool resolveSettlementBattle(const std::string& nodeId, bool won);
+    bool damageAttackers(const std::string& nodeId, double share);
+    // Enemy troops in a coming attack (for the 3D fight), 0 if none.
+    double settlementAttackers(const std::string& nodeId) const;
 
     // A lair taken by an ordered assault: when the player first walks in, its
     // generic enemies are found dead (game layer), then lairSwept.

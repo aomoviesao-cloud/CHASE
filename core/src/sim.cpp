@@ -728,6 +728,7 @@ void LogisticsSim::emitSettlement(EventType type, const SettlementState& s, bool
 void LogisticsSim::startSettlementAttack(SettlementState& s, int zone) {
     const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
     s.underAttack = true;
+    s.playerDefending = false;
     s.attackerZone = zone;
     s.attacker = z.faction;
     s.attackDeadline = now_ + balance_.zoneHoldHours;
@@ -789,6 +790,7 @@ void LogisticsSim::defendSettlement(SettlementState& s) {
 void LogisticsSim::occupy(SettlementState& s, const std::string& faction, double occupiers, bool withdrawn) {
     s.occupied = true;
     s.underAttack = false;
+    s.playerDefending = false;
     s.attacker = faction;
     s.occupiers = std::max(1.0, occupiers);
     // Convoys on the way there turn back; ones leaving it carry on.
@@ -850,11 +852,45 @@ bool LogisticsSim::damageOccupiers(const std::string& nodeId, double share) {
     return true;
 }
 
+bool LogisticsSim::playerDefendsSettlement(const std::string& nodeId, bool present) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || !s->underAttack) return false;
+    s->playerDefending = present;
+    return true;
+}
+
+bool LogisticsSim::resolveSettlementBattle(const std::string& nodeId, bool won) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || !s->underAttack) return false;
+    s->playerDefending = false;
+    if (won) {
+        s->underAttack = false;
+        emitSettlement(EventType::SettlementHeld, *s);
+    } else {
+        returnTroops(s->garrison * balance_.garrisonSurviveOnLoss);
+        s->garrison = 0.0;
+        occupy(*s, s->attacker, enemyTroops(s->attackPower), false);
+    }
+    return true;
+}
+
+bool LogisticsSim::damageAttackers(const std::string& nodeId, double share) {
+    SettlementState* s = findSettlement(nodeId);
+    if (!s || !s->underAttack) return false;
+    s->attackPower *= 1.0 - std::clamp(share, 0.0, 1.0);
+    return true;
+}
+
+double LogisticsSim::settlementAttackers(const std::string& nodeId) const {
+    const SettlementState* s = settlement(nodeId);
+    return s && s->underAttack ? enemyTroops(s->attackPower) : 0.0;
+}
+
 void LogisticsSim::stepSettlements(double dt) {
     for (auto& s : settlements_) {
         if (s.occupied || settlementInBattle(s.node)) continue;
         if (s.underAttack) {
-            if (now_ >= s.attackDeadline) defendSettlement(s);
+            if (!s.playerDefending && now_ >= s.attackDeadline) defendSettlement(s);
             continue;
         }
         // Only settlements the player owns, and only on the frontline.
@@ -1859,7 +1895,7 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.str(nodeId(graph_, s.node));
         for (double v : {s.defenseRating, s.settlers, s.garrison, s.attackDeadline, s.attackPower, s.occupiers})
             w.f64(v);
-        w.u8(static_cast<std::uint8_t>((s.underAttack ? 1 : 0) | (s.occupied ? 2 : 0)));
+        w.u8(static_cast<std::uint8_t>((s.underAttack ? 1 : 0) | (s.occupied ? 2 : 0) | (s.playerDefending ? 4 : 0)));
         w.str(s.attackerZone >= 0 && static_cast<std::size_t>(s.attackerZone) < threat_.zones().size()
                   ? threat_.zones()[s.attackerZone].id : std::string());
         w.str(s.attacker);
@@ -2149,6 +2185,7 @@ bool LogisticsSim::load(ByteReader& r) {
             s.node = into->node;
             s.underAttack = flags & 1;
             s.occupied = flags & 2;
+            s.playerDefending = (flags & 4) && s.underAttack;
             s.attackerZone = findZone(zone);
             if (s.underAttack && s.attackerZone < 0) s.underAttack = false;  // its sector is gone
             s.garrison = std::max(0.0, s.garrison);

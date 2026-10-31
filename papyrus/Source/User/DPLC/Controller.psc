@@ -57,7 +57,7 @@ int DEST_CHOSEN_ALIAS = 10 Const
 ; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
 ; quest never picks those up, so an older save restarts the quest once on load
 ; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
-int Property QUEST_VERSION = 3 AutoReadOnly  ; 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11)
+int Property QUEST_VERSION = 4 AutoReadOnly  ; 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30
 int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
 
 int EVENT_AMBUSH = 1 Const
@@ -82,6 +82,11 @@ int BATTLE_SETTLEMENT_DEFENSE = 5 Const
 int BATTLE_LIBERATION = 6 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
+int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
+int DEFEND_TARGET_ALIAS = 13 Const     ; workshop of the settlement the player defends
+int DEFEND_LOCATION_ALIAS = 14 Const   ; its name in "Defend <Alias=DefendLocation>"
+int LIBERATE_OBJECTIVE = 20 Const
+int DEFEND_OBJECTIVE = 30 Const
 int RECRUIT_EVERY_TICKS = 12 Const
 int TicksToRecruit = 0
 float LastTickGameTime = 0.0  ; game days at the last tick
@@ -147,6 +152,11 @@ Function Boot()
     endif
     RegisterForRemoteEvent(Game.GetPlayer(), "OnLocationChange")  ; lairs, see below
     NoteMods()
+    RefreshOccupied()  ; map marker names are not saved by the game
+    if DefendNode != "" && !DefendEngaged && DPLC:Plugin.SettlementUnderAttack(DefendNode)
+        string node = DefendNode
+        StartDefense(node, NodeLocation(node))  ; aliases are empty after a quest restart
+    endif
     TicksToRecruit = 0  ; refresh recruiting at the first tick after a load
     StartTimer(TickSeconds, TickTimer)
 EndFunction
@@ -187,6 +197,7 @@ Event OnTimer(int aiTimerID)
     CheckLairs()
     CheckSweep()
     CheckOccupied()
+    CheckDefense()
     StartTimer(TickSeconds, TickTimer)
 EndEvent
 
@@ -704,14 +715,195 @@ Function OnSettlementEvent(int i, int aiType)
         OnSettlementAttacked(i, node, name)
     elseif aiType == EVENT_SETTLEMENT_HELD
         Debug.Notification(name + " held. The " + enemy + " were beaten off.")
+        if node == DefendNode
+            SetObjectiveCompleted(DEFEND_OBJECTIVE)
+            EndDefense()
+        endif
     elseif aiType == EVENT_SETTLEMENT_OCCUPIED
         if DPLC:Plugin.EventFlag(i)
             Debug.Notification("We left " + name + " to the " + enemy + ". The garrison is safe.")
         else
             Debug.Notification(name + " has fallen to the " + enemy + ".")
         endif
+        if node == DefendNode
+            SetObjectiveFailed(DEFEND_OBJECTIVE)
+            EndDefense()
+        endif
+        RefreshOccupied()
     elseif aiType == EVENT_SETTLEMENT_LIBERATED
         Debug.Notification(name + " is free again.")
+        RefreshOccupied()
+    endif
+EndFunction
+
+; Occupied settlements on the Pip-Boy: their workshops in the Liberate objective's
+; collection alias, their map markers renamed "<Name> - OCCUPIED". Called on
+; occupation/liberation events and after every load (marker names are not saved).
+Function RefreshOccupied()
+    RefCollectionAlias occupied = GetAlias(OCCUPIED_ALIAS) as RefCollectionAlias
+    if occupied
+        occupied.RemoveAll()
+    endif
+    int shown = 0
+    int count = DPLC:Plugin.DestinationCount("")
+    int i = 0
+    while i < count
+        string node = DPLC:Plugin.DestinationAt("", i)
+        bool isOccupied = DPLC:Plugin.SettlementOccupied(node)
+        Location loc = NodeLocation(node)
+        if loc
+            DPLC:Plugin.MarkOccupied(loc, isOccupied)
+        endif
+        ObjectReference workshop = NodeRef(node)
+        if isOccupied && occupied && workshop
+            occupied.AddRef(workshop)
+            shown += 1
+        endif
+        i += 1
+    endwhile
+    if shown > 0
+        SetObjectiveCompleted(LIBERATE_OBJECTIVE, false)
+        SetObjectiveDisplayed(LIBERATE_OBJECTIVE, true)
+    else
+        SetObjectiveDisplayed(LIBERATE_OBJECTIVE, false)
+    endif
+EndFunction
+
+; ---------------------------------------------------------------- defending in person
+; Answering Defend shows "Defend <Name>" with a marker on its workbench: completed
+; when the attack is beaten off, failed when the settlement falls. Getting there
+; before the deadline brings the attackers in (spawned around the settlement, deleted
+; afterwards) and that fight decides; settlers and turrets help (it is still ours).
+; Leaving early hands the rest back to the simulation. One settlement at a time.
+string DefendNode = ""
+Actor[] DefendAttackers
+bool DefendEngaged = false
+int ATTACKERS_MIN = 3 Const
+int ATTACKERS_MAX = 8 Const
+
+Function StartDefense(string asNode, Location akLoc)
+    if DefendNode != "" && DefendNode != asNode && DPLC:Plugin.SettlementUnderAttack(DefendNode)
+        Debug.Notification("Already defending " + DPLC:Plugin.NodeName(DefendNode) + ".")
+        return
+    endif
+    ObjectReference workshop = NodeRef(asNode)
+    ReferenceAlias target = GetAlias(DEFEND_TARGET_ALIAS) as ReferenceAlias
+    LocationAlias where = GetAlias(DEFEND_LOCATION_ALIAS) as LocationAlias
+    if !workshop || !target || !where
+        return
+    endif
+    DefendNode = asNode
+    DefendEngaged = false
+    target.ForceRefTo(workshop)
+    if akLoc
+        where.ForceLocationTo(akLoc)
+    endif
+    DPLC:Plugin.SetAliasText(self, DEFEND_LOCATION_ALIAS, akLoc)
+    SetObjectiveCompleted(DEFEND_OBJECTIVE, false)
+    SetObjectiveFailed(DEFEND_OBJECTIVE, false)
+    SetObjectiveDisplayed(DEFEND_OBJECTIVE, true, true)
+EndFunction
+
+Function CheckDefense()
+    if DefendNode == ""
+        return
+    endif
+    if !DPLC:Plugin.SettlementUnderAttack(DefendNode)
+        if !DefendEngaged
+            return  ; the settlement event (held / fallen) ends it
+        endif
+        EndDefense()
+        return
+    endif
+    bool here = DPLC:Plugin.LocationWithin(Game.GetPlayer().GetCurrentLocation(), NodeLocation(DefendNode))
+    if !DefendEngaged
+        if here
+            StartDefenseFight()
+        endif
+        return
+    endif
+    int alive = 0
+    int dead = 0
+    int k = 0
+    while k < DefendAttackers.Length
+        if DefendAttackers[k]
+            if DefendAttackers[k].IsDead()
+                dead += 1
+            else
+                alive += 1
+            endif
+        endif
+        k += 1
+    endwhile
+    if alive == 0
+        DPLC:Plugin.ResolveSettlementBattle(DefendNode, true)  ; SettlementHeld follows
+    elseif !here
+        ; Left during the fight: the simulation fights the rest.
+        if DefendAttackers.Length > 0
+            DPLC:Plugin.DamageAttackers(DefendNode, dead as float / DefendAttackers.Length as float)
+        endif
+        DPLC:Plugin.PlayerDefendsSettlement(DefendNode, false)
+        DeleteDefenseSpawns()
+        DefendEngaged = false
+    endif
+EndFunction
+
+Function StartDefenseFight()
+    ObjectReference workshop = NodeRef(DefendNode)
+    if !workshop || !workshop.Is3DLoaded()
+        return  ; next tick, once the cell is loaded
+    endif
+    string enemy = DPLC:Plugin.SettlementEnemy(DefendNode)
+    ActorBase base = LvlRaider
+    if enemy == "gunners"
+        base = LvlGunner
+    elseif enemy == "supermutants"
+        base = LvlSuperMutant
+    endif
+    int n = Math.Ceiling(DPLC:Plugin.SettlementAttackers(DefendNode))
+    if n < ATTACKERS_MIN
+        n = ATTACKERS_MIN
+    elseif n > ATTACKERS_MAX
+        n = ATTACKERS_MAX
+    endif
+    DPLC:Plugin.PlayerDefendsSettlement(DefendNode, true)
+    DefendEngaged = true
+    DefendAttackers = new Actor[0]
+    ; They come from outside, all from one side.
+    float side = Utility.RandomFloat(0.0, 360.0)
+    int k = 0
+    while k < n
+        Actor a = workshop.PlaceActorAtMe(base)
+        if a
+            float angle = side + Utility.RandomFloat(-30.0, 30.0)
+            float dist = Utility.RandomFloat(2000.0, 3000.0)
+            a.MoveTo(workshop, dist * Math.Cos(angle), dist * Math.Sin(angle), 0.0)
+            DefendAttackers.Add(a)
+        endif
+        k += 1
+    endwhile
+    Debug.Notification("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(DefendNode) + "!")
+EndFunction
+
+Function DeleteDefenseSpawns()
+    int k = 0
+    while k < DefendAttackers.Length
+        if DefendAttackers[k]
+            DefendAttackers[k].Delete()  ; dead or alive: no save bloat
+        endif
+        k += 1
+    endwhile
+    DefendAttackers = new Actor[0]
+EndFunction
+
+; The objective keeps its completed / failed mark in the Pip-Boy; the marker goes.
+Function EndDefense()
+    DeleteDefenseSpawns()
+    DefendEngaged = false
+    DefendNode = ""
+    ReferenceAlias target = GetAlias(DEFEND_TARGET_ALIAS) as ReferenceAlias
+    if target
+        target.Clear()
     endif
 EndFunction
 
@@ -733,6 +925,8 @@ Function OnSettlementAttacked(int i, string asNode, string asName)
     DPLC:Plugin.SetAliasText(self, WAR_SECTOR_ALIAS, loc)
     if DPLC_ZoneAttackMenu.Show(DPLC:Plugin.EventWinChance(i) * 100.0, hours) == 1
         DPLC:Plugin.WithdrawSettlement(asNode)  ; SettlementOccupied (withdrawn) follows
+    else
+        StartDefense(asNode, loc)
     endif
 EndFunction
 
