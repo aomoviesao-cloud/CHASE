@@ -197,6 +197,10 @@ Agreed, to build in packages after the CK work, testing each in game:
   saved; reapplied on load) and the Pip-Boy's copied marker name is changed in
   place (PipboyMapData.travelLocationsMarkers -> "Name", vtable-checked). Do NOT
   rebuild the Pip-Boy map data (DoClearData + Populate froze the Pip-Boy).
+  Defend seen in game 2026-10-31 at The Castle: menu → Defend → objective, gunners
+  (one legendary) came in from one side, all dead → "The Castle held" and
+  "Completed: Defend The Castle". Not yet seen: failed Defend, leaving mid-fight,
+  the assault-taken lair sweep.
 - Settlements + lair sweep code done 2026-10-31, installed, not yet seen in game
   (save v8, 53 unit tests). No CK change needed. Console: DPLC:Debug
   SettlementAttack / Occupy / Liberate / SettlementGarrison. In-game checks to do:
