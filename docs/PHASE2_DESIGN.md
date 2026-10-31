@@ -290,8 +290,10 @@ enemy can answer it, effects have caps, and every number lives in balance.json.
   carry nothing off (cargo stays on the road, recoverable), never counterattack
   or occupy, drift back into a cleared sector over time (a checkpoint stops it),
   more ambushes at night, Glowing Ones raise the danger and hurt escort morale.
-  Lexington is really ghoul ground (Super Duper Mart); undecided: Lexington
-  becomes ghouls, or both. Talking ghouls (Goodneighbor) are neutral.
+  Lexington is really ghoul ground (Super Duper Mart). Decided 2026-10-31: both,
+  split by ground: the `lexington` sector becomes ghouls (town centre), `corvega`
+  stays raiders (the plant and the town's edge); roads through town meet both.
+  Talking ghouls (Goodneighbor) are neutral.
 - **Mirelurks** (agreed): same system as ghouls, on coastal and river roads;
   nests multiply unless destroyed.
 - **Deathclaws** (agreed): no sector; a rare roaming threat on any road, very
