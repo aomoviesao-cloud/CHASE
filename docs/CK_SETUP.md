@@ -427,10 +427,14 @@ The holotape plays in the Pip-Boy (no terminal in the world: owner's decision
 Pip-Boy map; "Next target" moves the marker. All texts here are plain system text
 (placeholders); the writer's pages go in later.
 
-One script, `DPLC:Holotape`, runs every menu item. The CK numbers the items of
-each menu 1, 2, 3... in the order they are added (the ID column), and the script
-goes by that number and the menu's `MenuPage` property, so **add the items in
-exactly the order below**.
+Each action item has a one-line **Papyrus Fragment** that calls
+`DPLC:HoloMenu.Run(<page>, <item number>)`. (A script in the terminal's Papyrus
+Scripts box does not work: that box takes only ObjectReference scripts.) The page
+and item numbers must match the lists below; items are numbered in the order they
+are added (the ID column), so **add the items in exactly the order below**.
+The CK compiles the fragments itself (`DPLC:HoloMenu` uses only vanilla scripts) and
+writes `Fragments\Terminals\TERM_DPLC_*` into the game's Scripts folder; Claude copies
+them into the repo for packaging.
 
 ⚠️ Open the CK as in **B0** only (never A0-A4). Do C1-C3, save, then C4-C7.
 
@@ -475,37 +479,40 @@ For **every** terminal below:
 - Each menu item: right-click the **Menu Items** list → **New** → **Item Text**,
   Response Text empty. An action: **Submenu** NONE and, on the right, ◉ **Force
   Redraw** (the list shows `[Refresh current list]`). A link to another menu:
-  ◉ **Submenu** and pick that terminal. Leave Papyrus Fragment empty.
-- **Papyrus Scripts** → **Add** → `DPLC:Holotape` → **Properties**: **Auto-Fill All**
-  (`DPLC_Controller` gets a value), then `MenuPage` → **Edit Value** → the number
-  given for that terminal → **OK**.
+  ◉ **Submenu** and pick that terminal (no fragment).
+- Action items only: select the item, type in the **Papyrus Fragment** box
+  `DPLC:HoloMenu.Run(<page>, <item number>)`, e.g. `DPLC:HoloMenu.Run(3, 1)` for
+  the first Reports item, then **Compile**.
+- Leave the **Papyrus Scripts** box (top) empty. A new terminal must be closed
+  with **OK** once before some buttons work; if OK is below the screen, click the
+  ID box and press **Enter**.
 
 **C4.1 `DPLC_HolotapeReports`** (Name `C.H.A.S.E. Reports`) — Body Text:
-`C.H.A.S.E. reports.` — **MenuPage 3**. Items in this order, all Force Redraw:
+`C.H.A.S.E. reports.` — **page 3**. Items in this order, all Force Redraw:
 `Sectors`, `Battles`, `Threat assessment`, `Convoys`, `Checkpoints`, `Logistics summary`
 
 **C4.2 `DPLC_HolotapeOrders`** (Name `C.H.A.S.E. Orders`) — Body Text:
-`Orders. Pick the kind, then target, plan and troops. Send.` — **MenuPage 1**.
+`Orders. Pick the kind, then target, plan and troops. Send.` — **page 1**.
 Items in this order, all Force Redraw:
 `Assault an enemy sector`, `Raid an enemy sector`, `Liberate a settlement`,
 `Next target`, `Next plan`, `Troops: 5`, `Troops: 10`, `Troops: 20`,
 `Troops: half the pool`, `Troops: all`, `Send order`, `Clear target marker`
 
 **C4.3 `DPLC_HolotapeBattles`** (Name `C.H.A.S.E. Battles`) — Body Text:
-`Battles under way.` — **MenuPage 2**. Items in this order, all Force Redraw:
+`Battles under way.` — **page 2**. Items in this order, all Force Redraw:
 `Next battle`, `Next plan`, `Send the new plan`, `Retreat`,
 `Field commander: none`, `Field commander: Preston Garvey`,
 `Field commander: Ronnie Shaw`
 
 **C4.4 `DPLC_HolotapeMain`** (Name `C.H.A.S.E.`) — Body Text:
-`C.H.A.S.E. command holotape.` — **MenuPage 0**. Items in this order:
+`C.H.A.S.E. command holotape.` — **page 0**. Items in this order:
 
 | # | Item Text | Type |
 |---|---|---|
 | 1 | `Orders` | ◉ Submenu → `DPLC_HolotapeOrders` |
 | 2 | `Battles under way` | ◉ Submenu → `DPLC_HolotapeBattles` |
 | 3 | `Reports` | ◉ Submenu → `DPLC_HolotapeReports` |
-| 4 | `Establish checkpoint here` | Force Redraw |
+| 4 | `Establish checkpoint here` | Force Redraw, fragment `DPLC:HoloMenu.Run(0, 4)` |
 
 ### C5. The holotape (Holotape record)
 1. Object Window → **Items → Holotape** → right-click → **New**

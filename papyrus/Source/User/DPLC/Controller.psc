@@ -1315,6 +1315,68 @@ int OrderBattlePlan = 1
 int PLAN_COUNT = 9 Const
 bool HolotapeGiven = false
 
+; The holotape's menu items (fragments call DPLC:HoloMenu.Run(page, item)). Pages:
+; 0 main, 1 orders, 2 battles, 3 reports; items are numbered as in docs/CK_SETUP.md C4.
+Function HoloRun(int aiPage, int aiItem)
+    int id = aiItem
+    if aiPage == 1
+        id += 9
+    elseif aiPage == 2
+        id += 29
+    elseif aiPage == 3
+        id += 39
+    endif
+    ; 4 checkpoint here; 10-12 kind; 13 next target; 14 next plan; 15-19 troops;
+    ; 20 send; 21 clear marker; 30 next battle; 31 next plan; 32 send plan;
+    ; 33 retreat; 34-36 commander; 40-45 reports.
+    if id == 4
+        DPLC:Terminal.EstablishCheckpointHere()
+    elseif id >= 10 && id <= 12
+        HoloSetKind(id - 10)
+    elseif id == 13
+        HoloNextTarget()
+    elseif id == 14
+        HoloNextPlan()
+    elseif id == 15
+        HoloSetTroops(5)
+    elseif id == 16
+        HoloSetTroops(10)
+    elseif id == 17
+        HoloSetTroops(20)
+    elseif id == 18
+        HoloSetTroops(-1)
+    elseif id == 19
+        HoloSetTroops(-2)
+    elseif id == 20
+        HoloSend()
+    elseif id == 21
+        HoloClearMarker()
+    elseif id == 30
+        HoloNextBattle()
+    elseif id == 31
+        HoloNextBattlePlan()
+    elseif id == 32
+        HoloSendBattlePlan()
+    elseif id == 33
+        HoloRetreat()
+    elseif id >= 34 && id <= 36
+        DPLC:Terminal.SetCommander(id - 34)
+        Debug.MessageBox("C.H.A.S.E.: field commander set.")
+    elseif id == 40
+        DPLC:Terminal.ShowSectors()
+    elseif id == 41
+        DPLC:Terminal.ShowBattles()
+    elseif id == 42
+        DPLC:Terminal.ShowThreat()
+    elseif id == 43
+        DPLC:Terminal.ShowConvoys()
+    elseif id == 44
+        DPLC:Terminal.ShowChokepoints()
+    elseif id == 45
+        DPLC:Terminal.ShowStats()
+    endif
+EndFunction
+
 Function GiveHolotape()
     if DPLC_ChaseHolotape && !HolotapeGiven
         HolotapeGiven = true
