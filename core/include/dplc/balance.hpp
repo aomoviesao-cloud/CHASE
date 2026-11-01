@@ -5,7 +5,9 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dplc/types.hpp"
@@ -44,6 +46,18 @@ struct TierMaterial {
 struct SetPiece {
     std::uint32_t form = 0;
     double x = 0.0, y = 0.0, rot = 0.0, z = 0.0;
+    std::vector<std::uint32_t> variants;  // more forms that may stand in this slot
+    // The form standing in this slot at a site: picked from form + variants by the
+    // site's id, so every post looks a little different but always the same.
+    std::uint32_t formAt(std::string_view site, std::size_t slot) const {
+        if (variants.empty()) return form;
+        std::uint32_t h = 2166136261u;  // FNV-1a
+        for (char c : site) h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
+        h = (h ^ static_cast<std::uint32_t>(slot)) * 16777619u;
+        h ^= h >> 13;
+        const std::size_t pick = h % (variants.size() + 1);
+        return pick == 0 ? form : variants[pick - 1];
+    }
 };
 struct CheckpointTier {
     std::string name;

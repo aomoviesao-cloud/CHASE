@@ -392,8 +392,21 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
                 if (t.contains(key) && t[key].is_array())
                     for (const auto& s : t[key]) {
                         if (!s.is_object()) continue;
-                        SetPiece piece{formId(s.value("form", nlohmann::json())), s.value("x", 0.0), s.value("y", 0.0),
-                                       s.value("rot", 0.0), s.value("z", 0.0)};
+                        // "form" is one form id, or a list of them (one is picked per site).
+                        SetPiece piece{0, s.value("x", 0.0), s.value("y", 0.0), s.value("rot", 0.0), s.value("z", 0.0), {}};
+                        const auto f = s.value("form", nlohmann::json());
+                        if (f.is_array()) {
+                            for (const auto& v : f) {
+                                const std::uint32_t id = formId(v);
+                                if (!id) continue;
+                                if (piece.form)
+                                    piece.variants.push_back(id);
+                                else
+                                    piece.form = id;
+                            }
+                        } else {
+                            piece.form = formId(f);
+                        }
                         if (piece.form) set->push_back(piece);
                     }
             tiers.push_back(std::move(tier));

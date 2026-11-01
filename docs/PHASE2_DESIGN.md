@@ -429,6 +429,19 @@ Agreed (every number in balance.json):
   verge is taken (Drumlin has a guard rail on one side, the diner on the other);
   the whole set may slide up to 600 along the same road (never past its end) to
   where it fits best; the CLI draws with the game's road heading.
+  Seen in game: the Fortified post on the road at Drumlin Diner (barricades front
+  and back, sandbags, flag, soldiers), but the owner found it repetitive (six
+  kinds of piece). Owner's choice 2026-11-01: **the look grows with the tier**.
+  Built (61 tests, installed, not yet seen): a slot's "form" may be a list, one
+  variant picked per site from its id (Jersey barricades 01/02/07/08, barbed wire
+  wooden fences, scrap walls), so posts differ but each stays the same. Small
+  post: Minutemen scrap (barricades, barbed wire, sandbags, a scrap wall, flag).
+  Fortified post: three-barricade lines, a full sandbag nest with the guard post,
+  a wooden watchtower (DiamondWatchtower01), a tent. Bunker: the military gate
+  (BOSBarricadeWallGate01Open) across the road ahead, concrete military barriers
+  (BOSBarricadeBase01Military) behind and around the nest, the shack guard tower,
+  watchtower and tent. Spotlights were left out (small fixtures without a mount);
+  working turrets later (they must know friend from foe).
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and

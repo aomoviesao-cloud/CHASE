@@ -402,7 +402,8 @@ std::optional<Footprint> FootprintOf(RE::TESObjectREFR* a_ref) {
 // road piece nearest to the node gives the spot and the heading; everything else
 // that stands there (buildings, trees, other mods' objects) is kept clear of.
 // Flattened: [x, y, z, heading, mirrored, pieces, spots], then per layout piece
-// [placed, x, y, heading], then per spot [x, y] (the guards, then the Brahmin).
+// [placed, x, y, heading, form] (the slot's variant for this site), then per spot
+// [x, y] (the guards, then the Brahmin).
 // Main thread (bound non-threadsafe): it walks the loaded cells.
 std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, std::int32_t a_tier, bool a_building) {
     auto& rt = Runtime::Get();
@@ -487,8 +488,10 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
     // Whatever covers the spot itself is ground the road runs on (a bridge deck, a lot).
     std::erase_if(obstacles, [&](const Footprint& f) { return contains(f, spot.pos) || contains(f, node.pos); });
 
+    std::vector<SetPiece> layout = *pieces;  // each slot's variant for this site
+    for (std::size_t i = 0; i < layout.size(); ++i) layout[i].form = layout[i].formAt(node.id, i);
     std::vector<PieceShape> shapes;
-    for (const auto& p : *pieces) {
+    for (const auto& p : layout) {
         PieceShape s;
         auto* form = RE::TESForm::GetFormByID(p.form);
         if (auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr) {
@@ -503,15 +506,16 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
     }
     std::vector<Vec2> spots = b.checkpointGuardSpots;
     spots.push_back(b.checkpointBrahminSpot);
-    const SetPlan plan = planCheckpointSet(spot, node.z, *pieces, shapes, obstacles, spots, b.checkpointLayoutHalfWidth);
+    const SetPlan plan = planCheckpointSet(spot, node.z, layout, shapes, obstacles, spots, b.checkpointLayoutHalfWidth);
 
     std::vector<float> out{static_cast<float>(spot.pos.x), static_cast<float>(spot.pos.y), static_cast<float>(node.z),
                            static_cast<float>(spot.heading), plan.mirrored ? 1.0f : 0.0f,
                            static_cast<float>(plan.pieces.size()), static_cast<float>(plan.guards.size())};
     int left = 0;
-    for (const auto& p : plan.pieces) {
+    for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
+        const auto& p = plan.pieces[i];
         out.insert(out.end(), {p.placed ? 1.0f : 0.0f, static_cast<float>(p.pos.x), static_cast<float>(p.pos.y),
-                               static_cast<float>(p.heading)});
+                               static_cast<float>(p.heading), static_cast<float>(layout[i].form)});  // Fallout4.esm ids fit a float
         left += p.placed ? 0 : 1;
     }
     for (const auto& g : plan.guards) out.insert(out.end(), {static_cast<float>(g.x), static_cast<float>(g.y)});

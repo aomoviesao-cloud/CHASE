@@ -1746,7 +1746,6 @@ Function SpawnCheckpointSet(string asNode)
         return
     endif
     int tier = DPLC:Plugin.CheckpointTierAt(asNode)
-    int[] forms = DPLC:Plugin.SetPieceForms(tier, stage == 1)
     float[] offsets = DPLC:Plugin.SetPieceOffsets(tier, stage == 1)
     ; The DLL finds the asphalt and the clear ground from what is loaded around the node.
     float[] plan = DPLC:Plugin.PlanCheckpointSet(asNode, tier, stage == 1)
@@ -1757,12 +1756,13 @@ Function SpawnCheckpointSet(string asNode)
     SetAnchor.SetPosition(plan[0], plan[1], z)
     int pieces = plan[5] as int
     int spots = plan[6] as int
-    int first = 7 + pieces * 4  ; where the spots start
+    int first = 7 + pieces * 5  ; where the spots start
     SetRefs = new ObjectReference[0]
     int i = 0
-    while i < forms.Length && i < pieces
-        Form base = Game.GetFormFromFile(forms[i], "Fallout4.esm")
-        int p = 7 + i * 4
+    while i < pieces
+        int p = 7 + i * 5
+        int formId = plan[p + 4] as int  ; this slot's variant at this site
+        Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
         if base && plan[p] > 0.5
             MoveCursor(plan[p + 1], plan[p + 2], z)
             if i * 4 + 3 < offsets.Length
@@ -1772,10 +1772,10 @@ Function SpawnCheckpointSet(string asNode)
             if piece
                 piece.SetAngle(0.0, 0.0, plan[p + 3])
                 SetRefs.Add(piece)
-                DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + forms[i] + " at " + (piece.GetPositionX() as int) + ", " + (piece.GetPositionY() as int) + ", " + (piece.GetPositionZ() as int))
+                DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " at " + (piece.GetPositionX() as int) + ", " + (piece.GetPositionY() as int) + ", " + (piece.GetPositionZ() as int))
             endif
         elseif base
-            DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + forms[i] + " left out (no clear ground)")
+            DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " left out (no clear ground)")
         endif
         i += 1
     endwhile

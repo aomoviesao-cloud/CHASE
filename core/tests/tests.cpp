@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <set>
 
 #include "dplc/config.hpp"
 #include "dplc/placement.hpp"
@@ -2166,6 +2167,20 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     SetPlan outside = planCheckpointSet(spot, 0, layout, shapes, hollow, guards, 300);
     CHECK(outside.pieces[1].placed && outside.pieces[1].pos.x < 445);
     CHECK(outside.guards[0].x < 445);
+
+    // A slot with variants: each site gets one of them, always the same one, and the
+    // sites do not all look alike.
+    Balance vb;
+    ConfigReport vrep;
+    CHECK(loadBalance(R"({"checkpointTiers": [{"name": "T", "built": [
+        {"form": ["0x1E02", "0x1E03", "0x1E07"], "x": 1}, {"form": "0x72A0C"}]}]})", vb, vrep));
+    const auto& slots = vb.checkpointTiers[0].built;
+    CHECK(slots.size() == 2 && slots[0].form == 0x1E02 && slots[0].variants.size() == 2 && slots[1].variants.empty());
+    CHECK(slots[0].formAt("drumlin_diner", 0) == slots[0].formAt("drumlin_diner", 0));
+    CHECK(slots[1].formAt("drumlin_diner", 1) == 0x72A0C);
+    std::set<std::uint32_t> seen;
+    for (const char* site : {"a", "b", "c", "d", "e", "f", "g", "h"}) seen.insert(slots[0].formAt(site, 0));
+    CHECK(seen.size() >= 2);
 
     // road_pieces.json
     std::vector<std::uint32_t> forms;

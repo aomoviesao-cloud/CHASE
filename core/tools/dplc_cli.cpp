@@ -41,7 +41,15 @@ static PieceShape shapeOf(std::uint32_t form) {
         {0x16BD74, -23, -17, 0, 24, 26, 217},      {0xC3884, -62, -64, 0, 67, 64, 16},
         {0x1E02, -64, -24, 0, 64, 24, 64},          {0x1D8F6, -118, -109, 0, 125, 130, 20},
         {0x72A0C, -76, -27, -2, 68, 27, 65},        {0x2FC43, -22, -26, 0, 19, 20, 27},
-        {0x1A90C4, -154, -87, -27, 152, 60, 88}};
+        {0x1A90C4, -154, -87, -27, 152, 60, 88},    {0x1E03, -64, -24, 0, 64, 24, 64},
+        {0x1E07, -66, -24, 0, 51, 24, 64},          {0x1E08, -64, -24, 0, 64, 24, 64},
+        {0x1DF0, -128, -4, 0, 4, 4, 76},            {0x1DF1, -128, -4, 0, 4, 4, 77},
+        {0x1DF3, -128, -4, 0, 4, 10, 76},           {0x1DED, -128, -4, 0, 5, 6, 76},
+        {0x184533, -225, -8, 0, -30, -3, 118},     {0x184538, -227, -8, 0, -29, -4, 164},
+        {0x18453C, -240, -35, 0, -7, 5, 172},      {0x184554, -226, -9, 0, -27, -4, 135},
+        {0x1077, -120, -107, 0, 120, 90, 803},     {0x64130, -219, -135, 0, 201, 141, 258},
+        {0x21C948, -112, -40, 0, 112, 40, 88},     {0x1AEF13, -799, -84, 0, 852, 396, 352},
+        {0x192E0, -151, -215, 0, 156, 190, 240},   {0x726D0, -136, -45, 0, 134, 45, 86}};
     for (const auto& k : known)
         if (k.form == form)
             return {(k.x1 - k.x0) / 2.0, (k.y1 - k.y0) / 2.0, (k.x0 + k.x1) / 2.0, (k.y0 + k.y1) / 2.0,
@@ -80,7 +88,8 @@ static int drawSet(const std::string& dir, const RoadGraph& graph, const Balance
     if (!spot.found) spot = {true, node.pos, sim.siteHeading(n), balance.checkpointLayoutHalfWidth};
     std::vector<Footprint> obstacles = site.obstacles;
     std::erase_if(obstacles, [&](const Footprint& f) { return contains(f, spot.pos) || contains(f, node.pos); });
-    const auto& layout = building ? balance.checkpointTiers[tier].building : balance.checkpointTiers[tier].built;
+    std::vector<SetPiece> layout = building ? balance.checkpointTiers[tier].building : balance.checkpointTiers[tier].built;
+    for (std::size_t i = 0; i < layout.size(); ++i) layout[i].form = layout[i].formAt(nodeId, i);
     std::vector<PieceShape> shapes;
     for (const auto& p : layout) shapes.push_back(shapeOf(p.form));
     std::vector<Vec2> spots = balance.checkpointGuardSpots;
