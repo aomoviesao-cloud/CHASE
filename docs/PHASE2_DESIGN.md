@@ -255,6 +255,27 @@ enemy can answer it, effects have caps, and every number lives in balance.json.
   and says when it is fought as Frontal; Reports > Sectors shows the guns too.
   Save version 10 (reload time).
 
+### Shells: war industry, batteries, ammo runs (owner's decisions 2026-11-01, NOT built)
+Replaces "5 steel at The Castle" (a player could just drop steel there; and a
+General should decide, not fetch materials):
+- **War industry:** owned, unoccupied settlements add production each day by
+  population (like recruiting, and growing with Minutemen progress); nothing is
+  taken from the player's workbenches.
+- **The Castle is the arsenal:** turns production into shells at about 1 per 4 h,
+  stores at most 10.
+- **Every owned settlement with vanilla artillery is a battery** (read from the
+  vanilla quest MinArtillery's ArtilleryLocations), with its own range, reload
+  and shells (makes its own slowly, about 1 per 12 h, stores 3). Reload is shared
+  with the vanilla smoke grenade (no firing twice). Occupied settlements' guns do
+  not fire for us.
+- **Ammo runs:** a battery running low gets shells from The Castle by an
+  automatic convoy on the roads, which can be ambushed (shells lost); the player
+  is told. Holotape later: priorities between batteries.
+- **Donations (optional):** materials given at The Castle (steel 4 + lead 2 + oil 1
+  per shell, IDs to read in game) speed up production; never required.
+- Guns need Old Guns, which comes after Taking Independence, so there is no
+  "before the General" case for guns.
+
 ### Automatic checkpoints (agreed)
 - C.H.A.S.E. builds checkpoints by itself where convoys get hit most (the
   chokepoint report), when the pool has soldiers to spare and a settlement has
