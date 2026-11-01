@@ -134,7 +134,8 @@ enum class EventType : std::uint8_t {
     SettlementUprising,  // the settlers rose against the occupiers: a battle (Uprising) starts
     UprisingCrushed,     // the uprising failed (won: SettlementLiberated instead)
     ArtilleryFired,      // the guns fired (one shell used): ours = shells left; node/zone where
-    CheckpointStoodDown, // an automatic checkpoint's roads stayed quiet: removed; node, ours = troops back
+    CheckpointMothballed, // an automatic checkpoint's roads stayed quiet: unmanned; node, ours = troops back
+    CheckpointRemanned,   // danger came back: manned again; node, ours = troops posted
 };
 
 struct SimEvent {
@@ -458,7 +459,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 11;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints
+    static constexpr std::uint32_t kSaveVersion = 12;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);

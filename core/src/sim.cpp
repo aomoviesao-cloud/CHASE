@@ -164,7 +164,7 @@ LogisticsSim::GunStatus LogisticsSim::gunStatus(Vec2 target) const {
 bool LogisticsSim::spotted(Vec2 target) const {
     if (standingOf("railroad") == FactionStanding::Friendly) return true;
     for (const auto& cp : threat_.checkpoints())
-        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, target) <= balance_.homeRange)
+        if (!cp.mothballed && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, target) <= balance_.homeRange)
             return true;
     return false;
 }
@@ -386,7 +386,7 @@ std::vector<std::string> LogisticsSim::checkpointSuppliers(const std::string& no
 
 int LogisticsSim::autoCheckpointCount() const {
     int count = 0;
-    for (const auto& cp : threat_.checkpoints()) count += cp.automatic ? 1 : 0;
+    for (const auto& cp : threat_.checkpoints()) count += cp.automatic && !cp.mothballed ? 1 : 0;
     return count;
 }
 
@@ -404,35 +404,46 @@ std::string LogisticsSim::nextAutoCheckpoint() {
 }
 
 // Automatic checkpoints whose roads have had no threat (before their own cover) for
-// Balance::autoCheckpointQuietDays are stood down; the soldiers come home.
+// Balance::autoCheckpointQuietDays are mothballed (owner's choice 2026-11-01): the post
+// stands, the soldiers come home and it no longer counts toward the cap. When danger
+// comes back it is manned again at once, with no new materials, if the pool has the
+// soldiers and the cap allows.
 void LogisticsSim::stepCheckpoints() {
-    auto& cps = threat_.checkpoints();
     bool changed = false;
-    for (auto it = cps.begin(); it != cps.end();) {
-        if (!it->automatic || it->node >= graph_.nodeCount()) {
-            ++it;
-            continue;
-        }
+    for (auto& cp : threat_.checkpoints()) {
+        if (!cp.automatic || cp.node >= graph_.nodeCount()) continue;
         int raw = 0;
-        for (EdgeIndex e : graph_.edgesAt(it->node)) raw = std::max(raw, threat_.rawEdgeIndex(e));
-        if (raw > 0) {
-            it->quietSince = -1.0;
-        } else if (it->quietSince < 0.0) {
-            it->quietSince = now_;
-        } else if (now_ - it->quietSince >= balance_.autoCheckpointQuietDays * 24.0) {
-            SimEvent e;
-            e.type = EventType::CheckpointStoodDown;
-            e.time = now_;
-            e.node = it->node;
-            e.pos = graph_.node(it->node).pos;
-            e.ours = it->troops;
-            returnTroops(it->troops);
-            emit(std::move(e));
-            it = cps.erase(it);
-            changed = true;
+        for (EdgeIndex e : graph_.edgesAt(cp.node)) raw = std::max(raw, threat_.rawEdgeIndex(e));
+        SimEvent e;
+        e.time = now_;
+        e.node = cp.node;
+        e.pos = graph_.node(cp.node).pos;
+        if (cp.mothballed) {
+            const double troops = balance_.checkpointTroops;
+            if (raw == 0 || manpower_ < troops || autoCheckpointCount() >= balance_.autoCheckpointMax) continue;
+            cp.mothballed = false;
+            cp.quietSince = -1.0;
+            cp.troops = troops;
+            manpower_ -= troops;
+            e.type = EventType::CheckpointRemanned;
+            e.ours = troops;
+        } else if (raw > 0) {
+            cp.quietSince = -1.0;
+            continue;
+        } else if (cp.quietSince < 0.0) {
+            cp.quietSince = now_;
+            continue;
+        } else if (now_ - cp.quietSince >= balance_.autoCheckpointQuietDays * 24.0) {
+            cp.mothballed = true;
+            e.type = EventType::CheckpointMothballed;
+            e.ours = cp.troops;
+            returnTroops(cp.troops);
+            cp.troops = 0.0;
+        } else {
             continue;
         }
-        ++it;
+        emit(std::move(e));
+        changed = true;
     }
     if (changed) threat_.rebuild();
 }
@@ -565,7 +576,7 @@ double LogisticsSim::zoneDefense(int zone) const {
     const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
     double defense = z.garrison * balance_.troopPower + artilleryAt(z.center);
     for (const auto& cp : threat_.checkpoints())
-        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= z.radius)
+        if (!cp.mothballed && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= z.radius)
             defense += cp.strength * balance_.checkpointDefense;
     return defense;
 }
@@ -594,7 +605,7 @@ void LogisticsSim::startZoneAttack(int zone, double rateFactor) {
     z.playerDefending = false;
     z.attackDeadline = now_ + balance_.zoneHoldHours;
     for (const auto& cp : threat_.checkpoints())  // a checkpoint sees them coming
-        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= z.radius) {
+        if (!cp.mothballed && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= z.radius) {
             z.attackDeadline += balance_.checkpointWarningHours;
             break;
         }
@@ -751,7 +762,7 @@ void LogisticsSim::stepWar(double dt) {
     // covered by the sector's own defense).
     for (std::size_t i = 0; i < threat_.checkpoints().size(); ++i) {
         const auto& cp = threat_.checkpoints()[i];
-        if (cp.node >= graph_.nodeCount()) continue;
+        if (cp.mothballed || cp.node >= graph_.nodeCount()) continue;  // nobody there to raid
         const Vec2 p = graph_.node(cp.node).pos;
         bool covered = false, busy = false;
         int enemy = -1;
@@ -843,7 +854,7 @@ double LogisticsSim::settlementDefense(const SettlementState& s) const {
                      (s.garrison + s.settlers * balance_.settlerMilitia) * balance_.troopPower +
                      artilleryAt(p);
     for (const auto& cp : threat_.checkpoints())
-        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange)
+        if (!cp.mothballed && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange)
             defense += cp.strength * balance_.checkpointDefense;
     return defense;
 }
@@ -897,7 +908,7 @@ void LogisticsSim::startSettlementAttack(SettlementState& s, int zone) {
     s.attackDeadline = now_ + balance_.zoneHoldHours;
     const Vec2 p = graph_.node(s.node).pos;
     for (const auto& cp : threat_.checkpoints())  // a checkpoint sees them coming
-        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange) {
+        if (!cp.mothballed && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange) {
             s.attackDeadline += balance_.checkpointWarningHours;
             break;
         }
@@ -1445,7 +1456,7 @@ double LogisticsSim::supplyAt(Vec2 p) const {
     for (NodeIndex n : ownedSettlements_)
         if (!isOccupied(n) && distance(graph_.node(n).pos, p) <= balance_.homeRange) return 1.0;
     for (const auto& cp : threat_.checkpoints())  // relays
-        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange) return 1.0;
+        if (!cp.mothballed && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange) return 1.0;
     for (NodeIndex n = 0; n < lastDelivery_.size() && n < graph_.nodeCount(); ++n)  // depots
         if (lastDelivery_[n] >= 0.0 && now_ - lastDelivery_[n] <= balance_.depotDays * 24.0 && !isOccupied(n) &&
             distance(graph_.node(n).pos, p) <= 2.0 * balance_.homeRange)
@@ -1484,7 +1495,7 @@ void LogisticsSim::usePlan(Battle& b, BattlePlan plan) {
 double LogisticsSim::fogOfWarAt(Vec2 p) const {
     bool intel = standingOf("railroad") == FactionStanding::Friendly;
     for (const auto& cp : threat_.checkpoints())
-        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange)
+        if (!cp.mothballed && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.homeRange)
             intel = true;
     return intel ? balance_.fogOfWar * 0.25 : balance_.fogOfWar;
 }
@@ -2299,6 +2310,12 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.u8(cp.automatic ? 1 : 0);
         w.f64(cp.quietSince);
     }
+    // v12: mothballed checkpoints.
+    std::uint32_t idle = 0;
+    for (const auto& cp : threat_.checkpoints()) idle += cp.mothballed ? 1u : 0u;
+    w.u32(idle);
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.mothballed) w.u32(cp.id);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -2612,6 +2629,16 @@ bool LogisticsSim::load(ByteReader& r) {
                 cp.quietSince = quiet;
             }
         }
+    }
+    if (version >= 12) {
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::uint32_t id = 0;
+            if (!r.u32(id)) return fail();
+            for (auto& cp : threat_.checkpoints())
+                if (cp.id == id && cp.automatic) cp.mothballed = true;
+        }
+        threat_.rebuild();  // mothballed posts give no cover
     }
 
     if (!r.ok()) return fail();

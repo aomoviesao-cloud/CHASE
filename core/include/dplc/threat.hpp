@@ -42,6 +42,7 @@ struct Checkpoint {
     double troops = 0.0;     // soldiers posted there (round 5)
     bool automatic = false;  // built by C.H.A.S.E. (automatic checkpoints), saved v11
     GameHours quietSince = -1.0;  // automatic: its roads quiet since then, -1 = not quiet
+    bool mothballed = false;  // automatic, roads quiet: the post stands, nobody mans it (v12)
 };
 
 // Result of sampling a point: how dangerous and who is responsible.

@@ -86,7 +86,8 @@ int EVENT_SETTLEMENT_LIBERATED = 19 Const
 int EVENT_SETTLEMENT_UPRISING = 20 Const
 int EVENT_UPRISING_CRUSHED = 21 Const
 int EVENT_ARTILLERY_FIRED = 22 Const
-int EVENT_CHECKPOINT_STOOD_DOWN = 23 Const
+int EVENT_CHECKPOINT_MOTHBALLED = 23 Const
+int EVENT_CHECKPOINT_REMANNED = 24 Const
 ; A gun shell is this much steel at the artillery node's workbench (The Castle).
 int SHELL_STEEL = 5 Const
 int STEEL_ID = 0x000731A4 Const
@@ -269,8 +270,10 @@ Function ProcessEvents()
             OnSettlementEvent(i, type)
         elseif type == EVENT_ARTILLERY_FIRED
             OnArtilleryFired(i)
-        elseif type == EVENT_CHECKPOINT_STOOD_DOWN
-            Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " stood down. Roads quiet.")
+        elseif type == EVENT_CHECKPOINT_MOTHBALLED
+            Debug.Notification("Roads quiet: " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " post unmanned.")
+        elseif type == EVENT_CHECKPOINT_REMANNED
+            Debug.Notification("Enemy back: " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " post manned again.")
         endif
         i += 1
     endwhile

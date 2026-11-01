@@ -313,12 +313,12 @@ Agreed (every number in balance.json):
 - C.H.A.S.E. builds checkpoints by itself where convoys get hit most (the
   chokepoint report), when the pool has soldiers to spare and a settlement has
   the materials; capped in number; on/off from the holotape.
-- *Built 2026-11-01 (save v11, 58 unit tests), not yet seen in game; the holotape
+- *Built 2026-11-01 (save v12, 58 unit tests), not yet seen in game; the holotape
   menu needs CK part H.* Core: `checkpointSites`, `siteDanger`,
-  `checkpointSuppliers`, `nextAutoCheckpoint` (starts the day's wait), stand-down
-  by the threat before cover (`rawEdgeIndex`, so a checkpoint's own cover never
-  makes its roads look quiet), event 23 CheckpointStoodDown, `[AUTO]` in the
-  checkpoints report. Papyrus pays with `GetComponentCount`/`RemoveComponents`
+  `checkpointSuppliers`, `nextAutoCheckpoint` (starts the day's wait), quiet judged
+  on the threat before cover (`rawEdgeIndex`, so a checkpoint's own cover never
+  makes its roads look quiet), events 23 CheckpointMothballed / 24
+  CheckpointRemanned, `[AUTO]` / `[IDLE]` in the checkpoints report. Papyrus pays with `GetComponentCount`/`RemoveComponents`
   on the supplier's workbench (c_Wood 0x1FAC2, c_Steel 0x1FABD, c_Concrete
   0x5A0C4). Holotape page 4: Next site (marker on the Pip-Boy map), Build
   checkpoint, Automatic on/off. Console before CK part H:
@@ -332,10 +332,13 @@ Agreed (every number in balance.json):
   dangerous first, ties by ambush memory; 10 wood + 10 steel + 10 concrete taken
   from the workbench of one of the 5 nearest owned, unoccupied settlements
   (components in junk count); at most 3 automatic checkpoints, 1 per day, 2
-  soldiers each, never below 10 soldiers left in the pool; stood down after 7
-  quiet days (index 0), soldiers back, materials not refunded. C.H.A.S.E. never
-  touches the player's own checkpoints. CK: an Orders > Checkpoints menu (next
-  site, build, automatic on/off, back).
+  soldiers each, never below 10 soldiers left in the pool; after 7 quiet days
+  (index 0) it is **mothballed** (owner's choice over removing it): the
+  post stands, soldiers back to the pool, no cover or warning, off the cap; when
+  danger returns it is manned again at once with no new materials (if the pool
+  has 2 and the cap allows). C.H.A.S.E. never
+  touches the player's own checkpoints. CK part H: a main-menu Checkpoints menu
+  (next site, build, automatic on/off).
 - **Mined roads (idea, owner 2026-11-01, not agreed in detail):** Tucker Memorial
   Bridge (the only Mystic crossing) is mined and its mines respawn. Today its
   roads are just "rubble" (slow). Later: a mined road costs passing convoys a

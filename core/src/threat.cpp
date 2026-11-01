@@ -16,7 +16,7 @@ double ThreatMap::falloff(double dist, double radius) {
 double ThreatMap::coverAt(Vec2 p) const {
     double cover = 0.0;
     for (const auto& cp : checkpoints_) {
-        if (cp.node == kInvalidNode || cp.node >= graph_.nodeCount()) continue;
+        if (cp.mothballed || cp.node == kInvalidNode || cp.node >= graph_.nodeCount()) continue;
         const double d = distance(p, graph_.node(cp.node).pos);
         cover += balance_.checkpointCover * std::clamp(cp.strength, 0.0, 1.0) *
                  falloff(d, balance_.checkpointRange);

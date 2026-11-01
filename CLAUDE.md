@@ -36,7 +36,7 @@ did CK part E 2026-10-30 (`QUEST_VERSION` 3); the attack menu works in game. Rou
 (real coordinates) started 2026-11-01: the network was rebuilt from map markers
 and the 4 unmarked bridges logged in game (installed; convoys on the new roads
 not yet seen in game).
-Automatic + chosen checkpoints built 2026-11-01 (save v11, 58 tests; not yet seen
+Automatic + chosen checkpoints built 2026-11-01 (quiet posts mothballed; save v12, 58 tests; not yet seen
 in game; holotape menu waits for CK part H in docs/CK_SETUP.md).
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the

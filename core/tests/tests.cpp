@@ -1010,17 +1010,43 @@ TEST(automatic_and_chosen_checkpoints) {
     CHECK(loaded.autoCheckpoints());
     CHECK(loaded.autoCheckpointCount() == 2);
 
-    // Quiet roads for a week: the automatic ones stand down, the player's stays.
+    // Quiet roads for a week: the automatic posts are mothballed (they stand, nobody
+    // mans them, no cover, off the cap); the player's is untouched.
     sim.drainEvents();
     const double pool = sim.manpower();
     sim.setZoneModifier("bridge_raiders", 0.0);
     sim.advance(b.autoCheckpointQuietDays * 24.0 + 1.0);
-    int stoodDown = 0;
-    for (const auto& e : sim.drainEvents()) stoodDown += e.type == EventType::CheckpointStoodDown ? 1 : 0;
-    CHECK(stoodDown == 2);
+    auto count = [&](EventType t) {
+        int n = 0;
+        for (const auto& e : sim.drainEvents()) n += e.type == t ? 1 : 0;
+        return n;
+    };
+    CHECK(count(EventType::CheckpointMothballed) == 2);
     CHECK(sim.autoCheckpointCount() == 0);
-    CHECK(sim.threat().checkpoints().size() == 1);  // the player's at "c"
+    CHECK(sim.threat().checkpoints().size() == 3);
     CHECK_NEAR(sim.manpower(), pool + 2.0 * b.checkpointTroops, 1e-9);
+    CHECK(chokepointReport(sim, g).find("[IDLE] Old Bridge") != std::string::npos);
+    CHECK(sim.checkpointSites().empty());  // the posts still stand there
+    ByteWriter w2;
+    sim.save(w2);
+    LogisticsSim idle(g, b);
+    idle.threat().zones().push_back(raiderZone());
+    ByteReader r2(w2.data());
+    CHECK(idle.load(r2));
+    CHECK(idle.autoCheckpointCount() == 0 && idle.threat().checkpoints().size() == 3);
+    CHECK(chokepointReport(idle, g).find("[IDLE] Old Bridge") != std::string::npos);
+
+    // The raiders come back: both are manned again at once, no new materials.
+    sim.setZoneModifier("bridge_raiders", 1.0);
+    EdgeIndex abEdge = kInvalidEdge;
+    for (EdgeIndex e : g.edgesAt(g.find("a")))
+        if (g.edge(e).other(g.find("a")) == g.find("bridge")) abEdge = e;
+    CHECK(sim.threat().edgeThreat(abEdge) == sim.threat().edgeSample(abEdge).raw);  // no cover yet
+    sim.advance(0.5);
+    CHECK(count(EventType::CheckpointRemanned) == 2);
+    CHECK(sim.autoCheckpointCount() == 2);
+    CHECK_NEAR(sim.manpower(), pool, 1e-9);
+    CHECK(sim.threat().edgeThreat(abEdge) < sim.threat().edgeSample(abEdge).raw);  // covered again
 }
 
 TEST(field_commanders_get_wounded_never_killed) {
