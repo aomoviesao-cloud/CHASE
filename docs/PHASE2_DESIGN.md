@@ -353,8 +353,12 @@ Agreed (every number in balance.json):
   Warwick Homestead (a settlement that is a chokepoint) was offered and refused
   after paying: fixed (settlements and lairs are no sites; BuildRefusal before
   paying). Not yet seen: an ambushed construction convoy, automatic mode,
-  mothballing. CK part H done 2026-11-01 (esp checked and backed up), the holotape
-  menu not yet seen in game.
+  mothballing. CK part H done 2026-11-01 (esp checked and backed up). Seen in
+  game: the holotape Checkpoints menu, the switch ("Automatic checkpoints: ON"),
+  and C.H.A.S.E. at once sending convoy #4 to Drumlin Diner (Hyde Park, a bunker,
+  could not be paid for, so it took the next site: fixed the same day, it used to
+  lose the day), building, then "ready". Not yet seen: an ambushed construction
+  convoy, mothballing and re-manning.
 - **3D (next, its own round):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and
