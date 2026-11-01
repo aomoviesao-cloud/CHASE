@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -406,6 +408,59 @@ float ForecastOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_tar
         rt.Sim().forecastOrder(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan)));
 }
 
+// ---- guns and plans, told to the player (owner's decision 2026-11-01)
+void SetArtilleryShells(std::monostate, std::int32_t a_shells) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setArtilleryShells(a_shells);
+}
+
+RE::BSFixedString ArtilleryNodeId(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().balance().artilleryNode.c_str() : "";
+}
+
+// The guns' state, for an order's target ("" target: in general). "" before Old Guns.
+RE::BSFixedString GunsLine(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const std::string target = a_target.c_str();
+    std::optional<Vec2> pos;
+    if (!target.empty()) {
+        if (a_kind == 2) {
+            const NodeIndex n = rt.Graph().find(target);
+            if (n != kInvalidNode) pos = rt.Graph().node(n).pos;
+        } else {
+            for (const auto& z : rt.Sim().threat().zones())
+                if (sameId(z.id, target)) pos = z.center;
+        }
+    }
+    return gunsLine(rt.Sim(), pos ? &*pos : nullptr).c_str();
+}
+
+std::vector<std::int32_t> OrderPlans(std::monostate, std::int32_t a_kind) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (auto p : rt.Sim().orderPlans(OrderKindOf(a_kind))) out.push_back(static_cast<std::int32_t>(p));
+    return out;
+}
+
+RE::BSFixedString OrderProblem(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_minutemen,
+                               float a_synths, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    return rt.Sim().orderProblem(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan)).c_str();
+}
+
+RE::BSFixedString PlanBlurb(std::monostate, std::int32_t a_plan) {
+    return planBlurb(PlanOf(a_plan));
+}
+
 std::int32_t EffectiveOrderPlan(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, std::int32_t a_plan) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -536,15 +591,12 @@ RE::BSFixedString ZoneLair(std::monostate, std::int32_t a_zone) {
     return "";
 }
 
-// Display name: the lair's name, else the zone id.
+// Display name: the lair's name, else the zone's "name", else its id.
 RE::BSFixedString ZoneName(std::monostate, std::int32_t a_zone) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    for (NodeIndex i = 0; i < rt.Graph().nodeCount(); ++i)
-        if (rt.Sim().zoneOfLair(i) == a_zone) return rt.Graph().node(i).name.c_str();
     const auto& zones = rt.Sim().threat().zones();
-    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size()
-               ? zones[static_cast<std::size_t>(a_zone)].id.c_str() : "";
+    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size() ? rt.Sim().zoneName(a_zone).c_str() : "";
 }
 
 std::int32_t FindZone(std::monostate, RE::BSFixedString a_zone) {
@@ -1474,6 +1526,12 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(OrderTargets);
     BIND(ForecastOrder);
     BIND(EffectiveOrderPlan);
+    BIND(SetArtilleryShells);
+    BIND(ArtilleryNodeId);
+    BIND(GunsLine);
+    BIND(OrderPlans);
+    BIND(OrderProblem);
+    BIND(PlanBlurb);
     BIND(BattleIds);
     BIND(BattlePlace);
     BIND(BattleZone);

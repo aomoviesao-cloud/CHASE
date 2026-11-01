@@ -13,6 +13,9 @@ inline constexpr std::size_t kTerminalWidth = 40;
 std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines = 12);
 std::string convoyReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines = 12);
 std::string statsReport(const LogisticsSim& sim);
+// The guns, for the player: "Guns: ready, 3 shells", "Guns: reloading, 5 h", "Guns: no
+// shells at The Castle", ... With a target: range and spotter too. "" before Old Guns.
+std::string gunsLine(const LogisticsSim& sim, const Vec2* target = nullptr);
 // Our checkpoints, then unheld chokepoints by danger.
 std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines = 10);
 // Sectors: owner, garrison, frontline, attacks. Plain lines, no Chase voice.

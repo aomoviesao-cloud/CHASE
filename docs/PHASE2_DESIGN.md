@@ -237,6 +237,24 @@ enemy can answer it, effects have caps, and every number lives in balance.json.
   fog-of-war range, nothing changes), BattleIds, BattlePlace, BattleLine,
   LocationMarker. Minutemen only for now (no synths in orders).
 
+### Plans and guns, told to the player (owner's decisions 2026-11-01, built)
+- Plans by kind of order: assault: frontal, flank, encircle, night raid, siege,
+  barrage, feigned retreat; raid: hit and run, ambush, night raid; liberation:
+  frontal, flank, night raid, siege, barrage. "Next plan" cycles only these.
+  Encircle needs `encircleRatio` (1.5) x their numbers, else "cannot send".
+  Each plan has one plain line on the order screen; under 25 percent the order
+  screen and a box before the confirm say it is likely to fail.
+- The guns were too strong (free, unlimited, also in every defense). Now: each
+  shot uses a shell (5 steel at The Castle's workbench, counted in game and
+  removed when it fires), the guns reload for `artilleryReloadHours` (12),
+  without a spotter (a checkpoint near the target, or Railroad intel) a shot does
+  half, and `artilleryPower` went from 20 to 10. Defenses and convoy ambushes
+  near the Castle also use a shell. Event 22 ArtilleryFired: "Castle guns fired
+  near X. Shells left: N." The order screen shows the guns line for a Barrage
+  (ready and shells, reloading and hours, no shells, out of range, no spotter)
+  and says when it is fought as Frontal; Reports > Sectors shows the guns too.
+  Save version 10 (reload time).
+
 ### Automatic checkpoints (agreed)
 - C.H.A.S.E. builds checkpoints by itself where convoys get hit most (the
   chokepoint report), when the pool has soldiers to spare and a settlement has

@@ -56,7 +56,15 @@ int Function LatestBattle() global native
 ; (target = occupied settlement node id). Targets come nearest to (afX, afY) first.
 string[] Function OrderTargets(int aiKind, float afX, float afY) global native
 float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; 0..1, -1 refused
-int Function EffectiveOrderPlan(int aiKind, string asTarget, int aiPlan) global native  ; Barrage with no guns in range -> Frontal
+int Function EffectiveOrderPlan(int aiKind, string asTarget, int aiPlan) global native  ; Barrage with no guns ready -> Frontal
+int[] Function OrderPlans(int aiKind) global native  ; plans that suit this kind of order
+string Function OrderProblem(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; "" if fine
+string Function PlanBlurb(int aiPlan) global native
+; Guns (after Old Guns): shells counted at the artillery node's workbench, reload
+; after each shot, half effect with no spotter. GunsLine: "" before Old Guns.
+Function SetArtilleryShells(int aiShells) global native
+string Function ArtilleryNodeId() global native
+string Function GunsLine(int aiKind, string asTarget) global native  ; asTarget "" = in general
 int[] Function BattleIds() global native  ; battles under way, oldest first
 string Function BattlePlace(int aiBattle) global native  ; node id: settlement, checkpoint or the sector's lair
 int Function BattleZone(int aiBattle) global native  ; its sector, -1 if none
@@ -140,7 +148,8 @@ Function NoteMod(string asPlugin) global native  ; logs a detected compatibility
 ;  0 departed, 1 ambush (SOS), 2 repelled, 3 raided,
 ;  4 delivered, 5 cancelled, 6 loot expired, 7..11 sectors, 12..15 battles,
 ;  16 settlement attacked, 17 held, 18 occupied, 19 liberated, 20 uprising (a battle
-;  starts; won = 19), 21 uprising crushed
+;  starts; won = 19), 21 uprising crushed, 22 artillery fired (EventBattleNumbers[0] =
+;  shells left)
 
 int Function EventCount() global native
 ; Removes the first aiCount events (the ones you just handled).

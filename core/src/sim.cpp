@@ -148,6 +148,41 @@ bool LogisticsSim::artilleryCovers(Vec2 p) const {
     return n != kInvalidNode && distance(graph_.node(n).pos, p) <= balance_.artilleryRange;
 }
 
+LogisticsSim::GunStatus LogisticsSim::gunStatus() const {
+    if (!artillery_ || graph_.find(balance_.artilleryNode) == kInvalidNode) return GunStatus::None;
+    if (artilleryShells_ < 1) return GunStatus::NoShells;
+    if (now_ < artilleryReadyAt_) return GunStatus::Reloading;
+    return GunStatus::Ready;
+}
+
+LogisticsSim::GunStatus LogisticsSim::gunStatus(Vec2 target) const {
+    const GunStatus s = gunStatus();
+    if (s == GunStatus::None) return s;
+    return artilleryCovers(target) ? s : GunStatus::OutOfRange;
+}
+
+bool LogisticsSim::spotted(Vec2 target) const {
+    if (standingOf("railroad") == FactionStanding::Friendly) return true;
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, target) <= balance_.homeRange)
+            return true;
+    return false;
+}
+
+// One shot: a shell used, the guns reload; the game layer takes the shell's steel.
+void LogisticsSim::fireArtillery(Vec2 pos, NodeIndex node, int zone) {
+    artilleryShells_ = std::max(0, artilleryShells_ - 1);
+    artilleryReadyAt_ = now_ + balance_.artilleryReloadHours;
+    SimEvent e;
+    e.type = EventType::ArtilleryFired;
+    e.time = now_;
+    e.pos = pos;
+    e.node = node;
+    e.zone = zone;
+    e.ours = artilleryShells_;
+    emit(std::move(e));
+}
+
 void LogisticsSim::returnSynths(double n) {
     synths_ = std::min(balance_.synthCap, synths_ + std::max(0.0, n));
 }
@@ -353,7 +388,8 @@ std::string LogisticsSim::zoneName(int zone) const {
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return "?";
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
         if (zoneOfLair(n) == zone) return graph_.node(n).name;
-    return zones[static_cast<std::size_t>(zone)].id;
+    const auto& z = zones[static_cast<std::size_t>(zone)];
+    return z.name.empty() ? z.id : z.name;
 }
 
 // ---------------------------------------------------------------- war layer
@@ -422,8 +458,7 @@ bool LogisticsSim::isFrontline(int zone) const {
 
 double LogisticsSim::zoneDefense(int zone) const {
     const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
-    double defense = z.garrison * balance_.troopPower +
-                     (artilleryCovers(z.center) ? balance_.artilleryPower : 0.0);
+    double defense = z.garrison * balance_.troopPower + artilleryAt(z.center);
     for (const auto& cp : threat_.checkpoints())
         if (cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= z.radius)
             defense += cp.strength * balance_.checkpointDefense;
@@ -587,7 +622,7 @@ void LogisticsSim::stepWar(double dt) {
             b.morale = balance_.moraleMinutemen + recruitBonus_ * balance_.moraleProgressBonus;
             b.fixedDefense = zoneDefense(zi);  // checkpoints (garrison now 0)
             b.artillery = artilleryAt(z.center);
-            b.fixedDefense -= b.artillery > 0.0 ? balance_.artilleryPower : 0.0;  // counted as a barrage instead
+            b.fixedDefense -= b.artillery;  // counted as a barrage instead
             b.fixedDefense = std::max(0.0, b.fixedDefense);
             b.supply = supplyAt(z.center);
             b.enemy = enemyTroops(z.attackPower);
@@ -1128,8 +1163,9 @@ void LogisticsSim::startAmbush(Caravan& c, GameHours when, const std::string& fa
     const ThreatSample& sample = threat_.edgeSample(step.edge);
     const CarrierSpec& spec = balance_.carrier(c.carrier);
 
-    const double defense = c.escortPower + spec.armor * c.carrierCount +
-                           (artilleryCovers(caravanPos(c)) ? balance_.artilleryPower : 0.0);
+    const double guns = artilleryAt(caravanPos(c));
+    if (guns > 0.0) fireArtillery(caravanPos(c), kInvalidNode, sample.zoneIndex);  // covering fire
+    const double defense = c.escortPower + spec.armor * c.carrierCount + guns;
     const double attack = attackOverride > 0.0 ? attackOverride
                                                : std::max(0.1, sample.value * balance_.attackPerStrength);
 
@@ -1285,9 +1321,10 @@ double LogisticsSim::enemyTroops(double attackPower) const {
 }
 
 double LogisticsSim::artilleryAt(Vec2 p) const {
-    if (!artilleryCovers(p)) return 0.0;
+    if (gunStatus(p) != GunStatus::Ready) return 0.0;  // no Old Guns, out of range, no shells, reloading
     const bool ronnie = commander_ == FieldCommander::Ronnie && !commanderWounded();
-    return balance_.artilleryPower * (ronnie ? balance_.ronnieArtillery : 1.0);
+    return balance_.artilleryPower * (ronnie ? balance_.ronnieArtillery : 1.0) *
+           (spotted(p) ? 1.0 : balance_.artilleryNoSpotter);
 }
 
 void LogisticsSim::setOwnedSettlements(const std::vector<std::string>& nodeIds) {
@@ -1379,6 +1416,8 @@ std::uint32_t LogisticsSim::startBattle(Battle b) {
     battles_.push_back(b);
     Battle& stored = battles_.back();
     emitBattle(EventType::BattleStarted, stored);
+    if (stored.plan == BattlePlan::Barrage && stored.artillery > 0.0)
+        fireArtillery(stored.pos, stored.node, stored.zone);
     if (stored.ours() < 0.5 && stored.fixedDefense <= 0.0) {  // nobody there: over at once
         fightRound(stored, balance_);
         finishBattle(stored);
@@ -1503,18 +1542,42 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
     return out;
 }
 
+std::optional<Battle> LogisticsSim::orderBattle(OrderKind kind, const std::string& target, double minutemen,
+                                                double synths, BattlePlan plan) const {
+    if (kind == OrderKind::Liberation) return liberationBattle(target, minutemen, synths, plan);
+    int zone = -1;
+    for (std::size_t i = 0; i < threat_.zones().size(); ++i)
+        if (sameId(threat_.zones()[i].id, target)) zone = static_cast<int>(i);
+    return kind == OrderKind::Assault ? assaultBattle(zone, minutemen, synths, plan)
+                                      : raidBattle(zone, minutemen, synths, plan);
+}
+
+std::vector<BattlePlan> LogisticsSim::orderPlans(OrderKind kind) const {
+    using P = BattlePlan;
+    switch (kind) {
+        case OrderKind::Raid: return {P::HitAndRun, P::Ambush, P::NightRaid};
+        case OrderKind::Liberation: return {P::Frontal, P::Flank, P::NightRaid, P::Siege, P::Barrage};
+        default: return {P::Frontal, P::Flank, P::Encircle, P::NightRaid, P::Siege, P::Barrage, P::FeignedRetreat};
+    }
+}
+
+std::string LogisticsSim::orderProblem(OrderKind kind, const std::string& target, double minutemen, double synths,
+                                       BattlePlan plan) const {
+    const auto plans = orderPlans(kind);
+    if (std::find(plans.begin(), plans.end(), plan) == plans.end())
+        return std::string(planName(plan)) + " does not suit this order.";
+    if (plan == BattlePlan::Encircle) {
+        const auto b = orderBattle(kind, target, minutemen, synths, plan);
+        const double need = std::ceil(balance_.encircleRatio * (b ? b->enemy : 0.0));
+        if (b && b->ours() < need)
+            return "Encircle needs about " + std::to_string(static_cast<int>(need)) + " men.";
+    }
+    return {};
+}
+
 double LogisticsSim::forecastOrder(OrderKind kind, const std::string& target, double minutemen, double synths,
                                    BattlePlan plan) const {
-    std::optional<Battle> b;
-    if (kind == OrderKind::Liberation) {
-        b = liberationBattle(target, minutemen, synths, plan);
-    } else {
-        int zone = -1;
-        for (std::size_t i = 0; i < threat_.zones().size(); ++i)
-            if (sameId(threat_.zones()[i].id, target)) zone = static_cast<int>(i);
-        b = kind == OrderKind::Assault ? assaultBattle(zone, minutemen, synths, plan)
-                                       : raidBattle(zone, minutemen, synths, plan);
-    }
+    const std::optional<Battle> b = orderBattle(kind, target, minutemen, synths, plan);
     if (!b) return -1.0;
     // As startBattle would set it up, without touching the plan memory.
     Battle base = *b;
@@ -1885,7 +1948,7 @@ void LogisticsSim::reset() {
     stats_ = {};
     threat_.checkpoints().clear();
     for (auto& z : threat_.zones()) {
-        const InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength, z.location};
+        const InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength, z.location, z.name};
         z = fresh;
     }
     manpower_ = 0.0;
@@ -1894,6 +1957,7 @@ void LogisticsSim::reset() {
     synths_ = 0.0;
     synthProduction_ = false;
     artillery_ = false;
+    artilleryReadyAt_ = 0.0;
     factions_.clear();
     battles_.clear();
     nextBattleId_ = 1;
@@ -1969,6 +2033,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     w.f64(synths_);  // v5
     w.u8(synthProduction_ ? 1 : 0);
     w.u8(artillery_ ? 1 : 0);  // v6
+    w.f64(artilleryReadyAt_);  // v10
     w.u32(static_cast<std::uint32_t>(factions_.size()));
     for (const auto& f : factions_) {
         w.str(f.id);
@@ -2152,7 +2217,9 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 6) {
         std::uint8_t art = 0;
         std::uint32_t nf = 0;
-        if (!r.u8(art) || !r.count(nf)) return fail();
+        if (!r.u8(art)) return fail();
+        if (version >= 10 && !r.f64(artilleryReadyAt_)) return fail();
+        if (!r.count(nf)) return fail();
         artillery_ = art != 0;
         for (std::uint32_t i = 0; i < nf; ++i) {
             FactionState f;

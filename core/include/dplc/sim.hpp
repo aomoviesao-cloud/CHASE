@@ -133,6 +133,7 @@ enum class EventType : std::uint8_t {
     SettlementLiberated,
     SettlementUprising,  // the settlers rose against the occupiers: a battle (Uprising) starts
     UprisingCrushed,     // the uprising failed (won: SettlementLiberated instead)
+    ArtilleryFired,      // the guns fired (one shell used): ours = shells left; node/zone where
 };
 
 struct SimEvent {
@@ -296,6 +297,16 @@ public:
     const FactionState* faction(const std::string& faction) const;
     void setArtillery(bool on) { artillery_ = on; }
     bool artilleryCovers(Vec2 p) const;
+    // The guns need shells (the game layer counts them at the artillery node's
+    // workbench and removes one per ArtilleryFired) and reload after each shot.
+    void setArtilleryShells(int shells) { artilleryShells_ = std::max(0, shells); }
+    int artilleryShells() const { return artilleryShells_; }
+    enum class GunStatus : std::uint8_t { None, OutOfRange, NoShells, Reloading, Ready };
+    GunStatus gunStatus(Vec2 target) const;
+    GunStatus gunStatus() const;  // ignoring range
+    double gunReloadHours() const { return std::max(0.0, artilleryReadyAt_ - now_); }
+    // Someone to direct the guns: a checkpoint near the target, or Railroad intel.
+    bool spotted(Vec2 target) const;
     // Multiplier on the ambush rate of an edge from friendly factions.
     double ambushRateFactor(const RoadEdge& edge) const;
     // Recomputes InfluenceZone::activity; call after replacing the zones.
@@ -331,6 +342,14 @@ public:
     // The plan the battle would really use: a Barrage with no guns in range is fought
     // as a Frontal assault.
     BattlePlan effectiveOrderPlan(OrderKind kind, const std::string& target, BattlePlan plan) const;
+    // Plans that suit a kind of order (owner's decision 2026-11-01): assault: frontal,
+    // flank, encircle, night raid, siege, barrage, feigned retreat; raid: hit and run,
+    // ambush, night raid; liberation: frontal, flank, night raid, siege, barrage.
+    std::vector<BattlePlan> orderPlans(OrderKind kind) const;
+    // Why the order cannot go as set up, "" if it can: a plan that does not suit the
+    // order, or an encirclement without Balance::encircleRatio x their numbers.
+    std::string orderProblem(OrderKind kind, const std::string& target, double minutemen, double synths,
+                             BattlePlan plan) const;
     // Battles under way, oldest first, and where each is fought: a node id
     // (settlement, checkpoint) or the sector's lair node id, "" if none.
     std::vector<std::uint32_t> battleIds() const;
@@ -401,6 +420,7 @@ public:
     bool requestSweep(const std::string& lairId);
 
     const RoadGraph& graph() const { return graph_; }
+    const Balance& balance() const { return balance_; }
 
     // ----- simulation -----
     void advance(GameHours delta);
@@ -421,7 +441,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 9;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings
+    static constexpr std::uint32_t kSaveVersion = 10;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -451,11 +471,14 @@ private:
     std::optional<Battle> raidBattle(int zone, double minutemen, double synths, BattlePlan plan) const;
     std::optional<Battle> liberationBattle(const std::string& nodeId, double minutemen, double synths,
                                            BattlePlan plan) const;
+    std::optional<Battle> orderBattle(OrderKind kind, const std::string& target, double minutemen, double synths,
+                                      BattlePlan plan) const;
     double fogOfWarAt(Vec2 p) const;
     void takeZone(int zone, bool decisive);
     bool zoneInBattle(int zone) const;
     double enemyTroops(double attackPower) const;
     double artilleryAt(Vec2 p) const;
+    void fireArtillery(Vec2 pos, NodeIndex node, int zone);
     void startCheckpointRaid(std::size_t checkpoint, int zone);
     FactionStanding standingOf(const std::string& faction) const;
     void startZoneAttack(int zone, double rateFactor);
@@ -495,6 +518,8 @@ private:
     double synths_ = 0.0;
     bool synthProduction_ = false;
     bool artillery_ = false;
+    int artilleryShells_ = 0;          // set by the game layer, not saved
+    GameHours artilleryReadyAt_ = 0.0; // saved (v10)
     std::vector<FactionState> factions_;
 
     struct PlanMemory {

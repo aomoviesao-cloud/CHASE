@@ -172,6 +172,7 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
         zone.radius = z.value("radius", zone.radius);
         zone.strength = z.value("strength", zone.strength);
         if (z.contains("location") && z["location"].is_string()) zone.location = z["location"].get<std::string>();
+        if (z.contains("name") && z["name"].is_string()) zone.name = z["name"].get<std::string>();
         if (zone.radius <= 0.0 || zone.strength < 0.0 || zone.strength > kMaxThreat) {
             report.errors.push_back("zones.json: zone '" + zone.id +
                                     "' needs radius > 0 and strength 0..5");
@@ -247,6 +248,9 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "synthRaidPower", out.synthRaidPower, report);
     readNumber(j, "artilleryRange", out.artilleryRange, report);
     readNumber(j, "artilleryPower", out.artilleryPower, report);
+    readNumber(j, "artilleryReloadHours", out.artilleryReloadHours, report);
+    readNumber(j, "artilleryNoSpotter", out.artilleryNoSpotter, report);
+    readNumber(j, "encircleRatio", out.encircleRatio, report);
     readNumber(j, "battleLethality", out.battleLethality, report);
     readNumber(j, "battleRetreatLoss", out.battleRetreatLoss, report);
     readNumber(j, "battleRoutLoss", out.battleRoutLoss, report);

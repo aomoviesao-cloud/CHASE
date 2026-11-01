@@ -1410,6 +1410,75 @@ TEST(holotape_order_targets_and_forecast) {
     CHECK(sim.forecastOrder(K::Liberation, "depot", 30, 0, BattlePlan::Flank) >= 0.0);
 }
 
+// Owner's decision 2026-11-01: the guns need shells, reload, and a spotter; plans
+// must suit the order; the player is told all of it (gunsLine).
+TEST(artillery_needs_shells_reload_and_a_spotter) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    b.artilleryNode = "sanctuary";
+    b.artilleryRange = 50000;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());                        // {40000, 0}: in range
+    sim.threat().zones().push_back(gunnerZone("far", {200000, 0}));      // out of range
+    sim.threat().rebuild();
+    sim.returnTroops(100.0);
+    using K = LogisticsSim::OrderKind;
+    using S = LogisticsSim::GunStatus;
+    const Vec2 near{40000, 0};
+
+    CHECK(sim.gunStatus(near) == S::None);  // no Old Guns yet
+    CHECK(gunsLine(sim).empty());
+    sim.setArtillery(true);
+    CHECK(sim.gunStatus(near) == S::NoShells);
+    CHECK(gunsLine(sim).find("no shells") != std::string::npos);
+    CHECK(sim.effectiveOrderPlan(K::Assault, "bridge_raiders", BattlePlan::Barrage) == BattlePlan::Frontal);
+    sim.setArtilleryShells(2);
+    CHECK(sim.gunStatus(near) == S::Ready);
+    CHECK(sim.gunStatus({200000, 0}) == S::OutOfRange);
+    CHECK(!sim.spotted(near));
+    CHECK(gunsLine(sim, &near).find("No spotter") != std::string::npos);
+    CHECK(sim.effectiveOrderPlan(K::Assault, "bridge_raiders", BattlePlan::Barrage) == BattlePlan::Barrage);
+
+    // It fires: one shell used, the guns reload, the game is told.
+    sim.drainEvents();
+    CHECK(sim.orderAssault(0, 30, 0, BattlePlan::Barrage).has_value());
+    bool fired = false;
+    for (const auto& e : sim.drainEvents())
+        if (e.type == EventType::ArtilleryFired) {
+            fired = true;
+            CHECK_NEAR(e.ours, 1.0, 1e-12);
+        }
+    CHECK(fired);
+    CHECK(sim.artilleryShells() == 1);
+    CHECK(sim.gunStatus(near) == S::Reloading);
+    CHECK(gunsLine(sim).find("reloading") != std::string::npos);
+    CHECK(sim.effectiveOrderPlan(K::Assault, "bridge_raiders", BattlePlan::Barrage) == BattlePlan::Frontal);
+
+    // Kept through a save; ready again after the reload.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim restored(g, b);
+    restored.threat().zones().push_back(raiderZone());
+    restored.threat().zones().push_back(gunnerZone("far", {200000, 0}));
+    ByteReader r(w.data());
+    CHECK(restored.load(r));
+    CHECK_NEAR(restored.gunReloadHours(), sim.gunReloadHours(), 1e-9);
+    sim.advance(b.artilleryReloadHours + 1.0);
+    CHECK(sim.gunStatus(near) == S::Ready);
+
+    // A spotter: a checkpoint near the target.
+    CHECK(sim.addCheckpoint("bridge", 1.0).has_value());
+    CHECK(sim.spotted(near));
+
+    // Plans must suit the order; an encirclement needs the numbers.
+    const auto raidPlans = sim.orderPlans(K::Raid);
+    CHECK(std::find(raidPlans.begin(), raidPlans.end(), BattlePlan::Flank) == raidPlans.end());
+    CHECK(!sim.orderProblem(K::Raid, "bridge_raiders", 10, 0, BattlePlan::Flank).empty());
+    CHECK(sim.orderProblem(K::Raid, "bridge_raiders", 10, 0, BattlePlan::HitAndRun).empty());
+    CHECK(sim.orderProblem(K::Assault, "far", 1, 0, BattlePlan::Encircle).find("Encircle needs") != std::string::npos);
+    CHECK(std::string(planBlurb(BattlePlan::Siege)).size() <= 60);
+}
+
 // Saves from before the war layer still load; a lair cleared in v2 is now held.
 TEST(old_saves_still_load) {
     RoadGraph g = makeGraph();

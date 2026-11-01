@@ -150,6 +150,8 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
     std::string out = "SECTOR STATUS\n";
     out += "Minutemen in reserve . " + fmt("%.0f", sim.manpower()) + "\n";
     if (sim.synths() >= 1.0) out += "Synths in reserve .... " + fmt("%.0f", sim.synths()) + "\n";
+    const std::string guns = gunsLine(sim);
+    if (!guns.empty()) out += fit(guns, kTerminalWidth) + "\n";
     out += "\n";
     const auto& zones = sim.threat().zones();
     std::size_t lines = 0;
@@ -213,6 +215,23 @@ std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
     }
     if (lines == 0) out += "No battles under way.\n";
     return out;
+}
+
+std::string gunsLine(const LogisticsSim& sim, const Vec2* target) {
+    using S = LogisticsSim::GunStatus;
+    const S s = target ? sim.gunStatus(*target) : sim.gunStatus();
+    const NodeIndex n = sim.graph().find(sim.balance().artilleryNode);
+    const std::string where = n != kInvalidNode ? sim.graph().node(n).name : std::string("the guns");
+    const std::string shells = std::to_string(sim.artilleryShells()) + (sim.artilleryShells() == 1 ? " shell" : " shells");
+    switch (s) {
+        case S::None: return {};
+        case S::OutOfRange: return "Guns: target out of range of " + where + ".";
+        case S::NoShells: return "Guns: no shells (steel at " + where + ").";
+        case S::Reloading: return "Guns: reloading, " + fmt("%.0f", std::ceil(sim.gunReloadHours())) + " h. " + shells + ".";
+        case S::Ready: break;
+    }
+    if (target && !sim.spotted(*target)) return "Guns: ready, " + shells + ". No spotter: half effect.";
+    return "Guns: ready, " + shells + ".";
 }
 
 // Our checkpoints (with their men), then the chokepoints nobody holds yet, the most

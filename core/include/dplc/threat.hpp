@@ -16,6 +16,7 @@ struct InfluenceZone {
     double radius = 8192.0;
     double strength = 3.0;   // 0..5 at full influence
     std::string location;    // optional "Plugin.esm|0xID" LCTN naming it when it has no lair node
+    std::string name;        // optional display name, same case (else the lair's name, else id)
     double modifier = 1.0;   // runtime: lowered when lairs are cleared, saved
     double activity = 1.0;   // runtime, derived: quest factions are only active while
                              // hostile (1) or a remnant (fading); 0 otherwise

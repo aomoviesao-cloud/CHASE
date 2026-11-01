@@ -106,7 +106,14 @@ struct Balance {
     double synthRaidPower = 40.0;
     std::string artilleryNode = "castle";  // Minutemen artillery after Old Guns
     double artilleryRange = 20000.0;
-    double artilleryPower = 20.0;
+    double artilleryPower = 10.0;
+    // Each shot uses a shell (counted by the game layer at the artillery node's
+    // workbench) and the guns reload for this long; without a spotter (a checkpoint
+    // near the target, or Railroad intel) a barrage does this share of its power.
+    double artilleryReloadHours = 12.0;
+    double artilleryNoSpotter = 0.5;
+    // An encirclement needs at least this many of ours per enemy.
+    double encircleRatio = 1.5;
 
     // Battles in rounds (battle.hpp, round 5).
     double battleLethality = 0.05;    // troops lost per point of enemy power per round

@@ -85,6 +85,10 @@ int EVENT_SETTLEMENT_OCCUPIED = 18 Const
 int EVENT_SETTLEMENT_LIBERATED = 19 Const
 int EVENT_SETTLEMENT_UPRISING = 20 Const
 int EVENT_UPRISING_CRUSHED = 21 Const
+int EVENT_ARTILLERY_FIRED = 22 Const
+; A gun shell is this much steel at the artillery node's workbench (The Castle).
+int SHELL_STEEL = 5 Const
+int STEEL_ID = 0x000731A4 Const
 int BATTLE_SETTLEMENT_DEFENSE = 5 Const
 int BATTLE_LIBERATION = 6 Const
 int BATTLE_UPRISING = 7 Const
@@ -261,6 +265,8 @@ Function ProcessEvents()
             OnWarEvent(i, type)
         elseif type >= EVENT_SETTLEMENT_ATTACKED && type <= EVENT_UPRISING_CRUSHED
             OnSettlementEvent(i, type)
+        elseif type == EVENT_ARTILLERY_FIRED
+            OnArtilleryFired(i)
         endif
         i += 1
     endwhile
@@ -758,6 +764,45 @@ Function OnSettlementEvent(int i, int aiType)
         Debug.Notification("Uprising at " + name + " crushed by the " + enemy + ".")
         Reprisal(node, name)
     endif
+EndFunction
+
+; ---------------------------------------------------------------- guns
+; Owner's decision 2026-11-01: the guns need shells (SHELL_STEEL steel each, at the
+; artillery node's workbench), reload after each shot and want a spotter; the player
+; is told every time they fire and why they cannot (holotape order screen, Sectors).
+ObjectReference Function GunsWorkbench()
+    return NodeRef(DPLC:Plugin.ArtilleryNodeId())
+EndFunction
+
+Function UpdateShells()
+    ObjectReference bench = GunsWorkbench()
+    Form steel = Game.GetFormFromFile(STEEL_ID, "Fallout4.esm")
+    int shells = 0
+    if bench && steel
+        shells = bench.GetItemCount(steel) / SHELL_STEEL
+    endif
+    DPLC:Plugin.SetArtilleryShells(shells)
+EndFunction
+
+Function OnArtilleryFired(int i)
+    ObjectReference bench = GunsWorkbench()
+    Form steel = Game.GetFormFromFile(STEEL_ID, "Fallout4.esm")
+    if bench && steel
+        bench.RemoveItem(steel, SHELL_STEEL, true)
+    endif
+    float[] n = DPLC:Plugin.EventBattleNumbers(i)
+    int left = 0
+    if n.Length > 0
+        left = n[0] as int
+    endif
+    string node = DPLC:Plugin.EventNodeId(i)
+    string place = "the road"
+    if node != ""
+        place = DPLC:Plugin.NodeName(node)
+    elseif DPLC:Plugin.EventZone(i) >= 0
+        place = DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i))
+    endif
+    Debug.Notification("Castle guns fired near " + place + ". Shells left: " + left + ".")
 EndFunction
 
 ; Owner's decision 2026-10-31: a crushed uprising is punished hard (uprisings are
@@ -1391,6 +1436,10 @@ Function HoloSetKind(int aiKind)
     Actor player = Game.GetPlayer()
     OrderTargetIds = DPLC:Plugin.OrderTargets(aiKind, player.GetPositionX(), player.GetPositionY())
     OrderIndex = 0
+    int[] plans = DPLC:Plugin.OrderPlans(aiKind)
+    if plans.Length > 0 && plans.Find(OrderPlan) < 0
+        OrderPlan = plans[0]  ; the old plan does not suit this kind of order
+    endif
     MarkOrderTarget()
     ShowOrder()
 EndFunction
@@ -1405,8 +1454,14 @@ Function HoloNextTarget()
     ShowOrder()
 EndFunction
 
+; Only the plans that suit the kind of order (owner's decision 2026-11-01).
 Function HoloNextPlan()
-    OrderPlan = (OrderPlan + 1) % PLAN_COUNT
+    int[] plans = DPLC:Plugin.OrderPlans(OrderKind)
+    if plans.Length == 0
+        OrderPlan = (OrderPlan + 1) % PLAN_COUNT
+    else
+        OrderPlan = plans[(plans.Find(OrderPlan) + 1) % plans.Length]  ; Find -1 -> the first
+    endif
     ShowOrder()
 EndFunction
 
@@ -1479,20 +1534,37 @@ Function ShowOrder()
         text += "Target: " + OrderTargetName(target) + " (" + (OrderIndex + 1) + " of " + OrderTargetIds.Length + ")\n"
     endif
     text += "Plan: " + DPLC:Plugin.PlanName(OrderPlan) + "\n"
-    if target != "" && DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan) != OrderPlan
-        text += "(No guns in range: fought as " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ")\n"
+    text += DPLC:Plugin.PlanBlurb(OrderPlan) + "\n"
+    if OrderPlan == PLAN_BARRAGE
+        string guns = DPLC:Plugin.GunsLine(OrderKind, target)
+        if guns == ""
+            guns = "Guns: none until the Castle's guns are restored."
+        endif
+        text += guns + "\n"
+        if target != "" && DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan) != OrderPlan
+            text += "(So it is fought as " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ")\n"
+        endif
     endif
     text += "Troops: " + (OrderTroopCount() as int) + " Minutemen (pool " + (DPLC:Plugin.Manpower() as int) + ")\n"
     if target != ""
+        string problem = DPLC:Plugin.OrderProblem(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
         float chance = DPLC:Plugin.ForecastOrder(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
-        if chance < 0.0
+        if problem != ""
+            text += "CANNOT SEND: " + problem
+        elseif chance < 0.0
             text += "Win chance: refused (no troops, or already under way)"
         else
             text += "Win chance: about " + ((chance * 100.0) as int) + " percent"
+            if chance < LOW_CHANCE
+                text += "\nWARNING: likely to fail."
+            endif
         endif
     endif
     Debug.MessageBox(text)
 EndFunction
+
+int PLAN_BARRAGE = 7 Const
+float LOW_CHANCE = 0.25 Const
 
 Function HoloSend()
     string target = OrderTarget()
@@ -1501,10 +1573,18 @@ Function HoloSend()
         return
     endif
     float troops = OrderTroopCount()
+    string problem = DPLC:Plugin.OrderProblem(OrderKind, target, troops, 0.0, OrderPlan)
+    if problem != ""
+        Debug.MessageBox("C.H.A.S.E.: cannot send. " + problem)
+        return
+    endif
     float chance = DPLC:Plugin.ForecastOrder(OrderKind, target, troops, 0.0, OrderPlan)
     if chance < 0.0
         Debug.MessageBox("C.H.A.S.E.: order refused. No troops to send, or it is already under way.")
         return
+    endif
+    if chance < LOW_CHANCE
+        Debug.MessageBox("WARNING: about " + ((chance * 100.0) as int) + " percent. This order is likely to fail.")
     endif
     if DPLC_OrderConfirmMenu
         Location loc = OrderTargetLocation(target)
@@ -1724,6 +1804,7 @@ Function UpdateRecruitment()
     DPLC:Plugin.SetRecruitment(settlements, bonus)
     DPLC:Plugin.SetSynthProduction(QuestDone(INST308_NUCLEAR_FAMILY) && !InstituteDestroyed())
     DPLC:Plugin.SetArtillery(QuestDone(MIN03_OLD_GUNS))
+    UpdateShells()
     UpdateFactions()
 EndFunction
 

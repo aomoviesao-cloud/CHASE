@@ -35,6 +35,22 @@ const char* planName(BattlePlan p) {
     return i < kBattlePlanCount ? names[i] : "?";
 }
 
+const char* planBlurb(BattlePlan p) {
+    static const char* blurbs[] = {
+        "Straight at them. Simple, costly.",
+        "Hit their side. Fewer losses.",
+        "Surround them: none escape. Needs numbers.",
+        "Wait for them in cover. Short.",
+        "Strike and pull out. Very short.",
+        "Fall back, draw them out, turn on them.",
+        "Attack in the dark. Short.",
+        "Castle guns first, then the assault.",
+        "Cut them off and wait. Slow, cheap.",
+    };
+    const auto i = static_cast<std::size_t>(p);
+    return i < kBattlePlanCount ? blurbs[i] : "";
+}
+
 bool isTrick(BattlePlan p) {
     return p == BattlePlan::Ambush || p == BattlePlan::FeignedRetreat;
 }

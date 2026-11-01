@@ -29,6 +29,7 @@ enum class BattlePlan : std::uint8_t {
 inline constexpr std::size_t kBattlePlanCount = static_cast<std::size_t>(BattlePlan::Count);
 
 const char* planName(BattlePlan p);
+const char* planBlurb(BattlePlan p);  // one plain line for the holotape (system text)
 bool isTrick(BattlePlan p);
 
 struct PlanSpec {
