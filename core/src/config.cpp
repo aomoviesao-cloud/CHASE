@@ -329,7 +329,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
                     for (const auto& s : t[key]) {
                         if (!s.is_object()) continue;
                         SetPiece piece{formId(s.value("form", nlohmann::json())), s.value("x", 0.0), s.value("y", 0.0),
-                                       s.value("rot", 0.0)};
+                                       s.value("rot", 0.0), s.value("z", 0.0)};
                         if (piece.form) set->push_back(piece);
                     }
             tiers.push_back(std::move(tier));

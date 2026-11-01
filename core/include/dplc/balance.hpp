@@ -39,10 +39,11 @@ struct TierMaterial {
 };
 // One vanilla object of a checkpoint's 3D set, placed by the game layer when the
 // player comes near: x across the road (right +), y along it (ahead +), rot added to
-// the road's heading, all relative to the site; form = a Fallout4.esm base object.
+// the road's heading, all relative to the site; z lifts it above the ground found
+// there (negative sinks it); form = a Fallout4.esm base object.
 struct SetPiece {
     std::uint32_t form = 0;
-    double x = 0.0, y = 0.0, rot = 0.0;
+    double x = 0.0, y = 0.0, rot = 0.0, z = 0.0;
 };
 struct CheckpointTier {
     std::string name;

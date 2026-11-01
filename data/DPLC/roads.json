@@ -13,7 +13,7 @@
   "nodes": [
     {"id": "sanctuary_bridge", "name": "Sanctuary Bridge", "kind": "bridge", "pos": [-76820, 83200, 7682], "location": "Fallout4.esm|0x0001F228"},
     {"id": "concord", "name": "Concord", "kind": "junction", "pos": [-60286, 72978, 6511], "location": "Fallout4.esm|0x00017E00"},
-    {"id": "drumlin_diner", "name": "Drumlin Diner", "kind": "junction", "pos": [-50291, 55079, 4768], "location": "Fallout4.esm|0x000ED94E"},
+    {"id": "drumlin_diner", "name": "Drumlin Diner", "kind": "junction", "pos": [-51074, 55075, 4686], "location": "Fallout4.esm|0x000ED94E"},
     {"id": "walden_pond", "name": "Walden Pond", "kind": "junction", "pos": [-69326, 44243, 4501], "location": "Fallout4.esm|0x00024FAF"},
     {"id": "jalbert", "name": "Jalbert Brothers Disposal", "kind": "junction", "pos": [-46588, 25836, 5226], "location": "Fallout4.esm|0x000517DA"},
     {"id": "bedford_station", "name": "Bedford Station", "kind": "junction", "pos": [-29602, 69761, 4056], "location": "Fallout4.esm|0x00024F8D"},

@@ -350,7 +350,7 @@ std::vector<std::int32_t> SetPieceForms(std::monostate, std::int32_t a_tier, boo
     return out;
 }
 
-// x, y, rot for each piece, flattened.
+// x, y, rot, z for each piece, flattened.
 std::vector<float> SetPieceOffsets(std::monostate, std::int32_t a_tier, bool a_building) {
     std::scoped_lock lock(Runtime::Get().Mutex());
     std::vector<float> out;
@@ -359,6 +359,7 @@ std::vector<float> SetPieceOffsets(std::monostate, std::int32_t a_tier, bool a_b
             out.push_back(static_cast<float>(p.x));
             out.push_back(static_cast<float>(p.y));
             out.push_back(static_cast<float>(p.rot));
+            out.push_back(static_cast<float>(p.z));
         }
     return out;
 }

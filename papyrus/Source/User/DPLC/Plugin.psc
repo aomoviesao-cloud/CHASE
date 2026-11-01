@@ -55,7 +55,7 @@ float Function CheckpointBuildHours() global native
 ; Construction convoy from the paying settlement: the convoy id, or -(error), 5 = site taken.
 ; Checkpoint 3D sets (spawned near the player, deleted when he leaves). Stage: 0 none,
 ; 1 being built, 2 manned, 3 mothballed. Heading: degrees clockwise from north along
-; the road. Pieces: Fallout4.esm base forms; offsets x (across), y (along), rot each.
+; the road. Pieces: Fallout4.esm base forms; offsets x (across), y (along), rot, z each.
 string Function NearestCheckpoint(float afX, float afY, float afRadius) global native
 int Function CheckpointStage(string asNode) global native
 int Function CheckpointTroopsAt(string asNode) global native

@@ -371,6 +371,12 @@ Agreed (every number in balance.json):
   it is deleted beyond `checkpointDespawnRange` (9000), when the post changes
   stage, and on load. Layout numbers are first guesses, to tune in game. Not yet:
   looking for other mods' objects before placing.
+  Seen in game 2026-11-01 at Drumlin Diner: building then built sets swapped,
+  soldiers stood there, but the set sat beside the diner (junctions are map
+  markers, often on a building) and the skirted sandbags looked sunk. Changed:
+  Drumlin Diner moved to the road (logged with Debug.Mark), sandbags without a
+  skirt, a tighter layout, a per-piece `z`, every piece's position in DPLC.log.
+  Junctions taken from map markers may need the same: Mark them where a post goes.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and

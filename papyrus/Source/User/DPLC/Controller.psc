@@ -1750,14 +1750,16 @@ Function SpawnCheckpointSet(string asNode)
     float[] offsets = DPLC:Plugin.SetPieceOffsets(tier, stage == 1)
     SetRefs = new ObjectReference[0]
     int i = 0
-    while i < forms.Length && i * 3 + 2 < offsets.Length
+    while i < forms.Length && i * 4 + 3 < offsets.Length
         Form base = Game.GetFormFromFile(forms[i], "Fallout4.esm")
         if base
-            MoveCursor(offsets[i * 3], offsets[i * 3 + 1], heading)
+            MoveCursor(offsets[i * 4], offsets[i * 4 + 1], heading)
+            SetCursor.SetPosition(SetCursor.GetPositionX(), SetCursor.GetPositionY(), SetCursor.GetPositionZ() + offsets[i * 4 + 3])
             ObjectReference piece = SetCursor.PlaceAtMe(base, 1, false, false, true)
             if piece
-                piece.SetAngle(0.0, 0.0, heading + offsets[i * 3 + 2])
+                piece.SetAngle(0.0, 0.0, heading + offsets[i * 4 + 2])
                 SetRefs.Add(piece)
+                DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + forms[i] + " at " + (piece.GetPositionX() as int) + ", " + (piece.GetPositionY() as int) + ", " + (piece.GetPositionZ() as int))
             endif
         endif
         i += 1
@@ -1781,7 +1783,7 @@ Function SpawnCheckpointSet(string asNode)
     endif
     SetNode = asNode
     SetStage = stage
-    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + ": stage " + stage + ", tier " + tier + ", " + SetRefs.Length + " refs, heading " + heading)
+    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + ": stage " + stage + ", tier " + tier + ", " + SetRefs.Length + " refs, heading " + heading + ", centre " + (SetAnchor.GetPositionX() as int) + ", " + (SetAnchor.GetPositionY() as int) + ", " + (SetAnchor.GetPositionZ() as int))
 EndFunction
 
 Function ClearCheckpointSet()
