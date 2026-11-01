@@ -333,7 +333,8 @@ Agreed (every number in balance.json):
   unless a checkpoint holds it (like ghouls drifting back).
 - Other mods place their own checkpoints on the same roads (seen 2026-11-01: a
   You and What Army 2 checkpoint next to the Charlestown bridge). The 3D set must
-  check for objects already there and not build on top of them.
+  check for objects already there and not build on top of them (the owner also
+  runs Boston Natural Surroundings, which adds trees and plants).
 - 3D set spawned from vanilla objects by script (layout table in JSON, deleted
   when the checkpoint falls) after CK part D gives real road coordinates.
 
