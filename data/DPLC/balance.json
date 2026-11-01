@@ -130,6 +130,25 @@
   // stretched to the real one; a piece that would hit something is moved or left
   // out; the nest goes to the left shoulder if the right one is taken. Soldiers
   // stand at checkpointGuardSpots.
+  // Enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints"): a faction under its
+  // cap builds one at enemyPostPerDay; a post adds enemyPostThreat x strength to the
+  // roads near it; convoys go round one if that costs at most enemyPostDetour x the
+  // time; its defenders count x (1 + enemyPostFort x strength); cut off from its
+  // sector it loses enemyPostDecayPerDay strength a day. The war is tight for a
+  // faction warTightDays after it lost a sector or fought. A feint draws
+  // diversionShare of the faction from its other sectors for diversionHours.
+  // checkpointFactions: an enemy's soldiers and its look (pieces swapped, "0" = none).
+  "enemyPostPerDay": 0.5,
+  "enemyPostThreat": 1.5,
+  "enemyPostDetour": 1.5,
+  "enemyPostFort": 0.5,
+  "enemyPostDecayPerDay": 0.25,
+  "warTightDays": 5,
+  "diversionShare": 0.3,
+  "diversionHours": 12,
+  "checkpointFactions": {
+    "gunners": {"soldier": "0x0022B62F", "swap": {"0x0016BD74": "0", "0x0021C948": "0x0021C962"}}
+  },
   "checkpointLayoutHalfWidth": 376,
   "checkpointGuardSpots": [[520, -80], [520, 80], [-520, 0], [300, 540]],
   "checkpointBrahminSpot": [720, 420],
@@ -238,10 +257,13 @@
   "uprisingRampDays": 3,
   // residual: threat left in a lost sector; retreatShare: strength that regroups
   // in the faction's nearest sector (organized armies); routResidual: stragglers
-  // after a decisive defeat; attackPerDay: frontline counterattacks per day.
+  // after a decisive defeat; attackPerDay: frontline counterattacks per day;
+  // postsCalm / postsTight: checkpoints of its own while quiet / when the war is
+  // tight for it; postScuttle: chance it blows a post up as it loses it.
   "doctrine": {
     "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8},
-    "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2},
+    "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2,
+                     "postsCalm": 2, "postsTight": 4, "postScuttle": 0.5},
     "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5}
   },
   "maxStepHours": 0.25,

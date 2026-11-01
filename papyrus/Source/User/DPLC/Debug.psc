@@ -220,6 +220,24 @@ Function Mark(string asId = "spot") global
     endif
 EndFunction
 
+; Enemy checkpoints (console tests): an enemy post now at a node (tier -1: by the
+; faction's sector), or blow up our own post there.
+;     cgf "DPLC:Debug.EnemyPost" "drumlin_diner" "gunners" 1
+;     cgf "DPLC:Debug.Scuttle" "drumlin_diner"
+Function EnemyPost(string asNode, string asFaction = "gunners", int aiTier = -1) global
+    if DPLC:Plugin.AddEnemyPost(asNode, asFaction, aiTier)
+        Debug.MessageBox("DPLC: " + asFaction + " post at " + DPLC:Plugin.NodeName(asNode) + ".")
+    else
+        Debug.MessageBox("DPLC: no post there (unknown node, a settlement or lair, or already held).")
+    endif
+EndFunction
+
+Function Scuttle(string asNode) global
+    if !DPLC:Plugin.ScuttleCheckpoint(asNode)
+        Debug.MessageBox("DPLC: none of our posts at " + asNode + ".")
+    endif
+EndFunction
+
 ; Tuning the 3D checkpoint sets: reads the JSON files again (edit balance.json /
 ; roads.json in the game's Data\DPLC first) and puts the nearest set up anew.
 ;     cgf "DPLC:Debug.CheckpointSet"

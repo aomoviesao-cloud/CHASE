@@ -45,6 +45,10 @@ struct Checkpoint {
     bool mothballed = false;  // automatic, roads quiet: the post stands, nobody mans it (v12)
     bool building = false;    // the construction convoy arrived; ready at readyAt (v13)
     GameHours readyAt = 0.0;
+    // Owner (v14): "" = ours (ThreatMap::checkpoints), else an enemy faction's post
+    // (ThreatMap::enemyPosts), fed by its sector `zone` (index into zones, -1 none).
+    std::string faction;
+    int zone = -1;
     // Only a finished, manned post covers roads, warns, relays, spots and gets raided.
     bool manned() const { return !mothballed && !building; }
 };
@@ -64,6 +68,15 @@ public:
     const std::vector<InfluenceZone>& zones() const { return zones_; }
     std::vector<Checkpoint>& checkpoints() { return checkpoints_; }
     const std::vector<Checkpoint>& checkpoints() const { return checkpoints_; }
+    // Enemy factions' posts: they add threat to the roads near them (no cover).
+    std::vector<Checkpoint>& enemyPosts() { return enemyPosts_; }
+    const std::vector<Checkpoint>& enemyPosts() const { return enemyPosts_; }
+    // An enemy post at this node, or nullptr.
+    const Checkpoint* enemyPostAt(NodeIndex n) const {
+        for (const auto& p : enemyPosts_)
+            if (p.node == n) return &p;
+        return nullptr;
+    }
 
     // Call after zones or checkpoints change. Cheap: O(edges * (zones + checkpoints)).
     void rebuild();
@@ -86,6 +99,7 @@ private:
     const Balance& balance_;
     std::vector<InfluenceZone> zones_;
     std::vector<Checkpoint> checkpoints_;
+    std::vector<Checkpoint> enemyPosts_;
     std::vector<ThreatSample> edgeThreat_;
 };
 

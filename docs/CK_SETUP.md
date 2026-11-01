@@ -562,3 +562,29 @@ Object Window → **WorldObjects → Terminal** → right-click → **New**, set
 ### H3. Save
 **File → Save**, close the CK and tell Claude (Claude backs up `DPLC.esp` and the new
 fragment script).
+
+## I. Enemy posts, feints and blowing up our posts (holotape items)
+
+Four new menu items on two existing terminals (docs/PHASE2_DESIGN.md "Enemy
+checkpoints"). No quest change: QUEST_VERSION stays 5. Open the CK as in **B0**.
+Until this is done, the console runs the same: `cgf "DPLC:HoloMenu.Run" 1 13`.
+
+### I1. Orders menu `DPLC_HolotapeOrders`
+Open it → **Menu Items** → right-click → **New**, twice, at the **end** of the list
+(after `Clear target marker`), each ◉ **Force Redraw** with its fragment, **Compile**:
+
+| # | Item Text | Papyrus Fragment |
+|---|---|---|
+| 13 | `Take an enemy post` | `DPLC:HoloMenu.Run(1, 13)` |
+| 14 | `Feint at an enemy sector` | `DPLC:HoloMenu.Run(1, 14)` |
+
+### I2. Checkpoints menu `DPLC_HolotapeCheckpoints`
+Same, at the end (after `Automatic checkpoints: on/off`):
+
+| # | Item Text | Papyrus Fragment |
+|---|---|---|
+| 4 | `Next post of ours` | `DPLC:HoloMenu.Run(4, 4)` |
+| 5 | `Blow up that post` | `DPLC:HoloMenu.Run(4, 5)` |
+
+### I3. Save
+**OK** on both terminals, **File → Save**, close the CK and tell Claude.

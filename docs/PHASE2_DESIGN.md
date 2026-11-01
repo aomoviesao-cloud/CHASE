@@ -498,6 +498,61 @@ Agreed (every number in balance.json):
 - 3D set spawned from vanilla objects by script (layout table in JSON, deleted
   when the checkpoint falls) after CK part D gives real road coordinates.
 
+### Enemy checkpoints, scuttling, diversions, distant battles (owner's decisions 2026-11-01)
+Agreed with the owner (testers start soon; "code what is good and grand, the CK
+parts he does himself"):
+- **Checkpoints have an owner faction.** Ours and the enemy's are kept apart in the
+  simulation (ours: cover, warning, relay, raids as before; theirs: threat).
+- **Gunners build checkpoints** with the same system turned around. Early on a few
+  (doctrine `postsCalm`, 2) on crossroads inside their own sectors, to defend; when
+  the war is tight for them (they lost a sector or fought a battle in the last
+  `warTightDays`), more (`postsTight`, 4) and forward, on the roads our convoys were
+  hit on, near our settlements. Each post takes a supplying sector: if that sector
+  falls the post weakens and is abandoned. Only factions with posts in their
+  doctrine build them (Gunners; raiders and super mutants do not).
+- **Our convoys meeting one: both.** The route avoids crossroads held by an enemy
+  post if the detour costs at most `enemyPostDetour` (1.5) x the time; else it
+  pushes through, and the post's threat (`enemyPostThreat` at full strength) makes
+  ambushes there likelier.
+- **Taking a Gunner post: both.** An order (holotape kind "Post") or the player in 3D
+  (all its soldiers dead) takes it: it becomes ours, manned by the survivors (or
+  from the pool). The Gunners may blow it up as they lose it (doctrine
+  `postScuttle`, 0.5): then nothing is left. To destroy one we took, blow it up.
+- **Blowing up our own post:** any time from the holotape; during a raid on it the
+  defenders fall back in order (they keep their numbers) and the enemy gets
+  nothing. A post of ours lost to the Gunners without that becomes theirs.
+- **Distant battles (both):** battles under way off-screen are seen and heard: gunfire,
+  explosions and smoke far off in their direction, and vertibirds flying there
+  (static models moved far from the player, deleted before he can see their
+  rotors stand still). Gunner vertibirds always; ours only when the player has
+  vertibirds (the Brotherhood friendly, or the Brotherhood destroyed: Preston then
+  gives the Minutemen vertibirds). Real flying vertibirds later, with "Artillery and
+  vertibirds".
+- **Diversion (feint) order:** a small force fakes an attack on one enemy sector;
+  for `diversionHours` the same faction is weaker everywhere else (`diversionShare`
+  of its strength drawn off) and attacks less. Factions learn it like a plan: used
+  often, it works less.
+- **Trenches:** Phase 3 (static fronts; FO4 cannot dig the ground, so trenches in 3D
+  would be sandbag lines and earthworks, or new models made by people).
+- *Built 2026-11-01 (save v14, 62 unit tests), installed, not yet seen in game:*
+  core: `ThreatMap::enemyPosts` (Checkpoint `faction`, `zone`), `addEnemyPost`,
+  `stepEnemyPosts` (decay, building by doctrine), `warTight`, route detour in
+  `planRoute`, `OrderKind::Post` / `Diversion` with `sendOrder`, battle kinds
+  PostAssault / Diversion, `postClearedByPlayer`, `scuttleCheckpoint`,
+  `diversionAgainst` (assaults, raids, posts, counterattacks, settlement attacks),
+  events 27-31 (EnemyPostBuilt, EnemyPostGone, CheckpointCaptured,
+  CheckpointScuttled, DiversionDrawn), CheckpointLost flag = taken over; the
+  checkpoints report lists `[ENEMY]` posts. 3D: an enemy post stands in its
+  faction's look (`checkpointFactions`: LvlGunnerNoLegendary, Gunner barriers, no
+  flag); when the player has killed all its soldiers it is ours (their dead stay
+  until he leaves). Distant battles: shell bursts high in the sky (frag and
+  Minutemen artillery explosions, harmless up there), a smoke column
+  (FXFireMedSmokey01), vertibird passes (static Vertibird01 moved by TranslateTo; if
+  the engine will not move it, passes switch off and DPLC.log says so). Holotape:
+  CK part I (two order kinds, next own post, blow it up); console meanwhile:
+  `cgf "DPLC:HoloMenu.Run" 1 13` (14; 4 4; 4 5), `DPLC:Debug.EnemyPost`,
+  `DPLC:Debug.Scuttle`.
+
 ### Smarter enemies in 3D (agreed: Gunners first)
 - Spawn out of sight on the road from their sector and walk in
   (PathToReference), in squads with a leader, in waves.

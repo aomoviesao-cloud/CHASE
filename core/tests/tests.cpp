@@ -2189,6 +2189,12 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     for (const char* site : {"a", "b", "c", "d", "e", "f", "g", "h"}) seen.insert(slots[0].formAt(site, 0));
     CHECK(seen.size() >= 2);
 
+    // A faction's own look: its soldiers and swapped pieces.
+    CHECK(loadBalance(R"({"checkpointFactions": {"gunners": {"soldier": "0x22B62F", "swap": {"0x16BD74": "0"}}}})", vb, vrep));
+    CHECK(vb.checkpointFaction("Gunners") && vb.checkpointFaction("Gunners")->soldier == 0x22B62F);
+    CHECK(vb.checkpointFaction("gunners")->swaps.size() == 1 && vb.checkpointFaction("gunners")->swaps[0].second == 0);
+    CHECK(!vb.checkpointFaction("raiders"));
+
     // road_pieces.json
     std::vector<std::uint32_t> forms;
     ConfigReport rep;
@@ -2201,6 +2207,152 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     CHECK(sites.size() == 1 && sites["a"].roads.size() == 1 && sites["a"].obstacles.size() == 1);
     CHECK_NEAR(sites["a"].roads[0].b.x, 100, 1e-9);
     CHECK_NEAR(sites["a"].obstacles[0].heading, 90, 1e-9);
+}
+
+TEST(gunner_checkpoints_detours_capture_scuttle_and_feints) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    for (auto& d : b.doctrines) {
+        d.attackPerDay = 0.0;
+        if (d.faction == "gunners") d.postScuttle = 0.0;  // they never blow it up here
+    }
+    InfluenceZone gz;
+    gz.id = "c_gunners";
+    gz.faction = "gunners";
+    gz.center = {60000, 0};
+    gz.radius = 15000;
+    gz.strength = 3.0;
+    auto route = [&](LogisticsSim& sim) {
+        std::vector<std::string> path;
+        const auto r = sim.planRoute("sanctuary", "depot", CarrierKind::Brahmin);
+        for (const auto& s : r->steps) path.push_back(g.node(s.to).id);
+        return path;
+    };
+    auto has = [](const std::vector<std::string>& v, const char* id) { return std::find(v.begin(), v.end(), id) != v.end(); };
+    auto drained = [](LogisticsSim& sim, EventType t) {
+        int n = 0;
+        for (const auto& e : sim.drainEvents()) n += e.type == t ? 1 : 0;
+        return n;
+    };
+
+    // A post at the bridge: its roads get dangerous; convoys go round by the north
+    // road (1.5 x the time) unless the detour is allowed less.
+    LogisticsSim sim(g, b, 5);
+    const EdgeIndex abEdge = g.edgesAt(g.find("a"))[1];
+    CHECK(sim.threat().edgeThreat(abEdge) == 0.0);
+    CHECK(sim.addEnemyPost("bridge", "gunners", 0));
+    CHECK(!sim.addEnemyPost("bridge", "gunners", 0) && !sim.addCheckpoint("bridge"));  // one post per node
+    CHECK(sim.threat().edgeThreat(abEdge) > 1.0);
+    CHECK(sim.postAt("bridge") && sim.postAt("bridge")->faction == "gunners");
+    CHECK(chokepointReport(sim, g).find("[ENEMY] Old Bridge (gunners)") != std::string::npos);
+    CHECK(!has(route(sim), "bridge") && has(route(sim), "n1"));
+    b.enemyPostDetour = 1.2;
+    CHECK(has(route(sim), "bridge"));  // too far round: push through
+    b.enemyPostDetour = 1.5;
+    CHECK(sim.orderTargets(LogisticsSim::OrderKind::Post, {0, 0}).at(0) == "bridge");
+
+    // Taking it by order: it is ours, manned by survivors up to the tier's troops.
+    sim.returnTroops(40.0);
+    const auto battle = sim.sendOrder(LogisticsSim::OrderKind::Post, "bridge", 30.0, 0.0, BattlePlan::Frontal);
+    CHECK(battle.has_value());
+    CHECK(!sim.sendOrder(LogisticsSim::OrderKind::Post, "bridge", 5.0, 0.0, BattlePlan::Frontal));  // under way
+    sim.advance(24.0);
+    CHECK(sim.postAt("bridge") && sim.postAt("bridge")->faction.empty());
+    CHECK(sim.postAt("bridge")->troops <= b.checkpointTiers[0].troops + 1e-9);
+    CHECK(drained(sim, EventType::CheckpointCaptured) == 1);
+    CHECK(sim.warTight("gunners") && !sim.warTight("raiders"));
+    CHECK(sim.threat().edgeThreat(abEdge) == 0.0);
+    // Blowing it up: gone, its soldiers back in the pool.
+    const double pool = sim.manpower();
+    const double posted = sim.postAt("bridge")->troops;
+    CHECK(sim.scuttleCheckpoint("bridge") && !sim.postAt("bridge"));
+    CHECK_NEAR(sim.manpower(), pool + posted, 1e-9);
+    CHECK(drained(sim, EventType::CheckpointScuttled) == 1);
+    CHECK(!sim.scuttleCheckpoint("bridge"));
+
+    // The player clears one in 3D: ours, from the pool; with nobody to man it, wrecked.
+    CHECK(sim.addEnemyPost("n1", "gunners", 1));
+    CHECK(sim.postClearedByPlayer("n1") && sim.postAt("n1")->faction.empty());
+    CHECK_NEAR(sim.postAt("n1")->troops, b.checkpointTiers[1].troops, 1e-9);
+    LogisticsSim empty(g, b, 6);
+    CHECK(empty.addEnemyPost("n1", "gunners", 0));
+    CHECK(empty.postClearedByPlayer("n1") && !empty.postAt("n1"));
+
+    // They build by themselves inside their sector; when the war is tight, forward too;
+    // cut off from their sector, a post withers and goes.
+    b.enemyPostPerDay = 100.0;
+    LogisticsSim war(g, b, 7);
+    war.threat().zones().push_back(gz);
+    war.updateZoneActivity();
+    war.threat().rebuild();
+    war.advance(24.0);
+    CHECK(war.threat().enemyPosts().size() == 1 && war.postAt("c") && war.postAt("c")->faction == "gunners");
+    CHECK(drained(war, EventType::EnemyPostBuilt) == 1);
+    war.returnTroops(30.0);
+    CHECK(war.orderRaid(0, 10.0, 0.0, BattlePlan::HitAndRun));
+    war.advance(12.0);
+    CHECK(war.warTight("gunners"));
+    war.advance(24.0);
+    CHECK(war.threat().enemyPosts().size() >= 2);  // forward: the bridge or the north road
+    b.enemyPostPerDay = 0.0;
+    war.threat().zones()[0].playerHeld = true;
+    war.advance(24.0 * 6.0);  // tier 1 (strength 1.5) at 0.25 a day
+    CHECK(war.threat().enemyPosts().empty());
+
+    // A post of ours in a sector the Gunners retake becomes theirs.
+    LogisticsSim lost(g, b, 8);
+    lost.threat().zones().push_back(gz);
+    lost.threat().zones()[0].playerHeld = true;
+    lost.updateZoneActivity();
+    lost.returnTroops(10.0);
+    CHECK(lost.addCheckpoint("c", 1.0, 2.0));
+    CHECK(lost.withdrawZone(0));
+    CHECK(lost.postAt("c") && lost.postAt("c")->faction == "gunners");
+    bool takenOver = false;
+    for (const auto& e : lost.drainEvents()) takenOver |= e.type == EventType::CheckpointLost && e.flag;
+    CHECK(takenOver);
+
+    // A feint draws them from their other sectors for a while, less once they know it.
+    LogisticsSim feint(g, b, 9);
+    feint.threat().zones().push_back(gz);
+    InfluenceZone other = gz;
+    other.id = "north_gunners";
+    other.center = {40000, 30000};
+    feint.threat().zones().push_back(other);
+    feint.updateZoneActivity();
+    feint.returnTroops(60.0);
+    const double before = feint.forecastOrder(LogisticsSim::OrderKind::Assault, "north_gunners", 10.0, 0.0, BattlePlan::Frontal);
+    CHECK(feint.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun));
+    feint.advance(6.0);
+    const double drawn = feint.diversionAgainst("gunners", 1);
+    CHECK(drawn > 0.0 && feint.diversionAgainst("gunners", 0) == 0.0 && feint.diversionAgainst("raiders", 1) == 0.0);
+    CHECK(feint.forecastOrder(LogisticsSim::OrderKind::Assault, "north_gunners", 10.0, 0.0, BattlePlan::Frontal) >= before);
+    CHECK(drained(feint, EventType::DiversionDrawn) == 1);
+    feint.advance(b.diversionHours);
+    CHECK(feint.diversionAgainst("gunners", 1) == 0.0);
+    CHECK(feint.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun));
+    feint.advance(6.0);
+    CHECK(feint.diversionAgainst("gunners", 1) < drawn);  // they learn the trick
+
+    // Saved: their posts, the tight war, the feints.
+    LogisticsSim saved(g, b, 10);
+    saved.threat().zones().push_back(gz);
+    CHECK(saved.addEnemyPost("bridge", "gunners", 2));
+    saved.returnTroops(5.0);
+    CHECK(saved.orderRaid(0, 5.0, 0.0, BattlePlan::HitAndRun));
+    saved.advance(12.0);
+    ByteWriter w;
+    saved.save(w);
+    LogisticsSim restored(g, b, 11);
+    restored.threat().zones().push_back(gz);
+    ByteReader r(w.data());
+    CHECK(restored.load(r) && r.atEnd());
+    CHECK(restored.postAt("bridge") && restored.postAt("bridge")->faction == "gunners");
+    CHECK(restored.postAt("bridge")->zone == 0);
+    CHECK_NEAR(restored.postAt("bridge")->strength, b.checkpointTiers[2].strength, 1e-9);
+    CHECK(restored.warTight("gunners") == saved.warTight("gunners"));
+    CHECK(restored.threat().edgeThreat(abEdge) == saved.threat().edgeThreat(abEdge));
 }
 
 TEST(marked_road_heading_turns_the_checkpoint_set) {

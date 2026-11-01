@@ -51,7 +51,10 @@ enum class BattleKind : std::uint8_t {
     SettlementDefense, // an enemy attack on one of our settlements (node)
     Liberation,        // we free an occupied settlement (node)
     Uprising,          // its settlers rise against the occupiers (node); waits while the player is there
+    PostAssault,       // we attack an enemy checkpoint (node); won = it is ours (or they blow it up)
+    Diversion,         // a feint on an enemy sector: it draws their strength from elsewhere
 };
+inline constexpr BattleKind kLastBattleKind = BattleKind::Diversion;
 
 enum class BattleOutcome : std::uint8_t {
     Ongoing,

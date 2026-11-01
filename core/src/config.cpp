@@ -352,6 +352,14 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         }
     }
     readNumber(j, "checkpointLayoutHalfWidth", out.checkpointLayoutHalfWidth, report, 50.0);
+    readNumber(j, "enemyPostPerDay", out.enemyPostPerDay, report);
+    readNumber(j, "enemyPostThreat", out.enemyPostThreat, report);
+    readNumber(j, "enemyPostDetour", out.enemyPostDetour, report, 1.0);
+    readNumber(j, "enemyPostFort", out.enemyPostFort, report);
+    readNumber(j, "enemyPostDecayPerDay", out.enemyPostDecayPerDay, report);
+    readNumber(j, "warTightDays", out.warTightDays, report);
+    readNumber(j, "diversionShare", out.diversionShare, report);
+    readNumber(j, "diversionHours", out.diversionHours, report);
     if (j.contains("checkpointGuardSpots") && j["checkpointGuardSpots"].is_array()) {
         std::vector<Vec2> spots;
         for (const auto& s : j["checkpointGuardSpots"]) {
@@ -361,6 +369,27 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         if (!spots.empty()) out.checkpointGuardSpots = std::move(spots);
     }
     if (j.contains("checkpointBrahminSpot")) readVec2(j["checkpointBrahminSpot"], out.checkpointBrahminSpot);
+    // "checkpointFactions": {"gunners": {"soldier": "0x...", "swap": {"0xfrom": "0xto", ...}}}
+    if (j.contains("checkpointFactions") && j["checkpointFactions"].is_object()) {
+        auto hex = [](const json& v) -> std::uint32_t {
+            if (!v.is_string()) return 0;
+            try {
+                return static_cast<std::uint32_t>(std::stoul(v.get<std::string>(), nullptr, 16));
+            } catch (...) {
+                return 0;
+            }
+        };
+        std::vector<Balance::FactionSet> sets;
+        for (const auto& [faction, f] : j["checkpointFactions"].items()) {
+            if (!f.is_object()) continue;
+            Balance::FactionSet set{faction, hex(f.value("soldier", json())), {}};
+            if (f.contains("swap") && f["swap"].is_object())
+                for (const auto& [from, to] : f["swap"].items())
+                    if (const std::uint32_t id = hex(json(from))) set.swaps.emplace_back(id, hex(to));
+            sets.push_back(std::move(set));
+        }
+        out.checkpointFactions = std::move(sets);
+    }
     // Tiers replace the built-in ones as a whole; form ids are Fallout4.esm hex strings.
     if (j.contains("checkpointTiers") && j["checkpointTiers"].is_array() && !j["checkpointTiers"].empty()) {
         auto formId = [](const nlohmann::json& v) -> std::uint32_t {
@@ -424,6 +453,9 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "attackPerDay", doc.attackPerDay, report);
             readNumber(d, "attackMult", doc.attackMult, report);
             readNumber(d, "learning", doc.learning, report);
+            readNumber(d, "postsCalm", doc.postsCalm, report);
+            readNumber(d, "postsTight", doc.postsTight, report);
+            readNumber(d, "postScuttle", doc.postScuttle, report);
             bool replaced = false;
             for (auto& existing : out.doctrines) {
                 if (&out.doctrine(faction) == &existing) {

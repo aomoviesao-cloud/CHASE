@@ -305,12 +305,9 @@ RE::BSFixedString NearestCheckpoint(std::monostate, float a_x, float a_y, float 
     return cp ? rt.Graph().node(cp->node).id.c_str() : "";
 }
 
+// Ours or an enemy faction's (CheckpointFaction tells which).
 const Checkpoint* CheckpointAtNode(const RE::BSFixedString& a_node) {
-    auto& rt = Runtime::Get();
-    const NodeIndex n = rt.Graph().find(a_node.c_str());
-    for (const auto& cp : rt.Sim().threat().checkpoints())
-        if (cp.node == n) return &cp;
-    return nullptr;
+    return Runtime::Get().Sim().postAt(a_node.c_str());
 }
 
 // 0 none, 1 being built, 2 manned, 3 mothballed.
@@ -372,9 +369,12 @@ std::vector<float> CheckpointSetRanges(std::monostate) {
     return {static_cast<float>(b.checkpointSpawnRange), static_cast<float>(b.checkpointDespawnRange)};
 }
 
-std::int32_t CheckpointSoldier(std::monostate) {
+// The soldiers of a post: ours ("") or the faction's (balance.json checkpointFactions).
+std::int32_t CheckpointSoldier(std::monostate, RE::BSFixedString a_faction) {
     std::scoped_lock lock(Runtime::Get().Mutex());
-    return static_cast<std::int32_t>(Runtime::Get().BalanceData().checkpointSoldier);
+    const auto& b = Runtime::Get().BalanceData();
+    const auto* set = a_faction.empty() ? nullptr : b.checkpointFaction(a_faction.c_str());
+    return static_cast<std::int32_t>(set && set->soldier ? set->soldier : b.checkpointSoldier);
 }
 
 // A reference's footprint from its base object's bounds (OBND), scale and turn.
@@ -402,8 +402,8 @@ std::optional<Footprint> FootprintOf(RE::TESObjectREFR* a_ref) {
 // road piece nearest to the node gives the spot and the heading; everything else
 // that stands there (buildings, trees, other mods' objects) is kept clear of.
 // Flattened: [x, y, z, heading, mirrored, pieces, spots], then per layout piece
-// [placed, x, y, heading, form] (the slot's variant for this site), then per spot
-// [x, y] (the guards, then the Brahmin).
+// [placed, x, y, heading, form, z] (the slot's variant for this site, in the owner's
+// look; z raises it), then per spot [x, y] (the guards, then the Brahmin).
 // Main thread (bound non-threadsafe): it walks the loaded cells.
 std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, std::int32_t a_tier, bool a_building) {
     auto& rt = Runtime::Get();
@@ -490,6 +490,13 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
 
     std::vector<SetPiece> layout = *pieces;  // each slot's variant for this site
     for (std::size_t i = 0; i < layout.size(); ++i) layout[i].form = layout[i].formAt(node.id, i);
+    // An enemy post: the faction's own look (its barriers, no Minutemen flag).
+    const Checkpoint* owner = rt.Sim().postAt(node.id);
+    if (const auto* set = owner && !owner->faction.empty() ? b.checkpointFaction(owner->faction) : nullptr)
+        for (auto& p : layout)
+            for (const auto& [from, to] : set->swaps)
+                if (p.form == from) p.form = to;
+    std::erase_if(layout, [](const SetPiece& p) { return p.form == 0; });
     std::vector<PieceShape> shapes;
     for (const auto& p : layout) {
         PieceShape s;
@@ -515,7 +522,8 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
     for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
         const auto& p = plan.pieces[i];
         out.insert(out.end(), {p.placed ? 1.0f : 0.0f, static_cast<float>(p.pos.x), static_cast<float>(p.pos.y),
-                               static_cast<float>(p.heading), static_cast<float>(layout[i].form)});  // Fallout4.esm ids fit a float
+                               static_cast<float>(p.heading), static_cast<float>(layout[i].form),  // Fallout4.esm ids fit a float
+                               static_cast<float>(layout[i].z)});
         left += p.placed ? 0 : 1;
     }
     for (const auto& g : plan.guards) out.insert(out.end(), {static_cast<float>(g.x), static_cast<float>(g.y)});
@@ -751,10 +759,97 @@ std::int32_t LatestBattle(std::monostate) {
     return id;
 }
 
-// ---- holotape orders (0 assault, 1 raid, 2 liberation)
+// ---- holotape orders (0 assault, 1 raid, 2 liberation, 3 enemy post, 4 diversion)
 LogisticsSim::OrderKind OrderKindOf(std::int32_t a_kind) {
-    return a_kind == 1 ? LogisticsSim::OrderKind::Raid
-                       : a_kind == 2 ? LogisticsSim::OrderKind::Liberation : LogisticsSim::OrderKind::Assault;
+    using K = LogisticsSim::OrderKind;
+    switch (a_kind) {
+        case 1: return K::Raid;
+        case 2: return K::Liberation;
+        case 3: return K::Post;
+        case 4: return K::Diversion;
+        default: return K::Assault;
+    }
+}
+
+// Any kind of order: the battle id, 0 if refused.
+std::int32_t SendOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_minutemen, float a_synths,
+                       std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().sendOrder(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan));
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+// ---- enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints")
+// "" ours, else the faction holding the post at the node ("" too if none).
+RE::BSFixedString CheckpointFaction(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Checkpoint* cp = rt.Loaded() ? rt.Sim().postAt(a_node.c_str()) : nullptr;
+    return cp ? cp->faction.c_str() : "";
+}
+
+bool PostClearedByPlayer(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().postClearedByPlayer(a_node.c_str());
+}
+
+bool ScuttleCheckpoint(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().scuttleCheckpoint(a_node.c_str());
+}
+
+bool AddEnemyPost(std::monostate, RE::BSFixedString a_node, RE::BSFixedString a_faction, std::int32_t a_tier) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().addEnemyPost(a_node.c_str(), a_faction.c_str(), a_tier).has_value();
+}
+
+// 0 absent, 1 friendly, 2 neutral, 3 hostile, 4 destroyed (as SetFactionStanding).
+std::int32_t FactionStandingOf(std::monostate, RE::BSFixedString a_faction) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const FactionState* f = rt.Loaded() ? rt.Sim().faction(a_faction.c_str()) : nullptr;
+    return f ? static_cast<std::int32_t>(f->standing) : 0;
+}
+
+bool WarTight(std::monostate, RE::BSFixedString a_faction) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().warTight(a_faction.c_str());
+}
+
+// Our checkpoints' node ids, nearest to (x, y) first (the holotape's "blow it up").
+std::vector<RE::BSFixedString> OwnCheckpoints(std::monostate, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::pair<double, std::string>> found;
+    if (rt.Loaded())
+        for (const auto& cp : rt.Sim().threat().checkpoints())
+            if (cp.node < rt.Graph().nodeCount())
+                found.emplace_back(distance(rt.Graph().node(cp.node).pos, {a_x, a_y}), rt.Graph().node(cp.node).id);
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<RE::BSFixedString> out;
+    for (const auto& f : found) out.emplace_back(f.second.c_str());
+    return out;
+}
+
+// Battles under way and where, for the distant-battle effects: [x, y, kind, faction
+// index] each (faction index: 0 ours only, 1 gunners, 2 other).
+std::vector<float> BattleSpots(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<float> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& b : rt.Sim().battles()) {
+        if (b.outcome != BattleOutcome::Ongoing) continue;
+        out.insert(out.end(), {static_cast<float>(b.pos.x), static_cast<float>(b.pos.y),
+                               static_cast<float>(static_cast<int>(b.kind)), sameId(b.faction, "gunners") ? 1.0f : 2.0f});
+    }
+    return out;
 }
 
 // Sector ids (assault, raid) or occupied settlement node ids (liberation), nearest first.
@@ -798,7 +893,7 @@ RE::BSFixedString GunsLine(std::monostate, std::int32_t a_kind, RE::BSFixedStrin
     const std::string target = a_target.c_str();
     std::optional<Vec2> pos;
     if (!target.empty()) {
-        if (a_kind == 2) {
+        if (a_kind == 2 || a_kind == 3) {  // a settlement or an enemy post: a node
             const NodeIndex n = rt.Graph().find(target);
             if (n != kInvalidNode) pos = rt.Graph().node(n).pos;
         } else {
@@ -1828,6 +1923,15 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(DispatchBuild);
     BIND(BuildRefusal);
     BIND(NearestCheckpoint);
+    BIND(SendOrder);
+    BIND(CheckpointFaction);
+    BIND(PostClearedByPlayer);
+    BIND(ScuttleCheckpoint);
+    BIND(AddEnemyPost);
+    BIND(WarTight);
+    BIND(FactionStandingOf);
+    BIND(OwnCheckpoints);
+    BIND(BattleSpots);
     BIND(CheckpointStage);
     BIND(CheckpointTroopsAt);
     BIND(CheckpointTierAt);

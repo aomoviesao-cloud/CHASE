@@ -197,13 +197,15 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
 // the BattleReport events; this page shows our side, which we know).
 std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
     static const char* kinds[] = {"Defense of", "Assault on",  "Raid on",       "Checkpoint near",
-                                  "Spoiling attack,", "Defense of", "Liberation of"};
+                                  "Spoiling attack,", "Defense of", "Liberation of", "Uprising at",
+                                  "Attack on post", "Feint at"};
+    static_assert(std::size(kinds) == static_cast<std::size_t>(kLastBattleKind) + 1);
     std::string out = "FIELD REPORTS\n";
     std::size_t lines = 0;
     for (const auto& b : sim.battles()) {
         if (b.outcome != BattleOutcome::Ongoing || lines + 3 > maxLines) continue;
         const bool atSettlement = b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::Liberation ||
-                                  b.kind == BattleKind::Uprising;
+                                  b.kind == BattleKind::Uprising || b.kind == BattleKind::PostAssault;
         const std::string where = atSettlement && b.node < sim.graph().nodeCount() ? sim.graph().node(b.node).name
                                                                                    : sim.zoneName(b.zone);
         out += fit("#" + std::to_string(b.id) + " " + kinds[static_cast<int>(b.kind)] + " " + where,
@@ -254,6 +256,11 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
         out += fit(std::string(cp.building ? "[BUILD] " : cp.mothballed ? "[IDLE] " : cp.automatic ? "[AUTO] " : "[HELD] ") + graph.node(cp.node).name + ", " + fmt("%.0f", cp.troops) + " men", kTerminalWidth) + "\n";
         ++lines;
     }
+    for (const auto& p : sim.threat().enemyPosts()) {  // theirs: targets for an order
+        if (p.node >= graph.nodeCount() || lines >= maxLines / 2) continue;
+        out += fit("[ENEMY] " + graph.node(p.node).name + " (" + p.faction + ")", kTerminalWidth) + "\n";
+        ++lines;
+    }
 
     struct Row {
         NodeIndex node;
@@ -261,7 +268,7 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
     };
     std::vector<Row> open;
     for (NodeIndex n : graph.articulationPoints()) {
-        bool taken = false;
+        bool taken = sim.threat().enemyPostAt(n) != nullptr;
         for (const auto& cp : held) taken |= cp.node == n;
         if (taken) continue;
         int level = 0;

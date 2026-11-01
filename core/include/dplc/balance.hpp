@@ -2,6 +2,7 @@
 // Every tunable number lives here. Loaded from Data/DPLC/balance.json and adjustable
 // through MCM, so balancing never needs a recompile.
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -29,6 +30,12 @@ struct Doctrine {
     double attackPerDay = 0.15; // counterattacks per day on a frontline sector
     double attackMult = 1.0;    // x zone strength x attackPerStrength
     double learning = 0.5;      // how fast it learns our plans and roads (0..1)
+    // Checkpoints of its own (owner's decisions 2026-11-01): at most postsCalm while
+    // quiet, postsTight when the war is tight for it; postScuttle = the chance it
+    // blows a post up as it loses it. 0 posts = it builds none.
+    double postsCalm = 0.0;
+    double postsTight = 0.0;
+    double postScuttle = 0.0;
 };
 
 // What a checkpoint costs and gives, by the danger of its site (owner's table
@@ -130,6 +137,25 @@ struct Balance {
     // Layouts are drawn for a road this wide on each side of its centre line (the set
     // is stretched to the real asphalt); soldiers stand at the first spots (x, y like
     // the pieces), the Brahmin at checkpointBrahminSpot while building.
+    // An enemy faction's posts: its soldiers, and pieces swapped for its own look
+    // (to = 0: left out, e.g. the Minutemen flag).
+    struct FactionSet {
+        std::string faction;
+        std::uint32_t soldier = 0;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> swaps;
+    };
+    std::vector<FactionSet> checkpointFactions{
+        {"gunners", 0x22B62F, {{0x16BD74, 0}, {0x21C948, 0x21C962}}},  // LvlGunnerNoLegendary; Gunner barriers
+    };
+    const FactionSet* checkpointFaction(const std::string& faction) const {
+        for (const auto& f : checkpointFactions)
+            if (f.faction.size() == faction.size() &&
+                std::equal(f.faction.begin(), f.faction.end(), faction.begin(), [](char a, char b) {
+                    return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                }))
+                return &f;
+        return nullptr;
+    }
     double checkpointLayoutHalfWidth = 376.0;  // a rural road
     std::vector<Vec2> checkpointGuardSpots{{520.0, -80.0}, {520.0, 80.0}, {-520.0, 0.0}, {300.0, 540.0}};
     Vec2 checkpointBrahminSpot{720.0, 420.0};
@@ -245,9 +271,26 @@ struct Balance {
     double uprisingPerDay = 0.05;
     double uprisingRampDays = 3.0;
 
+    // Enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints"): a faction under
+    // its cap builds one at enemyPostPerDay; a post adds enemyPostThreat x strength to
+    // the roads within half checkpointRange; convoys detour around one if that costs
+    // at most enemyPostDetour x the time. The war is tight for a faction for
+    // warTightDays after it lost a sector or fought a battle. A post whose sector
+    // fell loses enemyPostDecayPerDay of its strength a day; gone below 0.25.
+    double enemyPostPerDay = 0.0;      // off unless balance.json sets it (0.5 there)
+    double enemyPostThreat = 1.5;
+    double enemyPostDetour = 1.5;
+    double enemyPostFort = 0.5;        // its defenders fight x (1 + this x strength)
+    double enemyPostDecayPerDay = 0.25;
+    double warTightDays = 5.0;
+    // Diversion: a feint on one sector draws diversionShare of the faction's strength
+    // away from its other sectors for diversionHours (less as it learns the trick).
+    double diversionShare = 0.3;
+    double diversionHours = 12.0;
+
     std::vector<Doctrine> doctrines{
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},
-        {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2, 1.0},
+        {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2, 1.0, 2.0, 4.0, 0.5},
         {"supermutants", 0.3, 0.0, 0.3, 0.20, 1.5, 0.05},
         {"brotherhood", 0.1, 0.5, 0.5, 0.20, 1.6, 1.0},
         {"institute", 0.2, 0.0, 0.2, 0.15, 1.4, 0.8},

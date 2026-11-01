@@ -129,7 +129,7 @@ enum class EventType : std::uint8_t {
     ZoneAttacked,   // counterattack coming: holdHours until the fight, winChance
     ZoneHeld,       // the garrison held; holdHours unused
     ZoneLost,       // the enemy retook the sector; flag = withdrawn by order
-    CheckpointLost, // a checkpoint in a lost sector was overrun; node = its node
+    CheckpointLost, // a checkpoint in a lost sector was overrun; node = its node; flag = taken over by `faction`
     // Battles in rounds (round 5): battle = its id; zone/node where it is fought.
     BattleStarted,
     BattleReport,     // after each round: ours, enemyEstimate, morale, round
@@ -147,6 +147,12 @@ enum class EventType : std::uint8_t {
     CheckpointRemanned,   // danger came back: manned again; node, ours = troops posted
     CheckpointBuilding,   // a construction convoy arrived: building; node, holdHours = hours left
     CheckpointBuilt,      // finished and manned; node, ours = troops
+    // Enemy checkpoints (v14): node, faction.
+    EnemyPostBuilt,       // an enemy faction set up a post; flag = forward (the war is tight)
+    EnemyPostGone,        // their post is gone; flag = they blew it up as we took it, else abandoned (no supply)
+    CheckpointCaptured,   // we took their post: it is ours now; ours = troops manning it
+    CheckpointScuttled,   // we blew up our own post; ours = soldiers back to the pool
+    DiversionDrawn,       // a feint drew `faction` away from its other sectors for holdHours; zone = the feint
 };
 
 struct SimEvent {
@@ -299,6 +305,23 @@ public:
     // the cap, too soon, too few soldiers to spare, nothing dangerous enough). A list
     // returned starts the cooldown: one try a day.
     std::vector<std::string> nextAutoCheckpoints();
+
+    // ----- enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints") -----
+    // Ours or theirs at a node (nullptr if none); Checkpoint::faction tells which.
+    const Checkpoint* postAt(const std::string& nodeId) const;
+    // The war is tight for a faction: it lost a sector or fought within warTightDays.
+    bool warTight(const std::string& faction) const;
+    // Sets one up now (console tests; the simulation builds them by itself). tier < 0:
+    // by the faction's sector strength.
+    std::optional<CheckpointId> addEnemyPost(const std::string& nodeId, const std::string& faction, int tier = -1);
+    // The player killed its soldiers in 3D: it is ours, manned from the pool (tier
+    // troops); nobody to man it = it is destroyed. False if no enemy post there.
+    bool postClearedByPlayer(const std::string& nodeId);
+    // We blow up our own post: gone, the soldiers come back (a raid on it ends with
+    // them falling back in order). False if none of ours there.
+    bool scuttleCheckpoint(const std::string& nodeId);
+    // How much of a faction is drawn away from this sector by our feints (0..1).
+    double diversionAgainst(const std::string& faction, int zone) const;
     // Manual override (console, terminal): stays until changed. 1.0 restores.
     bool setZoneModifier(const std::string& zoneId, double modifier);
     // Index into threat().zones() of the zone a lair feeds (roads.json "zone", else the
@@ -372,10 +395,15 @@ public:
     const std::vector<Battle>& battles() const { return battles_; }
     const Battle* battle(std::uint32_t id) const;
 
-    // Holotape orders (docs/PHASE2_DESIGN.md "Holotape"). Kinds of order:
-    enum class OrderKind : std::uint8_t { Assault, Raid, Liberation };
+    // Holotape orders (docs/PHASE2_DESIGN.md "Holotape"). Kinds of order: Post attacks
+    // an enemy checkpoint (node id), Diversion feints at an enemy sector.
+    enum class OrderKind : std::uint8_t { Assault, Raid, Liberation, Post, Diversion };
+    // Any kind of order: the battle id, or nothing if refused.
+    std::optional<std::uint32_t> sendOrder(OrderKind kind, const std::string& target, double minutemen,
+                                           double synths, BattlePlan plan);
     // Targets for an order, nearest to `from` first: sector ids (enemy sectors) for
-    // an assault or raid, settlement node ids (occupied) for a liberation.
+    // an assault, raid or diversion, settlement node ids (occupied) for a liberation,
+    // enemy post node ids for a post.
     std::vector<std::string> orderTargets(OrderKind kind, Vec2 from) const;
     // C.H.A.S.E.'s estimate (0..1) that the order would win: the battle is fought out
     // in advance against the enemy numbers spread over the fog of war (intel narrows
@@ -484,7 +512,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 13;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction
+    static constexpr std::uint32_t kSaveVersion = 14;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -506,7 +534,15 @@ private:
     void stepBattles();
     void stepMemory(double dt);
     void stepCheckpoints();
-    bool siteTaken(NodeIndex n) const;  // a checkpoint there, or a construction convoy on its way
+    void stepEnemyPosts(double dt);
+    void markTight(const std::string& faction);
+    bool buildEnemyPost(const std::string& faction, bool tight);
+    std::optional<Battle> postBattle(const std::string& nodeId, double minutemen, double synths, BattlePlan plan) const;
+    std::optional<Battle> diversionBattle(int zone, double minutemen, double synths, BattlePlan plan) const;
+    // Our post at `index` falls to `faction`: theirs if it builds posts, else gone.
+    void losePost(std::size_t index, const std::string& faction, int zone, double holders);
+    void emitPost(EventType type, NodeIndex node, const std::string& faction, bool flag = false, double ours = 0.0);
+    bool siteTaken(NodeIndex n) const;  // a checkpoint there (ours or theirs), or a construction convoy on its way
     std::uint32_t startBattle(Battle b);
     void finishBattle(Battle& b);
     void emitBattle(EventType type, const Battle& b);
@@ -582,6 +618,17 @@ private:
     std::vector<SettlementState> settlements_; // one per settlement node
     FieldCommander commander_ = FieldCommander::None;
     GameHours commanderWoundedUntil_ = 0.0;
+
+    // v14: enemy posts (in threat_), when the war is tight per faction, feints.
+    std::vector<std::pair<std::string, GameHours>> tightUntil_;
+    struct DiversionState {
+        std::string faction;
+        int zone = -1;         // the sector feinted at (not weakened itself)
+        GameHours until = 0.0;
+        double share = 0.0;    // of the faction's strength drawn away elsewhere
+    };
+    std::vector<DiversionState> diversions_;
+    std::vector<std::pair<std::string, double>> diversionMemory_;  // how well each faction knows the trick
 };
 
 }  // namespace dplc

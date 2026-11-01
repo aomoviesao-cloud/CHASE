@@ -96,6 +96,14 @@ int STEEL_ID = 0x000731A4 Const
 int BATTLE_SETTLEMENT_DEFENSE = 5 Const
 int BATTLE_LIBERATION = 6 Const
 int BATTLE_UPRISING = 7 Const
+int BATTLE_POST_ASSAULT = 8 Const
+int BATTLE_DIVERSION = 9 Const
+; Enemy checkpoints and feints (v14).
+int EVENT_ENEMY_POST_BUILT = 27 Const
+int EVENT_ENEMY_POST_GONE = 28 Const
+int EVENT_CHECKPOINT_CAPTURED = 29 Const
+int EVENT_CHECKPOINT_SCUTTLED = 30 Const
+int EVENT_DIVERSION_DRAWN = 31 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
@@ -181,6 +189,7 @@ Function Boot()
         StartDefense(node, NodeLocation(node))  ; aliases are empty after a quest restart
     endif
     ClearCheckpointSet()  ; a set left from before the save; the next tick places it again
+    ClearDistantBattle()
     UpdateRecruitment()  ; owned settlements are not saved: known before any holotape order
     TicksToRecruit = RECRUIT_EVERY_TICKS
     GiveHolotape()
@@ -226,6 +235,7 @@ Event OnTimer(int aiTimerID)
     CheckDefense()
     CheckAutoCheckpoint()
     CheckCheckpointSet()
+    CheckDistantBattle()
     StartTimer(TickSeconds, TickTimer)
 EndEvent
 
@@ -283,6 +293,8 @@ Function ProcessEvents()
             Debug.Notification("Convoy #" + convoy + " is building the checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + ".")
         elseif type == EVENT_CHECKPOINT_BUILT
             Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " is ready.")
+        elseif type >= EVENT_ENEMY_POST_BUILT && type <= EVENT_DIVERSION_DRAWN
+            OnPostEvent(i, type)
         endif
         i += 1
     endwhile
@@ -682,9 +694,39 @@ Function OnWarEvent(int i, int aiType)
             Debug.Notification(name + " has fallen.")
         endif
     elseif aiType == EVENT_CHECKPOINT_LOST
-        Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " overrun.")
+        if DPLC:Plugin.EventFlag(i)
+            Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " taken by the " + DPLC:Plugin.EventFaction(i) + ".")
+        else
+            Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " overrun.")
+        endif
     else
         OnBattleEvent(i, aiType, name)
+    endif
+EndFunction
+
+; Enemy posts, ours taken or blown up, feints (system lines until the writer's).
+Function OnPostEvent(int i, int aiType)
+    string place = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
+    string enemy = DPLC:Plugin.EventFaction(i)
+    if aiType == EVENT_ENEMY_POST_BUILT
+        if DPLC:Plugin.EventFlag(i)
+            Debug.Notification("The " + enemy + " pushed a post forward to " + place + ".")
+        else
+            Debug.Notification("The " + enemy + " set up a post at " + place + ".")
+        endif
+    elseif aiType == EVENT_ENEMY_POST_GONE
+        if DPLC:Plugin.EventFlag(i)
+            Debug.Notification("The " + enemy + " post at " + place + " is destroyed.")
+        else
+            Debug.Notification("The " + enemy + " left their post at " + place + ".")
+        endif
+    elseif aiType == EVENT_CHECKPOINT_CAPTURED
+        Debug.Notification("The post at " + place + " is ours. " + (DPLC:Plugin.EventBattleNumbers(i)[0] as int) + " men hold it.")
+    elseif aiType == EVENT_CHECKPOINT_SCUTTLED
+        Debug.Notification("Our post at " + place + " is blown up. The men fall back.")
+    elseif aiType == EVENT_DIVERSION_DRAWN
+        string sector = DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i))
+        Debug.Notification("Feint at " + sector + ": the " + enemy + " pull men from elsewhere for " + (DPLC:Plugin.EventHoldHours(i) as int) + " h.")
     endif
 EndFunction
 
@@ -698,7 +740,7 @@ Function OnBattleEvent(int i, int aiType, string asSector)
     int battle = DPLC:Plugin.EventBattle(i)
     float[] n = DPLC:Plugin.EventBattleNumbers(i)
     int kind = DPLC:Plugin.EventBattleKind(i)
-    if kind == BATTLE_SETTLEMENT_DEFENSE || kind == BATTLE_LIBERATION || kind == BATTLE_UPRISING
+    if kind == BATTLE_SETTLEMENT_DEFENSE || kind == BATTLE_LIBERATION || kind == BATTLE_UPRISING || kind == BATTLE_POST_ASSAULT
         asSector = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
     endif
     if aiType == EVENT_BATTLE_STARTED
@@ -1372,6 +1414,8 @@ EndFunction
 int Property ORDER_ASSAULT = 0 AutoReadOnly
 int Property ORDER_RAID = 1 AutoReadOnly
 int Property ORDER_LIBERATE = 2 AutoReadOnly
+int Property ORDER_POST = 3 AutoReadOnly       ; attack an enemy checkpoint
+int Property ORDER_DIVERSION = 4 AutoReadOnly  ; feint at an enemy sector
 int OrderKind = 0
 string[] OrderTargetIds
 int OrderIndex = 0
@@ -1396,12 +1440,21 @@ Function HoloRun(int aiPage, int aiItem)
         id += 49
     endif
     ; 4 checkpoint here; 10-12 kind; 13 next target; 14 next plan; 15-19 troops;
-    ; 20 send; 21 clear marker; 30 next battle; 31 next plan; 32 send plan;
-    ; 33 retreat; 34-36 commander; 40-45 reports; 50 next site; 51 build; 52 automatic.
+    ; 20 send; 21 clear marker; 22 kind enemy post; 23 kind feint; 30 next battle;
+    ; 31 next plan; 32 send plan; 33 retreat; 34-36 commander; 40-45 reports;
+    ; 50 next site; 51 build; 52 automatic; 53 next own post; 54 blow it up.
     if id == 4
         DPLC:Terminal.EstablishCheckpointHere()
     elseif id >= 10 && id <= 12
         HoloSetKind(id - 10)
+    elseif id == 22
+        HoloSetKind(ORDER_POST)
+    elseif id == 23
+        HoloSetKind(ORDER_DIVERSION)
+    elseif id == 53
+        HoloNextOwnPost()
+    elseif id == 54
+        HoloScuttle()
     elseif id == 13
         HoloNextTarget()
     elseif id == 14
@@ -1675,11 +1728,15 @@ EndFunction
 ; ---------------------------------------------------------------- checkpoint 3D sets
 ; The checkpoint nearest to the player gets its set of vanilla objects (balance.json
 ; "built" / "building" per tier) and its soldiers while he is near; all of it is
-; deleted when he leaves or the post changes (built, mothballed, lost). One set at a
-; time; nothing is placed indoors. Not yet: looking for other mods' objects first.
+; deleted when he leaves or the post changes (built, mothballed, lost, taken). One set
+; at a time; nothing is placed indoors. An enemy post stands in its faction's look with
+; its soldiers; when the player has killed them all, the post is ours.
 ObjectReference[] SetRefs
+Actor[] SetSoldiers
+Actor[] SetCorpses
 string SetNode = ""
 int SetStage = 0
+string SetFaction = ""
 ObjectReference SetAnchor  ; two persistent markers, placed once and moved
 ObjectReference SetCursor
 
@@ -1691,10 +1748,14 @@ Function CheckCheckpointSet()
     if SetNode != ""
         float[] at = DPLC:Plugin.NodePosition(SetNode)
         bool far = !outdoors || at.Length < 3 || FlatDistance(player, at[0], at[1]) > ranges[1]
-        if !far && DPLC:Plugin.CheckpointStage(SetNode) == SetStage
+        if !far && SetFaction != "" && SetSoldiersDead() && DPLC:Plugin.PostClearedByPlayer(SetNode)
+            ClearCheckpointSet(true)  ; ours now: our set goes up, their dead stay for now
             return
         endif
-        ClearCheckpointSet()
+        if !far && DPLC:Plugin.CheckpointStage(SetNode) == SetStage && DPLC:Plugin.CheckpointFaction(SetNode) == SetFaction
+            return
+        endif
+        ClearCheckpointSet(!far)
     endif
     if outdoors
         string node = DPLC:Plugin.NearestCheckpoint(player.GetPositionX(), player.GetPositionY(), ranges[0])
@@ -1746,7 +1807,7 @@ Function SpawnCheckpointSet(string asNode)
         return
     endif
     int tier = DPLC:Plugin.CheckpointTierAt(asNode)
-    float[] offsets = DPLC:Plugin.SetPieceOffsets(tier, stage == 1)
+    string owner = DPLC:Plugin.CheckpointFaction(asNode)  ; "" ours
     ; The DLL finds the asphalt and the clear ground from what is loaded around the node.
     float[] plan = DPLC:Plugin.PlanCheckpointSet(asNode, tier, stage == 1)
     if plan.Length < 7
@@ -1756,18 +1817,17 @@ Function SpawnCheckpointSet(string asNode)
     SetAnchor.SetPosition(plan[0], plan[1], z)
     int pieces = plan[5] as int
     int spots = plan[6] as int
-    int first = 7 + pieces * 5  ; where the spots start
+    int first = 7 + pieces * 6  ; where the spots start
     SetRefs = new ObjectReference[0]
+    SetSoldiers = new Actor[0]
     int i = 0
     while i < pieces
-        int p = 7 + i * 5
-        int formId = plan[p + 4] as int  ; this slot's variant at this site
+        int p = 7 + i * 6
+        int formId = plan[p + 4] as int  ; this slot's variant at this site, in the owner's look
         Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
         if base && plan[p] > 0.5
             MoveCursor(plan[p + 1], plan[p + 2], z)
-            if i * 4 + 3 < offsets.Length
-                SetCursor.SetPosition(SetCursor.GetPositionX(), SetCursor.GetPositionY(), SetCursor.GetPositionZ() + offsets[i * 4 + 3])
-            endif
+            SetCursor.SetPosition(SetCursor.GetPositionX(), SetCursor.GetPositionY(), SetCursor.GetPositionZ() + plan[p + 5])
             ObjectReference piece = SetCursor.PlaceAtMe(base, 1, false, false, true)
             if piece
                 piece.SetAngle(0.0, 0.0, plan[p + 3])
@@ -1780,7 +1840,7 @@ Function SpawnCheckpointSet(string asNode)
         i += 1
     endwhile
     if stage != 3  ; a mothballed post stands empty
-        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(), "Fallout4.esm") as ActorBase
+        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(owner), "Fallout4.esm") as ActorBase
         int troops = DPLC:Plugin.CheckpointTroopsAt(asNode)
         int guardSpots = spots - 1  ; the last spot is the Brahmin's
         if guardSpots < 1
@@ -1794,6 +1854,7 @@ Function SpawnCheckpointSet(string asNode)
             if man
                 man.SetAngle(0.0, 0.0, plan[3])
                 SetRefs.Add(man)
+                SetSoldiers.Add(man)
             endif
             k += 1
         endwhile
@@ -1804,23 +1865,295 @@ Function SpawnCheckpointSet(string asNode)
     endif
     SetNode = asNode
     SetStage = stage
-    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + ": stage " + stage + ", tier " + tier + ", " + SetRefs.Length + " refs, heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
+    SetFaction = owner
+    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + " (" + owner + "): stage " + stage + ", tier " + tier + ", " + SetRefs.Length + " refs, heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
 EndFunction
 
-Function ClearCheckpointSet()
+; Deletes the set. abKeepDead: the dead stay where they fell (an enemy post just taken
+; in front of the player) until the set is cleared again.
+Function ClearCheckpointSet(bool abKeepDead = false)
     if SetRefs
         int i = 0
         while i < SetRefs.Length
-            if SetRefs[i]
+            Actor body = SetRefs[i] as Actor
+            if abKeepDead && body && body.IsDead()
+                SetCorpses.Add(body)
+            elseif SetRefs[i]
                 SetRefs[i].Disable()
                 SetRefs[i].Delete()
             endif
             i += 1
         endwhile
     endif
+    if !abKeepDead && SetCorpses
+        int k = 0
+        while k < SetCorpses.Length
+            if SetCorpses[k]
+                SetCorpses[k].Delete()  ; gone once the player has left
+            endif
+            k += 1
+        endwhile
+        SetCorpses = new Actor[0]
+    endif
     SetRefs = new ObjectReference[0]
+    SetSoldiers = new Actor[0]
     SetNode = ""
     SetStage = 0
+    SetFaction = ""
+EndFunction
+
+; An enemy post's soldiers all dead in front of the player: the post is ours.
+bool Function SetSoldiersDead()
+    if !SetSoldiers || SetSoldiers.Length == 0
+        return false
+    endif
+    int i = 0
+    while i < SetSoldiers.Length
+        if SetSoldiers[i] && !SetSoldiers[i].IsDead()
+            return false
+        endif
+        i += 1
+    endwhile
+    return true
+EndFunction
+
+; ---------------------------------------------------------------- distant battles
+; Owner's decision 2026-11-01: battles under way off-screen are seen and heard. Toward
+; the nearest one: shell bursts in the sky (high enough to hurt nobody), a smoke
+; column on the ground, now and then vertibirds flying that way (static models kept
+; far from the player and deleted before he can see their rotors stand still). Gunner
+; vertibirds always; ours only when the player has vertibirds (the Brotherhood
+; friendly, or destroyed: Preston then gives the Minutemen theirs). Everything is
+; placed within the loaded cells and deleted after a while, on load, and when the
+; battle ends.
+int DISTANT_MIN = 8000 Const        ; a battle closer than this is not "distant"
+int DISTANT_MAX = 60000 Const
+float DISTANT_SHOW = 5500.0 Const   ; effects this far from the player, toward the battle
+float VERTIBIRD_CLEAR = 4000.0 Const  ; a vertibird never comes closer than this
+int SMOKE_TICKS = 36 Const          ; a smoke column stays about 3 minutes (5 s ticks)
+ObjectReference DistantCursor
+ObjectReference DistantSmoke
+int DistantSmokeTicks = 0
+ObjectReference DistantVertibird
+int DistantVertibirdTicks = 0
+float DistantVertibirdStartX = 0.0
+float DistantVertibirdStartY = 0.0
+bool VertibirdStuck = false        ; a static that would not move: no more passes
+int DistantQuietTicks = 0
+
+; Heading (degrees clockwise from north) of the direction (dx, dy).
+float Function HeadingOf(float afDx, float afDy)
+    if afDy == 0.0
+        if afDx >= 0.0
+            return 90.0
+        endif
+        return 270.0
+    endif
+    float h = Math.atan(afDx / afDy)
+    if afDy < 0.0
+        h += 180.0
+    elseif afDx < 0.0
+        h += 360.0
+    endif
+    return h
+EndFunction
+
+; [x, y] of the nearest battle within the distant range, empty if none, and its
+; faction index (1 gunners) in [2].
+float[] Function NearestDistantBattle(Actor akPlayer)
+    float[] spots = DPLC:Plugin.BattleSpots()
+    float[] best = new float[0]
+    float bestDist = DISTANT_MAX as float
+    int i = 0
+    while i + 3 < spots.Length
+        float d = FlatDistance(akPlayer, spots[i], spots[i + 1])
+        if d >= DISTANT_MIN && d <= bestDist
+            bestDist = d
+            best = new float[3]
+            best[0] = spots[i]
+            best[1] = spots[i + 1]
+            best[2] = spots[i + 3]
+        endif
+        i += 4
+    endwhile
+    return best
+EndFunction
+
+; A point afDistance from the player toward (afX, afY), sideways by afSide.
+float[] Function TowardBattle(Actor akPlayer, float afX, float afY, float afDistance, float afSide)
+    float dx = afX - akPlayer.GetPositionX()
+    float dy = afY - akPlayer.GetPositionY()
+    float len = Math.Sqrt(dx * dx + dy * dy)
+    float[] p = new float[2]
+    if len < 1.0
+        return p
+    endif
+    dx /= len
+    dy /= len
+    p[0] = akPlayer.GetPositionX() + dx * afDistance + dy * afSide
+    p[1] = akPlayer.GetPositionY() + dy * afDistance - dx * afSide
+    return p
+EndFunction
+
+bool Function OurVertibirds()
+    int bos = DPLC:Plugin.FactionStandingOf("brotherhood")
+    return bos == 1 || bos == 4  ; friendly, or destroyed (Preston's vertibirds)
+EndFunction
+
+Function CheckDistantBattle()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    TickDistantObjects(player)
+    if !ws || ws.GetFormID() != 0x3C || player.IsInCombat()
+        return
+    endif
+    float[] battle = NearestDistantBattle(player)
+    if battle.Length < 3
+        DistantQuietTicks += 1
+        if DistantQuietTicks > 2
+            ClearDistantBattle()  ; the battle is over
+        endif
+        return
+    endif
+    DistantQuietTicks = 0
+    DistantCursor = SetMarker(DistantCursor)
+    if !DistantCursor
+        return
+    endif
+    ; Shell bursts high in the sky: seen and heard, harmless.
+    if Utility.RandomFloat() < 0.35
+        float[] at = TowardBattle(player, battle[0], battle[1], DISTANT_SHOW + Utility.RandomFloat(0.0, 1500.0), Utility.RandomFloat(-1500.0, 1500.0))
+        DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ() + Utility.RandomFloat(1500.0, 2500.0))
+        Form burst = Game.GetFormFromFile(0x000E574F, "Fallout4.esm")  ; fragGrenadeExplosion
+        if Utility.RandomFloat() < 0.4
+            burst = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
+        endif
+        if burst
+            DistantCursor.PlaceAtMe(burst)
+        endif
+    endif
+    ; One smoke column on the ground over there.
+    if !DistantSmoke
+        float[] at = TowardBattle(player, battle[0], battle[1], DISTANT_SHOW + 1500.0, Utility.RandomFloat(-1000.0, 1000.0))
+        DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ())
+        DistantCursor.MoveToNearestNavmeshLocation()
+        Form smoke = Game.GetFormFromFile(0x001DA026, "Fallout4.esm")  ; FXFireMedSmokey01
+        if smoke
+            DistantSmoke = DistantCursor.PlaceAtMe(smoke, 1, false, false, true)
+            DistantSmokeTicks = SMOKE_TICKS
+        endif
+    endif
+    ; Now and then vertibirds fly that way, passing well clear of the player.
+    if !DistantVertibird && !VertibirdStuck && Utility.RandomFloat() < 0.05 && (battle[2] == 1.0 || OurVertibirds())
+        StartVertibirdPass(player, battle)
+    endif
+EndFunction
+
+Function StartVertibirdPass(Actor akPlayer, float[] afBattle)
+    Form bird = Game.GetFormFromFile(0x00028A1D, "Fallout4.esm")  ; Vertibird01 (static)
+    if !bird
+        return
+    endif
+    float side = VERTIBIRD_CLEAR + 1500.0
+    if Utility.RandomFloat() < 0.5
+        side = -side
+    endif
+    ; From behind the player, sideways, across to the battle's side of the sky.
+    float[] from = TowardBattle(akPlayer, afBattle[0], afBattle[1], -3000.0, side)
+    float[] to = TowardBattle(akPlayer, afBattle[0], afBattle[1], 9000.0, side)
+    float z = akPlayer.GetPositionZ() + 2200.0
+    DistantCursor.SetPosition(from[0], from[1], z)
+    DistantVertibird = DistantCursor.PlaceAtMe(bird, 1, false, false, true)
+    if !DistantVertibird
+        return
+    endif
+    float heading = HeadingOf(to[0] - from[0], to[1] - from[1])
+    DistantVertibird.SetAngle(0.0, 0.0, heading)
+    DistantVertibird.TranslateTo(to[0], to[1], z + 300.0, 0.0, 0.0, heading, 1400.0)
+    DistantVertibirdTicks = 10  ; 12000 units at 1400 a second, then gone
+    DistantVertibirdStartX = DistantVertibird.GetPositionX()
+    DistantVertibirdStartY = DistantVertibird.GetPositionY()
+    DPLC:Plugin.NoteDiagnostic("Distant battle: vertibird pass from " + (from[0] as int) + ", " + (from[1] as int) + " heading " + (heading as int))
+EndFunction
+
+; Ages the effects; anything that came too close (the player walked toward it) goes.
+Function TickDistantObjects(Actor akPlayer)
+    if DistantSmoke
+        DistantSmokeTicks -= 1
+        if DistantSmokeTicks <= 0 || akPlayer.GetDistance(DistantSmoke) < 2500.0
+            DistantSmoke.Delete()
+            DistantSmoke = None
+        endif
+    endif
+    if DistantVertibird
+        DistantVertibirdTicks -= 1
+        if DistantVertibirdTicks == 9 && FlatDistance(DistantVertibird, DistantVertibirdStartX, DistantVertibirdStartY) < 50.0
+            ; It did not move (a static the engine will not translate): never again.
+            VertibirdStuck = true
+            DistantVertibirdTicks = 0
+            DPLC:Plugin.NoteDiagnostic("Distant battle: the vertibird model does not move; passes off")
+        endif
+        if DistantVertibirdTicks <= 0 || akPlayer.GetDistance(DistantVertibird) < VERTIBIRD_CLEAR
+            DistantVertibird.StopTranslation()
+            DistantVertibird.Delete()
+            DistantVertibird = None
+        endif
+    endif
+EndFunction
+
+Function ClearDistantBattle()
+    if DistantSmoke
+        DistantSmoke.Delete()
+        DistantSmoke = None
+    endif
+    if DistantVertibird
+        DistantVertibird.StopTranslation()
+        DistantVertibird.Delete()
+        DistantVertibird = None
+    endif
+EndFunction
+
+; Blowing up our own posts (owner's decision 2026-11-01): pick one (nearest first, the
+; marker follows), then blow it up. During a raid the defenders fall back in order.
+string[] OwnPostIds
+int OwnPostIndex = 0
+
+Function HoloNextOwnPost()
+    Actor player = Game.GetPlayer()
+    string current = ""
+    if OwnPostIds && OwnPostIndex < OwnPostIds.Length
+        current = OwnPostIds[OwnPostIndex]
+    endif
+    OwnPostIds = DPLC:Plugin.OwnCheckpoints(player.GetPositionX(), player.GetPositionY())
+    OwnPostIndex = 0
+    if OwnPostIds.Length == 0
+        HoloClearMarker()
+        Debug.MessageBox("C.H.A.S.E.: we hold no checkpoint.")
+        return
+    endif
+    if current != ""
+        OwnPostIndex = (OwnPostIds.Find(current) + 1) % OwnPostIds.Length
+    endif
+    string post = OwnPostIds[OwnPostIndex]
+    ShowMarker(PlaceOrderMarker(DPLC:Plugin.NodePosition(post)), NodeLocation(post))
+    Debug.MessageBox("Our post at " + DPLC:Plugin.NodeName(post) + " (" + (OwnPostIndex + 1) + " of " + OwnPostIds.Length + "), " + DPLC:Plugin.CheckpointTroopsAt(post) + " men.\nBlow it up: nothing is left for the enemy; the men come home.")
+EndFunction
+
+Function HoloScuttle()
+    if !OwnPostIds || OwnPostIndex >= OwnPostIds.Length
+        HoloNextOwnPost()
+        return
+    endif
+    string post = OwnPostIds[OwnPostIndex]
+    if DPLC:Plugin.ScuttleCheckpoint(post)
+        HoloClearMarker()
+        OwnPostIds = new string[0]
+        if post == SetNode
+            ClearCheckpointSet()  ; it is gone in 3D too
+        endif
+    else
+        Debug.MessageBox("C.H.A.S.E.: " + DPLC:Plugin.NodeName(post) + " is not ours any more.")
+    endif
 EndFunction
 
 Function HoloToggleAutoCheckpoints()
@@ -1893,20 +2226,31 @@ string Function OrderKindName(int aiKind)
         return "Raid"
     elseif aiKind == ORDER_LIBERATE
         return "Liberate"
+    elseif aiKind == ORDER_POST
+        return "Take enemy post"
+    elseif aiKind == ORDER_DIVERSION
+        return "Feint"
     endif
     return "Assault"
 EndFunction
 
+; Targets that are road nodes (a settlement, an enemy post), not sectors.
+bool Function OrderOnNode()
+    return OrderKind == ORDER_LIBERATE || OrderKind == ORDER_POST
+EndFunction
+
 string Function OrderTargetName(string asTarget)
-    if OrderKind == ORDER_LIBERATE
+    if OrderKind == ORDER_POST
+        return DPLC:Plugin.NodeName(asTarget) + " (" + DPLC:Plugin.CheckpointFaction(asTarget) + ")"
+    elseif OrderOnNode()
         return DPLC:Plugin.NodeName(asTarget)
     endif
     return DPLC:Plugin.ZoneName(DPLC:Plugin.FindZone(asTarget))
 EndFunction
 
-; Where an order target is: a sector by its lair's Location, a settlement by its own.
+; Where an order target is: a sector by its lair's Location, a node by its own.
 Location Function OrderTargetLocation(string asTarget)
-    if OrderKind == ORDER_LIBERATE
+    if OrderOnNode()
         return NodeLocation(asTarget)
     endif
     return ZoneLocation(DPLC:Plugin.FindZone(asTarget))
@@ -1938,6 +2282,8 @@ Function ShowOrder()
     if target == ""
         if OrderKind == ORDER_LIBERATE
             text += "Target: none (no settlement is occupied)\n"
+        elseif OrderKind == ORDER_POST
+            text += "Target: none (no enemy post)\n"
         else
             text += "Target: none (no enemy sector)\n"
         endif
@@ -2009,7 +2355,9 @@ Function HoloSend()
         endif
     endif
     int id = 0
-    if OrderKind == ORDER_LIBERATE
+    if OrderKind == ORDER_POST || OrderKind == ORDER_DIVERSION
+        id = DPLC:Plugin.SendOrder(OrderKind, target, troops, 0.0, OrderPlan)
+    elseif OrderKind == ORDER_LIBERATE
         id = DPLC:Plugin.OrderLiberation(target, troops, 0.0, OrderPlan)
     elseif OrderKind == ORDER_RAID
         id = DPLC:Plugin.OrderRaid(DPLC:Plugin.FindZone(target), troops, 0.0, OrderPlan)
@@ -2033,11 +2381,13 @@ Function MarkOrderTarget()
     ObjectReference ref = None
     if OrderKind == ORDER_LIBERATE
         ref = NodeRef(target)
+    elseif OrderKind == ORDER_POST  ; the crossroads itself
+        ref = PlaceOrderMarker(DPLC:Plugin.NodePosition(target))
     endif
     if !ref && loc
         ref = DPLC:Plugin.LocationMarker(loc)
     endif
-    if !ref && OrderKind != ORDER_LIBERATE
+    if !ref && !OrderOnNode()
         ; A sector without a lair Location (Lexington, Concord): our own marker at its centre.
         ref = PlaceOrderMarker(DPLC:Plugin.ZonePosition(DPLC:Plugin.FindZone(target)))
     endif

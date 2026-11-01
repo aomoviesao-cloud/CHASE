@@ -31,7 +31,26 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
     auto cost = [&](EdgeIndex e, double hours) {
         return hours * (1.0 + balance_.riskAversion * threat_.edgeThreat(e));
     };
-    return graph_.findRoute(a, b, speed, cost);
+    auto route = graph_.findRoute(a, b, speed, cost);
+    // An enemy post on the way: go round it if that costs at most enemyPostDetour x the
+    // time, else push through (its threat already makes the road dangerous).
+    auto held = [&](NodeIndex n) { return n != a && n != b && threat_.enemyPostAt(n) != nullptr; };
+    auto through = [&](const Route& r) {
+        return std::any_of(r.steps.begin(), r.steps.end(), [&](const RouteStep& s) { return held(s.to); });
+    };
+    if (!route || !through(*route)) return route;
+    auto hours = [&](const Route& r) {
+        double h = 0.0;
+        for (const auto& s : r.steps) h += graph_.edge(s.edge).length / speed(graph_.edge(s.edge).road);
+        return h;
+    };
+    constexpr double kBlocked = 1e9;
+    auto avoid = graph_.findRoute(a, b, speed, [&](EdgeIndex e, double h) {
+        const RoadEdge& edge = graph_.edge(e);
+        return held(edge.a) || held(edge.b) ? kBlocked : cost(e, h);
+    });
+    if (avoid && !through(*avoid) && hours(*avoid) <= hours(*route) * balance_.enemyPostDetour + kEps) return avoid;
+    return route;
 }
 
 double escortPower(const Balance& b, const EscortSpec& e) {
@@ -324,6 +343,7 @@ std::optional<CheckpointId> LogisticsSim::addCheckpoint(const std::string& nodeI
     if (n == kInvalidNode) return std::nullopt;
     for (const auto& cp : threat_.checkpoints())
         if (cp.node == n) return std::nullopt;  // one checkpoint per node
+    if (threat_.enemyPostAt(n)) return std::nullopt;  // theirs: take it first
     Checkpoint cp;
     cp.id = nextCheckpointId_++;
     cp.node = n;
@@ -366,6 +386,7 @@ std::vector<std::string> LogisticsSim::checkpointSites() const {
 bool LogisticsSim::siteTaken(NodeIndex n) const {
     for (const auto& cp : threat_.checkpoints())
         if (cp.node == n) return true;
+    if (threat_.enemyPostAt(n)) return true;
     for (const auto& c : caravans_)
         if (c.build && c.destination == n) return true;
     return false;
@@ -374,15 +395,258 @@ bool LogisticsSim::siteTaken(NodeIndex n) const {
 const Checkpoint* LogisticsSim::checkpointNear(Vec2 p, double radius) const {
     const Checkpoint* best = nullptr;
     double bestDistance = radius;
-    for (const auto& cp : threat_.checkpoints()) {
-        if (cp.node >= graph_.nodeCount()) continue;
-        const double d = distance(graph_.node(cp.node).pos, p);
-        if (d <= bestDistance) {
-            bestDistance = d;
-            best = &cp;
+    for (const auto* list : {&threat_.checkpoints(), &threat_.enemyPosts()})
+        for (const auto& cp : *list) {
+            if (cp.node >= graph_.nodeCount()) continue;
+            const double d = distance(graph_.node(cp.node).pos, p);
+            if (d <= bestDistance) {
+                bestDistance = d;
+                best = &cp;
+            }
+        }
+    return best;
+}
+
+const Checkpoint* LogisticsSim::postAt(const std::string& nodeId) const {
+    const NodeIndex n = graph_.find(nodeId);
+    if (n == kInvalidNode) return nullptr;
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.node == n) return &cp;
+    return threat_.enemyPostAt(n);
+}
+
+// ---------------------------------------------------------------- enemy checkpoints
+
+void LogisticsSim::markTight(const std::string& faction) {
+    if (faction.empty()) return;
+    const GameHours until = now_ + balance_.warTightDays * 24.0;
+    for (auto& t : tightUntil_)
+        if (sameId(t.first, faction)) {
+            t.second = std::max(t.second, until);
+            return;
+        }
+    tightUntil_.emplace_back(faction, until);
+}
+
+bool LogisticsSim::warTight(const std::string& faction) const {
+    for (const auto& t : tightUntil_)
+        if (sameId(t.first, faction)) return t.second > now_;
+    return false;
+}
+
+void LogisticsSim::emitPost(EventType type, NodeIndex node, const std::string& faction, bool flag, double ours) {
+    SimEvent e;
+    e.type = type;
+    e.time = now_;
+    e.node = node;
+    e.pos = node < graph_.nodeCount() ? graph_.node(node).pos : Vec2{};
+    e.faction = faction;
+    e.flag = flag;
+    e.ours = ours;
+    emit(std::move(e));
+}
+
+std::optional<CheckpointId> LogisticsSim::addEnemyPost(const std::string& nodeId, const std::string& faction, int tier) {
+    const NodeIndex n = graph_.find(nodeId);
+    if (n == kInvalidNode || faction.empty() || siteTaken(n) || isOccupied(n)) return std::nullopt;
+    const NodeKind kind = graph_.node(n).kind;
+    if (kind == NodeKind::Settlement || kind == NodeKind::Lair) return std::nullopt;
+    // Fed by the faction's nearest sector it still holds.
+    int zone = -1;
+    double best = 0.0;
+    const auto& zones = threat_.zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (z.playerHeld || !sameId(z.faction, faction)) continue;
+        const double d = distance(z.center, graph_.node(n).pos);
+        if (zone < 0 || d < best) {
+            zone = static_cast<int>(i);
+            best = d;
         }
     }
-    return best;
+    const auto& tiers = balance_.checkpointTiers;
+    if (tiers.empty()) return std::nullopt;
+    if (tier < 0) {
+        const double s = zone >= 0 ? zones[static_cast<std::size_t>(zone)].strength : 1.0;
+        tier = s >= 4.0 ? 2 : s >= 2.5 ? 1 : 0;
+    }
+    const auto& t = tiers[std::min<std::size_t>(static_cast<std::size_t>(tier), tiers.size() - 1)];
+    Checkpoint cp;
+    cp.id = nextCheckpointId_++;
+    cp.node = n;
+    cp.faction = faction;
+    cp.zone = zone;
+    cp.strength = t.strength;
+    cp.troops = t.troops;
+    threat_.enemyPosts().push_back(cp);
+    threat_.rebuild();
+    return cp.id;
+}
+
+// Where a faction puts its next post. Calm: a crossroads inside one of its sectors,
+// nearest the sector's heart. Tight: forward too (within frontlineGap of its
+// sectors), on the roads our convoys were hit on and nearest our settlements.
+bool LogisticsSim::buildEnemyPost(const std::string& faction, bool tight) {
+    const auto& zones = threat_.zones();
+    NodeIndex best = kInvalidNode;
+    double bestScore = 0.0;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
+        const RoadNode& node = graph_.node(n);
+        if (node.kind == NodeKind::Settlement || node.kind == NodeKind::Lair || siteTaken(n) || isOccupied(n)) continue;
+        double reach = -1.0;  // how deep in its land (1 = at a sector's centre)
+        for (const auto& z : zones) {
+            if (z.playerHeld || z.activity <= 0.0 || !sameId(z.faction, faction)) continue;
+            const double d = distance(z.center, node.pos);
+            const double limit = z.radius + (tight ? balance_.frontlineGap : 0.0);
+            if (d <= limit) reach = std::max(reach, 1.0 - d / std::max(1.0, limit));
+        }
+        if (reach < 0.0) continue;
+        double score = reach;
+        if (tight) {
+            double memory = 0.0;
+            for (EdgeIndex e : graph_.edgesAt(n)) memory += routeMemory(e);
+            double home = 0.0;  // close to our settlements: on our convoys' way
+            for (NodeIndex s : ownedSettlements_)
+                home = std::max(home, 1.0 - distance(graph_.node(s).pos, node.pos) / (2.0 * balance_.homeRange));
+            score = memory * 2.0 + std::max(0.0, home) + 0.25 * reach;
+        }
+        if (best == kInvalidNode || score > bestScore) {
+            best = n;
+            bestScore = score;
+        }
+    }
+    if (best == kInvalidNode) return false;
+    if (!addEnemyPost(graph_.node(best).id, faction)) return false;
+    emitPost(EventType::EnemyPostBuilt, best, faction, tight);
+    return true;
+}
+
+void LogisticsSim::stepEnemyPosts(double dt) {
+    auto& posts = threat_.enemyPosts();
+    const auto& zones = threat_.zones();
+    bool changed = false;
+    // Posts whose sector fell (or went quiet) are cut off: they weaken, then go.
+    for (auto it = posts.begin(); it != posts.end();) {
+        const bool fed = it->zone >= 0 && static_cast<std::size_t>(it->zone) < zones.size() &&
+                         !zones[it->zone].playerHeld && zones[it->zone].activity > 0.0;
+        bool busy = false;
+        for (const auto& b : battles_) busy |= b.node == it->node && b.outcome == BattleOutcome::Ongoing;
+        if (!fed && !busy) {
+            it->strength -= balance_.enemyPostDecayPerDay * dt / 24.0;
+            changed = true;
+            if (it->strength < 0.25) {
+                emitPost(EventType::EnemyPostGone, it->node, it->faction, false);
+                it = posts.erase(it);
+                continue;
+            }
+        }
+        ++it;
+    }
+    // Factions under their cap set up new ones now and then.
+    if (balance_.enemyPostPerDay > 0.0) {
+        std::vector<std::string> factions;
+        for (const auto& z : zones)
+            if (!z.playerHeld && z.activity > 0.0 &&
+                std::none_of(factions.begin(), factions.end(), [&](const std::string& f) { return sameId(f, z.faction); }))
+                factions.push_back(z.faction);
+        for (const auto& f : factions) {
+            const Doctrine& d = balance_.doctrine(f);
+            const bool tight = warTight(f);
+            const double cap = tight ? d.postsTight : d.postsCalm;
+            if (cap <= 0.0) continue;
+            const auto count = std::count_if(posts.begin(), posts.end(), [&](const Checkpoint& p) { return sameId(p.faction, f); });
+            if (static_cast<double>(count) >= cap) continue;
+            if (rng_.chance(Rng::hazard(balance_.enemyPostPerDay / 24.0, dt))) changed |= buildEnemyPost(f, tight);
+        }
+    }
+    if (changed) threat_.rebuild();
+}
+
+void LogisticsSim::losePost(std::size_t index, const std::string& faction, int zone, double holders) {
+    auto& cps = threat_.checkpoints();
+    if (index >= cps.size()) return;
+    Checkpoint cp = cps[index];
+    cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(index));
+    const Doctrine& d = balance_.doctrine(faction);
+    const bool takeOver = d.postsCalm > 0.0 || d.postsTight > 0.0;  // armies keep posts
+    SimEvent e;
+    e.type = EventType::CheckpointLost;
+    e.time = now_;
+    e.node = cp.node;
+    e.pos = cp.node < graph_.nodeCount() ? graph_.node(cp.node).pos : Vec2{};
+    e.zone = zone;
+    e.faction = faction;
+    e.flag = takeOver;
+    emit(std::move(e));
+    if (takeOver) {
+        cp.id = nextCheckpointId_++;
+        cp.faction = faction;
+        cp.zone = zone;
+        cp.troops = std::max(1.0, holders);
+        cp.automatic = false;
+        cp.mothballed = false;
+        cp.building = false;
+        cp.quietSince = -1.0;
+        threat_.enemyPosts().push_back(cp);
+    }
+    threat_.rebuild();
+}
+
+bool LogisticsSim::scuttleCheckpoint(const std::string& nodeId) {
+    const NodeIndex n = graph_.find(nodeId);
+    if (n == kInvalidNode) return false;
+    auto& cps = threat_.checkpoints();
+    auto it = std::find_if(cps.begin(), cps.end(), [&](const Checkpoint& c) { return c.node == n; });
+    if (it == cps.end()) return false;
+    double back = it->troops;
+    for (auto& b : battles_) {  // a raid on it: the defenders fall back in order
+        if (b.node != n || b.kind != BattleKind::CheckpointDefense || b.outcome != BattleOutcome::Ongoing) continue;
+        back += b.minutemen;
+        b.minutemen = 0.0;
+        b.outcome = BattleOutcome::Withdrew;
+        markTight(b.faction);
+        emitBattle(EventType::BattleEnded, b);
+    }
+    returnTroops(back);
+    cps.erase(it);
+    threat_.rebuild();
+    emitPost(EventType::CheckpointScuttled, n, {}, false, back);
+    return true;
+}
+
+bool LogisticsSim::postClearedByPlayer(const std::string& nodeId) {
+    const NodeIndex n = graph_.find(nodeId);
+    auto& posts = threat_.enemyPosts();
+    auto it = std::find_if(posts.begin(), posts.end(), [&](const Checkpoint& p) { return p.node == n; });
+    if (n == kInvalidNode || it == posts.end()) return false;
+    Checkpoint cp = *it;
+    posts.erase(it);
+    markTight(cp.faction);
+    const auto& tiers = balance_.checkpointTiers;
+    const double want = tiers.empty() ? 2.0 : tiers[balance_.tierOfStrength(cp.strength)].troops;
+    const double men = takeTroops(want);
+    if (men < 1.0) {  // nobody to man it: it is wrecked
+        returnTroops(men);
+        threat_.rebuild();
+        emitPost(EventType::EnemyPostGone, n, cp.faction, true);
+        return true;
+    }
+    cp.id = nextCheckpointId_++;
+    const std::string faction = cp.faction;
+    cp.faction.clear();
+    cp.zone = -1;
+    cp.troops = men;
+    threat_.checkpoints().push_back(cp);
+    threat_.rebuild();
+    emitPost(EventType::CheckpointCaptured, n, faction, false, men);
+    return true;
+}
+
+double LogisticsSim::diversionAgainst(const std::string& faction, int zone) const {
+    double share = 0.0;
+    for (const auto& d : diversions_)
+        if (d.until > now_ && d.zone != zone && sameId(d.faction, faction)) share = std::max(share, d.share);
+    return std::clamp(share, 0.0, 0.9);
 }
 
 double LogisticsSim::siteHeading(NodeIndex n) const {
@@ -626,6 +890,7 @@ bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
     z.playerDefending = false;
     z.modifier = routed ? d.routResidual : d.residual;
     z.strayUntil = routed ? now_ + balance_.strayDays * 24.0 : 0.0;
+    markTight(z.faction);
     threat_.rebuild();
     emitZone(EventType::ZoneTaken, zi, routed);
     return true;
@@ -696,22 +961,11 @@ void LogisticsSim::startZoneAttack(int zone, double rateFactor) {
 
 void LogisticsSim::loseZone(int zone, bool withdrawn) {
     auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
-    // Checkpoints inside the sector are overrun.
+    // Checkpoints inside the sector are overrun (an army keeps them as its own).
     auto& cps = threat_.checkpoints();
-    for (auto it = cps.begin(); it != cps.end();) {
-        if (it->node < graph_.nodeCount() && distance(graph_.node(it->node).pos, z.center) <= z.radius) {
-            SimEvent e;
-            e.type = EventType::CheckpointLost;
-            e.time = now_;
-            e.node = it->node;
-            e.pos = graph_.node(it->node).pos;
-            e.zone = zone;
-            e.faction = z.faction;
-            emit(std::move(e));
-            it = cps.erase(it);
-        } else {
-            ++it;
-        }
+    for (std::size_t i = cps.size(); i-- > 0;) {
+        if (cps[i].node < graph_.nodeCount() && distance(graph_.node(cps[i].node).pos, z.center) <= z.radius)
+            losePost(i, z.faction, zone, balance_.checkpointTroops);
     }
     z.garrison = 0.0;
     z.playerHeld = false;
@@ -836,6 +1090,7 @@ void LogisticsSim::stepWar(double dt) {
             if (!o.playerHeld && distance(o.center, z.center) - o.radius - z.radius <= balance_.frontlineGap)
                 suppressed = std::max(suppressed, o.suppression);
         factor *= 1.0 - suppressed;
+        factor *= 1.0 - diversionAgainst(z.faction, zi);  // drawn away by our feint
         if (rng_.chance(Rng::hazard(d.attackPerDay * factor / 24.0, dt))) startZoneAttack(zi, factor);
     }
 
@@ -1212,7 +1467,7 @@ void LogisticsSim::stepSettlements(double dt) {
         if (zone < 0) continue;
         const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
         const double perDay = balance_.doctrine(z.faction).attackPerDay * balance_.settlementAttackRate *
-                              z.activity * (1.0 - z.suppression);
+                              z.activity * (1.0 - z.suppression) * (1.0 - diversionAgainst(z.faction, zone));
         if (perDay > 0.0 && rng_.chance(Rng::hazard(perDay / 24.0, dt))) startSettlementAttack(s, zone);
     }
 }
@@ -1272,6 +1527,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepFactions(dt);
         stepMemory(dt);
         stepCheckpoints();
+        stepEnemyPosts(dt);
         stepBattles();
     }
 }
@@ -1712,9 +1968,66 @@ std::optional<Battle> LogisticsSim::assaultBattle(int zone, double minutemen, do
     b.supply = supplyAt(z.center);
     b.artillery = artilleryAt(z.center);
     b.enemy = enemyTroops(z.strength * z.modifier * z.activity * (1.0 - z.suppression) *
-                          balance_.attackPerStrength * balance_.doctrine(z.faction).attackMult);
+                          balance_.attackPerStrength * balance_.doctrine(z.faction).attackMult) *
+              (1.0 - diversionAgainst(z.faction, zone));
     b.plan = plan;
     return b;
+}
+
+std::optional<Battle> LogisticsSim::postBattle(const std::string& nodeId, double minutemen, double synths,
+                                               BattlePlan plan) const {
+    const NodeIndex n = graph_.find(nodeId);
+    const Checkpoint* post = n == kInvalidNode ? nullptr : threat_.enemyPostAt(n);
+    if (!post || plan >= BattlePlan::Count || !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
+    for (const auto& o : battles_)
+        if (o.node == n && o.outcome == BattleOutcome::Ongoing) return std::nullopt;  // already under way
+    Battle b;
+    b.kind = BattleKind::PostAssault;
+    b.zone = post->zone;
+    b.node = n;
+    b.faction = post->faction;
+    b.pos = graph_.node(n).pos;
+    b.minutemen = minutemen;
+    b.synths = synths;
+    b.morale = balance_.moraleMinutemen + recruitBonus_ * balance_.moraleProgressBonus;
+    b.supply = supplyAt(b.pos);
+    b.artillery = artilleryAt(b.pos);
+    // Behind sandbags they count for more.
+    b.enemy = post->troops * (1.0 + balance_.enemyPostFort * post->strength) *
+              (1.0 - diversionAgainst(post->faction, post->zone));
+    b.plan = plan;
+    return b;
+}
+
+std::optional<Battle> LogisticsSim::diversionBattle(int zone, double minutemen, double synths, BattlePlan plan) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || plan >= BattlePlan::Count) return std::nullopt;
+    const auto& z = zones[static_cast<std::size_t>(zone)];
+    if (z.playerHeld || z.activity <= 0.0 || !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
+    for (const auto& o : battles_)
+        if (o.zone == zone && o.kind == BattleKind::Diversion && o.outcome == BattleOutcome::Ongoing) return std::nullopt;
+    Battle b;
+    b.kind = BattleKind::Diversion;
+    b.zone = zone;
+    b.faction = z.faction;
+    b.pos = z.center;
+    b.minutemen = minutemen;
+    b.synths = synths;
+    b.morale = balance_.moraleMinutemen + recruitBonus_ * balance_.moraleProgressBonus;
+    b.supply = supplyAt(z.center);
+    // Only the outposts meet a feint: a quarter of the sector.
+    b.enemy = enemyTroops(z.strength * z.modifier * z.activity * balance_.attackPerStrength) / 4.0;
+    b.plan = plan;
+    return b;
+}
+
+std::optional<std::uint32_t> LogisticsSim::sendOrder(OrderKind kind, const std::string& target, double minutemen,
+                                                     double synths, BattlePlan plan) {
+    auto b = orderBattle(kind, target, minutemen, synths, plan);
+    if (!b) return std::nullopt;
+    manpower_ -= b->minutemen;
+    synths_ -= b->synths;
+    return startBattle(*b);
 }
 
 std::optional<Battle> LogisticsSim::raidBattle(int zone, double minutemen, double synths, BattlePlan plan) const {
@@ -1732,7 +2045,8 @@ std::optional<Battle> LogisticsSim::raidBattle(int zone, double minutemen, doubl
     b.morale = balance_.moraleMinutemen + recruitBonus_ * balance_.moraleProgressBonus;
     b.supply = supplyAt(z.center);
     // Only the supply train and its guards: a third of the sector's strength.
-    b.enemy = enemyTroops(z.strength * z.modifier * z.activity * balance_.attackPerStrength) / 3.0;
+    b.enemy = enemyTroops(z.strength * z.modifier * z.activity * balance_.attackPerStrength) / 3.0 *
+              (1.0 - diversionAgainst(z.faction, zone));
     b.plan = plan;
     return b;
 }
@@ -1758,6 +2072,9 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
     if (kind == OrderKind::Liberation) {
         for (const auto& s : settlements_)
             if (s.occupied) found.emplace_back(distance(graph_.node(s.node).pos, from), nodeId(graph_, s.node));
+    } else if (kind == OrderKind::Post) {
+        for (const auto& p : threat_.enemyPosts())
+            if (p.node < graph_.nodeCount()) found.emplace_back(distance(graph_.node(p.node).pos, from), nodeId(graph_, p.node));
     } else {
         for (const auto& z : threat_.zones())
             if (!z.playerHeld && z.activity > 0.0) found.emplace_back(distance(z.center, from), z.id);
@@ -1771,9 +2088,11 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
 std::optional<Battle> LogisticsSim::orderBattle(OrderKind kind, const std::string& target, double minutemen,
                                                 double synths, BattlePlan plan) const {
     if (kind == OrderKind::Liberation) return liberationBattle(target, minutemen, synths, plan);
+    if (kind == OrderKind::Post) return postBattle(target, minutemen, synths, plan);
     int zone = -1;
     for (std::size_t i = 0; i < threat_.zones().size(); ++i)
         if (sameId(threat_.zones()[i].id, target)) zone = static_cast<int>(i);
+    if (kind == OrderKind::Diversion) return diversionBattle(zone, minutemen, synths, plan);
     return kind == OrderKind::Assault ? assaultBattle(zone, minutemen, synths, plan)
                                       : raidBattle(zone, minutemen, synths, plan);
 }
@@ -1783,6 +2102,8 @@ std::vector<BattlePlan> LogisticsSim::orderPlans(OrderKind kind) const {
     switch (kind) {
         case OrderKind::Raid: return {P::HitAndRun, P::Ambush, P::NightRaid};
         case OrderKind::Liberation: return {P::Frontal, P::Flank, P::NightRaid, P::Siege, P::Barrage};
+        case OrderKind::Post: return {P::Frontal, P::Flank, P::Encircle, P::NightRaid, P::Barrage};
+        case OrderKind::Diversion: return {P::HitAndRun, P::FeignedRetreat, P::NightRaid};
         default: return {P::Frontal, P::Flank, P::Encircle, P::NightRaid, P::Siege, P::Barrage, P::FeignedRetreat};
     }
 }
@@ -1836,6 +2157,12 @@ BattlePlan LogisticsSim::effectiveOrderPlan(OrderKind kind, const std::string& t
     if (kind == OrderKind::Liberation) {
         if (const SettlementState* s = settlement(target)) {
             p = graph_.node(s->node).pos;
+            found = true;
+        }
+    } else if (kind == OrderKind::Post) {
+        const NodeIndex n = graph_.find(target);
+        if (n != kInvalidNode) {
+            p = graph_.node(n).pos;
             found = true;
         }
     } else {
@@ -1923,6 +2250,7 @@ void LogisticsSim::takeZone(int zone, bool decisive) {
     z.playerHeld = true;
     z.modifier = decisive ? d.routResidual : d.residual;
     z.strayUntil = decisive ? now_ + balance_.strayDays * 24.0 : 0.0;
+    markTight(z.faction);
     threat_.rebuild();
     emitZone(EventType::ZoneTaken, zone, decisive);
 }
@@ -1930,6 +2258,7 @@ void LogisticsSim::takeZone(int zone, bool decisive) {
 void LogisticsSim::finishBattle(Battle& b) {
     const bool won = b.outcome == BattleOutcome::Won;
     auto& zones = threat_.zones();
+    if (b.kind != BattleKind::Uprising && b.kind != BattleKind::Diversion) markTight(b.faction);  // a feint is no real fight
     const bool zoneOk = b.zone >= 0 && static_cast<std::size_t>(b.zone) < zones.size();
     switch (b.kind) {
         case BattleKind::ZoneDefense:
@@ -1977,25 +2306,79 @@ void LogisticsSim::finishBattle(Battle& b) {
             break;
         case BattleKind::CheckpointDefense: {
             auto& cps = threat_.checkpoints();
-            for (auto it = cps.begin(); it != cps.end(); ++it) {
-                if (it->node != b.node) continue;
+            for (std::size_t i = 0; i < cps.size(); ++i) {
+                if (cps[i].node != b.node) continue;
                 if (won) {
-                    it->troops = b.minutemen;
+                    cps[i].troops = b.minutemen;
                 } else {
                     returnTroops(b.minutemen);
-                    SimEvent e;
-                    e.type = EventType::CheckpointLost;
-                    e.time = now_;
-                    e.node = it->node;
-                    e.pos = b.pos;
-                    e.zone = b.zone;
-                    e.faction = b.faction;
-                    emit(std::move(e));
-                    cps.erase(it);
-                    threat_.rebuild();
+                    losePost(i, b.faction, b.zone, b.enemy);  // an army keeps it, unless we blew it up first
                 }
                 break;
             }
+            break;
+        }
+        case BattleKind::PostAssault: {
+            auto& posts = threat_.enemyPosts();
+            auto it = std::find_if(posts.begin(), posts.end(), [&](const Checkpoint& p) { return p.node == b.node; });
+            if (it == posts.end()) {  // gone meanwhile
+                returnTroops(b.minutemen);
+                returnSynths(b.synths);
+                break;
+            }
+            if (!won) {
+                it->troops = std::max(1.0, b.enemy / (1.0 + balance_.enemyPostFort * it->strength));
+                returnTroops(b.minutemen);
+                returnSynths(b.synths);
+                break;
+            }
+            Checkpoint cp = *it;
+            posts.erase(it);
+            returnSynths(b.synths);
+            if (rng_.chance(balance_.doctrine(cp.faction).postScuttle)) {  // they blow it up as they go
+                returnTroops(b.minutemen);
+                emitPost(EventType::EnemyPostGone, cp.node, cp.faction, true);
+            } else {
+                const auto& tiers = balance_.checkpointTiers;
+                const double want = tiers.empty() ? 2.0 : tiers[balance_.tierOfStrength(cp.strength)].troops;
+                const double stay = std::min(want, b.minutemen);
+                returnTroops(b.minutemen - stay);
+                cp.id = nextCheckpointId_++;
+                cp.faction.clear();
+                cp.zone = -1;
+                cp.troops = stay;
+                threat_.checkpoints().push_back(cp);
+                emitPost(EventType::CheckpointCaptured, cp.node, b.faction, false, stay);
+            }
+            threat_.rebuild();
+            break;
+        }
+        case BattleKind::Diversion: {
+            returnTroops(b.minutemen);
+            returnSynths(b.synths);
+            if (b.outcome == BattleOutcome::Routed || !zoneOk) break;  // a feint that ran is seen for what it is
+            double& known = [&]() -> double& {
+                for (auto& m : diversionMemory_)
+                    if (sameId(m.first, b.faction)) return m.second;
+                diversionMemory_.emplace_back(b.faction, 0.0);
+                return diversionMemory_.back().second;
+            }();
+            DiversionState d;
+            d.faction = b.faction;
+            d.zone = b.zone;
+            d.until = now_ + balance_.diversionHours;
+            d.share = std::clamp(balance_.diversionShare, 0.0, 0.9) * (1.0 - 0.5 * known);
+            known = std::min(1.0, known + balance_.planMemoryPerUse * balance_.doctrine(b.faction).learning);
+            diversions_.push_back(d);
+            SimEvent e;
+            e.type = EventType::DiversionDrawn;
+            e.time = now_;
+            e.pos = b.pos;
+            e.zone = b.zone;
+            e.faction = b.faction;
+            e.holdHours = balance_.diversionHours;
+            e.winChance = d.share;
+            emit(std::move(e));
             break;
         }
         case BattleKind::SettlementDefense:
@@ -2093,6 +2476,9 @@ void LogisticsSim::stepMemory(double dt) {
         for (auto& f : m.familiarity) f *= planKeep;
     const double routeKeep = std::exp(-balance_.routeForgetPerDay * dt / 24.0);
     for (auto& r : routeMemory_) r *= routeKeep;
+    for (auto& m : diversionMemory_) m.second *= planKeep;
+    std::erase_if(diversions_, [&](const DiversionState& d) { return d.until <= now_; });
+    std::erase_if(tightUntil_, [&](const auto& t) { return t.second <= now_; });
     bool changed = false;
     for (auto& z : threat_.zones()) {
         if (z.suppression > 0.0 && z.suppressedUntil <= now_) {
@@ -2173,6 +2559,10 @@ void LogisticsSim::reset() {
     events_.clear();
     stats_ = {};
     threat_.checkpoints().clear();
+    threat_.enemyPosts().clear();
+    tightUntil_.clear();
+    diversions_.clear();
+    diversionMemory_.clear();
     for (auto& z : threat_.zones()) {
         const InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength, z.location, z.name};
         z = fresh;
@@ -2444,6 +2834,37 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.u32(cp.id);
         w.f64(cp.readyAt);
     }
+
+    // v14: enemy posts, when the war is tight, feints.
+    const auto zoneId = [&](int z) {
+        return z >= 0 && static_cast<std::size_t>(z) < threat_.zones().size() ? threat_.zones()[z].id : std::string();
+    };
+    w.u32(static_cast<std::uint32_t>(threat_.enemyPosts().size()));
+    for (const auto& p : threat_.enemyPosts()) {
+        w.u32(p.id);
+        w.str(nodeId(graph_, p.node));
+        w.str(p.faction);
+        w.str(zoneId(p.zone));
+        w.f64(p.strength);
+        w.f64(p.troops);
+    }
+    w.u32(static_cast<std::uint32_t>(tightUntil_.size()));
+    for (const auto& t : tightUntil_) {
+        w.str(t.first);
+        w.f64(t.second);
+    }
+    w.u32(static_cast<std::uint32_t>(diversions_.size()));
+    for (const auto& d : diversions_) {
+        w.str(d.faction);
+        w.str(zoneId(d.zone));
+        w.f64(d.until);
+        w.f64(d.share);
+    }
+    w.u32(static_cast<std::uint32_t>(diversionMemory_.size()));
+    for (const auto& m : diversionMemory_) {
+        w.str(m.first);
+        w.f64(m.second);
+    }
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -2688,7 +3109,7 @@ bool LogisticsSim::load(ByteReader& r) {
                               &b.startMinutemen, &b.startSynths, &b.startEnemy})
                 if (!r.f64(*v)) return fail();
             if (!r.u8(plan) || !r.u8(pending) || !r.u8(flags) || !r.u32(round)) return fail();
-            if (kind > static_cast<std::uint8_t>(BattleKind::Uprising) || plan >= kBattlePlanCount ||
+            if (kind > static_cast<std::uint8_t>(kLastBattleKind) || plan >= kBattlePlanCount ||
                 pending >= kBattlePlanCount)
                 return fail();
             b.kind = static_cast<BattleKind>(kind);
@@ -2793,6 +3214,45 @@ bool LogisticsSim::load(ByteReader& r) {
             }
         }
         threat_.rebuild();  // posts being built give no cover
+    }
+    if (version >= 14) {
+        const auto zoneIndex = [&](const std::string& id) {
+            return id.empty() ? -1 : findZone(id);
+        };
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            Checkpoint p;
+            std::string node, zone;
+            if (!r.u32(p.id) || !r.str(node) || !r.str(p.faction) || !r.str(zone) || !r.f64(p.strength) ||
+                !r.f64(p.troops))
+                return fail();
+            p.node = graph_.find(node);
+            p.zone = zoneIndex(zone);
+            if (p.node != kInvalidNode && !p.faction.empty()) threat_.enemyPosts().push_back(p);
+        }
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::string f;
+            double until = 0.0;
+            if (!r.str(f) || !r.f64(until)) return fail();
+            tightUntil_.emplace_back(f, until);
+        }
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            DiversionState d;
+            std::string zone;
+            if (!r.str(d.faction) || !r.str(zone) || !r.f64(d.until) || !r.f64(d.share)) return fail();
+            d.zone = zoneIndex(zone);
+            diversions_.push_back(d);
+        }
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::string f;
+            double known = 0.0;
+            if (!r.str(f) || !r.f64(known)) return fail();
+            diversionMemory_.emplace_back(f, known);
+        }
+        threat_.rebuild();  // their posts add threat
     }
 
     if (!r.ok()) return fail();

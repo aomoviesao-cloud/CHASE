@@ -65,11 +65,21 @@ int[] Function SetPieceForms(int aiTier, bool abBuilding) global native
 float[] Function SetPieceOffsets(int aiTier, bool abBuilding) global native
 ; Where the set goes, found from the loaded references (the road piece under the node,
 ; objects kept clear of): [x, y, z, heading, mirrored, pieces, spots], then per piece
-; [placed, x, y, heading, Fallout4.esm form id], then per spot [x, y] (guards, then
-; the Brahmin).
+; [placed, x, y, heading, Fallout4.esm form id, z], then per spot [x, y] (guards,
+; then the Brahmin). Enemy posts get their faction's look.
 float[] Function PlanCheckpointSet(string asNode, int aiTier, bool abBuilding) global native
 float[] Function CheckpointSetRanges() global native  ; [spawn, despawn]
-int Function CheckpointSoldier() global native  ; Fallout4.esm NPC form id
+int Function CheckpointSoldier(string asFaction) global native  ; Fallout4.esm NPC form id ("" ours)
+; Enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints"). CheckpointStage,
+; CheckpointTierAt and CheckpointTroopsAt answer for theirs too.
+string Function CheckpointFaction(string asNode) global native  ; "" ours (or none), else e.g. "gunners"
+bool Function PostClearedByPlayer(string asNode) global native  ; its soldiers died in 3D: ours now
+bool Function ScuttleCheckpoint(string asNode) global native    ; blow up our own post
+bool Function AddEnemyPost(string asNode, string asFaction, int aiTier = -1) global native  ; console tests
+bool Function WarTight(string asFaction) global native
+int Function FactionStandingOf(string asFaction) global native  ; 0 absent, 1 friendly, 2 neutral, 3 hostile, 4 destroyed
+string[] Function OwnCheckpoints(float afX, float afY) global native  ; ours, nearest first
+float[] Function BattleSpots() global native  ; [x, y, kind, faction 1 gunners / 2 other] per battle under way
 int Function BuildRefusal(string asOrigin, string asSite) global native  ; 0 = it would go (check before paying)
 int Function DispatchBuild(string asOrigin, string asSite, float afEscortPower, float afMorale, Form[] akItems, int[] aiCounts, bool abAutomatic) global native
 Function SetAutoCheckpoints(bool abOn) global native
@@ -94,7 +104,8 @@ string Function BattleReport() global native
 int Function LatestBattle() global native
 ; Holotape orders. Kinds: 0 assault, 1 raid (target = sector id), 2 liberation
 ; (target = occupied settlement node id). Targets come nearest to (afX, afY) first.
-string[] Function OrderTargets(int aiKind, float afX, float afY) global native
+string[] Function OrderTargets(int aiKind, float afX, float afY) global native  ; kinds: 0 assault, 1 raid, 2 liberation, 3 enemy post, 4 diversion
+int Function SendOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; battle id, 0 refused
 float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; 0..1, -1 refused
 int Function EffectiveOrderPlan(int aiKind, string asTarget, int aiPlan) global native  ; Barrage with no guns ready -> Frontal
 int[] Function OrderPlans(int aiKind) global native  ; plans that suit this kind of order

@@ -36,6 +36,19 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
             s.zoneIndex = static_cast<int>(i);
         }
     }
+    // Enemy posts add to it (a post where their sector is weak still guards its road).
+    double posts = 0.0, strongest = 0.0;
+    for (const auto& post : enemyPosts_) {
+        if (post.node == kInvalidNode || post.node >= graph_.nodeCount()) continue;
+        const double v = balance_.enemyPostThreat * std::clamp(post.strength, 0.0, 2.0) *
+                         falloff(distance(p, graph_.node(post.node).pos), balance_.checkpointRange * 0.5);
+        posts += v;
+        if (v > strongest && v > raw && post.zone >= 0) {
+            strongest = v;
+            s.zoneIndex = post.zone;
+        }
+    }
+    raw += posts;
     s.raw = std::clamp(raw, 0.0, static_cast<double>(kMaxThreat));
     s.value = std::clamp(raw - coverAt(p), 0.0, static_cast<double>(kMaxThreat));
     return s;
