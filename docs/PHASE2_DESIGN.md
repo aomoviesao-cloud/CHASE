@@ -623,6 +623,27 @@ parts he does himself"):
   in (interior cells too, while the sweep is open), and Slag (unique, never
   swept) is left for the player to finish; with him dead the base is broken.
 - **Triggermen**: cut (the gang is finished once Vault 114 is done).
+- *Built 2026-11-01 (save v15, 63 unit tests), not yet seen in game.* The owner
+  approved the list of places (all, the doubtful ones too). zones.json: ghouls at
+  Lexington (Super Duper Mart; Corvega stays raiders), Malden (Malden Center,
+  Medford Memorial, Med-Tek), Wildwood Cemetery, Mass Pike Tunnel, Kendall
+  Hospital, Mass Bay Medical Center, Revere Beach Station, National Guard Training
+  Yard, Croup Manor, Egret Tours Marina, Kingsport Lighthouse, the Glowing Sea,
+  Milton General Hospital; mirelurks at Murkwater, Nahant, Spectacle Island,
+  Coastal Cottage, the Charles River; a roaming deathclaw sector; the Forged at
+  Saugus Ironworks (lair node `saugus_lair`, LCTN 0x42193, roads to Lynn and the
+  National Guard yard). Doctrine fields (balance.json): `infestation` (no
+  counterattacks, settlement attacks or posts; the beaten convoy's cargo stays on
+  the road and is put in a bag when the player comes near; a taken sector creeps
+  back at `driftPerDay` to `reinfestAt` unless a post of ours stands in it, event
+  32 ZoneReinfested), `nightMult` (ambushes from `nightFrom` to `nightTo`),
+  `growthPerDay` (mirelurk nests), `glowingChance` (a Glowing One: attack x
+  `glowingAttack`, escort morale - `glowingMorale`, one spawned in 3D), `burnShare`
+  (the Forged burn half the cargo), `roaming` (deathclaws move every `roamHours`
+  within `roamRange`, really there `roamPresence` of the time; never an order
+  target). 3D enemies from Fallout4.esm without CK: LvlFeralGhoulNoLegendary,
+  LvlMirelurkAll, LvlDeathclaw_LevelGated (one), LvlForgedAggro. Not yet: the
+  Forged lair has no boss chest (`form`), so cargo they keep stays in the ledger.
 - Later: Rust Devils only if Automatron is installed; Children of Atom;
   Nuka-World and Far Harbor factions (outside the Commonwealth).
 

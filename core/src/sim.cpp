@@ -642,6 +642,97 @@ bool LogisticsSim::postClearedByPlayer(const std::string& nodeId) {
     return true;
 }
 
+// ---------------------------------------------------------------- creatures
+
+bool LogisticsSim::isNight(GameHours t) const {
+    const double hour = std::fmod(std::max(0.0, t), 24.0);
+    const double from = balance_.nightFrom, to = balance_.nightTo;
+    return from > to ? (hour >= from || hour < to) : (hour >= from && hour < to);
+}
+
+// Infestations creep back into sectors we took (a post of ours stops them), nests
+// grow where nobody burns them out, roamers (deathclaws) move from road to road.
+void LogisticsSim::stepCreatures(double dt) {
+    auto& zones = threat_.zones();
+    bool changed = false;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        auto& z = zones[i];
+        const Doctrine& d = balance_.doctrine(z.faction);
+        if (d.roaming > 0.0) {
+            if (now_ < z.roamAt) continue;
+            std::vector<NodeIndex> near, any;
+            for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
+                if (graph_.node(n).kind == NodeKind::Settlement) continue;
+                any.push_back(n);
+                if (distance(graph_.node(n).pos, z.center) <= balance_.roamRange) near.push_back(n);
+            }
+            const auto& pick = near.size() > 1 ? near : any;
+            if (!pick.empty())
+                z.center = graph_.node(pick[std::min(pick.size() - 1, static_cast<std::size_t>(rng_.uniform() * pick.size()))]).pos;
+            z.modifier = rng_.chance(balance_.roamPresence) ? 1.0 : 0.0;  // mostly elsewhere
+            z.playerHeld = false;
+            z.roamAt = now_ + balance_.roamHours;
+            changed = true;
+            continue;
+        }
+        if (z.playerHeld && d.infestation > 0.0 && d.driftPerDay > 0.0) {
+            bool guarded = false;
+            for (const auto& cp : threat_.checkpoints())
+                guarded |= cp.manned() && cp.node < graph_.nodeCount() &&
+                            distance(graph_.node(cp.node).pos, z.center) <= z.radius;
+            if (guarded) continue;
+            const double before = z.modifier;
+            z.modifier += d.driftPerDay * dt / 24.0;
+            growthSinceRebuild_ += z.modifier - before;
+            if (z.modifier >= balance_.reinfestAt) {  // theirs again
+                returnTroops(z.garrison);
+                z.garrison = 0.0;
+                z.playerHeld = false;
+                z.underAttack = false;
+                z.sweepPending = false;
+                z.strayUntil = 0.0;
+                threat_.rebuild();
+                emitZone(EventType::ZoneReinfested, static_cast<int>(i));
+            }
+        } else if (!z.playerHeld && d.growthPerDay > 0.0 && z.activity > 0.0) {
+            const double before = z.modifier;
+            z.modifier = std::min(balance_.maxZoneModifier, z.modifier + d.growthPerDay * dt / 24.0);
+            growthSinceRebuild_ += z.modifier - before;
+        }
+    }
+    if (growthSinceRebuild_ >= 0.05) {
+        growthSinceRebuild_ = 0.0;
+        changed = true;
+    }
+    if (changed) threat_.rebuild();
+}
+
+std::optional<Vec2> LogisticsSim::roadLootNear(Vec2 p, double radius) const {
+    std::optional<Vec2> best;
+    double bestDist = radius;
+    for (const auto& l : loot_)
+        if (l.lair == kInvalidNode && distance(l.pos, p) <= bestDist) {
+            bestDist = distance(l.pos, p);
+            best = l.pos;
+        }
+    return best;
+}
+
+Cargo LogisticsSim::takeRoadLoot(Vec2 p, double radius, Vec2* where) {
+    auto best = loot_.end();
+    double bestDist = radius;
+    for (auto it = loot_.begin(); it != loot_.end(); ++it)
+        if (it->lair == kInvalidNode && distance(it->pos, p) <= bestDist) {
+            bestDist = distance(it->pos, p);
+            best = it;
+        }
+    if (best == loot_.end()) return {};
+    Cargo out = best->cargo;
+    if (where) *where = best->pos;
+    loot_.erase(best);
+    return out;
+}
+
 double LogisticsSim::diversionAgainst(const std::string& faction, int zone) const {
     double share = 0.0;
     for (const auto& d : diversions_)
@@ -1528,6 +1619,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepMemory(dt);
         stepCheckpoints();
         stepEnemyPosts(dt);
+        stepCreatures(dt);
         stepBattles();
     }
 }
@@ -1570,7 +1662,9 @@ void LogisticsSim::stepCaravan(Caravan& c, double dt) {
 
         // Ambush roll for this slice of exposure; a hostile Institute can strike
         // anywhere, threat or not.
-        const double ambushRate = rateAt(balance_.ambushPerHour, threat) * ambushRateFactor(edge);
+        double ambushRate = rateAt(balance_.ambushPerHour, threat) * ambushRateFactor(edge);
+        if (const int zone = threat_.edgeSample(step.edge).zoneIndex; zone >= 0 && isNight(sliceStart))
+            ambushRate *= balance_.doctrine(threat_.zones()[zone].faction).nightMult;  // ghouls hunt at night
         const bool synthRaid = standingOf("institute") == FactionStanding::Hostile &&
                                rng_.chance(Rng::hazard(balance_.synthRaidPerDay / 24.0, slice));
         if (synthRaid || rng_.chance(Rng::hazard(ambushRate, slice))) {
@@ -1619,14 +1713,23 @@ void LogisticsSim::startAmbush(Caravan& c, GameHours when, const std::string& fa
 
     const double guns = artilleryAt(caravanPos(c));
     if (guns > 0.0) fireArtillery(caravanPos(c), kInvalidNode, sample.zoneIndex);  // covering fire
+    c.attackerFaction = !faction.empty() ? faction
+                        : sample.zoneIndex >= 0 ? threat_.zones()[sample.zoneIndex].faction : std::string();
+    double attack = attackOverride > 0.0 ? attackOverride
+                                         : std::max(0.1, sample.value * balance_.attackPerStrength);
+    // A Glowing One among them: harder, and it shakes the escort.
+    const double glowing = balance_.doctrine(c.attackerFaction).glowingChance;
+    const bool glows = attackOverride <= 0.0 && glowing > 0.0 && rng_.chance(glowing);
+    if (glows) {
+        attack *= balance_.glowingAttack;
+        const double before = moraleFactor(c.morale);
+        c.morale = std::max(0.0, c.morale - balance_.glowingMorale);
+        c.escortPower *= moraleFactor(c.morale) / before;
+    }
     const double defense = c.escortPower + spec.armor * c.carrierCount + guns;
-    const double attack = attackOverride > 0.0 ? attackOverride
-                                               : std::max(0.1, sample.value * balance_.attackPerStrength);
 
     c.state = CaravanState::UnderAttack;
     c.attackerZone = attackOverride > 0.0 ? -1 : sample.zoneIndex;
-    c.attackerFaction = !faction.empty() ? faction
-                        : sample.zoneIndex >= 0 ? threat_.zones()[sample.zoneIndex].faction : std::string();
     c.attackPower = attack;
     c.winChance = defense / (defense + attack);
     const double hold = std::clamp(balance_.baseHoldHours * (defense + kEps) / attack,
@@ -1643,6 +1746,7 @@ void LogisticsSim::startAmbush(Caravan& c, GameHours when, const std::string& fa
     e.faction = c.attackerFaction;
     e.holdHours = hold;
     e.winChance = c.winChance;
+    e.flag = glows;  // a Glowing One is with them
     emit(std::move(e));
 }
 
@@ -1691,9 +1795,19 @@ void LogisticsSim::raid(Caravan& c, GameHours when) {
     if (faction.empty() && c.attackerZone >= 0 && static_cast<std::size_t>(c.attackerZone) < threat_.zones().size())
         faction = threat_.zones()[c.attackerZone].faction;  // saves from before v6
 
+    const Doctrine& d = balance_.doctrine(faction);
+    if (d.burnShare > 0.0) {  // fire weapons: part of it burns
+        for (auto& s : c.cargo.stacks()) {
+            const std::uint32_t burnt = std::min(s.count, rng_.stochasticRound(s.count * std::clamp(d.burnShare, 0.0, 1.0)));
+            s.count -= burnt;
+            stats_.weightLostRaids += static_cast<double>(burnt) * s.unitWeight;
+        }
+        c.cargo.compact();
+    }
     LootEntry entry;
     entry.faction = faction;
-    entry.lair = graph_.nearestNode(pos, NodeKind::Lair, faction);
+    // Creatures carry nothing off: the cargo stays where the convoy fell.
+    entry.lair = d.infestation > 0.0 ? kInvalidNode : graph_.nearestNode(pos, NodeKind::Lair, faction);
     entry.pos = entry.lair != kInvalidNode ? graph_.node(entry.lair).pos : pos;
     entry.cargo = c.cargo;
     entry.created = when;
@@ -1956,7 +2070,9 @@ std::optional<Battle> LogisticsSim::assaultBattle(int zone, double minutemen, do
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || plan >= BattlePlan::Count) return std::nullopt;
     const auto& z = zones[static_cast<std::size_t>(zone)];
-    if (z.playerHeld || zoneInBattle(zone) || !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
+    if (z.playerHeld || zoneInBattle(zone) || balance_.doctrine(z.faction).roaming > 0.0 ||
+        !pickTroops(minutemen, synths, manpower_, synths_))
+        return std::nullopt;
     Battle b;
     b.kind = BattleKind::Assault;
     b.zone = zone;
@@ -2003,7 +2119,9 @@ std::optional<Battle> LogisticsSim::diversionBattle(int zone, double minutemen, 
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || plan >= BattlePlan::Count) return std::nullopt;
     const auto& z = zones[static_cast<std::size_t>(zone)];
-    if (z.playerHeld || z.activity <= 0.0 || !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
+    if (z.playerHeld || z.activity <= 0.0 || balance_.doctrine(z.faction).roaming > 0.0 ||
+        !pickTroops(minutemen, synths, manpower_, synths_))
+        return std::nullopt;
     for (const auto& o : battles_)
         if (o.zone == zone && o.kind == BattleKind::Diversion && o.outcome == BattleOutcome::Ongoing) return std::nullopt;
     Battle b;
@@ -2034,7 +2152,8 @@ std::optional<Battle> LogisticsSim::raidBattle(int zone, double minutemen, doubl
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || plan >= BattlePlan::Count) return std::nullopt;
     const auto& z = zones[static_cast<std::size_t>(zone)];
-    if (z.playerHeld || !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
+    if (z.playerHeld || balance_.doctrine(z.faction).roaming > 0.0 || !pickTroops(minutemen, synths, manpower_, synths_))
+        return std::nullopt;
     Battle b;
     b.kind = BattleKind::Raid;
     b.zone = zone;
@@ -2076,8 +2195,9 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
         for (const auto& p : threat_.enemyPosts())
             if (p.node < graph_.nodeCount()) found.emplace_back(distance(graph_.node(p.node).pos, from), nodeId(graph_, p.node));
     } else {
-        for (const auto& z : threat_.zones())
-            if (!z.playerHeld && z.activity > 0.0) found.emplace_back(distance(z.center, from), z.id);
+        for (const auto& z : threat_.zones())  // roamers have no ground to take
+            if (!z.playerHeld && z.activity > 0.0 && balance_.doctrine(z.faction).roaming <= 0.0)
+                found.emplace_back(distance(z.center, from), z.id);
     }
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<std::string> out;
@@ -2865,6 +2985,18 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.str(m.first);
         w.f64(m.second);
     }
+
+    // v15: roaming sectors (deathclaws): where they are now and when they move.
+    std::uint32_t roamers = 0;
+    for (const auto& z : threat_.zones()) roamers += balance_.doctrine(z.faction).roaming > 0.0 ? 1u : 0u;
+    w.u32(roamers);
+    for (const auto& z : threat_.zones()) {
+        if (balance_.doctrine(z.faction).roaming <= 0.0) continue;
+        w.str(z.id);
+        w.f64(z.center.x);
+        w.f64(z.center.y);
+        w.f64(z.roamAt);
+    }
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3253,6 +3385,21 @@ bool LogisticsSim::load(ByteReader& r) {
             diversionMemory_.emplace_back(f, known);
         }
         threat_.rebuild();  // their posts add threat
+    }
+    if (version >= 15) {
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::string id;
+            Vec2 c;
+            double at = 0.0;
+            if (!r.str(id) || !r.f64(c.x) || !r.f64(c.y) || !r.f64(at)) return fail();
+            for (auto& z : threat_.zones())
+                if (z.id == id) {
+                    z.center = c;
+                    z.roamAt = at;
+                }
+        }
+        threat_.rebuild();
     }
 
     if (!r.ok()) return fail();

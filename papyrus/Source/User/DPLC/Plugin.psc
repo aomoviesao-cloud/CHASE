@@ -232,6 +232,9 @@ string Function NodeName(string asNode) global native
 float[] Function NodePosition(string asNode) global native  ; [x, y, z], empty if unknown
 bool Function SetAliasText(Quest akQuest, int aiAliasID, Form akForm) global native  ; name <Alias=...> prints; None clears
 string Function LairWithLootNear(float afX, float afY, float afRadius) global native
+; Cargo creatures left on the road (they carry nothing off): where, then take it.
+float[] Function RoadLootNear(float afX, float afY, float afRadius) global native
+Form[] Function TakeRoadLoot(float afX, float afY, float afRadius) global native  ; counts: LastLootCounts
 Form[] Function TakeLootItems(string asLair) global native
 int[] Function LastLootCounts() global native
 

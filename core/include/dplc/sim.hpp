@@ -153,6 +153,7 @@ enum class EventType : std::uint8_t {
     CheckpointCaptured,   // we took their post: it is ours now; ours = troops manning it
     CheckpointScuttled,   // we blew up our own post; ours = soldiers back to the pool
     DiversionDrawn,       // a feint drew `faction` away from its other sectors for holdHours; zone = the feint
+    ZoneReinfested,       // a sector we took from creatures is theirs again (they crept back); zone, faction
 };
 
 struct SimEvent {
@@ -500,6 +501,13 @@ public:
     // Raided cargo held at a lair; removed from the ledger when taken, because the
     // game layer then places it on real NPCs / in the boss chest.
     Cargo takeLoot(NodeIndex lair);
+    // Cargo creatures left on the road (no lair): the nearest heap within radius of p,
+    // taken from the ledger (the game layer puts it in a bag there). Empty if none.
+    Cargo takeRoadLoot(Vec2 p, double radius, Vec2* where = nullptr);
+    // Where the nearest such heap lies within radius, if any.
+    std::optional<Vec2> roadLootNear(Vec2 p, double radius) const;
+    // Night (Balance::nightFrom .. nightTo, game time): creatures ambush more.
+    bool isNight(GameHours t) const;
     const std::vector<LootEntry>& loot() const { return loot_; }
 
     const std::vector<Caravan>& caravans() const { return caravans_; }
@@ -512,7 +520,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 14;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions
+    static constexpr std::uint32_t kSaveVersion = 15;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -535,6 +543,7 @@ private:
     void stepMemory(double dt);
     void stepCheckpoints();
     void stepEnemyPosts(double dt);
+    void stepCreatures(double dt);  // infestations creep back, nests grow, roamers move
     void markTight(const std::string& faction);
     bool buildEnemyPost(const std::string& faction, bool tight);
     std::optional<Battle> postBattle(const std::string& nodeId, double minutemen, double synths, BattlePlan plan) const;
@@ -629,6 +638,7 @@ private:
     };
     std::vector<DiversionState> diversions_;
     std::vector<std::pair<std::string, double>> diversionMemory_;  // how well each faction knows the trick
+    double growthSinceRebuild_ = 0.0;  // nests: the threat map is rebuilt when they have grown enough
 };
 
 }  // namespace dplc

@@ -360,6 +360,14 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "warTightDays", out.warTightDays, report);
     readNumber(j, "diversionShare", out.diversionShare, report);
     readNumber(j, "diversionHours", out.diversionHours, report);
+    readNumber(j, "glowingAttack", out.glowingAttack, report);
+    readNumber(j, "glowingMorale", out.glowingMorale, report);
+    readNumber(j, "reinfestAt", out.reinfestAt, report);
+    readNumber(j, "roamHours", out.roamHours, report, 1.0);
+    readNumber(j, "roamRange", out.roamRange, report, 1000.0);
+    readNumber(j, "roamPresence", out.roamPresence, report);
+    readNumber(j, "nightFrom", out.nightFrom, report);
+    readNumber(j, "nightTo", out.nightTo, report);
     if (j.contains("checkpointGuardSpots") && j["checkpointGuardSpots"].is_array()) {
         std::vector<Vec2> spots;
         for (const auto& s : j["checkpointGuardSpots"]) {
@@ -456,6 +464,13 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "postsCalm", doc.postsCalm, report);
             readNumber(d, "postsTight", doc.postsTight, report);
             readNumber(d, "postScuttle", doc.postScuttle, report);
+            readNumber(d, "infestation", doc.infestation, report);
+            readNumber(d, "driftPerDay", doc.driftPerDay, report);
+            readNumber(d, "nightMult", doc.nightMult, report);
+            readNumber(d, "growthPerDay", doc.growthPerDay, report);
+            readNumber(d, "glowingChance", doc.glowingChance, report);
+            readNumber(d, "burnShare", doc.burnShare, report);
+            readNumber(d, "roaming", doc.roaming, report);
             bool replaced = false;
             for (auto& existing : out.doctrines) {
                 if (&out.doctrine(faction) == &existing) {

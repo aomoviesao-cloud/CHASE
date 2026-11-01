@@ -1,15 +1,44 @@
 {
   // Hostile influence zones. strength 0..5 = CHASE INDEX at the centre.
-  // Centres are the game's map markers (CK part D, 2026-11-01): Corvega Assembly
-  // Plant, Lexington, Quincy Ruins, Concord (Fallout4.esm).
+  // Centres are the game's map markers (CK part D, 2026-11-01; read from
+  // Fallout4.esm with tools/esm/map_markers.py).
   // "location" and "name" (optional): the LCTN and display name of a sector that has
   // no lair node (IDs from the in-game console, `help <name> 4`).
+  // Creatures (owner's list, 2026-11-01): feral ghouls and mirelurks are infestations
+  // (doctrine in balance.json), deathclaws roam (the centre moves), the Forged burn.
   "zones": [
     {"id": "corvega",   "faction": "raiders",      "center": [-34808, 32128], "radius": 18000, "strength": 4},
-    {"id": "lexington", "faction": "raiders",      "center": [-33030, 41006], "radius": 10000, "strength": 3,
+    {"id": "lexington", "faction": "ghouls",       "center": [-34491, 43176], "radius": 7000,  "strength": 3,
      "location": "Fallout4.esm|0x00024FA8", "name": "Lexington"},
     {"id": "quincy",    "faction": "gunners",      "center": [27462, -85580], "radius": 24000, "strength": 5},
     {"id": "concord",   "faction": "raiders",      "center": [-60286, 72978], "radius": 6000,  "strength": 2,
-     "location": "Fallout4.esm|0x00017E00", "name": "Concord"}
+     "location": "Fallout4.esm|0x00017E00", "name": "Concord"},
+
+    // Feral ghouls
+    {"id": "malden_ghouls",   "faction": "ghouls", "center": [16300, 57600],   "radius": 9000,  "strength": 3, "name": "Malden"},
+    {"id": "wildwood",        "faction": "ghouls", "center": [-11694, 67820],  "radius": 5000,  "strength": 2, "name": "Wildwood Cemetery"},
+    {"id": "mass_pike",       "faction": "ghouls", "center": [-17500, -32850], "radius": 13000, "strength": 3, "name": "Mass Pike Tunnel"},
+    {"id": "kendall",         "faction": "ghouls", "center": [-15165, 9908],   "radius": 5000,  "strength": 3, "name": "Kendall Hospital"},
+    {"id": "mass_bay",        "faction": "ghouls", "center": [19286, -26527],  "radius": 5000,  "strength": 3, "name": "Mass Bay Medical Center"},
+    {"id": "revere_ghouls",   "faction": "ghouls", "center": [57613, 29378],   "radius": 6000,  "strength": 2, "name": "Revere Beach Station"},
+    {"id": "national_guard",  "faction": "ghouls", "center": [39114, 39581],   "radius": 6000,  "strength": 3, "name": "National Guard Training Yard"},
+    {"id": "croup_manor",     "faction": "ghouls", "center": [91189, 37248],   "radius": 5000,  "strength": 3, "name": "Croup Manor"},
+    {"id": "egret_marina",    "faction": "ghouls", "center": [-31166, -62889], "radius": 5000,  "strength": 3, "name": "Egret Tours Marina"},
+    {"id": "kingsport",       "faction": "ghouls", "center": [89558, 59967],   "radius": 5000,  "strength": 2, "name": "Kingsport Lighthouse"},
+    {"id": "glowing_sea",     "faction": "ghouls", "center": [-56092, -78516], "radius": 15000, "strength": 5, "name": "The Glowing Sea"},
+    {"id": "milton_hospital", "faction": "ghouls", "center": [-7838, -58292],  "radius": 5000,  "strength": 2, "name": "Milton General Hospital"},
+
+    // Mirelurks
+    {"id": "murkwater",       "faction": "mirelurks", "center": [5154, -95174],  "radius": 7000,  "strength": 3, "name": "Murkwater"},
+    {"id": "nahant",          "faction": "mirelurks", "center": [92000, 25500],  "radius": 12000, "strength": 3, "name": "Nahant"},
+    {"id": "spectacle",       "faction": "mirelurks", "center": [74771, -59107], "radius": 7000,  "strength": 4, "name": "Spectacle Island"},
+    {"id": "coastal_cottage", "faction": "mirelurks", "center": [69519, 89355],  "radius": 5000,  "strength": 2, "name": "Coastal Cottage"},
+    {"id": "charles_river",   "faction": "mirelurks", "center": [-20066, -8898], "radius": 9000,  "strength": 2, "name": "Charles River"},
+
+    // Deathclaws: no home, the sector wanders the roads (rare, very dangerous).
+    {"id": "deathclaws",      "faction": "deathclaws", "center": [-60286, 72978], "radius": 6000, "strength": 5, "name": "Deathclaw"},
+
+    // The Forged (Saugus Ironworks): raiders with fire weapons.
+    {"id": "forged",          "faction": "forged", "center": [54454, 59023], "radius": 9000, "strength": 4}
   ]
 }

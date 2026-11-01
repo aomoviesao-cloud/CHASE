@@ -36,6 +36,20 @@ struct Doctrine {
     double postsCalm = 0.0;
     double postsTight = 0.0;
     double postScuttle = 0.0;
+    // Creatures (owner's decisions 2026-10-31, "More enemy factions"). infestation (1):
+    // not an army: no counterattacks, settlement attacks or posts, the cargo of a
+    // convoy it beats stays on the road; a sector we took creeps back at driftPerDay
+    // (of strength) unless a post of ours stands in it. nightMult: ambushes at night.
+    // growthPerDay: nests multiply (an untaken sector grows). glowingChance: an ambush
+    // brings a Glowing One. burnShare: cargo burnt in a raid (the Forged). roaming (1):
+    // no home, the sector wanders the roads (deathclaws).
+    double infestation = 0.0;
+    double driftPerDay = 0.0;
+    double nightMult = 1.0;
+    double growthPerDay = 0.0;
+    double glowingChance = 0.0;
+    double burnShare = 0.0;
+    double roaming = 0.0;
 };
 
 // What a checkpoint costs and gives, by the danger of its site (owner's table
@@ -294,7 +308,26 @@ struct Balance {
         {"supermutants", 0.3, 0.0, 0.3, 0.20, 1.5, 0.05},
         {"brotherhood", 0.1, 0.5, 0.5, 0.20, 1.6, 1.0},
         {"institute", 0.2, 0.0, 0.2, 0.15, 1.4, 0.8},
+        //  faction       resid retr rout  atk/d mult learn posts  infest drift night grow  glow  burn roam
+        {"ghouls", 0.2, 0.0, 0.2, 0.0, 1.0, 0.0, 0, 0, 0, 1, 0.10, 2.0, 0.0, 0.15, 0.0, 0},
+        {"mirelurks", 0.2, 0.0, 0.2, 0.0, 1.1, 0.0, 0, 0, 0, 1, 0.10, 1.0, 0.05, 0.0, 0.0, 0},
+        {"deathclaws", 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0, 0, 0, 1, 0.0, 1.5, 0.0, 0.0, 0.0, 1},
+        {"forged", 0.3, 0.0, 0.3, 0.15, 1.3, 0.3, 0, 0, 0, 0, 0.0, 1.0, 0.0, 0.0, 0.5, 0},
     };
+    // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
+    double glowingAttack = 1.5;
+    double glowingMorale = 15.0;
+    // A sector we took from an infestation is theirs again once it has crept back to
+    // reinfestAt (x its strength).
+    double reinfestAt = 0.6;
+    // Roaming factions move every roamHours to a crossroads within roamRange, and are
+    // there (not just passing) roamPresence of the time.
+    double roamHours = 18.0;
+    double roamRange = 30000.0;
+    double roamPresence = 0.4;
+    // Night: from nightFrom to nightTo o'clock (game time).
+    double nightFrom = 20.0;
+    double nightTo = 6.0;
     // Doctrine of a faction (case-insensitive); a neutral default if unknown (below).
 
     // Simulation sub-step, so sleeping 24h gives the same results as playing 24h.

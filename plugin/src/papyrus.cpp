@@ -1863,6 +1863,28 @@ std::vector<RE::TESForm*> TakeLootItems(std::monostate, RE::BSFixedString a_lair
     return out;
 }
 
+// Cargo creatures left on the road: where the nearest heap lies within radius ([x, y]),
+// empty if none.
+std::vector<float> RoadLootNear(std::monostate, float a_x, float a_y, float a_radius) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto at = rt.Sim().roadLootNear({a_x, a_y}, a_radius);
+    return at ? std::vector<float>{static_cast<float>(at->x), static_cast<float>(at->y)} : std::vector<float>{};
+}
+
+// Takes that heap from the ledger (counts: LastLootCounts) for the bag the game puts there.
+std::vector<RE::TESForm*> TakeRoadLoot(std::monostate, float a_x, float a_y, float a_radius) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    rt.LastLoot().clear();
+    std::vector<RE::TESForm*> out;
+    if (!rt.Loaded()) return out;
+    rt.LastLoot() = rt.Sim().takeRoadLoot({a_x, a_y}, a_radius);
+    for (const auto& s : rt.LastLoot().stacks()) out.push_back(RE::TESForm::GetFormByID(s.item));
+    return out;
+}
+
 std::vector<std::int32_t> LastLootCounts(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2069,6 +2091,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     a_vm->BindNativeMethod(kScript, "PlanCheckpointSet", PlanCheckpointSet, false);
     BIND(NoteMod);
     BIND(LairWithLootNear);
+    BIND(RoadLootNear);
+    BIND(TakeRoadLoot);
     BIND(TakeLootItems);
     BIND(LastLootCounts);
     BIND(ThreatReport);

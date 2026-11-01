@@ -46,6 +46,7 @@
     {"id": "neponset", "name": "Neponset Park", "kind": "junction", "pos": [21658, -72891, 1000], "location": "Fallout4.esm|0x00032B40"},
     {"id": "quincy", "name": "Quincy", "kind": "junction", "pos": [29625, -89562, 1048], "location": "Fallout4.esm|0x0005A5DD"},
     {"id": "quincy_lair", "name": "Quincy Ruins", "kind": "lair", "pos": [27462, -85580, 1381], "faction": "gunners", "zone": "quincy", "location": "Fallout4.esm|0x0005A5DD"},
+    {"id": "saugus_lair", "name": "Saugus Ironworks", "kind": "lair", "pos": [54454, 59023, 1944], "faction": "forged", "zone": "forged", "location": "Fallout4.esm|0x00042193"},
     {"id": "sanctuary", "name": "Sanctuary Hills", "kind": "settlement", "pos": [-79048, 89587, 7846], "form": "Fallout4.esm|0x000250FE", "location": "Fallout4.esm|0x0001F228"},
     {"id": "red_rocket", "name": "Red Rocket Truck Stop", "kind": "settlement", "pos": [-70384, 79520, 7360], "form": "Fallout4.esm|0x00054BAE", "location": "Fallout4.esm|0x00024FAB"},
     {"id": "starlight", "name": "Starlight Drive-In", "kind": "settlement", "pos": [-40650, 60418, 3906], "form": "Fallout4.esm|0x0001D0E2", "location": "Fallout4.esm|0x00024F96"},
@@ -154,6 +155,8 @@
     {"a": "andrew_station", "b": "dorchester", "road": "street"},
     {"a": "dorchester", "b": "castle", "road": "street"},
     {"a": "quincy", "b": "quincy_lair", "road": "street"},
+    {"a": "lynn", "b": "saugus_lair", "road": "street"},
+    {"a": "national_guard", "b": "saugus_lair", "road": "dirt"},
     {"a": "quincy", "b": "warwick_homestead", "road": "dirt"},
     {"a": "castle", "b": "warwick_homestead", "road": "dirt"},
     {"a": "warwick_homestead", "b": "spectacle_island", "road": "rubble"}

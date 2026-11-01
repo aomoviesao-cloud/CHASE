@@ -2355,6 +2355,114 @@ TEST(gunner_checkpoints_detours_capture_scuttle_and_feints) {
     CHECK(restored.threat().edgeThreat(abEdge) == saved.threat().edgeThreat(abEdge));
 }
 
+TEST(creatures_ghouls_mirelurks_deathclaws_forged) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    auto zone = [](const char* id, const char* faction, Vec2 c, double strength) {
+        InfluenceZone z;
+        z.id = id;
+        z.faction = faction;
+        z.center = c;
+        z.radius = 15000;
+        z.strength = strength;
+        return z;
+    };
+
+    // Ghouls beat a convoy: the cargo stays on the road, nobody's lair gets it.
+    LogisticsSim sim(g, b, 21);
+    sim.threat().zones().push_back(zone("lex_ghouls", "ghouls", {40000, 0}, 5.0));
+    sim.threat().rebuild();
+    auto o = order("sanctuary", "depot", someCargo());
+    o.escortPower = 0.0;
+    CHECK(sim.dispatch(o));
+    bool raided = false;
+    for (int h = 0; h < 48 && !raided; ++h) {
+        sim.advance(1.0);
+        for (const auto& e : sim.drainEvents()) raided |= e.type == EventType::Raided && e.node == kInvalidNode;
+    }
+    CHECK(raided);
+    const auto heap = sim.roadLootNear({40000, 0}, 30000.0);
+    CHECK(heap.has_value());
+    Vec2 where;
+    CHECK(!sim.takeRoadLoot(*heap, 100.0, &where).empty());
+    CHECK(!sim.roadLootNear({40000, 0}, 30000.0));
+
+    // Night: from 20:00 to 06:00 game time.
+    CHECK(sim.isNight(22.0) && sim.isNight(24.0 * 3 + 2.0) && !sim.isNight(12.0) && !sim.isNight(24.0 + 6.0));
+
+    // A ghoul sector we took creeps back to them, unless a post of ours stands in it.
+    LogisticsSim drift(g, b, 22);
+    drift.threat().zones().push_back(zone("lex_ghouls", "ghouls", {40000, 0}, 4.0));
+    drift.threat().zones()[0].playerHeld = true;
+    drift.threat().zones()[0].modifier = b.doctrine("ghouls").residual;
+    drift.threat().rebuild();
+    LogisticsSim guarded = drift;
+    guarded.returnTroops(5.0);
+    CHECK(guarded.addCheckpoint("bridge", 1.0, 2.0));
+    drift.advance(24.0 * 3.0);
+    CHECK(drift.threat().zones()[0].playerHeld);
+    drift.advance(24.0 * 3.0);  // 0.2 + 0.1 a day reaches 0.6 on day 4
+    CHECK(!drift.threat().zones()[0].playerHeld);
+    bool back = false;
+    for (const auto& e : drift.drainEvents()) back |= e.type == EventType::ZoneReinfested;
+    CHECK(back);
+    guarded.advance(24.0 * 6.0);
+    CHECK(guarded.threat().zones()[0].playerHeld);
+    // They never counterattack nor build posts.
+    CHECK(b.doctrine("ghouls").attackPerDay == 0.0 && b.doctrine("ghouls").postsCalm == 0.0);
+
+    // Mirelurk nests multiply while nobody burns them out.
+    LogisticsSim nests(g, b, 23);
+    nests.threat().zones().push_back(zone("river_lurks", "mirelurks", {40000, 0}, 2.0));
+    nests.updateZoneActivity();
+    const double before = nests.threat().zones()[0].modifier;
+    nests.advance(24.0 * 4.0);
+    CHECK(nests.threat().zones()[0].modifier > before + 0.15);
+
+    // Deathclaws roam: their sector moves to a crossroads, is never an order target,
+    // and its place is saved.
+    LogisticsSim roam(g, b, 24);
+    roam.threat().zones().push_back(zone("deathclaws", "deathclaws", {0, 0}, 5.0));
+    roam.updateZoneActivity();
+    roam.advance(1.0);
+    bool onNode = false;
+    for (NodeIndex n = 0; n < g.nodeCount(); ++n)
+        onNode |= distance(g.node(n).pos, roam.threat().zones()[0].center) < 1.0 && g.node(n).kind != NodeKind::Settlement;
+    CHECK(onNode);
+    CHECK(roam.orderTargets(LogisticsSim::OrderKind::Assault, {0, 0}).empty());
+    roam.returnTroops(10.0);
+    CHECK(!roam.orderAssault(0, 10.0, 0.0, BattlePlan::Frontal));
+    ByteWriter w;
+    roam.save(w);
+    LogisticsSim restored(g, b, 25);
+    restored.threat().zones().push_back(zone("deathclaws", "deathclaws", {0, 0}, 5.0));
+    ByteReader r(w.data());
+    CHECK(restored.load(r) && r.atEnd());
+    CHECK(distance(restored.threat().zones()[0].center, roam.threat().zones()[0].center) < 1e-6);
+
+    // The Forged burn part of what they take; the rest goes to their lair as usual.
+    RoadGraph fg = makeGraph();
+    fg.addNode({"forge", "Ironworks", NodeKind::Lair, {40000, 5000}, 0.0, "", "forged"});
+    fg.addEdge("bridge", "forge", RoadKind::Dirt);
+    LogisticsSim forged(fg, b, 26);
+    forged.threat().zones().push_back(zone("forged", "forged", {40000, 0}, 5.0));
+    forged.threat().rebuild();
+    auto fo = order("sanctuary", "depot", someCargo(1000, 10));
+    fo.escortPower = 0.0;
+    std::uint32_t taken = 0;
+    for (int convoy = 0; convoy < 20 && taken == 0; ++convoy) {  // until one is beaten
+        CHECK(forged.dispatch(fo));
+        for (int h = 0; h < 24 && taken == 0; ++h) {
+            forged.advance(1.0);
+            for (const auto& e : forged.drainEvents())
+                if (e.type == EventType::Raided) taken = e.cargo.countOf(CargoCategory::Ammo) + 1;
+        }
+    }
+    CHECK(taken > 0 && taken < 1000 * 0.75);  // about half of what survived the road burnt
+    CHECK(!forged.loot().empty() && forged.loot()[0].lair == fg.find("forge"));
+}
+
 TEST(marked_road_heading_turns_the_checkpoint_set) {
     // A heading marked in game wins over the straight line to the next node.
     const std::string roads = R"({"nodes": [

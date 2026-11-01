@@ -104,6 +104,7 @@ int EVENT_ENEMY_POST_GONE = 28 Const
 int EVENT_CHECKPOINT_CAPTURED = 29 Const
 int EVENT_CHECKPOINT_SCUTTLED = 30 Const
 int EVENT_DIVERSION_DRAWN = 31 Const
+int EVENT_ZONE_REINFESTED = 32 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
@@ -131,6 +132,7 @@ int INST308_NUCLEAR_FAMILY = 0x000BAD00 Const  ; the player becomes Director
 ObjectReference SOSMarker  ; placed at the first SOS, then moved for every later one
 int ActiveSOS = 0
 string ActiveSOSFaction = ""
+bool ActiveSOSGlowing = false  ; a Glowing One leads the creatures
 bool ActiveSOSEngaged = false
 Actor[] SpawnedAttackers
 Actor[] SpawnedConvoy
@@ -230,6 +232,7 @@ Event OnTimer(int aiTimerID)
     ProcessEvents()
     UpdateActiveSOS()
     CheckLairs()
+    CheckRoadLoot()
     CheckSweep()
     CheckOccupied()
     CheckDefense()
@@ -263,7 +266,11 @@ Function ProcessEvents()
             endif
         elseif type == EVENT_RAIDED
             string who = DPLC:Plugin.EventFaction(i)
-            Debug.Notification("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
+            if DPLC:Plugin.EventNodeId(i) == ""  ; creatures carry nothing off
+                Debug.Notification("Convoy #" + convoy + " was overrun by " + who + ". The cargo lies on the road.")
+            else
+                Debug.Notification("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
+            endif
             if DPLC:Plugin.EventFlag(i)
                 Debug.Notification("Convoy #" + convoy + "'s escort broke and ran.")
             endif
@@ -295,6 +302,8 @@ Function ProcessEvents()
             Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " is ready.")
         elseif type >= EVENT_ENEMY_POST_BUILT && type <= EVENT_DIVERSION_DRAWN
             OnPostEvent(i, type)
+        elseif type == EVENT_ZONE_REINFESTED
+            Debug.Notification(DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i)) + ": the " + DPLC:Plugin.EventFaction(i) + " are back.")
         endif
         i += 1
     endwhile
@@ -435,6 +444,10 @@ Function OnAmbush(int i, int aiConvoy)
     CleanupSpawns()
     ActiveSOS = aiConvoy
     ActiveSOSFaction = DPLC:Plugin.EventFaction(i)
+    ActiveSOSGlowing = DPLC:Plugin.EventFlag(i)
+    if ActiveSOSGlowing
+        Debug.Notification("Convoy #" + aiConvoy + ": a Glowing One is with them!")
+    endif
     ActiveSOSEngaged = false
 
     if SOSMarker
@@ -538,6 +551,33 @@ Function UpdateActiveSOS()
     endif
 EndFunction
 
+; The leveled enemy of a faction: the quest's properties for the three armies, the
+; creatures and the Forged straight from Fallout4.esm (no CK change).
+ActorBase Function EnemyBase(string asFaction)
+    int id = 0
+    if asFaction == "gunners"
+        return LvlGunner
+    elseif asFaction == "supermutants"
+        return LvlSuperMutant
+    elseif asFaction == "ghouls"
+        id = 0x0022B62D  ; LvlFeralGhoulNoLegendary
+    elseif asFaction == "mirelurks"
+        id = 0x0019DDD9  ; LvlMirelurkAll
+    elseif asFaction == "deathclaws"
+        id = 0x00239FB0  ; LvlDeathclaw_LevelGated
+    elseif asFaction == "forged"
+        id = 0x0002A664  ; LvlForgedAggro
+    endif
+    ActorBase base = None
+    if id != 0
+        base = Game.GetFormFromFile(id, "Fallout4.esm") as ActorBase
+    endif
+    if !base
+        base = LvlRaider
+    endif
+    return base
+EndFunction
+
 Function SpawnFight()
     SpawnedAttackers = new Actor[0]
     SpawnedConvoy = new Actor[0]
@@ -548,17 +588,24 @@ Function SpawnFight()
     SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
     SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
 
-    ActorBase attacker = LvlRaider
-    if ActiveSOSFaction == "gunners"
-        attacker = LvlGunner
-    elseif ActiveSOSFaction == "supermutants"
-        attacker = LvlSuperMutant
-    endif
+    ActorBase attacker = EnemyBase(ActiveSOSFaction)
     int n = Utility.RandomInt(AttackersMin, AttackersMax)
+    if ActiveSOSFaction == "deathclaws"
+        n = 1  ; one is plenty
+    elseif ActiveSOSFaction == "ghouls"
+        n += 3  ; a swarm
+    endif
     int k = 0
     while k < n
         ; Spread attackers around the convoy so they come from cover, not on top of it.
-        Actor a = SOSMarker.PlaceActorAtMe(attacker)
+        ActorBase who = attacker
+        if k == 0 && ActiveSOSGlowing
+            who = Game.GetFormFromFile(0x000B7ED3, "Fallout4.esm") as ActorBase  ; LvlFeralGhoulGlowingOneAggro1024
+            if !who
+                who = attacker
+            endif
+        endif
+        Actor a = SOSMarker.PlaceActorAtMe(who)
         if a
             float angle = Utility.RandomFloat(0.0, 360.0)
             float dist = Utility.RandomFloat(1200.0, 2200.0)
@@ -1037,12 +1084,7 @@ Function StartDefenseFight()
         return  ; next tick, once the cell is loaded
     endif
     string enemy = DPLC:Plugin.SettlementEnemy(DefendNode)
-    ActorBase base = LvlRaider
-    if enemy == "gunners"
-        base = LvlGunner
-    elseif enemy == "supermutants"
-        base = LvlSuperMutant
-    endif
+    ActorBase base = EnemyBase(enemy)
     int n = Math.Ceiling(DPLC:Plugin.SettlementAttackers(DefendNode))
     if n < ATTACKERS_MIN
         n = ATTACKERS_MIN
@@ -1181,12 +1223,7 @@ Function StartOccupierFight(string asNode)
         return  ; next tick, once the cell is loaded
     endif
     string enemy = DPLC:Plugin.SettlementEnemy(asNode)
-    ActorBase base = LvlRaider
-    if enemy == "gunners"
-        base = LvlGunner
-    elseif enemy == "supermutants"
-        base = LvlSuperMutant
-    endif
+    ActorBase base = EnemyBase(enemy)
     int n = Math.Ceiling(DPLC:Plugin.Occupiers(asNode))
     if n < OCCUPIERS_MIN
         n = OCCUPIERS_MIN
@@ -2662,6 +2699,43 @@ string Function LairAtLocation(Location akLoc)
         i += 1
     endwhile
     return ""
+EndFunction
+
+; ---------------------------------------------------------------- cargo on the road
+; Creatures carry nothing off: what a convoy beaten by ghouls, mirelurks or a
+; deathclaw carried waits where it fell. When the player comes near, it is put in a
+; bag on the ground there (the bag goes when the cell unloads).
+float RoadLootRadius = 2500.0 Const
+ObjectReference RoadLootCursor
+
+Function CheckRoadLoot()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    if !ws || ws.GetFormID() != 0x3C
+        return
+    endif
+    float[] at = DPLC:Plugin.RoadLootNear(player.GetPositionX(), player.GetPositionY(), RoadLootRadius)
+    if at.Length < 2
+        return
+    endif
+    Form bagForm = Game.GetFormFromFile(0x0000000E, "Fallout4.esm")  ; LootBag
+    RoadLootCursor = SetMarker(RoadLootCursor)
+    if !bagForm || !RoadLootCursor
+        return
+    endif
+    RoadLootCursor.SetPosition(at[0], at[1], player.GetPositionZ())
+    RoadLootCursor.MoveToNearestNavmeshLocation()
+    Form[] items = DPLC:Plugin.TakeRoadLoot(at[0], at[1], 50.0)
+    int[] counts = DPLC:Plugin.LastLootCounts()
+    ObjectReference bag = RoadLootCursor.PlaceAtMe(bagForm, 1, false, false, true)
+    int i = 0
+    while bag && i < items.Length && i < counts.Length
+        if items[i] && counts[i] > 0
+            bag.AddItem(items[i], counts[i], true)
+        endif
+        i += 1
+    endwhile
+    Debug.Notification("C.H.A.S.E.: the lost convoy's cargo is near.")
 EndFunction
 
 ; ---------------------------------------------------------------- raided gear

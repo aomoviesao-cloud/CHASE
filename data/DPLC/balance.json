@@ -146,6 +146,18 @@
   "warTightDays": 5,
   "diversionShare": 0.3,
   "diversionHours": 12,
+  // Creatures: a Glowing One makes the attack x glowingAttack and costs the escort
+  // glowingMorale; a taken infested sector is theirs again at reinfestAt; roamers move
+  // every roamHours within roamRange and are really there roamPresence of the time;
+  // night runs from nightFrom to nightTo o'clock.
+  "glowingAttack": 1.5,
+  "glowingMorale": 15,
+  "reinfestAt": 0.6,
+  "roamHours": 18,
+  "roamRange": 30000,
+  "roamPresence": 0.4,
+  "nightFrom": 20,
+  "nightTo": 6,
   "checkpointFactions": {
     "gunners": {"soldier": "0x0022B62F", "swap": {"0x0016BD74": "0", "0x0021C948": "0x0021C962"}}
   },
@@ -264,6 +276,18 @@
     "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8},
     "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2,
                      "postsCalm": 2, "postsTight": 4, "postScuttle": 0.5},
+    // Creatures (owner's decisions 2026-10-31): infestation 1 = no counterattacks or
+    // posts, cargo stays on the road, a taken sector creeps back at driftPerDay unless
+    // a post of ours stands in it; nightMult: ambushes at night; growthPerDay: nests
+    // multiply; glowingChance: a Glowing One; burnShare: cargo burnt; roaming 1: no home.
+    "ghouls":       {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "learning": 0,
+                     "infestation": 1, "driftPerDay": 0.1, "nightMult": 2.0, "glowingChance": 0.15},
+    "mirelurks":    {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "attackMult": 1.1, "learning": 0,
+                     "infestation": 1, "driftPerDay": 0.1, "growthPerDay": 0.05},
+    "deathclaws":   {"residual": 0, "routResidual": 0, "attackPerDay": 0, "attackMult": 2.0, "learning": 0,
+                     "infestation": 1, "nightMult": 1.5, "roaming": 1},
+    "forged":       {"residual": 0.3, "routResidual": 0.3, "attackPerDay": 0.15, "attackMult": 1.3, "learning": 0.3,
+                     "burnShare": 0.5},
     "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5}
   },
   "maxStepHours": 0.25,
