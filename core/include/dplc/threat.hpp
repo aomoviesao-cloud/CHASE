@@ -43,6 +43,10 @@ struct Checkpoint {
     bool automatic = false;  // built by C.H.A.S.E. (automatic checkpoints), saved v11
     GameHours quietSince = -1.0;  // automatic: its roads quiet since then, -1 = not quiet
     bool mothballed = false;  // automatic, roads quiet: the post stands, nobody mans it (v12)
+    bool building = false;    // the construction convoy arrived; ready at readyAt (v13)
+    GameHours readyAt = 0.0;
+    // Only a finished, manned post covers roads, warns, relays, spots and gets raided.
+    bool manned() const { return !mothballed && !building; }
 };
 
 // Result of sampling a point: how dangerous and who is responsible.

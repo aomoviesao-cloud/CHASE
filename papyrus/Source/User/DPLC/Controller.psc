@@ -88,6 +88,8 @@ int EVENT_UPRISING_CRUSHED = 21 Const
 int EVENT_ARTILLERY_FIRED = 22 Const
 int EVENT_CHECKPOINT_MOTHBALLED = 23 Const
 int EVENT_CHECKPOINT_REMANNED = 24 Const
+int EVENT_CHECKPOINT_BUILDING = 25 Const
+int EVENT_CHECKPOINT_BUILT = 26 Const
 ; A gun shell is this much steel at the artillery node's workbench (The Castle).
 int SHELL_STEEL = 5 Const
 int STEEL_ID = 0x000731A4 Const
@@ -178,7 +180,8 @@ Function Boot()
         string node = DefendNode
         StartDefense(node, NodeLocation(node))  ; aliases are empty after a quest restart
     endif
-    TicksToRecruit = 0  ; refresh recruiting at the first tick after a load
+    UpdateRecruitment()  ; owned settlements are not saved: known before any holotape order
+    TicksToRecruit = RECRUIT_EVERY_TICKS
     GiveHolotape()
     StartTimer(TickSeconds, TickTimer)
 EndFunction
@@ -274,6 +277,10 @@ Function ProcessEvents()
             Debug.Notification("Roads quiet: " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " post unmanned.")
         elseif type == EVENT_CHECKPOINT_REMANNED
             Debug.Notification("Enemy back: " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " post manned again.")
+        elseif type == EVENT_CHECKPOINT_BUILDING
+            Debug.Notification("Convoy #" + convoy + " is building the checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + ".")
+        elseif type == EVENT_CHECKPOINT_BUILT
+            Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " is ready.")
         endif
         i += 1
     endwhile
@@ -1445,13 +1452,11 @@ EndFunction
 
 ; ---------------------------------------------------------------- chosen and automatic checkpoints
 ; Owner's decisions 2026-11-01 (docs/PHASE2_DESIGN.md "Automatic checkpoints"): the
-; player picks a chokepoint on the holotape and builds it from anywhere, or C.H.A.S.E.
+; player picks a chokepoint on the holotape and orders it from anywhere, or C.H.A.S.E.
 ; builds by itself (switch, off on a new install). Either way one of the nearest owned
-; settlements pays from its workbench; components inside junk count.
-int CHECKPOINT_MATERIAL = 10 Const
-int C_WOOD_ID = 0x0001FAC2 Const      ; Fallout4.esm components (CMPO)
-int C_STEEL_ID = 0x0001FABD Const
-int C_CONCRETE_ID = 0x0005A0C4 Const
+; settlements pays from its workbench (components inside junk count) and a
+; construction convoy carries the materials there as scrap; it can be ambushed. The
+; size of the post (and its cost) follows the site's danger (balance.json tiers).
 string[] SiteIds
 int SiteIndex = 0
 
@@ -1459,19 +1464,28 @@ Component Function CheckpointComponent(int aiID)
     return Game.GetFormFromFile(aiID, "Fallout4.esm") as Component
 EndFunction
 
-; The nearest supplier whose workbench holds the materials, "" if none.
+bool Function HasMaterials(ObjectReference akBench, int[] aiParts, int[] aiCounts)
+    int k = 0
+    while k < aiParts.Length
+        Component part = CheckpointComponent(aiParts[k])
+        if !part || akBench.GetComponentCount(part) < aiCounts[k]
+            return false
+        endif
+        k += 1
+    endwhile
+    return true
+EndFunction
+
+; The nearest supplier whose workbench holds the tier's materials, "" if none.
 string Function CheckpointPayer(string asSite)
-    Component wood = CheckpointComponent(C_WOOD_ID)
-    Component steel = CheckpointComponent(C_STEEL_ID)
-    Component concrete = CheckpointComponent(C_CONCRETE_ID)
-    if !wood || !steel || !concrete
-        return ""
-    endif
+    int tier = DPLC:Plugin.SiteTier(asSite)
+    int[] parts = DPLC:Plugin.TierComponents(tier)
+    int[] counts = DPLC:Plugin.TierCounts(tier)
     string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
     int i = 0
     while i < suppliers.Length
         ObjectReference bench = NodeRef(suppliers[i])
-        if bench && bench.GetComponentCount(wood) >= CHECKPOINT_MATERIAL && bench.GetComponentCount(steel) >= CHECKPOINT_MATERIAL && bench.GetComponentCount(concrete) >= CHECKPOINT_MATERIAL
+        if bench && HasMaterials(bench, parts, counts)
             return suppliers[i]
         endif
         i += 1
@@ -1479,13 +1493,58 @@ string Function CheckpointPayer(string asSite)
     return ""
 EndFunction
 
-Function PayCheckpoint(string asPayer)
+; "Wood 25, Steel 20, ..." for a tier.
+string Function MaterialsText(int aiTier)
+    int[] parts = DPLC:Plugin.TierComponents(aiTier)
+    int[] counts = DPLC:Plugin.TierCounts(aiTier)
+    string text = ""
+    int k = 0
+    while k < parts.Length
+        Component part = CheckpointComponent(parts[k])
+        if k > 0
+            text += ", "
+        endif
+        if part
+            text += part.GetName() + " " + counts[k]
+        endif
+        k += 1
+    endwhile
+    return text
+EndFunction
+
+; Takes the materials from the payer's workbench and sends the construction convoy
+; with them as scrap. The convoy id, or <= 0 if refused (the materials go back).
+int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic)
+    int tier = DPLC:Plugin.SiteTier(asSite)
     ObjectReference bench = NodeRef(asPayer)
-    if bench
-        bench.RemoveComponents(CheckpointComponent(C_WOOD_ID), CHECKPOINT_MATERIAL, true)
-        bench.RemoveComponents(CheckpointComponent(C_STEEL_ID), CHECKPOINT_MATERIAL, true)
-        bench.RemoveComponents(CheckpointComponent(C_CONCRETE_ID), CHECKPOINT_MATERIAL, true)
+    if tier < 0 || !bench
+        return 0
     endif
+    float troops = DPLC:Plugin.TierTroops(tier) as float
+    int[] parts = DPLC:Plugin.TierComponents(tier)
+    int[] scraps = DPLC:Plugin.TierScraps(tier)
+    int[] counts = DPLC:Plugin.TierCounts(tier)
+    Form[] items = new Form[0]
+    int k = 0
+    while k < parts.Length
+        bench.RemoveComponents(CheckpointComponent(parts[k]), counts[k], true)
+        items.Add(Game.GetFormFromFile(scraps[k], "Fallout4.esm"))
+        k += 1
+    endwhile
+    float bonus = DPLC:Plugin.RecruitBonus()
+    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, Game.GetPlayer().GetLevel(), bonus, 0.0)
+    float morale = DPLC:Plugin.EscortMorale(troops, 0.0, 0.0, 0.0, bonus, 0.0)
+    int id = DPLC:Plugin.DispatchBuild(asPayer, asSite, power, morale, items, counts, abAutomatic)
+    if id <= 0
+        k = 0
+        while k < items.Length
+            if items[k]
+                bench.AddItem(items[k], counts[k], true)
+            endif
+            k += 1
+        endwhile
+    endif
+    return id
 EndFunction
 
 ; Every tick; the plugin answers "" except about once a day while the switch is on.
@@ -1499,9 +1558,9 @@ Function CheckAutoCheckpoint()
         DPLC:Plugin.NoteDiagnostic("Auto checkpoint at " + site + ": no workbench nearby has the materials")
         return
     endif
-    if DPLC:Plugin.AddAutoCheckpoint(site) > 0
-        PayCheckpoint(payer)
-        Debug.Notification("C.H.A.S.E. set up a checkpoint at " + DPLC:Plugin.NodeName(site) + ".")
+    int id = SendBuildConvoy(site, payer, true)
+    if id > 0
+        Debug.Notification("C.H.A.S.E.: convoy #" + id + " to build at " + DPLC:Plugin.NodeName(site) + ".")
         Debug.Notification("Materials from " + DPLC:Plugin.NodeName(payer) + ".")
     endif
 EndFunction
@@ -1536,15 +1595,18 @@ Function ShowSite()
         text += "None: every chokepoint is held.\n"
     else
         ShowMarker(PlaceOrderMarker(DPLC:Plugin.NodePosition(site)), NodeLocation(site))  ; roads.json "location" names it
+        int tier = DPLC:Plugin.SiteTier(site)
         text += DPLC:Plugin.NodeName(site) + " (" + (SiteIndex + 1) + " of " + SiteIds.Length + ")\n"
-        text += "Danger: " + DPLC:Plugin.SiteDanger(site) + "\n"
+        text += "Danger " + DPLC:Plugin.SiteDanger(site) + ": " + DPLC:Plugin.TierName(tier) + "\n"
+        text += "Needs: " + MaterialsText(tier) + "\n"
         string payer = CheckpointPayer(site)
         if payer == ""
-            text += "Materials: no workbench nearby has " + CHECKPOINT_MATERIAL + " wood, steel and concrete.\n"
+            text += "No workbench nearby has all of it.\n"
         else
-            text += "Materials from: " + DPLC:Plugin.NodeName(payer) + "\n"
+            text += "From: " + DPLC:Plugin.NodeName(payer) + "\n"
         endif
-        text += "Soldiers: " + DPLC:Plugin.CheckpointTroops() + " (pool " + (DPLC:Plugin.Manpower() as int) + ")\n"
+        text += "Soldiers: " + DPLC:Plugin.TierTroops(tier) + " (pool " + (DPLC:Plugin.Manpower() as int) + ")\n"
+        text += "By convoy, then " + (DPLC:Plugin.CheckpointBuildHours() as int) + " h to build.\n"
     endif
     text += "Automatic checkpoints: " + autoText + " (" + DPLC:Plugin.AutoCheckpointCount() + " built)"
     Debug.MessageBox(text)
@@ -1556,33 +1618,33 @@ Function HoloBuildSite()
         HoloNextSite()
         return
     endif
-    int troops = DPLC:Plugin.CheckpointTroops()
+    int troops = DPLC:Plugin.TierTroops(DPLC:Plugin.SiteTier(site))
     if DPLC:Plugin.Manpower() < troops as float
-        Debug.MessageBox("A checkpoint needs " + troops + " soldiers. None to spare.")
+        Debug.MessageBox("This checkpoint needs " + troops + " soldiers. Not enough to spare.")
         return
     endif
     string payer = CheckpointPayer(site)
     if payer == ""
-        Debug.MessageBox("No workbench near " + DPLC:Plugin.NodeName(site) + " has " + CHECKPOINT_MATERIAL + " wood, steel and concrete.")
+        Debug.MessageBox("No workbench near " + DPLC:Plugin.NodeName(site) + " has the materials.")
         return
     endif
-    if DPLC:Plugin.AddCheckpoint(site, 1.0, troops as float) <= 0
-        Debug.MessageBox("C.H.A.S.E.: " + DPLC:Plugin.NodeName(site) + " is already held.")
+    int id = SendBuildConvoy(site, payer, false)
+    if id <= 0
+        Debug.MessageBox("C.H.A.S.E.: cannot send the convoy (site taken, or no road).")
         return
     endif
-    PayCheckpoint(payer)
     HoloClearMarker()
     SiteIds = new string[0]  ; the next "Next site" starts from the most dangerous again
-    Debug.MessageBox("Checkpoint established at " + DPLC:Plugin.NodeName(site) + ".\nMaterials from " + DPLC:Plugin.NodeName(payer) + ", " + troops + " soldiers posted.")
+    Debug.MessageBox("Construction convoy #" + id + " left " + DPLC:Plugin.NodeName(payer) + " for " + DPLC:Plugin.NodeName(site) + ".\n" + troops + " soldiers. Then " + (DPLC:Plugin.CheckpointBuildHours() as int) + " h to build.")
 EndFunction
 
 Function HoloToggleAutoCheckpoints()
     bool on = !DPLC:Plugin.AutoCheckpoints()
     DPLC:Plugin.SetAutoCheckpoints(on)
     if on
-        Debug.MessageBox("Automatic checkpoints: ON.\nC.H.A.S.E. builds at most one a day on the most dangerous chokepoint, with materials from a nearby workbench.")
+        Debug.MessageBox("Automatic checkpoints: ON.\nAt most one a day, on the most dangerous chokepoint: a convoy brings materials from a nearby workbench.")
     else
-        Debug.MessageBox("Automatic checkpoints: OFF.\nThe ones already built stay until their roads are quiet.")
+        Debug.MessageBox("Automatic checkpoints: OFF.\nThe ones already built stay; quiet ones are left unmanned.")
     endif
 EndFunction
 

@@ -250,12 +250,74 @@ std::int32_t AddCheckpoint(std::monostate, RE::BSFixedString a_node, float a_str
 
 // Checkpoints the player picks from the holotape or C.H.A.S.E. builds by itself
 // (docs/PHASE2_DESIGN.md "Automatic checkpoints"); the game layer pays the materials.
-std::int32_t AddAutoCheckpoint(std::monostate, RE::BSFixedString a_node) {
+// Tiers by the site's danger (balance.json "checkpointTiers"); materials are
+// Fallout4.esm form ids: the workbench component and the scrap the convoy carries.
+std::int32_t SiteTier(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    if (!rt.Loaded()) return 0;
-    auto id = rt.Sim().addCheckpoint(a_node.c_str(), 1.0, rt.Sim().balance().checkpointTroops, true);
-    return id ? static_cast<std::int32_t>(*id) : 0;
+    return rt.Loaded() ? rt.Sim().siteTier(a_node.c_str()) : -1;
+}
+
+const CheckpointTier* TierAt(std::int32_t a_tier) {
+    const auto& tiers = Runtime::Get().BalanceData().checkpointTiers;
+    return a_tier >= 0 && static_cast<std::size_t>(a_tier) < tiers.size() ? &tiers[static_cast<std::size_t>(a_tier)]
+                                                                           : nullptr;
+}
+
+RE::BSFixedString TierName(std::monostate, std::int32_t a_tier) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* t = TierAt(a_tier);
+    return t ? t->name.c_str() : "";
+}
+
+std::int32_t TierTroops(std::monostate, std::int32_t a_tier) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* t = TierAt(a_tier);
+    return t ? t->troops : 0;
+}
+
+// 0 components, 1 scrap items, 2 counts.
+std::vector<std::int32_t> TierColumn(std::int32_t a_tier, int a_column) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    std::vector<std::int32_t> out;
+    if (const auto* t = TierAt(a_tier))
+        for (const auto& m : t->materials)
+            out.push_back(static_cast<std::int32_t>(a_column == 0 ? m.component : a_column == 1 ? m.scrap : m.count));
+    return out;
+}
+std::vector<std::int32_t> TierComponents(std::monostate, std::int32_t a_tier) { return TierColumn(a_tier, 0); }
+std::vector<std::int32_t> TierScraps(std::monostate, std::int32_t a_tier) { return TierColumn(a_tier, 1); }
+std::vector<std::int32_t> TierCounts(std::monostate, std::int32_t a_tier) { return TierColumn(a_tier, 2); }
+
+float CheckpointBuildHours(std::monostate) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    return static_cast<float>(Runtime::Get().BalanceData().checkpointBuildHours);
+}
+
+// The construction convoy from the paying settlement; returns the convoy id, or
+// -(DispatchError) if refused (5 the site is taken).
+std::int32_t DispatchBuild(std::monostate, RE::BSFixedString a_origin, RE::BSFixedString a_site, float a_escortPower,
+                           float a_morale, std::vector<RE::TESForm*> a_items, std::vector<std::int32_t> a_counts,
+                           bool a_automatic) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -100;
+    DispatchOrder order;
+    order.label = a_automatic ? "Checkpoint (C.H.A.S.E.)" : "Checkpoint";
+    order.originId = a_origin.c_str();
+    order.carrier = CarrierKind::Brahmin;
+    order.carrierCount = 1;
+    order.escortPower = a_escortPower;
+    order.morale = a_morale;
+    for (std::size_t i = 0; i < a_items.size() && i < a_counts.size(); ++i) {
+        RE::TESForm* form = a_items[i];
+        if (!form || a_counts[i] <= 0) continue;
+        order.cargo.add({form->GetFormID(), CategoryOf(form), WeightOf(form), static_cast<std::uint32_t>(a_counts[i])});
+    }
+    const auto result = rt.Sim().dispatchBuild(order, a_site.c_str(), a_automatic);
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    if (!result) return -static_cast<std::int32_t>(result.error);
+    return static_cast<std::int32_t>(result.id);
 }
 
 std::vector<RE::BSFixedString> CheckpointSites(std::monostate) {
@@ -280,12 +342,6 @@ std::vector<RE::BSFixedString> CheckpointSuppliers(std::monostate, RE::BSFixedSt
     if (!rt.Loaded()) return out;
     for (const auto& id : rt.Sim().checkpointSuppliers(a_node.c_str())) out.emplace_back(id.c_str());
     return out;
-}
-
-std::int32_t CheckpointTroops(std::monostate) {
-    auto& rt = Runtime::Get();
-    std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? rt.Sim().balance().checkpointTroops : 2;
 }
 
 void SetAutoCheckpoints(std::monostate, bool a_on) {
@@ -1512,11 +1568,17 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ResolveByPlayer);
     BIND(SetSOSDistance);
     BIND(AddCheckpoint);
-    BIND(AddAutoCheckpoint);
     BIND(CheckpointSites);
+    BIND(SiteTier);
+    BIND(TierName);
+    BIND(TierTroops);
+    BIND(TierComponents);
+    BIND(TierScraps);
+    BIND(TierCounts);
+    BIND(CheckpointBuildHours);
+    BIND(DispatchBuild);
     BIND(SiteDanger);
     BIND(CheckpointSuppliers);
-    BIND(CheckpointTroops);
     BIND(SetAutoCheckpoints);
     BIND(AutoCheckpoints);
     BIND(AutoCheckpointCount);

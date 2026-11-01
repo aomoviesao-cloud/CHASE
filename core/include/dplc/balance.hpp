@@ -28,6 +28,22 @@ struct Doctrine {
     double learning = 0.5;      // how fast it learns our plans and roads (0..1)
 };
 
+// What a checkpoint costs and gives, by the danger of its site (owner's table
+// 2026-11-01). Materials are Fallout4.esm forms: the component taken from a workbench
+// and the scrap item the construction convoy carries (raided convoys lose it).
+struct TierMaterial {
+    std::uint32_t component = 0;  // CMPO
+    std::uint32_t scrap = 0;      // MISC
+    std::uint32_t count = 0;
+};
+struct CheckpointTier {
+    std::string name;
+    int minDanger = 0;        // the site's Threat Index from which this tier is built
+    int troops = 2;
+    double strength = 1.0;    // x checkpointCover and checkpointDefense (up to 2)
+    std::vector<TierMaterial> materials;
+};
+
 struct Balance {
     // World units per game hour on each road kind (index = RoadKind).
     std::array<double, 4> roadSpeed{15000.0, 13500.0, 12000.0, 9000.0};
@@ -69,6 +85,24 @@ struct Balance {
     double autoCheckpointReserve = 10.0;
     double autoCheckpointCooldownHours = 24.0;
     double autoCheckpointQuietDays = 7.0;
+    // Chosen and automatic checkpoints go up by convoy from the paying settlement (it
+    // can be ambushed), then take this long to build.
+    double checkpointBuildHours = 6.0;
+    std::vector<CheckpointTier> checkpointTiers{
+        {"Small post", 0, 2, 1.0, {{0x1FAC2, 0x731A3, 15}, {0x1FABD, 0x731A4, 10}, {0x5A0C4, 0x106D99, 10}}},
+        {"Fortified post", 3, 3, 1.5,
+         {{0x1FAC2, 0x731A3, 25}, {0x1FABD, 0x731A4, 20}, {0x5A0C4, 0x106D99, 20}, {0x1223C7, 0xAEC5F, 5}}},
+        {"Bunker", 5, 4, 2.0,
+         {{0x1FAC2, 0x731A3, 30}, {0x1FABD, 0x731A4, 35}, {0x5A0C4, 0x106D99, 40}, {0x1223C7, 0xAEC5F, 10},
+          {0x1FA9B, 0x6907B, 3}}},
+    };
+    // The tier for a site of this danger (the last whose minDanger it reaches).
+    std::size_t checkpointTier(int danger) const {
+        std::size_t t = 0;
+        for (std::size_t i = 0; i < checkpointTiers.size(); ++i)
+            if (danger >= checkpointTiers[i].minDanger) t = i;
+        return t;
+    }
 
     // Loot ledger: raided cargo the lair still holds expires after this many days.
     double lootExpiryDays = 14.0;

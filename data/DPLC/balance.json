@@ -95,6 +95,36 @@
   "checkpointWarningHours": 2,
   "checkpointRaidPerDay": 0.05,
   "checkpointTroops": 2,
+  // Chosen and automatic checkpoints (docs/PHASE2_DESIGN.md "Automatic checkpoints").
+  // C.H.A.S.E. builds at most autoCheckpointMax, one per autoCheckpointCooldownHours,
+  // on chokepoints at index autoCheckpointMinThreat+, keeping autoCheckpointReserve
+  // soldiers in the pool; quiet for autoCheckpointQuietDays = unmanned (mothballed).
+  // Both go up by a construction convoy from the paying settlement, then take
+  // checkpointBuildHours. Tiers by the site's danger; materials are Fallout4.esm
+  // components (taken from the workbench) and the scrap the convoy carries.
+  "autoCheckpointMax": 3,
+  "autoCheckpointMinThreat": 2,
+  "autoCheckpointReserve": 10,
+  "autoCheckpointCooldownHours": 24,
+  "autoCheckpointQuietDays": 7,
+  "checkpointBuildHours": 6,
+  "checkpointTiers": [
+    {"name": "Small post", "minDanger": 0, "troops": 2, "strength": 1.0, "materials": [
+      {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 15},
+      {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 10},
+      {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 10}]},
+    {"name": "Fortified post", "minDanger": 3, "troops": 3, "strength": 1.5, "materials": [
+      {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 25},
+      {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 20},
+      {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 20},
+      {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 5}]},
+    {"name": "Bunker", "minDanger": 5, "troops": 4, "strength": 2.0, "materials": [
+      {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 30},
+      {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 35},
+      {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 40},
+      {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 10},
+      {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}]}
+  ],
   "raidSuppression": 0.3,
   "raidDays": 3,
   "generalMorale": 10,

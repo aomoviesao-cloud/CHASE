@@ -323,6 +323,27 @@ Agreed (every number in balance.json):
   0x5A0C4). Holotape page 4: Next site (marker on the Pip-Boy map), Build
   checkpoint, Automatic on/off. Console before CK part H:
   `cgf "DPLC:HoloMenu.Run" 4 1` (2, 3).
+- Seen in game 2026-11-01 (console, before CK part H): Next site lists 16 sites
+  with Hyde Park (danger 5) first, its marker on the Pip-Boy map named "Hyde
+  Park"; Build took exactly 10 wood, steel and concrete from Jamaica Plain's
+  workbench. The owner then asked for a build that takes time and a cost that
+  fits the post (below).
+- **Construction convoys and tiers** (owner's decisions 2026-11-01, built, save
+  v13, 59 unit tests, not yet seen in game): a chosen or automatic checkpoint is
+  paid at the supplier's workbench and its materials ride as scrap on a
+  construction convoy with the post's soldiers (it can be ambushed: raided
+  materials go to the lair; cancelled ones go back). On arrival it builds for
+  `checkpointBuildHours` (6): no cover, warning, relay or raids until event 26
+  CheckpointBuilt (25 CheckpointBuilding on arrival, `[BUILD]` in the report).
+  Tiers by the site's danger (`checkpointTiers`): 0-2 Small post (wood 15, steel
+  10, concrete 10; 2 soldiers; strength 1), 3-4 Fortified post (25/20/20 + cloth
+  5; 3; 1.5), 5 Bunker (30/35/40 + cloth 10 + circuitry 3; 4; 2). Strength scales
+  road cover and defense (strength may now reach 2). "Establish checkpoint here"
+  is unchanged (instant, player's own materials).
+- **3D (next, its own round):** the construction convoy in 3D like any convoy;
+  at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
+  the sandbags; finished: the full set by tier. Spawned only near the player and
+  deleted after; check for other mods' objects first.
 - Owner's decisions 2026-11-01: two separate
   ways. **Chosen:** a holotape order "Build checkpoint" cycles the chokepoints
   (most dangerous first, Pip-Boy marker like order targets), a confirm page names

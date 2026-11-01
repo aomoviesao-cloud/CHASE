@@ -288,6 +288,37 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         out.checkpointTroops = std::max(0, j["checkpointTroops"].get<int>());
     if (j.contains("artilleryNode") && j["artilleryNode"].is_string())
         out.artilleryNode = j["artilleryNode"].get<std::string>();
+    readNumber(j, "checkpointBuildHours", out.checkpointBuildHours, report);
+    // Tiers replace the built-in ones as a whole; form ids are Fallout4.esm hex strings.
+    if (j.contains("checkpointTiers") && j["checkpointTiers"].is_array() && !j["checkpointTiers"].empty()) {
+        auto formId = [](const nlohmann::json& v) -> std::uint32_t {
+            if (v.is_number_unsigned()) return v.get<std::uint32_t>();
+            if (!v.is_string()) return 0;
+            try {
+                return static_cast<std::uint32_t>(std::stoul(v.get<std::string>(), nullptr, 16));
+            } catch (...) {
+                return 0;
+            }
+        };
+        std::vector<CheckpointTier> tiers;
+        for (const auto& t : j["checkpointTiers"]) {
+            if (!t.is_object()) continue;
+            CheckpointTier tier;
+            tier.name = t.value("name", std::string("Checkpoint"));
+            tier.minDanger = std::max(0, t.value("minDanger", 0));
+            tier.troops = std::max(0, t.value("troops", 2));
+            tier.strength = std::clamp(t.value("strength", 1.0), 0.0, 2.0);
+            if (t.contains("materials") && t["materials"].is_array())
+                for (const auto& m : t["materials"]) {
+                    if (!m.is_object()) continue;
+                    TierMaterial mat{formId(m.value("component", nlohmann::json())), formId(m.value("scrap", nlohmann::json())),
+                                     static_cast<std::uint32_t>(std::max(0, m.value("count", 0)))};
+                    if (mat.component && mat.scrap && mat.count) tier.materials.push_back(mat);
+                }
+            tiers.push_back(std::move(tier));
+        }
+        if (!tiers.empty()) out.checkpointTiers = std::move(tiers);
+    }
     if (j.contains("doctrine") && j["doctrine"].is_object()) {
         for (const auto& [faction, d] : j["doctrine"].items()) {
             if (!d.is_object()) continue;

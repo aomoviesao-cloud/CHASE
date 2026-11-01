@@ -39,12 +39,21 @@ int Function AddCheckpoint(string asNode, float afStrength, float afTroops = 0.0
 ; Chosen and automatic checkpoints (docs/PHASE2_DESIGN.md "Automatic checkpoints").
 ; Sites: unheld chokepoints, most dangerous first. Suppliers: the 5 nearest owned,
 ; unoccupied settlements (one pays the materials). NextAutoCheckpoint: the site
-; C.H.A.S.E. builds on now, "" if none (it starts a day's wait).
-int Function AddAutoCheckpoint(string asNode) global native  ; full strength, CheckpointTroops() soldiers
+; C.H.A.S.E. builds on now, "" if none (it starts a day's wait). Tiers by the site's
+; danger (balance.json "checkpointTiers"): materials are Fallout4.esm form ids, the
+; workbench component and the scrap item the construction convoy carries.
 string[] Function CheckpointSites() global native
 int Function SiteDanger(string asNode) global native  ; worst Threat Index there, -1 unknown
 string[] Function CheckpointSuppliers(string asNode) global native
-int Function CheckpointTroops() global native
+int Function SiteTier(string asNode) global native  ; -1 unknown
+string Function TierName(int aiTier) global native
+int Function TierTroops(int aiTier) global native
+int[] Function TierComponents(int aiTier) global native
+int[] Function TierScraps(int aiTier) global native
+int[] Function TierCounts(int aiTier) global native
+float Function CheckpointBuildHours() global native
+; Construction convoy from the paying settlement: the convoy id, or -(error), 5 = site taken.
+int Function DispatchBuild(string asOrigin, string asSite, float afEscortPower, float afMorale, Form[] akItems, int[] aiCounts, bool abAutomatic) global native
 Function SetAutoCheckpoints(bool abOn) global native
 bool Function AutoCheckpoints() global native
 int Function AutoCheckpointCount() global native

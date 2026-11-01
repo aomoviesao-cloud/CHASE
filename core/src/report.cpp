@@ -251,7 +251,7 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
             ++lines;
             break;
         }
-        out += fit(std::string(cp.mothballed ? "[IDLE] " : cp.automatic ? "[AUTO] " : "[HELD] ") + graph.node(cp.node).name + ", " + fmt("%.0f", cp.troops) + " men", kTerminalWidth) + "\n";
+        out += fit(std::string(cp.building ? "[BUILD] " : cp.mothballed ? "[IDLE] " : cp.automatic ? "[AUTO] " : "[HELD] ") + graph.node(cp.node).name + ", " + fmt("%.0f", cp.troops) + " men", kTerminalWidth) + "\n";
         ++lines;
     }
 

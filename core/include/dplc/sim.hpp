@@ -52,6 +52,12 @@ struct Caravan {
 
     double lostToAttrition = 0.0;  // weight
 
+    // A construction convoy: on arrival its soldiers build a checkpoint of this tier
+    // with the materials it carries (v13).
+    bool build = false;
+    bool buildAutomatic = false;
+    std::uint32_t buildTier = 0;
+
     bool arrived() const { return stepIndex >= route.steps.size(); }
 };
 
@@ -66,6 +72,9 @@ struct DispatchOrder {
     double escortSynths = 0.0;  // taken from synths() (clamped)
     double morale = 50.0;       // escortMorale(); scales escortPower, low = rout when beaten
     Cargo cargo;
+    bool build = false;         // construction convoy (see Caravan::build)
+    bool buildAutomatic = false;
+    std::uint32_t buildTier = 0;
 };
 
 // What the player sends along (docs/PHASE2_DESIGN.md, escorts). Soldiers are
@@ -136,6 +145,8 @@ enum class EventType : std::uint8_t {
     ArtilleryFired,      // the guns fired (one shell used): ours = shells left; node/zone where
     CheckpointMothballed, // an automatic checkpoint's roads stayed quiet: unmanned; node, ours = troops back
     CheckpointRemanned,   // danger came back: manned again; node, ours = troops posted
+    CheckpointBuilding,   // a construction convoy arrived: building; node, holdHours = hours left
+    CheckpointBuilt,      // finished and manned; node, ours = troops
 };
 
 struct SimEvent {
@@ -265,6 +276,11 @@ public:
     // the roads meeting there), then the ones convoys were hit at most, bridges first.
     std::vector<std::string> checkpointSites() const;
     int siteDanger(const std::string& nodeId) const;  // worst Threat Index there, -1 unknown
+    // Index into Balance::checkpointTiers for a site (by its danger), -1 unknown.
+    int siteTier(const std::string& nodeId) const;
+    // Sends the construction convoy: origin = the paying settlement, cargo = the tier's
+    // scrap, escort = the tier's soldiers from the pool. Refused if the site is taken.
+    DispatchResult dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic);
     // Owned, unoccupied settlements nearest to a site (they pay the materials).
     std::vector<std::string> checkpointSuppliers(const std::string& nodeId, std::size_t max = 5) const;
     void setAutoCheckpoints(bool on) { autoCheckpoints_ = on; }
@@ -459,7 +475,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 12;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed
+    static constexpr std::uint32_t kSaveVersion = 13;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -481,6 +497,7 @@ private:
     void stepBattles();
     void stepMemory(double dt);
     void stepCheckpoints();
+    bool siteTaken(NodeIndex n) const;  // a checkpoint there, or a construction convoy on its way
     std::uint32_t startBattle(Battle b);
     void finishBattle(Battle& b);
     void emitBattle(EventType type, const Battle& b);

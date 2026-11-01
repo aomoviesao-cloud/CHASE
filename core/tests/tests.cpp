@@ -1049,6 +1049,70 @@ TEST(automatic_and_chosen_checkpoints) {
     CHECK(sim.threat().edgeThreat(abEdge) < sim.threat().edgeSample(abEdge).raw);  // covered again
 }
 
+TEST(construction_convoys_build_checkpoints_by_tier) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.checkpointRaidPerDay = 0.0;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    sim.returnTroops(10.0);
+
+    // Tiers by danger (owner's table): 0-2 small post, 3-4 fortified, 5 bunker.
+    CHECK(b.checkpointTier(0) == 0 && b.checkpointTier(2) == 0);
+    CHECK(b.checkpointTier(3) == 1 && b.checkpointTier(4) == 1 && b.checkpointTier(5) == 2);
+    CHECK(sim.siteTier("bridge") == 1);  // danger 4
+    CHECK(sim.siteTier("nowhere") == -1);
+
+    // The convoy leaves with the tier's soldiers; the site is spoken for meanwhile.
+    Cargo scrap;
+    scrap.add({0x731A3, CargoCategory::Materials, 0.2f, 25});
+    const auto res = sim.dispatchBuild(order("sanctuary", "", scrap), "bridge", false);
+    CHECK(res);
+    CHECK_NEAR(sim.manpower(), 7.0, 1e-9);
+    for (const auto& id : sim.checkpointSites()) CHECK(id != "bridge");
+    CHECK(!sim.dispatchBuild(order("sanctuary", "", scrap), "bridge", false));
+    const auto autoRes = sim.dispatchBuild(order("depot", "", scrap), "c", true);
+    CHECK(autoRes);
+    CHECK(sim.autoCheckpointCount() == 1);  // counted while on its way
+
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim loaded(g, b);
+    loaded.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(loaded.load(r));
+    CHECK(loaded.autoCheckpointCount() == 1);
+
+    // On arrival the soldiers build: no cover until it is finished.
+    EdgeIndex abEdge = kInvalidEdge;
+    for (EdgeIndex e : g.edgesAt(g.find("a")))
+        if (g.edge(e).other(g.find("a")) == g.find("bridge")) abEdge = e;
+    sim.drainEvents();
+    sim.advance(res.plannedHours + 0.3);
+    bool building = false, delivered = false;
+    for (const auto& e : sim.drainEvents()) {
+        building |= e.type == EventType::CheckpointBuilding && e.node == g.find("bridge");
+        delivered |= e.type == EventType::Delivered && e.caravan == res.id;
+    }
+    CHECK(building && !delivered);
+    const Checkpoint* post = nullptr;
+    for (const auto& cp : sim.threat().checkpoints())
+        if (cp.node == g.find("bridge")) post = &cp;
+    CHECK(post && post->building && !post->manned());
+    CHECK_NEAR(post->troops, 3.0, 1e-9);
+    CHECK_NEAR(post->strength, 1.5, 1e-9);
+    CHECK(sim.threat().edgeThreat(abEdge) == sim.threat().edgeSample(abEdge).raw);
+    CHECK(chokepointReport(sim, g).find("[BUILD] Old Bridge") != std::string::npos);
+
+    sim.advance(b.checkpointBuildHours);
+    bool built = false;
+    for (const auto& e : sim.drainEvents()) built |= e.type == EventType::CheckpointBuilt && e.node == g.find("bridge");
+    CHECK(built);
+    CHECK(sim.threat().edgeThreat(abEdge) < sim.threat().edgeSample(abEdge).raw);
+}
+
 TEST(field_commanders_get_wounded_never_killed) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();
