@@ -1535,7 +1535,7 @@ Function ShowSite()
         HoloClearMarker()
         text += "None: every chokepoint is held.\n"
     else
-        ShowMarker(PlaceOrderMarker(DPLC:Plugin.NodePosition(site)), None)
+        ShowMarker(PlaceOrderMarker(DPLC:Plugin.NodePosition(site)), NodeLocation(site))  ; roads.json "location" names it
         text += DPLC:Plugin.NodeName(site) + " (" + (SiteIndex + 1) + " of " + SiteIds.Length + ")\n"
         text += "Danger: " + DPLC:Plugin.SiteDanger(site) + "\n"
         string payer = CheckpointPayer(site)
