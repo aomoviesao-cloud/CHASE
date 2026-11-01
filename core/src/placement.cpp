@@ -90,7 +90,7 @@ bool blocked(const Footprint& f, const std::vector<Footprint>& obstacles, const 
 
 struct SideResult {
     SetPlan plan;
-    int missing = 0;
+    double missing = 0.0;  // pieces left out, weighted by size
     double moved = 0.0;
 };
 
@@ -105,7 +105,17 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
     // road, or back onto the asphalt's edge when the verge is taken (a guard rail).
     static const double kAlong[] = {0.0, 128.0, -128.0, 256.0, -256.0};
     static const double kOut[] = {0.0, 64.0, 128.0, 192.0, -96.0, -192.0, -288.0};
-    for (std::size_t i = 0; i < layout.size(); ++i) {
+    // The barricades on the road first, then the biggest pieces (a guard tower), so
+    // the sandbags fill in around them rather than taking their ground.
+    std::vector<std::size_t> order(layout.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    auto area = [&](std::size_t i) { return i < shapes.size() ? shapes[i].halfX * shapes[i].halfY : 0.0; };
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const bool roadA = std::abs(layout[a].x) <= layoutHalfWidth, roadB = std::abs(layout[b].x) <= layoutHalfWidth;
+        return roadA != roadB ? roadA : area(a) > area(b);
+    });
+    r.plan.pieces.resize(layout.size());
+    for (std::size_t i : order) {
         const SetPiece& p = layout[i];
         const PieceShape shape = i < shapes.size() ? shapes[i] : PieceShape{};
         const double x = sign * stretchX(p.x, road.halfWidth, layoutHalfWidth);
@@ -132,8 +142,8 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
         if (best.placed)
             r.moved += bestMove;
         else
-            ++r.missing;
-        r.plan.pieces.push_back(best);
+            r.missing += 1.0 + area(i) / 20000.0;  // a missing tower weighs more than a sandbag
+        r.plan.pieces[i] = best;
     }
     const PieceShape body{40.0, 40.0, 0.0, 0.0, 120.0};
     for (const Vec2& g : guardSpots) {

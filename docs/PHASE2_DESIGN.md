@@ -453,6 +453,12 @@ Agreed (every number in balance.json):
   Now the nest's pieces (the shoulder slots) keep 150 clear of anything 200+ tall,
   so a walkway stays open before every building; the barricade lines on the road
   only must not touch things.
+  Seen in game: no guard tower (left out: the sandbags had taken its ground). Now
+  the road barricades are placed first, then the biggest pieces, and a missing
+  piece weighs by its size when choosing the side and slide. Flags moved next to
+  the nest (they were left out far off the road). The airport's military gate
+  (1651 wide) fitted at no site in the CLI check; the Bunker uses concrete
+  military barriers with barricade lines behind them instead.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and

@@ -111,10 +111,14 @@ static int drawSet(const std::string& dir, const RoadGraph& graph, const Balance
         box(o, "fill:#8a6;fill-opacity:0.35;stroke:#575", cx, cy);
     }
     int left = 0;
+    std::string leftOut;
     for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
         const auto& p = plan.pieces[i];
         if (!p.placed) {
             ++left;
+            char id[16];
+            std::snprintf(id, sizeof id, " %X", layout[i].form);
+            leftOut += id;
             continue;
         }
         const PieceShape s = shapes[i];
@@ -135,6 +139,7 @@ static int drawSet(const std::string& dir, const RoadGraph& graph, const Balance
     std::printf("<line x1='0' y1='0' x2='%.0f' y2='%.0f' stroke='#000' stroke-width='10'/>\n", f.x * 300, -f.y * 300);
     std::printf("<text x='%.0f' y='%.0f' font-size='60'>%s tier %d: heading %.0f, half width %.0f, %s side, %d left out</text>\n",
                 -r + 30, -r + 80, nodeId.c_str(), tier, spot.heading, spot.halfWidth, plan.mirrored ? "left" : "right", left);
+    std::printf("<text x='%.0f' y='%.0f' font-size='50'>left out:%s</text>\n", -r + 30, r - 40, leftOut.c_str());
     std::printf("</svg>\n");
     return 0;
 }

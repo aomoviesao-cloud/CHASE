@@ -118,8 +118,10 @@
   // id (Jersey barricades 01/02/07/08). Only pieces a player can use or that stop
   // someone: no decorative towers. Small post: barricades, wooden barricade panels,
   // sandbags, flag; Fortified post: a full sandbag nest, guard post, the settlement
-  // guard tower (climbable); Bunker: a military gate across the road ahead, concrete
-  // military barriers, guard tower, tent. Soldiers (the post's troops) are checkpointSoldier; a Brahmin
+  // guard tower (climbable); Bunker: concrete military barriers with barricades
+  // behind them both ways, guard tower, tent (the airport's military gate is 1651
+  // wide and fitted nowhere). Big pieces are placed first, sandbags fill in.
+  // Soldiers (the post's troops) are checkpointSoldier; a Brahmin
   // stands by while building.
   // Tune in game: edit Data\DPLC\balance.json, then cgf "DPLC:Debug.CheckpointSet".
   // The DLL puts the set on the road's centre line nearest to the node (site_refs.json,
@@ -148,7 +150,7 @@
         {"form": ["0x000726D0"], "x": -425, "y": -420, "rot": 0},
         {"form": "0x00072A0C", "x": 440, "y": -72, "rot": 90},
         {"form": "0x00072A0C", "x": 440, "y": 72, "rot": 90},
-        {"form": "0x0016BD74", "x": 560, "y": -200, "rot": 0}],
+        {"form": "0x0016BD74", "x": 470, "y": -220, "rot": 0}],
       "building": [
         {"form": "0x00072A0C", "x": 440, "y": 0, "rot": 90}, {"form": "0x0002FC43", "x": 440, "y": 160, "rot": 0},
         {"form": "0x000C3884", "x": 580, "y": 180, "rot": 0}, {"form": "0x0001D8F6", "x": 620, "y": -160, "rot": 30}]},
@@ -172,7 +174,7 @@
         {"form": "0x00072A0C", "x": 510, "y": 250, "rot": 0},
         {"form": "0x00072A0C", "x": 510, "y": -250, "rot": 0},
         {"form": "0x001A90C4", "x": 580, "y": 0, "rot": 270},
-        {"form": "0x0016BD74", "x": 640, "y": -300, "rot": 0},
+        {"form": "0x0016BD74", "x": 470, "y": -330, "rot": 0},
         {"form": "0x000192E0", "x": 680, "y": 380, "rot": 270},
         {"form": "0x00072A0C", "x": -440, "y": -72, "rot": 90},
         {"form": "0x00072A0C", "x": -440, "y": 72, "rot": 90}],
@@ -187,17 +189,22 @@
       {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 10},
       {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}],
       "built": [
-        {"form": "0x001AEF13", "x": 0, "y": 560, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 64, "y": 420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 192, "y": 420, "rot": 0},
+        {"form": "0x0021C948", "x": 120, "y": 420, "rot": 0},
+        {"form": "0x0021C948", "x": 344, "y": 420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 64, "y": 480, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 192, "y": 480, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 320, "y": 480, "rot": 0},
         {"form": "0x0021C948", "x": -120, "y": -420, "rot": 0},
         {"form": "0x0021C948", "x": -344, "y": -420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -64, "y": -480, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -192, "y": -480, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -320, "y": -480, "rot": 0},
         {"form": "0x0021C948", "x": 460, "y": -112, "rot": 90},
         {"form": "0x0021C948", "x": 460, "y": 112, "rot": 90},
         {"form": "0x00072A0C", "x": 530, "y": 250, "rot": 0},
         {"form": "0x00072A0C", "x": 530, "y": -250, "rot": 0},
         {"form": "0x001A90C4", "x": 600, "y": 0, "rot": 270},
-        {"form": "0x0016BD74", "x": 660, "y": -300, "rot": 0},
+        {"form": "0x0016BD74", "x": 480, "y": -340, "rot": 0},
         {"form": "0x000192E0", "x": 700, "y": 400, "rot": 270},
         {"form": "0x00072A0C", "x": -440, "y": -72, "rot": 90},
         {"form": "0x00072A0C", "x": -440, "y": 72, "rot": 90},
