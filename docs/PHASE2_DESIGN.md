@@ -552,6 +552,11 @@ parts he does himself"):
   CK part I (two order kinds, next own post, blow it up); console meanwhile:
   `cgf "DPLC:HoloMenu.Run" 1 13` (14; 4 4; 4 5), `DPLC:Debug.EnemyPost`,
   `DPLC:Debug.Scuttle`.
+  Seen in game 2026-11-01: a Gunner post set up by console at Drumlin Diner stood
+  in the Gunner look with its soldiers; the player killed them and the post became
+  ours (DPLC.log: the set replaced by ours). Not yet seen: posts built by the
+  Gunners themselves, convoys detouring, a post order, a feint, blowing up our
+  post, the distant-battle effects.
 
 ### Smarter enemies in 3D (agreed: Gunners first)
 - Spawn out of sight on the road from their sector and walk in
