@@ -117,7 +117,8 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
     r.plan.pieces.resize(layout.size());
     for (std::size_t i : order) {
         const SetPiece& p = layout[i];
-        const PieceShape shape = i < shapes.size() ? shapes[i] : PieceShape{};
+        PieceShape shape = i < shapes.size() ? shapes[i] : PieceShape{};
+        shape.height += std::max(0.0, p.z);  // a raised piece (a tower on its legs) still stands from the ground
         const double x = sign * stretchX(p.x, road.halfWidth, layoutHalfWidth);
         const double heading = wrap(road.heading + sign * p.rot);
         const bool onRoad = std::abs(p.x) <= layoutHalfWidth;
@@ -128,7 +129,7 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
             for (double along : kAlong) {
                 const double nx = x + (x < 0.0 ? -out : out);
                 const Vec2 pos = at(road, nx, p.y + along);
-                const Footprint f = pieceFootprint(pos, heading, z + p.z, shape);
+                const Footprint f = pieceFootprint(pos, heading, z + std::min(0.0, p.z), shape);
                 if (blocked(f, obstacles, planned, !onRoad)) continue;  // the nest keeps doors clear
                 if (!onRoad && walledOff(at(road, x < 0.0 ? -road.halfWidth : road.halfWidth, p.y + along), pos, z, obstacles))
                     continue;

@@ -459,6 +459,11 @@ Agreed (every number in balance.json):
   the nest (they were left out far off the road). The airport's military gate
   (1651 wide) fitted at no site in the CLI check; the Bunker uses concrete
   military barriers with barricade lines behind them instead.
+  Seen in game: the guard tower stood 14 m off behind the diner (the set had slid
+  600 along the road) and, placed by hand with `player.placeatme 192E0`, it sank
+  to its platform: GuardTower01.nif reaches 152 below its origin (OBND z -152..88).
+  Now the tower slots carry z 152, stand closer to the road (x 600), and a raised
+  piece still counts from the ground when checking what it touches.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and
