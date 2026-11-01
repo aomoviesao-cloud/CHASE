@@ -289,10 +289,11 @@ public:
     void setAutoCheckpoints(bool on) { autoCheckpoints_ = on; }
     bool autoCheckpoints() const { return autoCheckpoints_; }
     int autoCheckpointCount() const;
-    // The site C.H.A.S.E. would build on now, "" if none (switched off, at the cap, too
-    // soon, too few soldiers to spare, nothing dangerous enough). A site returned starts
-    // the cooldown, so a site nobody can pay for is tried again a day later.
-    std::string nextAutoCheckpoint();
+    // The sites C.H.A.S.E. may build on now, the most dangerous first; the game layer
+    // builds on the first its settlements can pay for. Empty if none (switched off, at
+    // the cap, too soon, too few soldiers to spare, nothing dangerous enough). A list
+    // returned starts the cooldown: one try a day.
+    std::vector<std::string> nextAutoCheckpoints();
     // Manual override (console, terminal): stays until changed. 1.0 restores.
     bool setZoneModifier(const std::string& zoneId, double modifier);
     // Index into threat().zones() of the zone a lair feeds (roads.json "zone", else the

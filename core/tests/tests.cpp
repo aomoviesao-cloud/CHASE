@@ -977,27 +977,30 @@ TEST(automatic_and_chosen_checkpoints) {
     CHECK(sim.checkpointSites().size() == 2);
     CHECK(sim.autoCheckpointCount() == 0);
 
-    // Off on a new install; on: one site, then a day's wait.
+    // Off on a new install; on: the sites in order (the game builds on the first it can
+    // pay for), then a day's wait.
     CHECK(!sim.autoCheckpoints());
-    CHECK(sim.nextAutoCheckpoint().empty());
+    CHECK(sim.nextAutoCheckpoints().empty());
     sim.setAutoCheckpoints(true);
-    const std::string first = sim.nextAutoCheckpoint();
-    CHECK(first == "bridge");
-    CHECK(sim.nextAutoCheckpoint().empty());  // cooldown
+    const auto candidates = sim.nextAutoCheckpoints();
+    CHECK(candidates.size() == 2 && candidates[0] == "bridge" && candidates[1] == "a");
+    const std::string first = candidates[0];
+    CHECK(sim.nextAutoCheckpoints().empty());  // cooldown
     CHECK(sim.addCheckpoint(first, 1.0, b.checkpointTroops, true).has_value());
     CHECK(sim.autoCheckpointCount() == 1);
     CHECK(chokepointReport(sim, g).find("[AUTO] Old Bridge") != std::string::npos);
     sim.advance(b.autoCheckpointCooldownHours + 0.5);
-    const std::string second = sim.nextAutoCheckpoint();
+    const auto later = sim.nextAutoCheckpoints();
+    const std::string second = later.empty() ? std::string() : later[0];
     CHECK(second == "a");  // still dangerous outside the bridge's cover
     CHECK(sim.addCheckpoint(second, 1.0, b.checkpointTroops, true).has_value());
 
     // The cap, then the reserve left in the pool.
     sim.advance(b.autoCheckpointCooldownHours + 0.5);
-    CHECK(sim.nextAutoCheckpoint().empty());  // at autoCheckpointMax
+    CHECK(sim.nextAutoCheckpoints().empty());  // at autoCheckpointMax
     b.autoCheckpointMax = 5;
     sim.takeTroops(sim.manpower() - (b.autoCheckpointReserve + 1.0));
-    CHECK(sim.nextAutoCheckpoint().empty());  // would leave fewer than the reserve
+    CHECK(sim.nextAutoCheckpoints().empty());  // would leave fewer than the reserve
 
     // Saved and loaded.
     ByteWriter w;

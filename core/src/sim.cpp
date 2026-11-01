@@ -431,18 +431,19 @@ int LogisticsSim::autoCheckpointCount() const {
     return count;
 }
 
-std::string LogisticsSim::nextAutoCheckpoint() {
-    if (!autoCheckpoints_ || autoCheckpointCount() >= balance_.autoCheckpointMax) return {};
-    if (now_ - autoCheckpointTried_ < balance_.autoCheckpointCooldownHours) return {};
+std::vector<std::string> LogisticsSim::nextAutoCheckpoints() {
+    std::vector<std::string> out;
+    if (!autoCheckpoints_ || autoCheckpointCount() >= balance_.autoCheckpointMax) return out;
+    if (now_ - autoCheckpointTried_ < balance_.autoCheckpointCooldownHours) return out;
     for (const auto& id : checkpointSites()) {
         if (siteDanger(id) < balance_.autoCheckpointMinThreat) break;  // sorted: none further
         if (checkpointSuppliers(id).empty()) continue;  // nobody could pay
         const int troops = balance_.checkpointTiers[static_cast<std::size_t>(siteTier(id))].troops;
         if (manpower_ - troops < balance_.autoCheckpointReserve) continue;  // a smaller post may fit
-        autoCheckpointTried_ = now_;
-        return id;
+        out.push_back(id);
     }
-    return {};
+    if (!out.empty()) autoCheckpointTried_ = now_;
+    return out;
 }
 
 // Automatic checkpoints whose roads have had no threat (before their own cover) for

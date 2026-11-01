@@ -371,10 +371,13 @@ std::int32_t AutoCheckpointCount(std::monostate) {
     return rt.Loaded() ? rt.Sim().autoCheckpointCount() : 0;
 }
 
-RE::BSFixedString NextAutoCheckpoint(std::monostate) {
+std::vector<RE::BSFixedString> NextAutoCheckpoints(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? rt.Sim().nextAutoCheckpoint().c_str() : "";
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& id : rt.Sim().nextAutoCheckpoints()) out.emplace_back(id.c_str());
+    return out;
 }
 
 // ------------------------------------------------------------- battles (round 5)
@@ -1592,7 +1595,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SetAutoCheckpoints);
     BIND(AutoCheckpoints);
     BIND(AutoCheckpointCount);
-    BIND(NextAutoCheckpoint);
+    BIND(NextAutoCheckpoints);
     BIND(NodePosition);
     BIND(RemoveCheckpoint);
     BIND(SetZoneModifier);

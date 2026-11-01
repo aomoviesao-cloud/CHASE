@@ -1575,21 +1575,25 @@ int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic)
     return id
 EndFunction
 
-; Every tick; the plugin answers "" except about once a day while the switch is on.
+; Every tick; the plugin returns sites about once a day while the switch is on. The
+; most dangerous site the nearby settlements can pay for gets the convoy.
 Function CheckAutoCheckpoint()
-    string site = DPLC:Plugin.NextAutoCheckpoint()
-    if site == ""
-        return
-    endif
-    string payer = CheckpointPayer(site)
-    if payer == ""
-        DPLC:Plugin.NoteDiagnostic("Auto checkpoint at " + site + ": no workbench nearby has the materials")
-        return
-    endif
-    int id = SendBuildConvoy(site, payer, true)
-    if id > 0
-        Debug.Notification("C.H.A.S.E.: convoy #" + id + " to build at " + DPLC:Plugin.NodeName(site) + ".")
-        Debug.Notification("Materials from " + DPLC:Plugin.NodeName(payer) + ".")
+    string[] sites = DPLC:Plugin.NextAutoCheckpoints()
+    int i = 0
+    while i < sites.Length
+        string payer = CheckpointPayer(sites[i])
+        if payer != ""
+            int id = SendBuildConvoy(sites[i], payer, true)
+            if id > 0
+                Debug.Notification("C.H.A.S.E.: convoy #" + id + " to build at " + DPLC:Plugin.NodeName(sites[i]) + ".")
+                Debug.Notification("Materials from " + DPLC:Plugin.NodeName(payer) + " and nearby.")
+                return
+            endif
+        endif
+        i += 1
+    endwhile
+    if sites.Length > 0
+        DPLC:Plugin.NoteDiagnostic("Auto checkpoint: " + sites.Length + " sites, none paid for by nearby workbenches")
     endif
 EndFunction
 

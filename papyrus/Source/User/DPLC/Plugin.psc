@@ -38,8 +38,8 @@ float Function SetSOSDistance(int aiConvoy, float afDistance, float afTimeScale)
 int Function AddCheckpoint(string asNode, float afStrength, float afTroops = 0.0) global native  ; troops from the pool
 ; Chosen and automatic checkpoints (docs/PHASE2_DESIGN.md "Automatic checkpoints").
 ; Sites: unheld chokepoints, most dangerous first. Suppliers: the 5 nearest owned,
-; unoccupied settlements (one pays the materials). NextAutoCheckpoint: the site
-; C.H.A.S.E. builds on now, "" if none (it starts a day's wait). Tiers by the site's
+; unoccupied settlements (they pay the materials together). NextAutoCheckpoints: the
+; sites C.H.A.S.E. may build on now, most dangerous first. Tiers by the site's
 ; danger (balance.json "checkpointTiers"): materials are Fallout4.esm form ids, the
 ; workbench component and the scrap item the construction convoy carries.
 string[] Function CheckpointSites() global native
@@ -58,7 +58,7 @@ int Function DispatchBuild(string asOrigin, string asSite, float afEscortPower, 
 Function SetAutoCheckpoints(bool abOn) global native
 bool Function AutoCheckpoints() global native
 int Function AutoCheckpointCount() global native
-string Function NextAutoCheckpoint() global native
+string[] Function NextAutoCheckpoints() global native  ; sites to try in order; non-empty starts a day's wait
 ; Battles in rounds (round 5). Plans: 0 Frontal, 1 Flank, 2 Encircle, 3 Ambush,
 ; 4 Hit and run, 5 Feigned retreat, 6 Night raid, 7 Barrage, 8 Siege. Operations
 ; return the battle id (0 = refused). Orders by radio arrive after a delay.
