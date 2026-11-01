@@ -464,6 +464,8 @@ Agreed (every number in balance.json):
   to its platform: GuardTower01.nif reaches 152 below its origin (OBND z -152..88).
   Now the tower slots carry z 152, stand closer to the road (x 600), and a raised
   piece still counts from the ground when checking what it touches.
+  Seen in game 2026-11-01: the set's guard tower stands on its legs beside Drumlin
+  Diner and the player climbs its stairs to the platform.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and
