@@ -1111,6 +1111,11 @@ TEST(construction_convoys_build_checkpoints_by_tier) {
     for (const auto& e : sim.drainEvents()) built |= e.type == EventType::CheckpointBuilt && e.node == g.find("bridge");
     CHECK(built);
     CHECK(sim.threat().edgeThreat(abEdge) < sim.threat().edgeSample(abEdge).raw);
+
+    // Chokepoints on quiet roads are no sites at all.
+    CHECK(!sim.checkpointSites().empty());
+    sim.setZoneModifier("bridge_raiders", 0.0);
+    CHECK(sim.checkpointSites().empty());
 }
 
 TEST(field_commanders_get_wounded_never_killed) {

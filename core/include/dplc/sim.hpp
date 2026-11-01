@@ -272,8 +272,9 @@ public:
     bool removeCheckpoint(CheckpointId id);
 
     // Checkpoints the player picks or C.H.A.S.E. builds (owner's decisions 2026-11-01).
-    // Sites: chokepoints nobody holds, the most dangerous first (worst Threat Index of
-    // the roads meeting there), then the ones convoys were hit at most, bridges first.
+    // Sites: chokepoints nobody holds with some danger, the most dangerous first (worst
+    // Threat Index of the roads meeting there), then the ones convoys were hit at most,
+    // bridges first.
     std::vector<std::string> checkpointSites() const;
     int siteDanger(const std::string& nodeId) const;  // worst Threat Index there, -1 unknown
     // Index into Balance::checkpointTiers for a site (by its danger), -1 unknown.

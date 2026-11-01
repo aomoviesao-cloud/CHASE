@@ -340,6 +340,13 @@ Agreed (every number in balance.json):
   5; 3; 1.5), 5 Bunker (30/35/40 + cloth 10 + circuitry 3; 4; 2). Strength scales
   road cover and defense (strength may now reach 2). "Establish checkpoint here"
   is unchanged (instant, player's own materials).
+- Seen in game 2026-11-01: Hyde Park listed as a Bunker; most sites refused
+  because no single workbench had the cloth/circuitry. Owner's choice: materials
+  are pooled from the 5 nearest owned settlements (nearest first; the convoy
+  leaves from the nearest), and chokepoints on quiet roads (index 0) are no
+  longer listed. The 4 junctions without their own Location take the nearest
+  one's name for the marker (Kendall Hospital, Poseidon Energy Turbine #18-F,
+  Gwinnett Brewery, Hub City Auto Wreckers) instead of `[...]`.
 - **3D (next, its own round):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and

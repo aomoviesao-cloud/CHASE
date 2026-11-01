@@ -1464,33 +1464,59 @@ Component Function CheckpointComponent(int aiID)
     return Game.GetFormFromFile(aiID, "Fallout4.esm") as Component
 EndFunction
 
-bool Function HasMaterials(ObjectReference akBench, int[] aiParts, int[] aiCounts)
-    int k = 0
-    while k < aiParts.Length
-        Component part = CheckpointComponent(aiParts[k])
-        if !part || akBench.GetComponentCount(part) < aiCounts[k]
-            return false
+; How much of a component the suppliers' workbenches hold together.
+int Function PooledCount(string[] asSuppliers, Component akPart)
+    int total = 0
+    int i = 0
+    while i < asSuppliers.Length
+        ObjectReference bench = NodeRef(asSuppliers[i])
+        if bench
+            total += bench.GetComponentCount(akPart)
         endif
-        k += 1
+        i += 1
     endwhile
-    return true
+    return total
 EndFunction
 
-; The nearest supplier whose workbench holds the tier's materials, "" if none.
+; The materials are pooled from the 5 nearest owned settlements (owner's choice): the
+; convoy leaves from the nearest one. Returns it, or "" if together they lack any.
 string Function CheckpointPayer(string asSite)
     int tier = DPLC:Plugin.SiteTier(asSite)
     int[] parts = DPLC:Plugin.TierComponents(tier)
     int[] counts = DPLC:Plugin.TierCounts(tier)
     string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
+    if suppliers.Length == 0 || !NodeRef(suppliers[0])
+        return ""
+    endif
+    int k = 0
+    while k < parts.Length
+        Component part = CheckpointComponent(parts[k])
+        if !part || PooledCount(suppliers, part) < counts[k]
+            return ""
+        endif
+        k += 1
+    endwhile
+    return suppliers[0]
+EndFunction
+
+; Takes aiCount of a component from the suppliers, nearest first.
+Function TakePooled(string[] asSuppliers, Component akPart, int aiCount)
+    int need = aiCount
     int i = 0
-    while i < suppliers.Length
-        ObjectReference bench = NodeRef(suppliers[i])
-        if bench && HasMaterials(bench, parts, counts)
-            return suppliers[i]
+    while i < asSuppliers.Length && need > 0
+        ObjectReference bench = NodeRef(asSuppliers[i])
+        if bench
+            int take = bench.GetComponentCount(akPart)
+            if take > need
+                take = need
+            endif
+            if take > 0
+                bench.RemoveComponents(akPart, take, true)
+                need -= take
+            endif
         endif
         i += 1
     endwhile
-    return ""
 EndFunction
 
 ; "Wood 25, Steel 20, ..." for a tier.
@@ -1512,8 +1538,9 @@ string Function MaterialsText(int aiTier)
     return text
 EndFunction
 
-; Takes the materials from the payer's workbench and sends the construction convoy
-; with them as scrap. The convoy id, or <= 0 if refused (the materials go back).
+; Takes the materials from the suppliers' workbenches and sends the construction convoy
+; from the payer (the nearest) with them as scrap. The convoy id, or <= 0 if refused
+; (the materials go back to the payer's workbench).
 int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic)
     int tier = DPLC:Plugin.SiteTier(asSite)
     ObjectReference bench = NodeRef(asPayer)
@@ -1524,10 +1551,11 @@ int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic)
     int[] parts = DPLC:Plugin.TierComponents(tier)
     int[] scraps = DPLC:Plugin.TierScraps(tier)
     int[] counts = DPLC:Plugin.TierCounts(tier)
+    string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
     Form[] items = new Form[0]
     int k = 0
     while k < parts.Length
-        bench.RemoveComponents(CheckpointComponent(parts[k]), counts[k], true)
+        TakePooled(suppliers, CheckpointComponent(parts[k]), counts[k])
         items.Add(Game.GetFormFromFile(scraps[k], "Fallout4.esm"))
         k += 1
     endwhile
@@ -1601,9 +1629,9 @@ Function ShowSite()
         text += "Needs: " + MaterialsText(tier) + "\n"
         string payer = CheckpointPayer(site)
         if payer == ""
-            text += "No workbench nearby has all of it.\n"
+            text += "The 5 nearest settlements lack some of it.\n"
         else
-            text += "From: " + DPLC:Plugin.NodeName(payer) + "\n"
+            text += "From: " + DPLC:Plugin.NodeName(payer) + " and nearby\n"
         endif
         text += "Soldiers: " + DPLC:Plugin.TierTroops(tier) + " (pool " + (DPLC:Plugin.Manpower() as int) + ")\n"
         text += "By convoy, then " + (DPLC:Plugin.CheckpointBuildHours() as int) + " h to build.\n"
@@ -1625,7 +1653,7 @@ Function HoloBuildSite()
     endif
     string payer = CheckpointPayer(site)
     if payer == ""
-        Debug.MessageBox("No workbench near " + DPLC:Plugin.NodeName(site) + " has the materials.")
+        Debug.MessageBox("The 5 settlements nearest to " + DPLC:Plugin.NodeName(site) + " lack some of the materials.")
         return
     endif
     int id = SendBuildConvoy(site, payer, false)

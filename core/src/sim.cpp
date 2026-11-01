@@ -350,7 +350,7 @@ std::vector<std::string> LogisticsSim::checkpointSites() const {
             r.level = std::max(r.level, threat_.edgeIndex(e));
             r.memory += routeMemory(e);
         }
-        rows.push_back(r);
+        if (r.level > 0) rows.push_back(r);  // a post on quiet roads guards nothing (owner)
     }
     std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
         if (a.level != b.level) return a.level > b.level;
