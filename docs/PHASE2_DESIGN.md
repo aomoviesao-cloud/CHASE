@@ -276,6 +276,23 @@ General should decide, not fetch materials):
 - Guns need Old Guns, which comes after Taking Independence, so there is no
   "before the General" case for guns.
 
+### The Director's army (owner's decisions 2026-11-01, NOT built; after the shells)
+A team member asked whether being the Institute's Director should touch
+recruiting. Today it opens the synth pool (`synthPerDay`), used for escorts only.
+Agreed (every number in balance.json):
+- **Synths in orders:** the holotape order screen gets a troops choice:
+  Minutemen / Synths / Mixed. Existing rules hold: synths never rout and never
+  come back from a lost fight; mixing costs Minutemen morale. A Director who is
+  not the General can then give orders with synths only.
+- **Settlers fear the Institute:** while the player is Director, Minutemen
+  recruiting is 20% lower; each time synths fight near one of our settlements it
+  drops another 10%, fading over 7 days.
+- **Teleport:** a synths-only order arrives at once (no road, no ambush on the
+  way, no supply line), at most 10 synths per order, then 24 h before the next
+  teleport; no reinforcements during that battle. Enemies can learn to meet
+  synth attacks (Brotherhood first). Only while the player is Director: if the
+  Institute falls, the synths left walk the roads like any army.
+
 ### Automatic checkpoints (agreed)
 - C.H.A.S.E. builds checkpoints by itself where convoys get hit most (the
   chokepoint report), when the pool has soldiers to spare and a settlement has
