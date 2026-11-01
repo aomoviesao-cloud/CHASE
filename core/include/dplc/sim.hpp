@@ -282,6 +282,8 @@ public:
     // Sends the construction convoy: origin = the paying settlement, cargo = the tier's
     // scrap, escort = the tier's soldiers from the pool. Refused if the site is taken.
     DispatchResult dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic);
+    // Why that convoy would be refused (checked before any materials are taken).
+    DispatchError buildRefusal(const std::string& originId, const std::string& siteId) const;
     // Owned, unoccupied settlements nearest to a site (they pay the materials).
     std::vector<std::string> checkpointSuppliers(const std::string& nodeId, std::size_t max = 5) const;
     void setAutoCheckpoints(bool on) { autoCheckpoints_ = on; }

@@ -344,7 +344,8 @@ std::vector<std::string> LogisticsSim::checkpointSites() const {
     };
     std::vector<Row> rows;
     for (NodeIndex n : graph_.articulationPoints()) {
-        if (siteTaken(n) || isOccupied(n)) continue;
+        const NodeKind kind = graph_.node(n).kind;  // settlements have walls, lairs are theirs
+        if (kind == NodeKind::Settlement || kind == NodeKind::Lair || siteTaken(n) || isOccupied(n)) continue;
         Row r{n, 0, 0.0};
         for (EdgeIndex e : graph_.edgesAt(n)) {
             r.level = std::max(r.level, threat_.edgeIndex(e));
@@ -375,18 +376,23 @@ int LogisticsSim::siteTier(const std::string& nodeId) const {
     return danger < 0 ? -1 : static_cast<int>(balance_.checkpointTier(danger));
 }
 
+DispatchError LogisticsSim::buildRefusal(const std::string& originId, const std::string& siteId) const {
+    const NodeIndex origin = graph_.find(originId);
+    const NodeIndex site = graph_.find(siteId);
+    if (origin == kInvalidNode || site == kInvalidNode || siteTier(siteId) < 0) return DispatchError::UnknownNode;
+    if (origin == site) return DispatchError::SameNode;
+    if (siteTaken(site) || isOccupied(origin) || isOccupied(site)) return DispatchError::Occupied;
+    const auto route = planRoute(originId, siteId, CarrierKind::Brahmin);
+    if (!route || route->empty()) return DispatchError::NoRoute;
+    return DispatchError::None;
+}
+
 DispatchResult LogisticsSim::dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic) {
     const NodeIndex site = graph_.find(siteId);
     const int tier = siteTier(siteId);
     DispatchResult refused;
-    if (site == kInvalidNode || tier < 0) {
-        refused.error = DispatchError::UnknownNode;
-        return refused;
-    }
-    if (siteTaken(site)) {
-        refused.error = DispatchError::Occupied;
-        return refused;
-    }
+    refused.error = buildRefusal(order.originId, siteId);
+    if (refused.error != DispatchError::None) return refused;
     order.destinationId = graph_.node(site).id;
     order.build = true;
     order.buildAutomatic = automatic;
@@ -408,7 +414,7 @@ std::vector<std::string> LogisticsSim::checkpointSuppliers(const std::string& no
     if (site == kInvalidNode) return {};
     std::vector<NodeIndex> owned;
     for (NodeIndex n : ownedSettlements_)
-        if (!isOccupied(n)) owned.push_back(n);
+        if (!isOccupied(n) && n != site) owned.push_back(n);
     const Vec2 p = graph_.node(site).pos;
     std::stable_sort(owned.begin(), owned.end(), [&](NodeIndex a, NodeIndex b) {
         return distance(graph_.node(a).pos, p) < distance(graph_.node(b).pos, p);

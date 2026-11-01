@@ -1544,8 +1544,8 @@ EndFunction
 int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic)
     int tier = DPLC:Plugin.SiteTier(asSite)
     ObjectReference bench = NodeRef(asPayer)
-    if tier < 0 || !bench
-        return 0
+    if tier < 0 || !bench || DPLC:Plugin.BuildRefusal(asPayer, asSite) != 0
+        return 0  ; nothing taken yet
     endif
     float troops = DPLC:Plugin.TierTroops(tier) as float
     int[] parts = DPLC:Plugin.TierComponents(tier)

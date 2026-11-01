@@ -53,6 +53,7 @@ int[] Function TierScraps(int aiTier) global native
 int[] Function TierCounts(int aiTier) global native
 float Function CheckpointBuildHours() global native
 ; Construction convoy from the paying settlement: the convoy id, or -(error), 5 = site taken.
+int Function BuildRefusal(string asOrigin, string asSite) global native  ; 0 = it would go (check before paying)
 int Function DispatchBuild(string asOrigin, string asSite, float afEscortPower, float afMorale, Form[] akItems, int[] aiCounts, bool abAutomatic) global native
 Function SetAutoCheckpoints(bool abOn) global native
 bool Function AutoCheckpoints() global native

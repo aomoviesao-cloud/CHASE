@@ -1116,6 +1116,22 @@ TEST(construction_convoys_build_checkpoints_by_tier) {
     CHECK(!sim.checkpointSites().empty());
     sim.setZoneModifier("bridge_raiders", 0.0);
     CHECK(sim.checkpointSites().empty());
+
+    // A settlement that is a chokepoint (an island behind it) is no site, never pays
+    // for a post on itself, and a convoy to itself is refused before anything is paid.
+    RoadGraph g2 = makeGraph();
+    g2.addNode({"island", "Island", NodeKind::Settlement, {90000, 0}, 0.0, "", ""});
+    g2.addEdge("depot", "island", RoadKind::Rubble);
+    LogisticsSim sim2(g2, b);
+    InfluenceZone z = raiderZone();
+    z.center = {80000, 0};
+    sim2.threat().zones().push_back(z);
+    sim2.threat().rebuild();
+    sim2.setOwnedSettlements({"sanctuary", "depot", "island"});
+    for (const auto& id : sim2.checkpointSites()) CHECK(id != "depot");
+    for (const auto& id : sim2.checkpointSuppliers("depot")) CHECK(id != "depot");
+    CHECK(sim2.buildRefusal("depot", "depot") == DispatchError::SameNode);
+    CHECK(sim2.buildRefusal("sanctuary", "c") == DispatchError::None);
 }
 
 TEST(field_commanders_get_wounded_never_killed) {

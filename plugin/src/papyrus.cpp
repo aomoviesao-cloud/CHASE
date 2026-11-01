@@ -294,6 +294,15 @@ float CheckpointBuildHours(std::monostate) {
     return static_cast<float>(Runtime::Get().BalanceData().checkpointBuildHours);
 }
 
+// 0 if a construction convoy from origin to site would go, else the DispatchError
+// (2 same place, 5 taken or occupied, 4 no road); checked before paying.
+std::int32_t BuildRefusal(std::monostate, RE::BSFixedString a_origin, RE::BSFixedString a_site) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 100;
+    return static_cast<std::int32_t>(rt.Sim().buildRefusal(a_origin.c_str(), a_site.c_str()));
+}
+
 // The construction convoy from the paying settlement; returns the convoy id, or
 // -(DispatchError) if refused (5 the site is taken).
 std::int32_t DispatchBuild(std::monostate, RE::BSFixedString a_origin, RE::BSFixedString a_site, float a_escortPower,
@@ -1577,6 +1586,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(TierCounts);
     BIND(CheckpointBuildHours);
     BIND(DispatchBuild);
+    BIND(BuildRefusal);
     BIND(SiteDanger);
     BIND(CheckpointSuppliers);
     BIND(SetAutoCheckpoints);
