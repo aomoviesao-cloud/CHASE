@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "dplc/balance.hpp"
+#include "dplc/placement.hpp"
 #include "dplc/road_graph.hpp"
 #include "dplc/sim.hpp"
 
@@ -31,6 +32,11 @@ public:
     Balance& BalanceData() { return balance_; }
     // Fallout4.esm road surface STATs (road_pieces.json), for the 3D checkpoint sets.
     bool IsRoadPiece(std::uint32_t formId) const { return roadPieces_.contains(formId); }
+    // What Fallout4.esm has around a node (site_refs.json); nullptr if nothing known.
+    const SiteRefs* SiteRefsOf(const std::string& node) const {
+        const auto it = siteRefs_.find(node);
+        return it == siteRefs_.end() ? nullptr : &it->second;
+    }
     LogisticsSim& Sim() { return *sim_; }
 
     // Papyrus sends GameDaysPassed; the sim advances to that time.
@@ -55,6 +61,7 @@ private:
     Balance balance_;
     std::vector<InfluenceZone> zones_;
     std::unordered_set<std::uint32_t> roadPieces_;
+    std::unordered_map<std::string, SiteRefs> siteRefs_;
     std::unique_ptr<LogisticsSim> sim_;
     std::vector<SimEvent> pending_;
     Cargo lastLoot_;

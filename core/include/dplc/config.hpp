@@ -5,7 +5,10 @@
 #include <string>
 #include <vector>
 
+#include <unordered_map>
+
 #include "dplc/balance.hpp"
+#include "dplc/placement.hpp"
 #include "dplc/road_graph.hpp"
 #include "dplc/threat.hpp"
 
@@ -24,5 +27,7 @@ bool loadZones(const std::string& jsonText, std::vector<InfluenceZone>& out, Con
 bool loadBalance(const std::string& jsonText, Balance& out, ConfigReport& report);
 // road_pieces.json (tools/esm/road_pieces.py): Fallout4.esm form IDs of road surfaces.
 bool loadRoadPieces(const std::string& jsonText, std::vector<std::uint32_t>& out, ConfigReport& report);
+// site_refs.json (tools/esm/site_refs.py): road centre lines and obstacles per node.
+bool loadSiteRefs(const std::string& jsonText, std::unordered_map<std::string, SiteRefs>& out, ConfigReport& report);
 
 }  // namespace dplc

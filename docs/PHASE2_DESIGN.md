@@ -404,6 +404,24 @@ Agreed (every number in balance.json):
   ... half width ...; side, pieces left out". Not yet: soldiers and the Brahmin
   still wander off (they walked into the diner); keeping them at the post needs an
   AI package (CK).
+  Seen in game: "0 road pieces" at Drumlin Diner. In game, Fallout4.esm statics are
+  precombined and never loaded as references (388 loaded vs 652 in the esm within
+  3000), so roads and vanilla obstacles now come from the esm, read ahead of time:
+  `tools/esm/site_refs.py` -> `data/DPLC/site_refs.json` (per node: road centre
+  lines and obstacle footprints within 1500, SCOLs opened into their parts). Road
+  kit pieces run along their own x axis through their origin, the asphalt across
+  y (rural roads 376 each side; RRoad* are railroads, left out); crossings also
+  along y. Obstacles skip ground meshes and plants without collision (Cliff,
+  Shrub, Grass, Roots, ...); trees count by the trunk. The DLL adds the loaded
+  references that are not Fallout4.esm's own (other mods, workshop builds). Drumlin
+  Diner's road runs 155/335 degrees (the old guess was 128). Layouts redone with
+  the real sizes (Jersey barricade 128 long, sandbag wall 144): lines of
+  barricades close the right lane ahead and the left lane behind; the Bunker
+  doubles them. `dplc_cli data/DPLC --set <node> <tier> [building] > set.svg`
+  draws a plan from above (roads, obstacles, pieces, guards) without the game.
+  The owner's verdict on the first look: the Fortified post was far too thin.
+  Not yet: city junctions (Lexington, Boston Common...) have no road kit pieces
+  near their map marker; they fall back to the node and its road heading.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and

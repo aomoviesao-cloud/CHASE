@@ -26,18 +26,31 @@ Vec2 headingForward(double heading);
 bool overlaps(const Footprint& a, const Footprint& b, double margin);
 bool contains(const Footprint& f, Vec2 p);
 
+// A stretch of a road piece's centre line (road kit pieces run along their own x
+// axis; tools/esm/site_refs.py writes these from Fallout4.esm).
+struct RoadSegment {
+    Vec2 a, b;
+    double halfWidth = 376.0;
+    double zMin = 0.0, zMax = 0.0;
+};
+
+// What stands around one road node in Fallout4.esm (site_refs.json).
+struct SiteRefs {
+    std::vector<RoadSegment> roads;
+    std::vector<Footprint> obstacles;
+};
+
 struct RoadSpot {
     bool found = false;
-    Vec2 pos;                 // on the road piece's centre line, nearest to the node
+    Vec2 pos;                 // on the road's centre line, nearest to the node
     double heading = 0.0;     // along the road
     double halfWidth = 0.0;   // half the asphalt's width
 };
 
-// The nearest road piece within maxDistance of p (skipping pieces far above or below
-// z, like an overpass): its centre line point and direction. The long side is the
-// road; on a square piece (a crossing) the side nearer to hintHeading. The heading is
-// turned to within 90 degrees of hintHeading.
-RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<Footprint>& roads, double hintHeading,
+// The nearest centre line within maxDistance of p (skipping roads far above or below
+// z, like an overpass): the point on it and its direction, turned to within 90
+// degrees of hintHeading.
+RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<RoadSegment>& roads, double hintHeading,
                       double maxDistance);
 
 // A piece's own footprint: half sizes and centre offset in its local axes, height.

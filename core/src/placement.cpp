@@ -18,12 +18,6 @@ double wrap(double deg) {
     return deg < 0.0 ? deg + 360.0 : deg;
 }
 
-// Angle between two directions, ignoring which way they point (0..90).
-double lineGap(double a, double b) {
-    const double d = std::fmod(std::abs(wrap(a) - wrap(b)), 180.0);
-    return std::min(d, 180.0 - d);
-}
-
 double halfExtentOn(const Footprint& f, Vec2 axis) {
     return f.halfX * std::abs(dot(headingRight(f.heading), axis)) +
            f.halfY * std::abs(dot(headingForward(f.heading), axis));
@@ -147,28 +141,24 @@ bool contains(const Footprint& f, Vec2 p) {
            std::abs(dot(d, headingForward(f.heading))) <= f.halfY;
 }
 
-RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<Footprint>& roads, double hintHeading,
+RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<RoadSegment>& roads, double hintHeading,
                       double maxDistance) {
     RoadSpot best;
     double bestDistance = maxDistance;
     for (const auto& r : roads) {
         if (z < r.zMin - 400.0 || z > r.zMax + 400.0) continue;  // an overpass or a road below
-        // The long side is the road; on a square piece, the side nearer to the hint.
-        bool alongY = r.halfY >= r.halfX;
-        const double ratio = std::max(r.halfX, r.halfY) / std::max(1.0, std::min(r.halfX, r.halfY));
-        if (ratio < 1.3) alongY = lineGap(r.heading, hintHeading) <= lineGap(r.heading + 90.0, hintHeading);
-        const Vec2 axis = alongY ? headingForward(r.heading) : headingRight(r.heading);
-        const double halfLength = alongY ? r.halfY : r.halfX;
-        const Vec2 d{p.x - r.center.x, p.y - r.center.y};
-        const double t = std::clamp(dot(d, axis), -halfLength, halfLength);
-        const Vec2 q = add(r.center, scale(axis, t));
+        const double length = distance(r.a, r.b);
+        if (length < 1.0) continue;
+        const Vec2 axis{(r.b.x - r.a.x) / length, (r.b.y - r.a.y) / length};
+        const double t = std::clamp(dot({p.x - r.a.x, p.y - r.a.y}, axis), 0.0, length);
+        const Vec2 q = add(r.a, scale(axis, t));
         const double dist = distance(p, q);
         if (dist > bestDistance) continue;
         bestDistance = dist;
         best.found = true;
         best.pos = q;
-        best.heading = wrap(alongY ? r.heading : r.heading + 90.0);
-        best.halfWidth = alongY ? r.halfX : r.halfY;
+        best.heading = wrap(std::atan2(axis.x, axis.y) * 180.0 / kPi);
+        best.halfWidth = r.halfWidth;
     }
     if (best.found) {
         double gap = std::abs(wrap(best.heading - hintHeading));

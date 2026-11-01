@@ -8,7 +8,7 @@ esm, out = sys.argv[1:]
 data = open(esm, 'rb').read()
 
 # Road surfaces only: no signs, lamps, curbs, sidewalks, rubble or bridge supports.
-ROAD = re.compile(r'^(Road|RRoad|RuralRoad|DirtRoad|SancRoad|OLDRoad|HWSurface|PlateMetalStreet)', re.I)
+ROAD = re.compile(r'^(Road|RuralRoad|DirtRoad|SancRoad|OLDRoad|HWSurface|PlateMetalStreet)', re.I)  # RRoad = railroad
 NOT_ROAD = re.compile(r'Sign|Lamp|Banner|Curb|Sidewalk|Chunk|Rubble|Debris|Support|Marker|Clock|Block', re.I)
 
 def fields(buf):

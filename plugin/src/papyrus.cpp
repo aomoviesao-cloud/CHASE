@@ -434,20 +434,46 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
             }
     }
 
-    std::vector<Footprint> roads, obstacles;
+    // Vanilla statics are mostly precombined and never loaded as references: what
+    // Fallout4.esm has here comes from site_refs.json; the loaded references add
+    // what other mods put there.
+    std::vector<RoadSegment> roads;
+    std::vector<Footprint> obstacles;
+    std::size_t fromEsm = 0;
+    if (const auto* site = rt.SiteRefsOf(node.id)) {
+        roads = site->roads;
+        obstacles = site->obstacles;
+        fromEsm = obstacles.size();
+    }
     int scanned = 0;
     const RE::NiPoint3 origin{static_cast<float>(node.pos.x), static_cast<float>(node.pos.y), static_cast<float>(node.z)};
     tes->ForEachReferenceInRange(origin, 3000.0f, [&](RE::TESObjectREFR* a_ref) {
         ++scanned;
-        if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->Is(RE::ENUM_FORM_ID::kACHR))
+        // Fallout4.esm's own references are in site_refs.json already (with their names,
+        // so trees count by the trunk); mods' and workshop-built ones are added here.
+        if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->Is(RE::ENUM_FORM_ID::kACHR) ||
+            (a_ref->GetFormID() >> 24) == 0)
             return RE::BSContainer::ForEachResult::kContinue;
         auto* base = a_ref->GetObjectReference();
-        if (!base || base->Is(RE::ENUM_FORM_ID::kLIGH) || base->Is(RE::ENUM_FORM_ID::kSOUN))
+        constexpr RE::ENUM_FORM_ID kSolid[] = {RE::ENUM_FORM_ID::kSTAT, RE::ENUM_FORM_ID::kSCOL, RE::ENUM_FORM_ID::kMSTT,
+                                               RE::ENUM_FORM_ID::kFURN, RE::ENUM_FORM_ID::kCONT, RE::ENUM_FORM_ID::kTREE,
+                                               RE::ENUM_FORM_ID::kDOOR, RE::ENUM_FORM_ID::kFLOR, RE::ENUM_FORM_ID::kTERM,
+                                               RE::ENUM_FORM_ID::kACTI};
+        if (!base || base->GetFormID() < 0x800 ||  // hard-coded markers
+            std::ranges::none_of(kSolid, [&](RE::ENUM_FORM_ID t) { return base->Is(t); }))
             return RE::BSContainer::ForEachResult::kContinue;
         auto f = FootprintOf(a_ref);
         if (!f) return RE::BSContainer::ForEachResult::kContinue;
         if (rt.IsRoadPiece(base->GetFormID())) {
-            roads.push_back(*f);
+            // Road kit pieces run along their own x axis through their origin.
+            const auto& bd = base->boundData;
+            const double scale = a_ref->refScale ? a_ref->refScale / 100.0 : 1.0;
+            const Vec2 o{a_ref->data.location.x, a_ref->data.location.y};
+            const Vec2 r = headingRight(f->heading);
+            roads.push_back({{o.x + r.x * bd.boundMin.x * scale, o.y + r.y * bd.boundMin.x * scale},
+                             {o.x + r.x * bd.boundMax.x * scale, o.y + r.y * bd.boundMax.x * scale},
+                             std::min({std::abs(static_cast<double>(bd.boundMin.y)), std::abs(static_cast<double>(bd.boundMax.y)), 600.0}) * scale,
+                             f->zMin, f->zMax});
         } else if (std::max(f->halfX, f->halfY) >= 20.0 && f->zMax - f->zMin >= 40.0) {
             if (base->Is(RE::ENUM_FORM_ID::kTREE)) f->halfX = f->halfY = std::min({f->halfX, f->halfY, 48.0});  // the trunk
             obstacles.push_back(*f);  // flat things (decals, curbs) and small clutter are walked over
@@ -489,8 +515,9 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
         left += p.placed ? 0 : 1;
     }
     for (const auto& g : plan.guards) out.insert(out.end(), {static_cast<float>(g.x), static_cast<float>(g.y)});
-    Log("Set plan " + std::string(a_node.c_str()) + ": " + std::to_string(scanned) + " refs, " +
-        std::to_string(roads.size()) + " road pieces, " + std::to_string(obstacles.size()) + " obstacles; " +
+    Log("Set plan " + std::string(a_node.c_str()) + ": " + std::to_string(scanned) + " refs loaded, " +
+        std::to_string(roads.size()) + " road lines, " + std::to_string(fromEsm) + " + " +
+        std::to_string(obstacles.size() - std::min(obstacles.size(), fromEsm)) + " obstacles (esm + loaded); " +
         (onRoad ? "road at " + std::to_string(static_cast<int>(spot.pos.x)) + ", " +
                       std::to_string(static_cast<int>(spot.pos.y)) + " heading " +
                       std::to_string(static_cast<int>(spot.heading)) + " half width " +

@@ -2092,9 +2092,9 @@ TEST(config_loads_and_reports_bad_entries) {
 }
 
 TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
-    // A road piece 600 wide running north; the node sits beside it on the verge.
-    Footprint road{{0, 0}, 300, 1000, 0, 0, 10};
-    Footprint overpass{{450, 0}, 300, 1000, 90, 1500, 1520};
+    // A road 600 wide running north; the node sits beside it on the verge.
+    RoadSegment road{{0, -1000}, {0, 1000}, 300, 0, 10};
+    RoadSegment overpass{{450, -1000}, {450, 1000}, 300, 1500, 1520};
     RoadSpot spot = roadSpotNear({450, 200}, 0, {road, overpass}, 10, 2000);
     CHECK(spot.found);
     CHECK_NEAR(spot.pos.x, 0, 1e-6);
@@ -2103,10 +2103,10 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     CHECK_NEAR(spot.halfWidth, 300, 1e-6);
     CHECK_NEAR(roadSpotNear({450, 200}, 0, {road}, 170, 2000).heading, 180, 1e-6);  // the way the hint runs
     CHECK(!roadSpotNear({5000, 0}, 0, {road}, 0, 2000).found);
-    // A piece laid with its long side on its own x axis: the road runs across it.
-    Footprint turned{{0, 0}, 1000, 250, 90, 0, 10};
-    RoadSpot across = roadSpotNear({0, 300}, 0, {turned}, 0, 2000);
-    CHECK(across.found && std::abs(across.heading) < 1e-6 && std::abs(across.halfWidth - 250) < 1e-6);
+    // Past the end of a piece, the spot stays on the piece; a road running east.
+    RoadSpot end = roadSpotNear({-300, 1500}, 0, {road, {{0, 2000}, {1000, 2000}, 376, 0, 10}}, 90, 2000);
+    CHECK(end.found && std::abs(end.pos.y - 2000) < 1e-6 && std::abs(end.heading - 90) < 1e-6);
+    CHECK_NEAR(end.halfWidth, 376, 1e-6);
 
     // A barricade on the road (stretched with the asphalt) and a wall on the shoulder
     // (kept 120 beyond the edge), both on the right with nothing in the way.
@@ -2155,6 +2155,12 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     CHECK(loadRoadPieces(R"(// c
         {"roadPieces": [{"form": "0x00060657", "edid": "DirtRoadCurveLeft01"}, {"edid": "x"}]})", forms, rep));
     CHECK(forms.size() == 1 && forms[0] == 0x60657);
+    // site_refs.json
+    std::unordered_map<std::string, SiteRefs> sites;
+    CHECK(loadSiteRefs(R"({"a": {"roads": [[0,0,100,0,376,1,2]], "obstacles": [[5,6,10,20,90,0,50],[1]]}})", sites, rep));
+    CHECK(sites.size() == 1 && sites["a"].roads.size() == 1 && sites["a"].obstacles.size() == 1);
+    CHECK_NEAR(sites["a"].roads[0].b.x, 100, 1e-9);
+    CHECK_NEAR(sites["a"].obstacles[0].heading, 90, 1e-9);
 }
 
 TEST(marked_road_heading_turns_the_checkpoint_set) {

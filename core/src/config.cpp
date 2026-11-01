@@ -212,6 +212,37 @@ bool loadRoadPieces(const std::string& text, std::vector<std::uint32_t>& out, Co
     return true;
 }
 
+bool loadSiteRefs(const std::string& text, std::unordered_map<std::string, SiteRefs>& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "site_refs.json")) return false;
+    if (!j.is_object()) {
+        report.errors.push_back("site_refs.json: expected an object of nodes");
+        return false;
+    }
+    out.clear();
+    auto row = [](const json& r, double (&v)[7]) {
+        if (!r.is_array() || r.size() != 7) return false;
+        for (std::size_t i = 0; i < 7; ++i) {
+            if (!r[i].is_number()) return false;
+            v[i] = r[i].get<double>();
+        }
+        return true;
+    };
+    for (const auto& [id, s] : j.items()) {
+        if (!s.is_object()) continue;
+        SiteRefs refs;
+        double v[7];
+        if (s.contains("roads") && s["roads"].is_array())
+            for (const auto& r : s["roads"])
+                if (row(r, v)) refs.roads.push_back({{v[0], v[1]}, {v[2], v[3]}, v[4], v[5], v[6]});
+        if (s.contains("obstacles") && s["obstacles"].is_array())
+            for (const auto& r : s["obstacles"])
+                if (row(r, v)) refs.obstacles.push_back({{v[0], v[1]}, v[2], v[3], v[4], v[5], v[6]});
+        out.emplace(id, std::move(refs));
+    }
+    return true;
+}
+
 bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "balance.json")) return false;

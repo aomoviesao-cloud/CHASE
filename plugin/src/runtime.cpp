@@ -98,6 +98,14 @@ bool Runtime::LoadData() {
         Log("road_pieces.json missing: checkpoint sets cannot find the road");
     }
     roadPieces_ = std::unordered_set<std::uint32_t>(roadPieces.begin(), roadPieces.end());
+    siteRefs_.clear();
+    if (ReadFile(DataDir() / "site_refs.json", text)) {
+        ConfigReport sitesRep;
+        loadSiteRefs(text, siteRefs_, sitesRep);
+        LogReport("site_refs.json", sitesRep);
+    } else {
+        Log("site_refs.json missing: checkpoint sets see only loaded references");
+    }
 
     // Preserve the running state across a data reload by round-tripping a save.
     std::vector<std::uint8_t> snapshot;

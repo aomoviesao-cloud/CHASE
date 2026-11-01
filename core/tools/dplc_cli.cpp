@@ -2,13 +2,17 @@
 //
 //   dplc_cli <data-dir>                         validate + print terminal reports
 //   dplc_cli <data-dir> <from> <to> [hours]     also send a test convoy and simulate
+//   dplc_cli <data-dir> --set <node> <tier> [building] > set.svg   draw a checkpoint set
 
 #include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
 
+#include <unordered_map>
+
 #include "dplc/config.hpp"
+#include "dplc/placement.hpp"
 #include "dplc/report.hpp"
 #include "dplc/sim.hpp"
 
@@ -27,6 +31,101 @@ static int printReport(const char* name, const ConfigReport& r) {
     for (const auto& e : r.errors) std::printf("  ERROR   %s: %s\n", name, e.c_str());
     for (const auto& w : r.warnings) std::printf("  warning %s: %s\n", name, w.c_str());
     return static_cast<int>(r.errors.size());
+}
+
+// Bounds (OBND) of the vanilla set pieces, as the game gives them to the DLL.
+static PieceShape shapeOf(std::uint32_t form) {
+    struct Known { std::uint32_t form; int x0, y0, z0, x1, y1, z1; };
+    static const Known known[] = {
+        {0x1AE17A, -151, -215, -152, 156, 190, 88}, {0x726CF, -145, -125, -1, 144, 8, 171},
+        {0x16BD74, -23, -17, 0, 24, 26, 217},      {0xC3884, -62, -64, 0, 67, 64, 16},
+        {0x1E02, -64, -24, 0, 64, 24, 64},          {0x1D8F6, -118, -109, 0, 125, 130, 20},
+        {0x72A0C, -76, -27, -2, 68, 27, 65},        {0x2FC43, -22, -26, 0, 19, 20, 27},
+        {0x1A90C4, -154, -87, -27, 152, 60, 88}};
+    for (const auto& k : known)
+        if (k.form == form)
+            return {(k.x1 - k.x0) / 2.0, (k.y1 - k.y0) / 2.0, (k.x0 + k.x1) / 2.0, (k.y0 + k.y1) / 2.0,
+                    static_cast<double>(k.z1 - k.z0)};
+    return {};
+}
+
+static void box(const Footprint& f, const char* style, double cx, double cy) {
+    std::printf("<polygon style='%s' points='", style);
+    const Vec2 r = headingRight(f.heading), u = headingForward(f.heading);
+    for (auto [sx, sy] : {std::pair{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) {
+        const double x = f.center.x + r.x * f.halfX * sx + u.x * f.halfY * sy;
+        const double y = f.center.y + r.y * f.halfX * sx + u.y * f.halfY * sy;
+        std::printf("%.0f,%.0f ", x - cx, cy - y);
+    }
+    std::printf("'/>\n");
+}
+
+static int drawSet(const std::string& dir, const RoadGraph& graph, const Balance& balance, const std::string& nodeId,
+                   int tier, bool building) {
+    std::string text;
+    std::unordered_map<std::string, SiteRefs> sites;
+    ConfigReport rep;
+    const NodeIndex n = graph.find(nodeId);
+    if (n == kInvalidNode || tier < 0 || tier >= static_cast<int>(balance.checkpointTiers.size()) ||
+        !readFile(dir + "/site_refs.json", text) || !loadSiteRefs(text, sites, rep) || !sites.contains(nodeId)) {
+        std::fprintf(stderr, "unknown node or tier, or no site_refs.json entry\n");
+        return 1;
+    }
+    const auto& node = graph.node(n);
+    LogisticsSim sim(graph, balance, 1);
+    const SiteRefs& site = sites[nodeId];
+    RoadSpot spot = roadSpotNear(node.pos, node.z, site.roads, sim.siteHeading(n), 1500.0);
+    if (!spot.found) spot = {true, node.pos, sim.siteHeading(n), balance.checkpointLayoutHalfWidth};
+    std::vector<Footprint> obstacles = site.obstacles;
+    std::erase_if(obstacles, [&](const Footprint& f) { return contains(f, spot.pos) || contains(f, node.pos); });
+    const auto& layout = building ? balance.checkpointTiers[tier].building : balance.checkpointTiers[tier].built;
+    std::vector<PieceShape> shapes;
+    for (const auto& p : layout) shapes.push_back(shapeOf(p.form));
+    std::vector<Vec2> spots = balance.checkpointGuardSpots;
+    spots.push_back(balance.checkpointBrahminSpot);
+    const SetPlan plan = planCheckpointSet(spot, node.z, layout, shapes, obstacles, spots, balance.checkpointLayoutHalfWidth);
+
+    const double cx = spot.pos.x, cy = spot.pos.y, r = 1600.0;
+    std::printf("<svg xmlns='http://www.w3.org/2000/svg' viewBox='%.0f %.0f %.0f %.0f' width='800' height='800'>\n", -r, -r,
+                2 * r, 2 * r);
+    std::printf("<rect x='%.0f' y='%.0f' width='%.0f' height='%.0f' fill='#e8e4d8'/>\n", -r, -r, 2 * r, 2 * r);
+    for (const auto& s : site.roads) {
+        std::printf("<line x1='%.0f' y1='%.0f' x2='%.0f' y2='%.0f' stroke='#999' stroke-width='%.0f'/>\n", s.a.x - cx,
+                    cy - s.a.y, s.b.x - cx, cy - s.b.y, 2 * s.halfWidth);
+        std::printf("<line x1='%.0f' y1='%.0f' x2='%.0f' y2='%.0f' stroke='#fff' stroke-width='6' stroke-dasharray='40 30'/>\n",
+                    s.a.x - cx, cy - s.a.y, s.b.x - cx, cy - s.b.y);
+    }
+    for (const auto& o : obstacles) {
+        if (o.zMin > node.z + 400.0 || o.zMax < node.z - 100.0) continue;
+        box(o, "fill:#8a6;fill-opacity:0.35;stroke:#575", cx, cy);
+    }
+    int left = 0;
+    for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
+        const auto& p = plan.pieces[i];
+        if (!p.placed) {
+            ++left;
+            continue;
+        }
+        const PieceShape s = shapes[i];
+        Footprint f;
+        f.center = {p.pos.x + headingRight(p.heading).x * s.offX + headingForward(p.heading).x * s.offY,
+                    p.pos.y + headingRight(p.heading).y * s.offX + headingForward(p.heading).y * s.offY};
+        f.halfX = s.halfX;
+        f.halfY = s.halfY;
+        f.heading = p.heading;
+        box(f, "fill:#c33;stroke:#600", cx, cy);
+    }
+    for (std::size_t i = 0; i < plan.guards.size(); ++i)
+        std::printf("<circle cx='%.0f' cy='%.0f' r='30' fill='%s'/>\n", plan.guards[i].x - cx, cy - plan.guards[i].y,
+                    i + 1 == plan.guards.size() ? "#a70" : "#24c");
+    std::printf("<circle cx='%.0f' cy='%.0f' r='25' fill='none' stroke='#000' stroke-width='8'/>\n", node.pos.x - cx,
+                cy - node.pos.y);
+    const Vec2 f = headingForward(spot.heading);
+    std::printf("<line x1='0' y1='0' x2='%.0f' y2='%.0f' stroke='#000' stroke-width='10'/>\n", f.x * 300, -f.y * 300);
+    std::printf("<text x='%.0f' y='%.0f' font-size='60'>%s tier %d: heading %.0f, half width %.0f, %s side, %d left out</text>\n",
+                -r + 30, -r + 80, nodeId.c_str(), tier, spot.heading, spot.halfWidth, plan.mirrored ? "left" : "right", left);
+    std::printf("</svg>\n");
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -56,6 +155,9 @@ int main(int argc, char** argv) {
         loadBalance(text, balance, br);
         errors += printReport("balance.json", br);
     }
+    // dplc_cli <data-dir> --set <node> <tier> [building] > set.svg: the 3D checkpoint
+    // set planned from Fallout4.esm alone (site_refs.json), drawn from above.
+    if (argc >= 5 && std::string(argv[2]) == "--set") return drawSet(dir, graph, balance, argv[3], std::atoi(argv[4]), argc >= 6);
     std::printf("%zu nodes, %zu roads, %zu zones, %d errors\n\n", graph.nodeCount(), graph.edgeCount(),
                 zones.size(), errors);
 
