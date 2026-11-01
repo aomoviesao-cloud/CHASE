@@ -60,8 +60,8 @@ static void box(const Footprint& f, const char* style, double cx, double cy) {
     std::printf("'/>\n");
 }
 
-static int drawSet(const std::string& dir, const RoadGraph& graph, const Balance& balance, const std::string& nodeId,
-                   int tier, bool building) {
+static int drawSet(const std::string& dir, const RoadGraph& graph, const Balance& balance,
+                   const std::vector<InfluenceZone>& zones, const std::string& nodeId, int tier, bool building) {
     std::string text;
     std::unordered_map<std::string, SiteRefs> sites;
     ConfigReport rep;
@@ -72,7 +72,9 @@ static int drawSet(const std::string& dir, const RoadGraph& graph, const Balance
         return 1;
     }
     const auto& node = graph.node(n);
-    LogisticsSim sim(graph, balance, 1);
+    LogisticsSim sim(graph, balance, 1);  // the same road heading as in game
+    sim.threat().zones() = zones;
+    sim.threat().rebuild();
     const SiteRefs& site = sites[nodeId];
     RoadSpot spot = roadSpotNear(node.pos, node.z, site.roads, sim.siteHeading(n), 1500.0);
     if (!spot.found) spot = {true, node.pos, sim.siteHeading(n), balance.checkpointLayoutHalfWidth};
@@ -157,7 +159,7 @@ int main(int argc, char** argv) {
     }
     // dplc_cli <data-dir> --set <node> <tier> [building] > set.svg: the 3D checkpoint
     // set planned from Fallout4.esm alone (site_refs.json), drawn from above.
-    if (argc >= 5 && std::string(argv[2]) == "--set") return drawSet(dir, graph, balance, argv[3], std::atoi(argv[4]), argc >= 6);
+    if (argc >= 5 && std::string(argv[2]) == "--set") return drawSet(dir, graph, balance, zones, argv[3], std::atoi(argv[4]), argc >= 6);
     std::printf("%zu nodes, %zu roads, %zu zones, %d errors\n\n", graph.nodeCount(), graph.edgeCount(),
                 zones.size(), errors);
 

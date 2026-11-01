@@ -422,6 +422,13 @@ Agreed (every number in balance.json):
   The owner's verdict on the first look: the Fortified post was far too thin.
   Not yet: city junctions (Lexington, Boston Common...) have no road kit pieces
   near their map marker; they fall back to the node and its road heading.
+  Seen in game: sandbags inside the diner (its walls are thin boxes, the inside
+  empty; a nudge jumped through the wall). Changed (61 tests, installed, not yet
+  seen): a spot walled off from the road's edge (anything 100+ tall in between)
+  is refused; a shoulder piece may step back onto the asphalt's edge when the
+  verge is taken (Drumlin has a guard rail on one side, the diner on the other);
+  the whole set may slide up to 600 along the same road (never past its end) to
+  where it fits best; the CLI draws with the game's road heading.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and

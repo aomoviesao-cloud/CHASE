@@ -2107,6 +2107,10 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     RoadSpot end = roadSpotNear({-300, 1500}, 0, {road, {{0, 2000}, {1000, 2000}, 376, 0, 10}}, 90, 2000);
     CHECK(end.found && std::abs(end.pos.y - 2000) < 1e-6 && std::abs(end.heading - 90) < 1e-6);
     CHECK_NEAR(end.halfWidth, 376, 1e-6);
+    // Near the end of a road the set never slides past it.
+    RoadSpot dead = roadSpotNear({100, -100}, 0, {{{0, -1000}, {0, 0}, 376, 0, 10}}, 0, 2000);
+    CHECK(std::ranges::find(dead.slides, 200.0) == dead.slides.end());
+    CHECK(std::ranges::find(dead.slides, -600.0) != dead.slides.end());
 
     // A barricade on the road (stretched with the asphalt) and a wall on the shoulder
     // (kept 120 beyond the edge), both on the right with nothing in the way.
@@ -2137,17 +2141,31 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     Footprint wires{{420, 200}, 400, 400, 0, 600, 650};
     CHECK(!planCheckpointSet(spot, 0, layout, shapes, {wires}, guards, 300).mirrored);
 
-    // A small crate in the way on both shoulders: the wall moves along the road.
+    // A small crate in the way on both shoulders: the set slides along the road.
     Footprint crateR{{420, 200}, 40, 40, 0, 0, 60};
     Footprint crateL{{-420, 200}, 40, 40, 0, 0, 60};
     SetPlan nudged = planCheckpointSet(spot, 0, layout, shapes, {crateR, crateL}, guards, 300);
     CHECK(!nudged.mirrored && nudged.pieces[1].placed);
-    CHECK_NEAR(nudged.pieces[1].pos.y, 456, 1e-6);  // 256 further along
-    // Walled in on both sides: the wall is left out rather than built into anything.
+    CHECK_NEAR(nudged.pieces[1].pos.x, 420, 1e-6);
+    CHECK(std::abs(nudged.pieces[1].pos.y - 200) >= 176 - 1e-6);  // clear of the crate
+    // Walled in on both sides: the wall stands on the asphalt's edge, not in anything.
     Footprint wallR{{800, 200}, 450, 900, 0, 0, 400};
     Footprint wallL{{-800, 200}, 450, 900, 0, 0, 400};
     SetPlan boxed = planCheckpointSet(spot, 0, layout, shapes, {wallR, wallL}, guards, 300);
-    CHECK(boxed.pieces[0].placed && !boxed.pieces[1].placed);
+    CHECK(boxed.pieces[0].placed && boxed.pieces[1].placed && std::abs(boxed.pieces[1].pos.x) <= 300);
+    // Walled in right up to the centre line: left out rather than built into a wall.
+    Footprint fullR{{500, 200}, 480, 2000, 0, 0, 400};
+    Footprint fullL{{-500, 200}, 480, 2000, 0, 0, 400};
+    CHECK(!planCheckpointSet(spot, 0, layout, shapes, {fullR, fullL}, guards, 300).pieces[1].placed);
+
+    // A hollow building on the right (four thin walls, as the esm has them): no piece
+    // or guard goes through a wall into it, even when the left shoulder costs a nudge.
+    const std::vector<Footprint> hollow{{{450, 0}, 5, 700, 0, 0, 300},   {{900, 0}, 5, 700, 0, 0, 300},
+                                        {{675, 700}, 225, 5, 0, 0, 300}, {{675, -700}, 225, 5, 0, 0, 300},
+                                        {{-440, 200}, 40, 40, 0, 0, 60}};
+    SetPlan outside = planCheckpointSet(spot, 0, layout, shapes, hollow, guards, 300);
+    CHECK(outside.pieces[1].placed && outside.pieces[1].pos.x < 445);
+    CHECK(outside.guards[0].x < 445);
 
     // road_pieces.json
     std::vector<std::uint32_t> forms;

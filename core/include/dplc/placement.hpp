@@ -45,6 +45,9 @@ struct RoadSpot {
     Vec2 pos;                 // on the road's centre line, nearest to the node
     double heading = 0.0;     // along the road
     double halfWidth = 0.0;   // half the asphalt's width
+    // How far the set may slide along the road (still on the same road, running the
+    // same way); {0} when nothing is known.
+    std::vector<double> slides{0.0};
 };
 
 // The nearest centre line within maxDistance of p (skipping roads far above or below
@@ -74,8 +77,10 @@ struct SetPlan {
 // stretched to the real road; beyond it (the shoulders), x keeps its distance from
 // the road's edge. Each piece that would touch an obstacle (or a piece already
 // planned) is nudged away from the road or along it; if no nudge is clear it is left
-// out. Both sides are tried; the one leaving fewer pieces out (then moving them
-// less) wins, the right side on a tie.
+// out, and so is a spot walled off from the road (inside or behind a building).
+// Both sides and slides of the whole set along the road (up to 600) are tried; the
+// one leaving fewer pieces out (then moving them and the set less) wins, the right
+// side at the node on a tie.
 SetPlan planCheckpointSet(const RoadSpot& road, double z, const std::vector<SetPiece>& layout,
                           const std::vector<PieceShape>& shapes, const std::vector<Footprint>& obstacles,
                           const std::vector<Vec2>& guardSpots, double layoutHalfWidth);

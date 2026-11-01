@@ -45,6 +45,36 @@ Footprint pieceFootprint(Vec2 pos, double heading, double z, const PieceShape& s
     return f;
 }
 
+// The segment a-b passes through the footprint (seen from above).
+bool crosses(Vec2 a, Vec2 b, const Footprint& f) {
+    const Vec2 r = headingRight(f.heading), u = headingForward(f.heading);
+    const Vec2 da{a.x - f.center.x, a.y - f.center.y}, db{b.x - f.center.x, b.y - f.center.y};
+    const double p0[2] = {dot(da, r), dot(da, u)}, p1[2] = {dot(db, r), dot(db, u)};
+    const double half[2] = {f.halfX, f.halfY};
+    double t0 = 0.0, t1 = 1.0;
+    for (int k = 0; k < 2; ++k) {
+        const double d = p1[k] - p0[k];
+        if (std::abs(d) < 1e-9) {
+            if (std::abs(p0[k]) > half[k]) return false;
+            continue;
+        }
+        double ta = (-half[k] - p0[k]) / d, tb = (half[k] - p0[k]) / d;
+        if (ta > tb) std::swap(ta, tb);
+        t0 = std::max(t0, ta);
+        t1 = std::min(t1, tb);
+        if (t0 > t1) return false;
+    }
+    return true;
+}
+
+// A wall (anything taller than a man can step over) between the road's edge and the
+// spot: the spot is inside a building or behind it.
+bool walledOff(Vec2 edge, Vec2 spot, double z, const std::vector<Footprint>& obstacles) {
+    for (const auto& o : obstacles)
+        if (o.zMax - o.zMin >= 100.0 && o.zMax > z + 50.0 && o.zMin < z + 150.0 && crosses(edge, spot, o)) return true;
+    return false;
+}
+
 bool blocked(const Footprint& f, const std::vector<Footprint>& obstacles, const std::vector<Footprint>& planned) {
     for (const auto& o : obstacles)
         if (overlaps(f, o, 16.0)) return true;
@@ -66,9 +96,10 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
     r.plan.mirrored = mirrored;
     std::vector<Footprint> planned;
     const double sign = mirrored ? -1.0 : 1.0;
-    // Nudges: along the road for pieces on it; away from the road too on the shoulders.
+    // Nudges: along the road for pieces on it; on the shoulders also away from the
+    // road, or back onto the asphalt's edge when the verge is taken (a guard rail).
     static const double kAlong[] = {0.0, 128.0, -128.0, 256.0, -256.0};
-    static const double kOut[] = {0.0, 64.0, 128.0, 192.0};
+    static const double kOut[] = {0.0, 64.0, 128.0, 192.0, -96.0, -192.0, -288.0};
     for (std::size_t i = 0; i < layout.size(); ++i) {
         const SetPiece& p = layout[i];
         const PieceShape shape = i < shapes.size() ? shapes[i] : PieceShape{};
@@ -78,14 +109,16 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
         PlannedPiece best;
         double bestMove = 0.0;
         for (double out : kOut) {
-            if (onRoad && out > 0.0) break;
+            if (onRoad && out != 0.0) break;
             for (double along : kAlong) {
                 const double nx = x + (x < 0.0 ? -out : out);
                 const Vec2 pos = at(road, nx, p.y + along);
                 const Footprint f = pieceFootprint(pos, heading, z + p.z, shape);
                 if (blocked(f, obstacles, planned)) continue;
+                if (!onRoad && walledOff(at(road, x < 0.0 ? -road.halfWidth : road.halfWidth, p.y + along), pos, z, obstacles))
+                    continue;
                 best = {true, pos, heading};
-                bestMove = out + std::abs(along);
+                bestMove = std::abs(out) + std::abs(along);
                 planned.push_back(f);
                 break;
             }
@@ -100,10 +133,12 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
     const PieceShape body{40.0, 40.0, 0.0, 0.0, 120.0};
     for (const Vec2& g : guardSpots) {
         const double x = sign * stretchX(g.x, road.halfWidth, layoutHalfWidth);
-        Vec2 spot = at(road, x, g.y);
+        Vec2 spot = at(road, std::clamp(x, -road.halfWidth, road.halfWidth), g.y);  // nowhere clear: the road's edge
         for (double along : kAlong) {
             const Vec2 pos = at(road, x, g.y + along);
-            if (!blocked(pieceFootprint(pos, road.heading, z, body), obstacles, planned)) {
+            const Vec2 edge = at(road, std::clamp(x, -road.halfWidth, road.halfWidth), g.y + along);
+            if (!blocked(pieceFootprint(pos, road.heading, z, body), obstacles, planned) &&
+                !walledOff(edge, pos, z, obstacles)) {
                 spot = pos;
                 break;
             }
@@ -165,6 +200,21 @@ RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<RoadSegment>& roads, d
         if (gap > 180.0) gap = 360.0 - gap;
         if (gap > 90.0) best.heading = wrap(best.heading + 180.0);
         best.halfWidth = std::clamp(best.halfWidth, 150.0, 900.0);
+        // Slides that stay on a centre line running the same way (not past the end of
+        // the road, not onto a crossing road).
+        best.slides.clear();
+        for (double slide : {0.0, 200.0, -200.0, 400.0, -400.0, 600.0, -600.0}) {
+            const Vec2 q = at(best, 0.0, slide);
+            const bool on = std::ranges::any_of(roads, [&](const RoadSegment& r) {
+                const double length = distance(r.a, r.b);
+                if (length < 1.0 || z < r.zMin - 400.0 || z > r.zMax + 400.0) return false;
+                const Vec2 axis{(r.b.x - r.a.x) / length, (r.b.y - r.a.y) / length};
+                if (std::abs(dot(axis, headingForward(best.heading))) < 0.9) return false;  // over 25 degrees off
+                const double t = std::clamp(dot({q.x - r.a.x, q.y - r.a.y}, axis), 0.0, length);
+                return distance(q, add(r.a, scale(axis, t))) <= 60.0;
+            });
+            if (on || slide == 0.0) best.slides.push_back(slide);
+        }
     }
     return best;
 }
@@ -173,10 +223,22 @@ SetPlan planCheckpointSet(const RoadSpot& road, double z, const std::vector<SetP
                           const std::vector<PieceShape>& shapes, const std::vector<Footprint>& obstacles,
                           const std::vector<Vec2>& guardSpots, double layoutHalfWidth) {
     if (layoutHalfWidth <= 0.0) layoutHalfWidth = 300.0;
-    const SideResult right = planSide(road, z, layout, shapes, obstacles, guardSpots, layoutHalfWidth, false);
-    const SideResult left = planSide(road, z, layout, shapes, obstacles, guardSpots, layoutHalfWidth, true);
-    const bool takeLeft = left.missing < right.missing || (left.missing == right.missing && left.moved < right.moved);
-    return takeLeft ? left.plan : right.plan;
+    // The whole set may slide along the road to where it fits best.
+    SideResult best;
+    bool have = false;
+    for (double slide : road.slides.empty() ? std::vector<double>{0.0} : road.slides) {
+        RoadSpot moved = road;
+        moved.pos = at(road, 0.0, slide);
+        for (bool mirrored : {false, true}) {
+            SideResult r = planSide(moved, z, layout, shapes, obstacles, guardSpots, layoutHalfWidth, mirrored);
+            r.moved += std::abs(slide) * static_cast<double>(layout.size()) * 0.25;
+            if (!have || r.missing < best.missing || (r.missing == best.missing && r.moved < best.moved)) {
+                best = std::move(r);
+                have = true;
+            }
+        }
+    }
+    return best.plan;
 }
 
 }  // namespace dplc
