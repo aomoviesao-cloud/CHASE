@@ -115,6 +115,14 @@
   // barricades narrow the road, the nest stands on the right shoulder. Soldiers (the
   // post's troops) are checkpointSoldier; a Brahmin stands by while building.
   // Tune in game: edit Data\DPLC\balance.json, then cgf "DPLC:Debug.CheckpointSet".
+  // The DLL puts the set on the road piece nearest to the node (road_pieces.json)
+  // and keeps it clear of what stands there: the layout is drawn for a road
+  // checkpointLayoutHalfWidth wide on each side and stretched to the real one; a
+  // piece that would hit something is moved or left out; the nest goes to the
+  // left shoulder if the right one is taken. Soldiers stand at checkpointGuardSpots.
+  "checkpointLayoutHalfWidth": 300,
+  "checkpointGuardSpots": [[330, 40], [250, -160], [-200, 0], [330, 260]],
+  "checkpointBrahminSpot": [620, 380],
   "checkpointSpawnRange": 6000,
   "checkpointDespawnRange": 9000,
   "checkpointSoldier": "0x001BF0C4",

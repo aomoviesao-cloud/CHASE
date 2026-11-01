@@ -193,6 +193,25 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
     return true;
 }
 
+bool loadRoadPieces(const std::string& text, std::vector<std::uint32_t>& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "road_pieces.json")) return false;
+    if (!j.is_object() || !j.contains("roadPieces") || !j["roadPieces"].is_array()) {
+        report.errors.push_back("road_pieces.json: expected an object with a 'roadPieces' array");
+        return false;
+    }
+    out.clear();
+    for (const auto& r : j["roadPieces"]) {
+        if (!r.is_object() || !r.contains("form") || !r["form"].is_string()) continue;
+        try {
+            out.push_back(static_cast<std::uint32_t>(std::stoul(r["form"].get<std::string>(), nullptr, 16)));
+        } catch (...) {
+            report.warnings.push_back("road_pieces.json: bad form id skipped");
+        }
+    }
+    return true;
+}
+
 bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "balance.json")) return false;
@@ -301,6 +320,16 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         } catch (...) {
         }
     }
+    readNumber(j, "checkpointLayoutHalfWidth", out.checkpointLayoutHalfWidth, report, 50.0);
+    if (j.contains("checkpointGuardSpots") && j["checkpointGuardSpots"].is_array()) {
+        std::vector<Vec2> spots;
+        for (const auto& s : j["checkpointGuardSpots"]) {
+            Vec2 v;
+            if (readVec2(s, v)) spots.push_back(v);
+        }
+        if (!spots.empty()) out.checkpointGuardSpots = std::move(spots);
+    }
+    if (j.contains("checkpointBrahminSpot")) readVec2(j["checkpointBrahminSpot"], out.checkpointBrahminSpot);
     // Tiers replace the built-in ones as a whole; form ids are Fallout4.esm hex strings.
     if (j.contains("checkpointTiers") && j["checkpointTiers"].is_array() && !j["checkpointTiers"].empty()) {
         auto formId = [](const nlohmann::json& v) -> std::uint32_t {

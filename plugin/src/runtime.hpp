@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "dplc/balance.hpp"
@@ -28,6 +29,8 @@ public:
 
     RoadGraph& Graph() { return graph_; }
     Balance& BalanceData() { return balance_; }
+    // Fallout4.esm road surface STATs (road_pieces.json), for the 3D checkpoint sets.
+    bool IsRoadPiece(std::uint32_t formId) const { return roadPieces_.contains(formId); }
     LogisticsSim& Sim() { return *sim_; }
 
     // Papyrus sends GameDaysPassed; the sim advances to that time.
@@ -51,6 +54,7 @@ private:
     RoadGraph graph_;
     Balance balance_;
     std::vector<InfluenceZone> zones_;
+    std::unordered_set<std::uint32_t> roadPieces_;
     std::unique_ptr<LogisticsSim> sim_;
     std::vector<SimEvent> pending_;
     Cargo lastLoot_;

@@ -1,6 +1,7 @@
 #include <cstdio>
 
 #include "dplc/config.hpp"
+#include "dplc/placement.hpp"
 #include "dplc/report.hpp"
 #include "dplc/sim.hpp"
 #include "test_main.hpp"
@@ -2088,6 +2089,72 @@ TEST(config_loads_and_reports_bad_entries) {
     ConfigReport bad;
     CHECK(!loadRoads("{not json", g2, bad));
     CHECK(!bad.ok());
+}
+
+TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
+    // A road piece 600 wide running north; the node sits beside it on the verge.
+    Footprint road{{0, 0}, 300, 1000, 0, 0, 10};
+    Footprint overpass{{450, 0}, 300, 1000, 90, 1500, 1520};
+    RoadSpot spot = roadSpotNear({450, 200}, 0, {road, overpass}, 10, 2000);
+    CHECK(spot.found);
+    CHECK_NEAR(spot.pos.x, 0, 1e-6);
+    CHECK_NEAR(spot.pos.y, 200, 1e-6);
+    CHECK_NEAR(spot.heading, 0, 1e-6);
+    CHECK_NEAR(spot.halfWidth, 300, 1e-6);
+    CHECK_NEAR(roadSpotNear({450, 200}, 0, {road}, 170, 2000).heading, 180, 1e-6);  // the way the hint runs
+    CHECK(!roadSpotNear({5000, 0}, 0, {road}, 0, 2000).found);
+    // A piece laid with its long side on its own x axis: the road runs across it.
+    Footprint turned{{0, 0}, 1000, 250, 90, 0, 10};
+    RoadSpot across = roadSpotNear({0, 300}, 0, {turned}, 0, 2000);
+    CHECK(across.found && std::abs(across.heading) < 1e-6 && std::abs(across.halfWidth - 250) < 1e-6);
+
+    // A barricade on the road (stretched with the asphalt) and a wall on the shoulder
+    // (kept 120 beyond the edge), both on the right with nothing in the way.
+    const std::vector<SetPiece> layout{{0x1E02, 150, 150, 0, 0}, {0x72A0C, 420, 0, 90, 0}};
+    const std::vector<PieceShape> shapes{{100, 25, 0, 0, 80}, {120, 30, 0, 0, 70}};
+    const std::vector<Vec2> guards{{330, 40}};
+    SetPlan plan = planCheckpointSet(spot, 0, layout, shapes, {}, guards, 300);
+    CHECK(!plan.mirrored && plan.pieces.size() == 2 && plan.pieces[0].placed && plan.pieces[1].placed);
+    CHECK_NEAR(plan.pieces[0].pos.x, 150, 1e-6);
+    CHECK_NEAR(plan.pieces[0].pos.y, 350, 1e-6);
+    CHECK_NEAR(plan.pieces[1].pos.x, 420, 1e-6);
+    CHECK_NEAR(plan.pieces[1].heading, 90, 1e-6);
+    CHECK(plan.guards.size() == 1);
+    RoadSpot wide = spot;
+    wide.halfWidth = 600;
+    SetPlan widePlan = planCheckpointSet(wide, 0, layout, shapes, {}, guards, 300);
+    CHECK_NEAR(widePlan.pieces[0].pos.x, 300, 1e-6);
+    CHECK_NEAR(widePlan.pieces[1].pos.x, 720, 1e-6);
+
+    // A building on the right shoulder: the nest goes to the left, mirrored.
+    Footprint diner{{700, 200}, 350, 600, 0, -20, 400};
+    SetPlan left = planCheckpointSet(spot, 0, layout, shapes, {diner}, guards, 300);
+    CHECK(left.mirrored && left.pieces[1].placed);
+    CHECK_NEAR(left.pieces[1].pos.x, -420, 1e-6);
+    CHECK_NEAR(left.pieces[1].heading, 270, 1e-6);
+    CHECK(left.guards[0].x < 0);
+    // Something hanging high above (wires, a sign) does not count.
+    Footprint wires{{420, 200}, 400, 400, 0, 600, 650};
+    CHECK(!planCheckpointSet(spot, 0, layout, shapes, {wires}, guards, 300).mirrored);
+
+    // A small crate in the way on both shoulders: the wall moves along the road.
+    Footprint crateR{{420, 200}, 40, 40, 0, 0, 60};
+    Footprint crateL{{-420, 200}, 40, 40, 0, 0, 60};
+    SetPlan nudged = planCheckpointSet(spot, 0, layout, shapes, {crateR, crateL}, guards, 300);
+    CHECK(!nudged.mirrored && nudged.pieces[1].placed);
+    CHECK_NEAR(nudged.pieces[1].pos.y, 456, 1e-6);  // 256 further along
+    // Walled in on both sides: the wall is left out rather than built into anything.
+    Footprint wallR{{800, 200}, 450, 900, 0, 0, 400};
+    Footprint wallL{{-800, 200}, 450, 900, 0, 0, 400};
+    SetPlan boxed = planCheckpointSet(spot, 0, layout, shapes, {wallR, wallL}, guards, 300);
+    CHECK(boxed.pieces[0].placed && !boxed.pieces[1].placed);
+
+    // road_pieces.json
+    std::vector<std::uint32_t> forms;
+    ConfigReport rep;
+    CHECK(loadRoadPieces(R"(// c
+        {"roadPieces": [{"form": "0x00060657", "edid": "DirtRoadCurveLeft01"}, {"edid": "x"}]})", forms, rep));
+    CHECK(forms.size() == 1 && forms[0] == 0x60657);
 }
 
 TEST(marked_road_heading_turns_the_checkpoint_set) {

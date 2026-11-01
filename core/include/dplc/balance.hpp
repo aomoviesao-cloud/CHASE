@@ -113,6 +113,12 @@ struct Balance {
     double checkpointSpawnRange = 6000.0;
     double checkpointDespawnRange = 9000.0;
     std::uint32_t checkpointSoldier = 0x1BF0C4;  // LvlMinuteman_Auto
+    // Layouts are drawn for a road this wide on each side of its centre line (the set
+    // is stretched to the real asphalt); soldiers stand at the first spots (x, y like
+    // the pieces), the Brahmin at checkpointBrahminSpot while building.
+    double checkpointLayoutHalfWidth = 300.0;
+    std::vector<Vec2> checkpointGuardSpots{{330.0, 40.0}, {250.0, -160.0}, {-200.0, 0.0}, {330.0, 260.0}};
+    Vec2 checkpointBrahminSpot{620.0, 380.0};
     // A checkpoint's tier, from its strength (posts keep no tier of their own).
     std::size_t tierOfStrength(double strength) const {
         std::size_t best = 0;

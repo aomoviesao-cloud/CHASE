@@ -15,6 +15,7 @@
 #include "F4SE/F4SE.h"
 #include "RE/Fallout.h"
 
+#include "dplc/placement.hpp"
 #include "dplc/report.hpp"
 #include "runtime.hpp"
 
@@ -374,6 +375,129 @@ std::vector<float> CheckpointSetRanges(std::monostate) {
 std::int32_t CheckpointSoldier(std::monostate) {
     std::scoped_lock lock(Runtime::Get().Mutex());
     return static_cast<std::int32_t>(Runtime::Get().BalanceData().checkpointSoldier);
+}
+
+// A reference's footprint from its base object's bounds (OBND), scale and turn.
+std::optional<Footprint> FootprintOf(RE::TESObjectREFR* a_ref) {
+    auto* base = a_ref->GetObjectReference();
+    if (!base) return std::nullopt;
+    const auto& bd = base->boundData;
+    const double scale = a_ref->refScale ? a_ref->refScale / 100.0 : 1.0;
+    const double heading = a_ref->data.angle.z * 180.0 / 3.14159265358979323846;
+    const double offX = (bd.boundMin.x + bd.boundMax.x) * 0.5 * scale;
+    const double offY = (bd.boundMin.y + bd.boundMax.y) * 0.5 * scale;
+    const Vec2 right = headingRight(heading), forward = headingForward(heading);
+    Footprint f;
+    f.center = {a_ref->data.location.x + right.x * offX + forward.x * offY,
+                a_ref->data.location.y + right.y * offX + forward.y * offY};
+    f.halfX = (bd.boundMax.x - bd.boundMin.x) * 0.5 * scale;
+    f.halfY = (bd.boundMax.y - bd.boundMin.y) * 0.5 * scale;
+    f.heading = heading;
+    f.zMin = a_ref->data.location.z + bd.boundMin.z * scale;
+    f.zMax = a_ref->data.location.z + bd.boundMax.z * scale;
+    return f;
+}
+
+// Where the 3D set of a checkpoint goes, from the references loaded around it: the
+// road piece nearest to the node gives the spot and the heading; everything else
+// that stands there (buildings, trees, other mods' objects) is kept clear of.
+// Flattened: [x, y, z, heading, mirrored, pieces, spots], then per layout piece
+// [placed, x, y, heading], then per spot [x, y] (the guards, then the Brahmin).
+// Main thread (bound non-threadsafe): it walks the loaded cells.
+std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, std::int32_t a_tier, bool a_building) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    const auto* pieces = PiecesOf(a_tier, a_building);
+    auto* tes = RE::TES::GetSingleton();
+    if (n == kInvalidNode || !pieces || !tes) return {};
+    const auto& node = rt.Graph().node(n);
+    const auto& b = rt.BalanceData();
+    const double hint = rt.Sim().siteHeading(n);
+
+    // Every exterior cell within the scan must be loaded, or what stands there is
+    // unknown: wait for a later check (Papyrus tries again on its next tick).
+    if (!tes->interiorCell && tes->gridCells) {
+        std::vector<std::pair<float, float>> loaded;
+        const auto dim = tes->gridCells->dimension;
+        for (std::uint32_t gx = 0; gx < dim; ++gx)
+            for (std::uint32_t gy = 0; gy < dim; ++gy)
+                if (auto* cell = tes->gridCells->GetCell(gx, gy); cell && cell->IsAttached())
+                    if (auto* c = cell->GetCoordinates()) loaded.emplace_back(c->worldX, c->worldY);
+        for (double dx : {-1500.0, 0.0, 1500.0})
+            for (double dy : {-1500.0, 0.0, 1500.0}) {
+                const double px = node.pos.x + dx, py = node.pos.y + dy;
+                const bool in = std::ranges::any_of(loaded, [&](const auto& c) {
+                    return px >= c.first && px < c.first + 4096.0 && py >= c.second && py < c.second + 4096.0;
+                });
+                if (!in) return {};
+            }
+    }
+
+    std::vector<Footprint> roads, obstacles;
+    int scanned = 0;
+    const RE::NiPoint3 origin{static_cast<float>(node.pos.x), static_cast<float>(node.pos.y), static_cast<float>(node.z)};
+    tes->ForEachReferenceInRange(origin, 3000.0f, [&](RE::TESObjectREFR* a_ref) {
+        ++scanned;
+        if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->Is(RE::ENUM_FORM_ID::kACHR))
+            return RE::BSContainer::ForEachResult::kContinue;
+        auto* base = a_ref->GetObjectReference();
+        if (!base || base->Is(RE::ENUM_FORM_ID::kLIGH) || base->Is(RE::ENUM_FORM_ID::kSOUN))
+            return RE::BSContainer::ForEachResult::kContinue;
+        auto f = FootprintOf(a_ref);
+        if (!f) return RE::BSContainer::ForEachResult::kContinue;
+        if (rt.IsRoadPiece(base->GetFormID())) {
+            roads.push_back(*f);
+        } else if (std::max(f->halfX, f->halfY) >= 20.0 && f->zMax - f->zMin >= 40.0) {
+            if (base->Is(RE::ENUM_FORM_ID::kTREE)) f->halfX = f->halfY = std::min({f->halfX, f->halfY, 48.0});  // the trunk
+            obstacles.push_back(*f);  // flat things (decals, curbs) and small clutter are walked over
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+
+    RoadSpot spot = roadSpotNear(node.pos, node.z, roads, hint, 1500.0);
+    const bool onRoad = spot.found;
+    if (!onRoad) spot = {true, node.pos, hint, b.checkpointLayoutHalfWidth};
+    // Whatever covers the spot itself is ground the road runs on (a bridge deck, a lot).
+    std::erase_if(obstacles, [&](const Footprint& f) { return contains(f, spot.pos) || contains(f, node.pos); });
+
+    std::vector<PieceShape> shapes;
+    for (const auto& p : *pieces) {
+        PieceShape s;
+        auto* form = RE::TESForm::GetFormByID(p.form);
+        if (auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr) {
+            const auto& bd = obj->boundData;
+            s.halfX = std::max(8.0, (bd.boundMax.x - bd.boundMin.x) * 0.5);
+            s.halfY = std::max(8.0, (bd.boundMax.y - bd.boundMin.y) * 0.5);
+            s.offX = (bd.boundMin.x + bd.boundMax.x) * 0.5;
+            s.offY = (bd.boundMin.y + bd.boundMax.y) * 0.5;
+            s.height = std::max(16.0, static_cast<double>(bd.boundMax.z - bd.boundMin.z));
+        }
+        shapes.push_back(s);
+    }
+    std::vector<Vec2> spots = b.checkpointGuardSpots;
+    spots.push_back(b.checkpointBrahminSpot);
+    const SetPlan plan = planCheckpointSet(spot, node.z, *pieces, shapes, obstacles, spots, b.checkpointLayoutHalfWidth);
+
+    std::vector<float> out{static_cast<float>(spot.pos.x), static_cast<float>(spot.pos.y), static_cast<float>(node.z),
+                           static_cast<float>(spot.heading), plan.mirrored ? 1.0f : 0.0f,
+                           static_cast<float>(plan.pieces.size()), static_cast<float>(plan.guards.size())};
+    int left = 0;
+    for (const auto& p : plan.pieces) {
+        out.insert(out.end(), {p.placed ? 1.0f : 0.0f, static_cast<float>(p.pos.x), static_cast<float>(p.pos.y),
+                               static_cast<float>(p.heading)});
+        left += p.placed ? 0 : 1;
+    }
+    for (const auto& g : plan.guards) out.insert(out.end(), {static_cast<float>(g.x), static_cast<float>(g.y)});
+    Log("Set plan " + std::string(a_node.c_str()) + ": " + std::to_string(scanned) + " refs, " +
+        std::to_string(roads.size()) + " road pieces, " + std::to_string(obstacles.size()) + " obstacles; " +
+        (onRoad ? "road at " + std::to_string(static_cast<int>(spot.pos.x)) + ", " +
+                      std::to_string(static_cast<int>(spot.pos.y)) + " heading " +
+                      std::to_string(static_cast<int>(spot.heading)) + " half width " +
+                      std::to_string(static_cast<int>(spot.halfWidth))
+                : std::string("NO road piece within 1500, node used")) +
+        "; " + (plan.mirrored ? "left" : "right") + " side, " + std::to_string(left) + " pieces left out");
+    return out;
 }
 
 // 0 if a construction convoy from origin to site would go, else the DispatchError
@@ -1807,6 +1931,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     // Walks the process lists: must run on the main thread, not a VM tasklet.
     a_vm->BindNativeMethod(kScript, "SweepTargets", SweepTargets, false);
     a_vm->BindNativeMethod(kScript, "AlliesNear", AlliesNear, false);
+    a_vm->BindNativeMethod(kScript, "PlanCheckpointSet", PlanCheckpointSet, false);
     BIND(NoteMod);
     BIND(LairWithLootNear);
     BIND(TakeLootItems);

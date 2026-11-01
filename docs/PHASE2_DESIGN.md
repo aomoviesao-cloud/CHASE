@@ -386,6 +386,24 @@ Agreed (every number in balance.json):
   the right shoulder); `cgf "DPLC:Debug.CheckpointSet"` reloads the JSON files and
   puts the nearest set up again, so the layout is tuned in game by editing
   Data\DPLC\balance.json.
+  Seen again: barricades on the road, but the nest fell in the woods on a vanilla
+  junk wall. The owner asked for sets that work anywhere without marking each
+  spot (2026-11-01). Built (61 unit tests, installed, not yet seen): **the set
+  finds its own ground.** `tools/esm/road_pieces.py` lists Fallout4.esm's road
+  surface STATs (254, `data/DPLC/road_pieces.json`). `PlanCheckpointSet` (DLL,
+  main thread) waits until every cell within 1500 of the node is loaded, reads the
+  references within 3000: road pieces give the spot (the nearest centre line, its
+  long side as the heading, its width), everything else that stands up (not flat,
+  not tiny, not hanging above; trees by the trunk) is an obstacle, including other
+  mods' objects. Core `placement.hpp`: the layout (drawn for a road
+  `checkpointLayoutHalfWidth` 300 wide each side) is stretched to the real road,
+  each piece that would touch something is moved along or away from the road or
+  left out, and the nest goes to the left shoulder when the right one is taken.
+  Soldiers stand at `checkpointGuardSpots`, the Brahmin at `checkpointBrahminSpot`.
+  DPLC.log: "Set plan <node>: refs, road pieces, obstacles; road at ... heading
+  ... half width ...; side, pieces left out". Not yet: soldiers and the Brahmin
+  still wander off (they walked into the diner); keeping them at the post needs an
+  AI package (CK).
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and

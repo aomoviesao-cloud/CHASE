@@ -89,6 +89,16 @@ bool Runtime::LoadData() {
         LogReport("balance.json", balanceRep);
     }
 
+    std::vector<std::uint32_t> roadPieces;
+    if (ReadFile(DataDir() / "road_pieces.json", text)) {
+        ConfigReport piecesRep;
+        loadRoadPieces(text, roadPieces, piecesRep);
+        LogReport("road_pieces.json", piecesRep);
+    } else {
+        Log("road_pieces.json missing: checkpoint sets cannot find the road");
+    }
+    roadPieces_ = std::unordered_set<std::uint32_t>(roadPieces.begin(), roadPieces.end());
+
     // Preserve the running state across a data reload by round-tripping a save.
     std::vector<std::uint8_t> snapshot;
     if (sim_) Save(snapshot);

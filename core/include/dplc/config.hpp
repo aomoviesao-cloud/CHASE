@@ -22,5 +22,7 @@ struct ConfigReport {
 bool loadRoads(const std::string& jsonText, RoadGraph& out, ConfigReport& report);
 bool loadZones(const std::string& jsonText, std::vector<InfluenceZone>& out, ConfigReport& report);
 bool loadBalance(const std::string& jsonText, Balance& out, ConfigReport& report);
+// road_pieces.json (tools/esm/road_pieces.py): Fallout4.esm form IDs of road surfaces.
+bool loadRoadPieces(const std::string& jsonText, std::vector<std::uint32_t>& out, ConfigReport& report);
 
 }  // namespace dplc

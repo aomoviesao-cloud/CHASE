@@ -63,6 +63,10 @@ int Function CheckpointTierAt(string asNode) global native
 float Function NodeHeading(string asNode) global native
 int[] Function SetPieceForms(int aiTier, bool abBuilding) global native
 float[] Function SetPieceOffsets(int aiTier, bool abBuilding) global native
+; Where the set goes, found from the loaded references (the road piece under the node,
+; objects kept clear of): [x, y, z, heading, mirrored, pieces, spots], then per piece
+; [placed, x, y, heading], then per spot [x, y] (guards, then the Brahmin).
+float[] Function PlanCheckpointSet(string asNode, int aiTier, bool abBuilding) global native
 float[] Function CheckpointSetRanges() global native  ; [spawn, despawn]
 int Function CheckpointSoldier() global native  ; Fallout4.esm NPC form id
 int Function BuildRefusal(string asOrigin, string asSite) global native  ; 0 = it would go (check before paying)

@@ -1723,18 +1723,21 @@ ObjectReference Function SetMarker(ObjectReference akMarker)
     return anchor.PlaceAtMe(XMarkerHeading, 1, true)
 EndFunction
 
-; Puts the cursor on walkable ground at (x, y) across/along the road from the anchor.
-Function MoveCursor(float afX, float afY, float afHeading)
-    float wx = SetAnchor.GetPositionX() + afX * Math.Cos(afHeading) + afY * Math.Sin(afHeading)
-    float wy = SetAnchor.GetPositionY() - afX * Math.Sin(afHeading) + afY * Math.Cos(afHeading)
-    SetCursor.SetPosition(wx, wy, SetAnchor.GetPositionZ())
+; Puts the cursor on the ground at (x, y): the nearest navmesh gives the height, but
+; if that navmesh is further off than a step, the cursor keeps the planned x, y.
+Function MoveCursor(float afX, float afY, float afZ)
+    SetCursor.SetPosition(afX, afY, afZ)
     SetCursor.MoveToNearestNavmeshLocation()
+    float dx = SetCursor.GetPositionX() - afX
+    float dy = SetCursor.GetPositionY() - afY
+    if dx * dx + dy * dy > 96.0 * 96.0
+        SetCursor.SetPosition(afX, afY, SetCursor.GetPositionZ())
+    endif
 EndFunction
 
 Function SpawnCheckpointSet(string asNode)
     int stage = DPLC:Plugin.CheckpointStage(asNode)
-    float[] pos = DPLC:Plugin.NodePosition(asNode)
-    if stage == 0 || pos.Length < 3
+    if stage == 0
         return
     endif
     SetAnchor = SetMarker(SetAnchor)
@@ -1742,48 +1745,66 @@ Function SpawnCheckpointSet(string asNode)
     if !SetAnchor || !SetCursor
         return
     endif
-    SetAnchor.SetPosition(pos[0], pos[1], pos[2])
-    SetAnchor.MoveToNearestNavmeshLocation()
-    float heading = DPLC:Plugin.NodeHeading(asNode)
     int tier = DPLC:Plugin.CheckpointTierAt(asNode)
     int[] forms = DPLC:Plugin.SetPieceForms(tier, stage == 1)
     float[] offsets = DPLC:Plugin.SetPieceOffsets(tier, stage == 1)
+    ; The DLL finds the asphalt and the clear ground from what is loaded around the node.
+    float[] plan = DPLC:Plugin.PlanCheckpointSet(asNode, tier, stage == 1)
+    if plan.Length < 7
+        return
+    endif
+    float z = plan[2]
+    SetAnchor.SetPosition(plan[0], plan[1], z)
+    int pieces = plan[5] as int
+    int spots = plan[6] as int
+    int first = 7 + pieces * 4  ; where the spots start
     SetRefs = new ObjectReference[0]
     int i = 0
-    while i < forms.Length && i * 4 + 3 < offsets.Length
+    while i < forms.Length && i < pieces
         Form base = Game.GetFormFromFile(forms[i], "Fallout4.esm")
-        if base
-            MoveCursor(offsets[i * 4], offsets[i * 4 + 1], heading)
-            SetCursor.SetPosition(SetCursor.GetPositionX(), SetCursor.GetPositionY(), SetCursor.GetPositionZ() + offsets[i * 4 + 3])
+        int p = 7 + i * 4
+        if base && plan[p] > 0.5
+            MoveCursor(plan[p + 1], plan[p + 2], z)
+            if i * 4 + 3 < offsets.Length
+                SetCursor.SetPosition(SetCursor.GetPositionX(), SetCursor.GetPositionY(), SetCursor.GetPositionZ() + offsets[i * 4 + 3])
+            endif
             ObjectReference piece = SetCursor.PlaceAtMe(base, 1, false, false, true)
             if piece
-                piece.SetAngle(0.0, 0.0, heading + offsets[i * 4 + 2])
+                piece.SetAngle(0.0, 0.0, plan[p + 3])
                 SetRefs.Add(piece)
                 DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + forms[i] + " at " + (piece.GetPositionX() as int) + ", " + (piece.GetPositionY() as int) + ", " + (piece.GetPositionZ() as int))
             endif
+        elseif base
+            DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + forms[i] + " left out (no clear ground)")
         endif
         i += 1
     endwhile
     if stage != 3  ; a mothballed post stands empty
         ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(), "Fallout4.esm") as ActorBase
         int troops = DPLC:Plugin.CheckpointTroopsAt(asNode)
+        int guardSpots = spots - 1  ; the last spot is the Brahmin's
+        if guardSpots < 1
+            guardSpots = 1
+        endif
         int k = 0
-        while soldier && k < troops
-            MoveCursor(-150.0 + 300.0 * (k % 2), -150.0 * (k / 2), heading)
+        while soldier && k < troops && spots > 0
+            int s = k % guardSpots
+            MoveCursor(plan[first + s * 2], plan[first + s * 2 + 1], z)
             Actor man = SetCursor.PlaceActorAtMe(soldier)
             if man
+                man.SetAngle(0.0, 0.0, plan[3])
                 SetRefs.Add(man)
             endif
             k += 1
         endwhile
-        if stage == 1 && LvlBrahmin
-            MoveCursor(300.0, 450.0, heading)
+        if stage == 1 && LvlBrahmin && spots > 0
+            MoveCursor(plan[first + (spots - 1) * 2], plan[first + (spots - 1) * 2 + 1], z)
             SetRefs.Add(SetCursor.PlaceActorAtMe(LvlBrahmin))
         endif
     endif
     SetNode = asNode
     SetStage = stage
-    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + ": stage " + stage + ", tier " + tier + ", " + SetRefs.Length + " refs, heading " + heading + ", centre " + (SetAnchor.GetPositionX() as int) + ", " + (SetAnchor.GetPositionY() as int) + ", " + (SetAnchor.GetPositionZ() as int))
+    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + ": stage " + stage + ", tier " + tier + ", " + SetRefs.Length + " refs, heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
 EndFunction
 
 Function ClearCheckpointSet()

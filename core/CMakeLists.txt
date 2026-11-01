@@ -8,6 +8,7 @@ add_library(dplc_core STATIC
     src/road_graph.cpp
     src/threat.cpp
     src/sim.cpp
+    src/placement.cpp
     src/config.cpp
     src/report.cpp
     src/battle.cpp
