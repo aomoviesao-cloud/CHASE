@@ -36,6 +36,7 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
             s.zoneIndex = static_cast<int>(i);
         }
     }
+    s.raw = std::clamp(raw, 0.0, static_cast<double>(kMaxThreat));
     s.value = std::clamp(raw - coverAt(p), 0.0, static_cast<double>(kMaxThreat));
     return s;
 }
@@ -49,18 +50,26 @@ void ThreatMap::rebuild() {
         // Long roads get more samples so a lair in the middle is not missed.
         const int samples = std::clamp(static_cast<int>(edge.length / 2048.0), 2, 16);
         ThreatSample worst;
+        double worstRaw = 0.0;
         for (int i = 0; i <= samples; ++i) {
             const ThreatSample s = samplePoint(lerp(a, b, static_cast<double>(i) / samples));
+            worstRaw = std::max(worstRaw, s.raw);
             if (s.value > worst.value ||
                 (s.value == worst.value && worst.zoneIndex < 0 && s.zoneIndex >= 0))
                 worst = s;
         }
+        worst.raw = worstRaw;
         edgeThreat_[e] = worst;
     }
 }
 
 int ThreatMap::edgeIndex(EdgeIndex e) const {
     const double v = edgeThreat(e);
+    return std::clamp(static_cast<int>(std::ceil(v - 1e-9)), 0, kMaxThreat);
+}
+
+int ThreatMap::rawEdgeIndex(EdgeIndex e) const {
+    const double v = edgeThreat_.at(e).raw;
     return std::clamp(static_cast<int>(std::ceil(v - 1e-9)), 0, kMaxThreat);
 }
 

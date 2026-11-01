@@ -248,6 +248,70 @@ std::int32_t AddCheckpoint(std::monostate, RE::BSFixedString a_node, float a_str
     return id ? static_cast<std::int32_t>(*id) : 0;
 }
 
+// Checkpoints the player picks from the holotape or C.H.A.S.E. builds by itself
+// (docs/PHASE2_DESIGN.md "Automatic checkpoints"); the game layer pays the materials.
+std::int32_t AddAutoCheckpoint(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    auto id = rt.Sim().addCheckpoint(a_node.c_str(), 1.0, rt.Sim().balance().checkpointTroops, true);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+std::vector<RE::BSFixedString> CheckpointSites(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& id : rt.Sim().checkpointSites()) out.emplace_back(id.c_str());
+    return out;
+}
+
+std::int32_t SiteDanger(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().siteDanger(a_node.c_str()) : -1;
+}
+
+std::vector<RE::BSFixedString> CheckpointSuppliers(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& id : rt.Sim().checkpointSuppliers(a_node.c_str())) out.emplace_back(id.c_str());
+    return out;
+}
+
+std::int32_t CheckpointTroops(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().balance().checkpointTroops : 2;
+}
+
+void SetAutoCheckpoints(std::monostate, bool a_on) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setAutoCheckpoints(a_on);
+}
+
+bool AutoCheckpoints(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().autoCheckpoints();
+}
+
+std::int32_t AutoCheckpointCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().autoCheckpointCount() : 0;
+}
+
+RE::BSFixedString NextAutoCheckpoint(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().nextAutoCheckpoint().c_str() : "";
+}
+
 // ------------------------------------------------------------- battles (round 5)
 // Plans: 0 Frontal, 1 Flank, 2 Encircle, 3 Ambush, 4 Hit and run, 5 Feigned retreat,
 // 6 Night raid, 7 Barrage, 8 Siege. Operations return the battle id, 0 if refused.
@@ -1358,6 +1422,16 @@ RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
     return n == kInvalidNode ? "" : rt.Graph().node(n).name.c_str();
 }
 
+// [x, y, z] of a road node (roads.json), empty if unknown.
+std::vector<float> NodePosition(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    if (n == kInvalidNode) return {};
+    const auto& node = rt.Graph().node(n);
+    return {static_cast<float>(node.pos.x), static_cast<float>(node.pos.y), static_cast<float>(node.z)};
+}
+
 // Lair (with stolen cargo) closest to a point, within radius. "" if none.
 RE::BSFixedString LairWithLootNear(std::monostate, float a_x, float a_y, float a_radius) {
     auto& rt = Runtime::Get();
@@ -1438,6 +1512,16 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ResolveByPlayer);
     BIND(SetSOSDistance);
     BIND(AddCheckpoint);
+    BIND(AddAutoCheckpoint);
+    BIND(CheckpointSites);
+    BIND(SiteDanger);
+    BIND(CheckpointSuppliers);
+    BIND(CheckpointTroops);
+    BIND(SetAutoCheckpoints);
+    BIND(AutoCheckpoints);
+    BIND(AutoCheckpointCount);
+    BIND(NextAutoCheckpoint);
+    BIND(NodePosition);
     BIND(RemoveCheckpoint);
     BIND(SetZoneModifier);
     BIND(EventCount);

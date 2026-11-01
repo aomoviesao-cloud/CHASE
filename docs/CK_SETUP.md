@@ -533,3 +533,32 @@ Items in this order, all Force Redraw:
 **File → Save**, close the CK and tell Claude (Claude backs `DPLC.esp` up in
 `esp/`; QUEST_VERSION becomes 5 so the quest picks up the new slots; the holotape is
 then put in your inventory once).
+
+## H. Checkpoints menu on the holotape
+
+Picks a chokepoint and builds a checkpoint there from anywhere, and switches
+automatic checkpoints on or off (docs/PHASE2_DESIGN.md "Automatic checkpoints").
+No quest change, so QUEST_VERSION stays 5. Open the CK as in **B0**.
+
+### H1. The menu (Terminal record)
+Object Window → **WorldObjects → Terminal** → right-click → **New**, set up like C4:
+- **ID** `DPLC_HolotapeCheckpoints`, **Name** `C.H.A.S.E. Checkpoints`, **Header Text**
+  `C.H.A.S.E.`; Body Text: `Checkpoints. Pick a site, then build.` — **page 4**.
+- Items in this order, all ◉ **Force Redraw**, each with its fragment, then **Compile**:
+
+| # | Item Text | Papyrus Fragment |
+|---|---|---|
+| 1 | `Next site` | `DPLC:HoloMenu.Run(4, 1)` |
+| 2 | `Build checkpoint` | `DPLC:HoloMenu.Run(4, 2)` |
+| 3 | `Automatic checkpoints: on/off` | `DPLC:HoloMenu.Run(4, 3)` |
+
+- **OK** once (if OK is off-screen: click the ID box, press **Enter**).
+
+### H2. Link it from the main menu
+1. Open **`DPLC_HolotapeMain`** → **Menu Items** → right-click → **New**
+2. **Item Text** `Checkpoints`, ◉ **Submenu** → `DPLC_HolotapeCheckpoints` (no fragment)
+3. It must be item **5**, below `Establish checkpoint here` → **OK**
+
+### H3. Save
+**File → Save**, close the CK and tell Claude (Claude backs up `DPLC.esp` and the new
+fragment script).

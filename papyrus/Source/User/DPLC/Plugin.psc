@@ -36,6 +36,19 @@ bool Function ResolveByPlayer(int aiConvoy, bool abWon, float afCargoSurvival) g
 float Function SetSOSDistance(int aiConvoy, float afDistance, float afTimeScale) global native
 
 int Function AddCheckpoint(string asNode, float afStrength, float afTroops = 0.0) global native  ; troops from the pool
+; Chosen and automatic checkpoints (docs/PHASE2_DESIGN.md "Automatic checkpoints").
+; Sites: unheld chokepoints, most dangerous first. Suppliers: the 5 nearest owned,
+; unoccupied settlements (one pays the materials). NextAutoCheckpoint: the site
+; C.H.A.S.E. builds on now, "" if none (it starts a day's wait).
+int Function AddAutoCheckpoint(string asNode) global native  ; full strength, CheckpointTroops() soldiers
+string[] Function CheckpointSites() global native
+int Function SiteDanger(string asNode) global native  ; worst Threat Index there, -1 unknown
+string[] Function CheckpointSuppliers(string asNode) global native
+int Function CheckpointTroops() global native
+Function SetAutoCheckpoints(bool abOn) global native
+bool Function AutoCheckpoints() global native
+int Function AutoCheckpointCount() global native
+string Function NextAutoCheckpoint() global native
 ; Battles in rounds (round 5). Plans: 0 Frontal, 1 Flank, 2 Encircle, 3 Ambush,
 ; 4 Hit and run, 5 Feigned retreat, 6 Night raid, 7 Barrage, 8 Siege. Operations
 ; return the battle id (0 = refused). Orders by radio arrive after a delay.
@@ -178,6 +191,7 @@ string Function DestinationAt(string asOrigin, int aiIndex) global native
 string Function NodeLocationFile(string asNode) global native
 int Function NodeLocationID(string asNode) global native
 string Function NodeName(string asNode) global native
+float[] Function NodePosition(string asNode) global native  ; [x, y, z], empty if unknown
 bool Function SetAliasText(Quest akQuest, int aiAliasID, Form akForm) global native  ; name <Alias=...> prints; None clears
 string Function LairWithLootNear(float afX, float afY, float afRadius) global native
 Form[] Function TakeLootItems(string asLair) global native

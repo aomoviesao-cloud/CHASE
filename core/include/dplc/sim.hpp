@@ -134,6 +134,7 @@ enum class EventType : std::uint8_t {
     SettlementUprising,  // the settlers rose against the occupiers: a battle (Uprising) starts
     UprisingCrushed,     // the uprising failed (won: SettlementLiberated instead)
     ArtilleryFired,      // the guns fired (one shell used): ours = shells left; node/zone where
+    CheckpointStoodDown, // an automatic checkpoint's roads stayed quiet: removed; node, ours = troops back
 };
 
 struct SimEvent {
@@ -252,10 +253,26 @@ public:
     // is not waiting for help.
     std::optional<GameHours> setSOSDistance(CaravanId id, double distance, double timescale);
 
-    // troops: soldiers posted there, taken from manpower() (clamped).
+    // troops: soldiers posted there, taken from manpower() (clamped). automatic: built by
+    // C.H.A.S.E. (counts toward Balance::autoCheckpointMax, may be stood down).
     std::optional<CheckpointId> addCheckpoint(const std::string& nodeId, double strength = 1.0,
-                                              double troops = 0.0);
+                                              double troops = 0.0, bool automatic = false);
     bool removeCheckpoint(CheckpointId id);
+
+    // Checkpoints the player picks or C.H.A.S.E. builds (owner's decisions 2026-11-01).
+    // Sites: chokepoints nobody holds, the most dangerous first (worst Threat Index of
+    // the roads meeting there), then the ones convoys were hit at most, bridges first.
+    std::vector<std::string> checkpointSites() const;
+    int siteDanger(const std::string& nodeId) const;  // worst Threat Index there, -1 unknown
+    // Owned, unoccupied settlements nearest to a site (they pay the materials).
+    std::vector<std::string> checkpointSuppliers(const std::string& nodeId, std::size_t max = 5) const;
+    void setAutoCheckpoints(bool on) { autoCheckpoints_ = on; }
+    bool autoCheckpoints() const { return autoCheckpoints_; }
+    int autoCheckpointCount() const;
+    // The site C.H.A.S.E. would build on now, "" if none (switched off, at the cap, too
+    // soon, too few soldiers to spare, nothing dangerous enough). A site returned starts
+    // the cooldown, so a site nobody can pay for is tried again a day later.
+    std::string nextAutoCheckpoint();
     // Manual override (console, terminal): stays until changed. 1.0 restores.
     bool setZoneModifier(const std::string& zoneId, double modifier);
     // Index into threat().zones() of the zone a lair feeds (roads.json "zone", else the
@@ -441,7 +458,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 10;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload
+    static constexpr std::uint32_t kSaveVersion = 11;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -462,6 +479,7 @@ private:
     void stepFactions(double dt);
     void stepBattles();
     void stepMemory(double dt);
+    void stepCheckpoints();
     std::uint32_t startBattle(Battle b);
     void finishBattle(Battle& b);
     void emitBattle(EventType type, const Battle& b);
@@ -520,6 +538,8 @@ private:
     bool artillery_ = false;
     int artilleryShells_ = 0;          // set by the game layer, not saved
     GameHours artilleryReadyAt_ = 0.0; // saved (v10)
+    bool autoCheckpoints_ = false;     // off on a new install (owner); saved (v11)
+    GameHours autoCheckpointTried_ = -1e9;  // saved (v11)
     std::vector<FactionState> factions_;
 
     struct PlanMemory {

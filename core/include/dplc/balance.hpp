@@ -59,6 +59,17 @@ struct Balance {
     double checkpointRange = 8192.0;  // world units (about two cells)
     double checkpointCover = 2.0;     // threat points removed at full strength
 
+    // Automatic checkpoints (owner's decisions 2026-11-01): C.H.A.S.E. builds at most
+    // autoCheckpointMax, one per autoCheckpointCooldownHours, on unheld chokepoints with
+    // a road at autoCheckpointMinThreat or more, never leaving fewer than
+    // autoCheckpointReserve soldiers in the pool; one whose roads have been quiet (no
+    // threat before cover) for autoCheckpointQuietDays is stood down.
+    int autoCheckpointMax = 3;
+    int autoCheckpointMinThreat = 2;
+    double autoCheckpointReserve = 10.0;
+    double autoCheckpointCooldownHours = 24.0;
+    double autoCheckpointQuietDays = 7.0;
+
     // Loot ledger: raided cargo the lair still holds expires after this many days.
     double lootExpiryDays = 14.0;
 

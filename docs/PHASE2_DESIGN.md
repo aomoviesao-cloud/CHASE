@@ -313,7 +313,17 @@ Agreed (every number in balance.json):
 - C.H.A.S.E. builds checkpoints by itself where convoys get hit most (the
   chokepoint report), when the pool has soldiers to spare and a settlement has
   the materials; capped in number; on/off from the holotape.
-- Owner's decisions 2026-11-01 (NOT built yet; CK part D first): two separate
+- *Built 2026-11-01 (save v11, 58 unit tests), not yet seen in game; the holotape
+  menu needs CK part H.* Core: `checkpointSites`, `siteDanger`,
+  `checkpointSuppliers`, `nextAutoCheckpoint` (starts the day's wait), stand-down
+  by the threat before cover (`rawEdgeIndex`, so a checkpoint's own cover never
+  makes its roads look quiet), event 23 CheckpointStoodDown, `[AUTO]` in the
+  checkpoints report. Papyrus pays with `GetComponentCount`/`RemoveComponents`
+  on the supplier's workbench (c_Wood 0x1FAC2, c_Steel 0x1FABD, c_Concrete
+  0x5A0C4). Holotape page 4: Next site (marker on the Pip-Boy map), Build
+  checkpoint, Automatic on/off. Console before CK part H:
+  `cgf "DPLC:HoloMenu.Run" 4 1` (2, 3).
+- Owner's decisions 2026-11-01: two separate
   ways. **Chosen:** a holotape order "Build checkpoint" cycles the chokepoints
   (most dangerous first, Pip-Boy marker like order targets), a confirm page names
   the settlement paying and the troops; built from anywhere. "Establish

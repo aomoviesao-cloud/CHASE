@@ -952,6 +952,77 @@ TEST(checkpoints_warn_relay_supply_and_cost_soldiers) {
     CHECK_NEAR(sim.supplyAt({80000, 0}), 1.0, 1e-12);
 }
 
+TEST(automatic_and_chosen_checkpoints) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.autoCheckpointMax = 2;
+    b.checkpointRaidPerDay = 0.0;  // checkpoints in enemy land get raided: not tested here
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+
+    // Sites: unheld chokepoints, the most dangerous first, bridges first on ties.
+    auto sites = sim.checkpointSites();
+    CHECK(sites.size() == 3 && sites[0] == "bridge");
+    CHECK(sim.siteDanger("bridge") == 4);
+    CHECK(sim.siteDanger("nowhere") == -1);
+    CHECK(sim.checkpointSuppliers("bridge").empty());  // nobody owns a settlement
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    auto pay = sim.checkpointSuppliers("a");
+    CHECK(pay.size() == 2 && pay[0] == "sanctuary");
+
+    // The player's own checkpoint takes a site off the list; C.H.A.S.E. never counts it.
+    sim.returnTroops(20.0);
+    CHECK(sim.addCheckpoint("c", 1.0, 2.0).has_value());
+    CHECK(sim.checkpointSites().size() == 2);
+    CHECK(sim.autoCheckpointCount() == 0);
+
+    // Off on a new install; on: one site, then a day's wait.
+    CHECK(!sim.autoCheckpoints());
+    CHECK(sim.nextAutoCheckpoint().empty());
+    sim.setAutoCheckpoints(true);
+    const std::string first = sim.nextAutoCheckpoint();
+    CHECK(first == "bridge");
+    CHECK(sim.nextAutoCheckpoint().empty());  // cooldown
+    CHECK(sim.addCheckpoint(first, 1.0, b.checkpointTroops, true).has_value());
+    CHECK(sim.autoCheckpointCount() == 1);
+    CHECK(chokepointReport(sim, g).find("[AUTO] Old Bridge") != std::string::npos);
+    sim.advance(b.autoCheckpointCooldownHours + 0.5);
+    const std::string second = sim.nextAutoCheckpoint();
+    CHECK(second == "a");  // still dangerous outside the bridge's cover
+    CHECK(sim.addCheckpoint(second, 1.0, b.checkpointTroops, true).has_value());
+
+    // The cap, then the reserve left in the pool.
+    sim.advance(b.autoCheckpointCooldownHours + 0.5);
+    CHECK(sim.nextAutoCheckpoint().empty());  // at autoCheckpointMax
+    b.autoCheckpointMax = 5;
+    sim.takeTroops(sim.manpower() - (b.autoCheckpointReserve + 1.0));
+    CHECK(sim.nextAutoCheckpoint().empty());  // would leave fewer than the reserve
+
+    // Saved and loaded.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim loaded(g, b);
+    loaded.threat().zones().push_back(raiderZone());
+    loaded.setOwnedSettlements({"sanctuary", "depot"});
+    ByteReader r(w.data());
+    CHECK(loaded.load(r));
+    CHECK(loaded.autoCheckpoints());
+    CHECK(loaded.autoCheckpointCount() == 2);
+
+    // Quiet roads for a week: the automatic ones stand down, the player's stays.
+    sim.drainEvents();
+    const double pool = sim.manpower();
+    sim.setZoneModifier("bridge_raiders", 0.0);
+    sim.advance(b.autoCheckpointQuietDays * 24.0 + 1.0);
+    int stoodDown = 0;
+    for (const auto& e : sim.drainEvents()) stoodDown += e.type == EventType::CheckpointStoodDown ? 1 : 0;
+    CHECK(stoodDown == 2);
+    CHECK(sim.autoCheckpointCount() == 0);
+    CHECK(sim.threat().checkpoints().size() == 1);  // the player's at "c"
+    CHECK_NEAR(sim.manpower(), pool + 2.0 * b.checkpointTroops, 1e-9);
+}
+
 TEST(field_commanders_get_wounded_never_killed) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();

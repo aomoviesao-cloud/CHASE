@@ -215,6 +215,12 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "riskAversion", out.riskAversion, report);
     readNumber(j, "checkpointRange", out.checkpointRange, report, 1.0);
     readNumber(j, "checkpointCover", out.checkpointCover, report);
+    readNumber(j, "autoCheckpointReserve", out.autoCheckpointReserve, report);
+    readNumber(j, "autoCheckpointCooldownHours", out.autoCheckpointCooldownHours, report);
+    readNumber(j, "autoCheckpointQuietDays", out.autoCheckpointQuietDays, report, 0.01);
+    for (auto [key, value] : {std::pair<const char*, int*>{"autoCheckpointMax", &out.autoCheckpointMax},
+                              {"autoCheckpointMinThreat", &out.autoCheckpointMinThreat}})
+        if (j.contains(key) && j[key].is_number_integer()) *value = std::max(0, j[key].get<int>());
     readNumber(j, "lootExpiryDays", out.lootExpiryDays, report, 0.01);
     readNumber(j, "frontlineGap", out.frontlineGap, report);
     readNumber(j, "rearAttackFactor", out.rearAttackFactor, report);

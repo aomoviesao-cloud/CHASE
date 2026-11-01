@@ -40,12 +40,15 @@ struct Checkpoint {
     NodeIndex node = kInvalidNode;
     double strength = 1.0;   // 0..1, scales Balance::checkpointCover
     double troops = 0.0;     // soldiers posted there (round 5)
+    bool automatic = false;  // built by C.H.A.S.E. (automatic checkpoints), saved v11
+    GameHours quietSince = -1.0;  // automatic: its roads quiet since then, -1 = not quiet
 };
 
 // Result of sampling a point: how dangerous and who is responsible.
 struct ThreatSample {
     double value = 0.0;          // 0..5 after cover
     int zoneIndex = -1;          // dominant zone, -1 if none
+    double raw = 0.0;            // 0..5 before checkpoint cover
 };
 
 class ThreatMap {
@@ -65,6 +68,8 @@ public:
     const ThreatSample& edgeSample(EdgeIndex e) const { return edgeThreat_.at(e); }
     // Integer C.H.A.S.E. Threat Index shown to the player.
     int edgeIndex(EdgeIndex e) const;
+    // The same before checkpoint cover: is the road quiet, or only guarded?
+    int rawEdgeIndex(EdgeIndex e) const;
 
     // Influence falloff: full strength inside half the radius, linear to zero at the edge.
     static double falloff(double dist, double radius);

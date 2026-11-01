@@ -86,6 +86,7 @@ int EVENT_SETTLEMENT_LIBERATED = 19 Const
 int EVENT_SETTLEMENT_UPRISING = 20 Const
 int EVENT_UPRISING_CRUSHED = 21 Const
 int EVENT_ARTILLERY_FIRED = 22 Const
+int EVENT_CHECKPOINT_STOOD_DOWN = 23 Const
 ; A gun shell is this much steel at the artillery node's workbench (The Castle).
 int SHELL_STEEL = 5 Const
 int STEEL_ID = 0x000731A4 Const
@@ -218,6 +219,7 @@ Event OnTimer(int aiTimerID)
     CheckSweep()
     CheckOccupied()
     CheckDefense()
+    CheckAutoCheckpoint()
     StartTimer(TickSeconds, TickTimer)
 EndEvent
 
@@ -267,6 +269,8 @@ Function ProcessEvents()
             OnSettlementEvent(i, type)
         elseif type == EVENT_ARTILLERY_FIRED
             OnArtilleryFired(i)
+        elseif type == EVENT_CHECKPOINT_STOOD_DOWN
+            Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " stood down. Roads quiet.")
         endif
         i += 1
     endwhile
@@ -1376,10 +1380,12 @@ Function HoloRun(int aiPage, int aiItem)
         id += 29
     elseif aiPage == 3
         id += 39
+    elseif aiPage == 4
+        id += 49
     endif
     ; 4 checkpoint here; 10-12 kind; 13 next target; 14 next plan; 15-19 troops;
     ; 20 send; 21 clear marker; 30 next battle; 31 next plan; 32 send plan;
-    ; 33 retreat; 34-36 commander; 40-45 reports.
+    ; 33 retreat; 34-36 commander; 40-45 reports; 50 next site; 51 build; 52 automatic.
     if id == 4
         DPLC:Terminal.EstablishCheckpointHere()
     elseif id >= 10 && id <= 12
@@ -1425,6 +1431,155 @@ Function HoloRun(int aiPage, int aiItem)
         DPLC:Terminal.ShowChokepoints()
     elseif id == 45
         DPLC:Terminal.ShowStats()
+    elseif id == 50
+        HoloNextSite()
+    elseif id == 51
+        HoloBuildSite()
+    elseif id == 52
+        HoloToggleAutoCheckpoints()
+    endif
+EndFunction
+
+; ---------------------------------------------------------------- chosen and automatic checkpoints
+; Owner's decisions 2026-11-01 (docs/PHASE2_DESIGN.md "Automatic checkpoints"): the
+; player picks a chokepoint on the holotape and builds it from anywhere, or C.H.A.S.E.
+; builds by itself (switch, off on a new install). Either way one of the nearest owned
+; settlements pays from its workbench; components inside junk count.
+int CHECKPOINT_MATERIAL = 10 Const
+int C_WOOD_ID = 0x0001FAC2 Const      ; Fallout4.esm components (CMPO)
+int C_STEEL_ID = 0x0001FABD Const
+int C_CONCRETE_ID = 0x0005A0C4 Const
+string[] SiteIds
+int SiteIndex = 0
+
+Component Function CheckpointComponent(int aiID)
+    return Game.GetFormFromFile(aiID, "Fallout4.esm") as Component
+EndFunction
+
+; The nearest supplier whose workbench holds the materials, "" if none.
+string Function CheckpointPayer(string asSite)
+    Component wood = CheckpointComponent(C_WOOD_ID)
+    Component steel = CheckpointComponent(C_STEEL_ID)
+    Component concrete = CheckpointComponent(C_CONCRETE_ID)
+    if !wood || !steel || !concrete
+        return ""
+    endif
+    string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
+    int i = 0
+    while i < suppliers.Length
+        ObjectReference bench = NodeRef(suppliers[i])
+        if bench && bench.GetComponentCount(wood) >= CHECKPOINT_MATERIAL && bench.GetComponentCount(steel) >= CHECKPOINT_MATERIAL && bench.GetComponentCount(concrete) >= CHECKPOINT_MATERIAL
+            return suppliers[i]
+        endif
+        i += 1
+    endwhile
+    return ""
+EndFunction
+
+Function PayCheckpoint(string asPayer)
+    ObjectReference bench = NodeRef(asPayer)
+    if bench
+        bench.RemoveComponents(CheckpointComponent(C_WOOD_ID), CHECKPOINT_MATERIAL, true)
+        bench.RemoveComponents(CheckpointComponent(C_STEEL_ID), CHECKPOINT_MATERIAL, true)
+        bench.RemoveComponents(CheckpointComponent(C_CONCRETE_ID), CHECKPOINT_MATERIAL, true)
+    endif
+EndFunction
+
+; Every tick; the plugin answers "" except about once a day while the switch is on.
+Function CheckAutoCheckpoint()
+    string site = DPLC:Plugin.NextAutoCheckpoint()
+    if site == ""
+        return
+    endif
+    string payer = CheckpointPayer(site)
+    if payer == ""
+        DPLC:Plugin.NoteDiagnostic("Auto checkpoint at " + site + ": no workbench nearby has the materials")
+        return
+    endif
+    if DPLC:Plugin.AddAutoCheckpoint(site) > 0
+        PayCheckpoint(payer)
+        Debug.Notification("C.H.A.S.E. set up a checkpoint at " + DPLC:Plugin.NodeName(site) + ".")
+        Debug.Notification("Materials from " + DPLC:Plugin.NodeName(payer) + ".")
+    endif
+EndFunction
+
+string Function CurrentSite()
+    if !SiteIds || SiteIndex >= SiteIds.Length
+        return ""
+    endif
+    return SiteIds[SiteIndex]
+EndFunction
+
+; Next chokepoint nobody holds, the most dangerous first; the marker follows it.
+Function HoloNextSite()
+    string current = CurrentSite()
+    SiteIds = DPLC:Plugin.CheckpointSites()  ; the list changes as checkpoints go up
+    SiteIndex = 0
+    if current != "" && SiteIds.Length > 0
+        SiteIndex = (SiteIds.Find(current) + 1) % SiteIds.Length  ; gone (-1): the first
+    endif
+    ShowSite()
+EndFunction
+
+Function ShowSite()
+    string site = CurrentSite()
+    string autoText = "OFF"
+    if DPLC:Plugin.AutoCheckpoints()
+        autoText = "ON"
+    endif
+    string text = "CHECKPOINT SITE\n"
+    if site == ""
+        HoloClearMarker()
+        text += "None: every chokepoint is held.\n"
+    else
+        ShowMarker(PlaceOrderMarker(DPLC:Plugin.NodePosition(site)), None)
+        text += DPLC:Plugin.NodeName(site) + " (" + (SiteIndex + 1) + " of " + SiteIds.Length + ")\n"
+        text += "Danger: " + DPLC:Plugin.SiteDanger(site) + "\n"
+        string payer = CheckpointPayer(site)
+        if payer == ""
+            text += "Materials: no workbench nearby has " + CHECKPOINT_MATERIAL + " wood, steel and concrete.\n"
+        else
+            text += "Materials from: " + DPLC:Plugin.NodeName(payer) + "\n"
+        endif
+        text += "Soldiers: " + DPLC:Plugin.CheckpointTroops() + " (pool " + (DPLC:Plugin.Manpower() as int) + ")\n"
+    endif
+    text += "Automatic checkpoints: " + autoText + " (" + DPLC:Plugin.AutoCheckpointCount() + " built)"
+    Debug.MessageBox(text)
+EndFunction
+
+Function HoloBuildSite()
+    string site = CurrentSite()
+    if site == ""
+        HoloNextSite()
+        return
+    endif
+    int troops = DPLC:Plugin.CheckpointTroops()
+    if DPLC:Plugin.Manpower() < troops as float
+        Debug.MessageBox("A checkpoint needs " + troops + " soldiers. None to spare.")
+        return
+    endif
+    string payer = CheckpointPayer(site)
+    if payer == ""
+        Debug.MessageBox("No workbench near " + DPLC:Plugin.NodeName(site) + " has " + CHECKPOINT_MATERIAL + " wood, steel and concrete.")
+        return
+    endif
+    if DPLC:Plugin.AddCheckpoint(site, 1.0, troops as float) <= 0
+        Debug.MessageBox("C.H.A.S.E.: " + DPLC:Plugin.NodeName(site) + " is already held.")
+        return
+    endif
+    PayCheckpoint(payer)
+    HoloClearMarker()
+    SiteIds = new string[0]  ; the next "Next site" starts from the most dangerous again
+    Debug.MessageBox("Checkpoint established at " + DPLC:Plugin.NodeName(site) + ".\nMaterials from " + DPLC:Plugin.NodeName(payer) + ", " + troops + " soldiers posted.")
+EndFunction
+
+Function HoloToggleAutoCheckpoints()
+    bool on = !DPLC:Plugin.AutoCheckpoints()
+    DPLC:Plugin.SetAutoCheckpoints(on)
+    if on
+        Debug.MessageBox("Automatic checkpoints: ON.\nC.H.A.S.E. builds at most one a day on the most dangerous chokepoint, with materials from a nearby workbench.")
+    else
+        Debug.MessageBox("Automatic checkpoints: OFF.\nThe ones already built stay until their roads are quiet.")
     endif
 EndFunction
 

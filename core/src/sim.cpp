@@ -316,7 +316,7 @@ std::optional<GameHours> LogisticsSim::setSOSDistance(CaravanId id, double dista
 }
 
 std::optional<CheckpointId> LogisticsSim::addCheckpoint(const std::string& nodeId, double strength,
-                                                         double troops) {
+                                                         double troops, bool automatic) {
     const NodeIndex n = graph_.find(nodeId);
     if (n == kInvalidNode) return std::nullopt;
     for (const auto& cp : threat_.checkpoints())
@@ -326,10 +326,115 @@ std::optional<CheckpointId> LogisticsSim::addCheckpoint(const std::string& nodeI
     cp.node = n;
     cp.strength = std::clamp(strength, 0.0, 1.0);
     cp.troops = std::clamp(troops, 0.0, manpower_);  // posted from the pool
+    cp.automatic = automatic;
     manpower_ -= cp.troops;
     threat_.checkpoints().push_back(cp);
     threat_.rebuild();
     return cp.id;
+}
+
+std::vector<std::string> LogisticsSim::checkpointSites() const {
+    struct Row {
+        NodeIndex node;
+        int level;
+        double memory;
+    };
+    std::vector<Row> rows;
+    for (NodeIndex n : graph_.articulationPoints()) {
+        bool held = false;
+        for (const auto& cp : threat_.checkpoints()) held |= cp.node == n;
+        if (held || isOccupied(n)) continue;
+        Row r{n, 0, 0.0};
+        for (EdgeIndex e : graph_.edgesAt(n)) {
+            r.level = std::max(r.level, threat_.edgeIndex(e));
+            r.memory += routeMemory(e);
+        }
+        rows.push_back(r);
+    }
+    std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
+        if (a.level != b.level) return a.level > b.level;
+        if (a.memory != b.memory) return a.memory > b.memory;
+        return (graph_.node(a.node).kind == NodeKind::Bridge) > (graph_.node(b.node).kind == NodeKind::Bridge);
+    });
+    std::vector<std::string> out;
+    for (const auto& r : rows) out.push_back(graph_.node(r.node).id);
+    return out;
+}
+
+int LogisticsSim::siteDanger(const std::string& nodeId) const {
+    const NodeIndex n = graph_.find(nodeId);
+    if (n == kInvalidNode) return -1;
+    int level = 0;
+    for (EdgeIndex e : graph_.edgesAt(n)) level = std::max(level, threat_.edgeIndex(e));
+    return level;
+}
+
+std::vector<std::string> LogisticsSim::checkpointSuppliers(const std::string& nodeId, std::size_t max) const {
+    const NodeIndex site = graph_.find(nodeId);
+    if (site == kInvalidNode) return {};
+    std::vector<NodeIndex> owned;
+    for (NodeIndex n : ownedSettlements_)
+        if (!isOccupied(n)) owned.push_back(n);
+    const Vec2 p = graph_.node(site).pos;
+    std::stable_sort(owned.begin(), owned.end(), [&](NodeIndex a, NodeIndex b) {
+        return distance(graph_.node(a).pos, p) < distance(graph_.node(b).pos, p);
+    });
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < owned.size() && i < max; ++i) out.push_back(graph_.node(owned[i]).id);
+    return out;
+}
+
+int LogisticsSim::autoCheckpointCount() const {
+    int count = 0;
+    for (const auto& cp : threat_.checkpoints()) count += cp.automatic ? 1 : 0;
+    return count;
+}
+
+std::string LogisticsSim::nextAutoCheckpoint() {
+    if (!autoCheckpoints_ || autoCheckpointCount() >= balance_.autoCheckpointMax) return {};
+    if (now_ - autoCheckpointTried_ < balance_.autoCheckpointCooldownHours) return {};
+    if (manpower_ - balance_.checkpointTroops < balance_.autoCheckpointReserve) return {};
+    for (const auto& id : checkpointSites()) {
+        if (siteDanger(id) < balance_.autoCheckpointMinThreat) break;  // sorted: none further
+        if (checkpointSuppliers(id).empty()) continue;  // nobody could pay
+        autoCheckpointTried_ = now_;
+        return id;
+    }
+    return {};
+}
+
+// Automatic checkpoints whose roads have had no threat (before their own cover) for
+// Balance::autoCheckpointQuietDays are stood down; the soldiers come home.
+void LogisticsSim::stepCheckpoints() {
+    auto& cps = threat_.checkpoints();
+    bool changed = false;
+    for (auto it = cps.begin(); it != cps.end();) {
+        if (!it->automatic || it->node >= graph_.nodeCount()) {
+            ++it;
+            continue;
+        }
+        int raw = 0;
+        for (EdgeIndex e : graph_.edgesAt(it->node)) raw = std::max(raw, threat_.rawEdgeIndex(e));
+        if (raw > 0) {
+            it->quietSince = -1.0;
+        } else if (it->quietSince < 0.0) {
+            it->quietSince = now_;
+        } else if (now_ - it->quietSince >= balance_.autoCheckpointQuietDays * 24.0) {
+            SimEvent e;
+            e.type = EventType::CheckpointStoodDown;
+            e.time = now_;
+            e.node = it->node;
+            e.pos = graph_.node(it->node).pos;
+            e.ours = it->troops;
+            returnTroops(it->troops);
+            emit(std::move(e));
+            it = cps.erase(it);
+            changed = true;
+            continue;
+        }
+        ++it;
+    }
+    if (changed) threat_.rebuild();
 }
 
 bool LogisticsSim::removeCheckpoint(CheckpointId id) {
@@ -1074,6 +1179,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepWar(dt);
         stepFactions(dt);
         stepMemory(dt);
+        stepCheckpoints();
         stepBattles();
     }
 }
@@ -1958,6 +2064,8 @@ void LogisticsSim::reset() {
     synthProduction_ = false;
     artillery_ = false;
     artilleryReadyAt_ = 0.0;
+    autoCheckpoints_ = false;
+    autoCheckpointTried_ = -1e9;
     factions_.clear();
     battles_.clear();
     nextBattleId_ = 1;
@@ -2180,6 +2288,16 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.str(s.attacker);
         w.f64(s.happiness);  // v9
         w.f64(s.occupiedSince);
+    }
+
+    // v11: automatic checkpoints.
+    w.u8(autoCheckpoints_ ? 1 : 0);
+    w.f64(autoCheckpointTried_);
+    w.u32(static_cast<std::uint32_t>(threat_.checkpoints().size()));
+    for (const auto& cp : threat_.checkpoints()) {
+        w.u32(cp.id);
+        w.u8(cp.automatic ? 1 : 0);
+        w.f64(cp.quietSince);
     }
 }
 
@@ -2476,6 +2594,23 @@ bool LogisticsSim::load(ByteReader& r) {
             s.garrison = std::max(0.0, s.garrison);
             s.occupiers = std::max(0.0, s.occupiers);
             *into = std::move(s);
+        }
+    }
+
+    if (version >= 11) {
+        std::uint8_t on = 0;
+        if (!r.u8(on) || !r.f64(autoCheckpointTried_) || !r.count(n)) return fail();
+        autoCheckpoints_ = on != 0;
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::uint32_t id = 0;
+            std::uint8_t automatic = 0;
+            double quiet = -1.0;
+            if (!r.u32(id) || !r.u8(automatic) || !r.f64(quiet)) return fail();
+            for (auto& cp : threat_.checkpoints()) {
+                if (cp.id != id) continue;
+                cp.automatic = automatic != 0;
+                cp.quietSince = quiet;
+            }
         }
     }
 
