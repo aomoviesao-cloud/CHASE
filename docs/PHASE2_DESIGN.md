@@ -272,9 +272,25 @@ General should decide, not fetch materials):
   automatic convoy on the roads, which can be ambushed (shells lost); the player
   is told. Holotape later: priorities between batteries.
 - **Donations (optional):** materials given at The Castle (steel 4 + lead 2 + oil 1
-  per shell, IDs to read in game) speed up production; never required.
+  per shell; Fallout4.esm MISC scrap items: steel 0x000731A4, lead 0x000AEC63,
+  oil 0x001BF732, read from the esm and oil checked in game 2026-11-01) speed up
+  production; never required.
 - Guns need Old Guns, which comes after Taking Independence, so there is no
   "before the General" case for guns.
+- **Losing The Castle** (a team member's question, owner's decisions 2026-11-01):
+  its guns go silent for us, the arsenal stops, the shells stored there are
+  taken; batteries keep their own shells and slow production but get no ammo
+  runs; settlement production waits (not stored up) until The Castle is
+  liberated, which restarts the arsenal from 0 shells. The Castle is the
+  Minutemen HQ: while it is lost, Minutemen recruiting is 25% lower.
+- **The enemy turns The Castle's guns on us** (owner's idea): only Gunners and the
+  Brotherhood can work artillery (raiders and super mutants just loot the
+  shells). Their shells: the ones they took, plus 1 per 12 h, at most 3 made.
+  They fire on our battles in range (assault, liberation, defense) and our
+  convoys passing in range, with the same reload and half power without a
+  spotter (a checkpoint of ours near the target cuts their spotters). The order
+  screen warns first ("enemy guns at The Castle cover this target"). Retaking
+  The Castle gives the guns back.
 
 ### The Director's army (owner's decisions 2026-11-01, NOT built; after the shells)
 A team member asked whether being the Institute's Director should touch
