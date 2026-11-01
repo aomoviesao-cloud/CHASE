@@ -8,6 +8,7 @@ namespace dplc {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kBuildingGap = 150.0;
 
 double dot(Vec2 a, Vec2 b) { return a.x * b.x + a.y * b.y; }
 Vec2 add(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
@@ -75,9 +76,13 @@ bool walledOff(Vec2 edge, Vec2 spot, double z, const std::vector<Footprint>& obs
     return false;
 }
 
-bool blocked(const Footprint& f, const std::vector<Footprint>& obstacles, const std::vector<Footprint>& planned) {
+bool blocked(const Footprint& f, const std::vector<Footprint>& obstacles, const std::vector<Footprint>& planned,
+             bool keepWalkway = false) {
+    // Off the asphalt, buildings (anything 200+ tall) keep a walkway clear in front
+    // of them, so no door or opening is walled up; everything else only must not be
+    // touched.
     for (const auto& o : obstacles)
-        if (overlaps(f, o, 16.0)) return true;
+        if (overlaps(f, o, keepWalkway && o.zMax - o.zMin >= 200.0 ? kBuildingGap : 16.0)) return true;
     for (const auto& o : planned)
         if (overlaps(f, o, 0.0)) return true;
     return false;
@@ -114,7 +119,7 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
                 const double nx = x + (x < 0.0 ? -out : out);
                 const Vec2 pos = at(road, nx, p.y + along);
                 const Footprint f = pieceFootprint(pos, heading, z + p.z, shape);
-                if (blocked(f, obstacles, planned)) continue;
+                if (blocked(f, obstacles, planned, !onRoad)) continue;  // the nest keeps doors clear
                 if (!onRoad && walledOff(at(road, x < 0.0 ? -road.halfWidth : road.halfWidth, p.y + along), pos, z, obstacles))
                     continue;
                 best = {true, pos, heading};

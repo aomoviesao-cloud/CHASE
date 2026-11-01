@@ -2168,6 +2168,13 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     CHECK(outside.pieces[1].placed && outside.pieces[1].pos.x < 445);
     CHECK(outside.guards[0].x < 445);
 
+    // A building front (300 tall) just off the right shoulder: the wall keeps a
+    // walkway of 150 clear before it (its door stays reachable).
+    Footprint front{{560, 0}, 5, 2000, 0, 0, 300};
+    SetPlan walkway = planCheckpointSet(spot, 0, layout, shapes, {front}, guards, 300);
+    CHECK(walkway.pieces[1].placed);
+    CHECK(walkway.pieces[1].pos.x < 0 || walkway.pieces[1].pos.x + 30 <= 560 - 5 - 150 + 1e-6);
+
     // A slot with variants: each site gets one of them, always the same one, and the
     // sites do not all look alike.
     Balance vb;

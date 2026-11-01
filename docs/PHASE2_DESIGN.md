@@ -449,6 +449,10 @@ Agreed (every number in balance.json):
   tower (WorkshopGuardTowerFurniture, GuardTower01.nif) instead of the
   watchtower, wooden barricade panels (BarricadePanel01) at the ends of the
   barricade lines, no fences or scrap walls, no tent on the Fortified post.
+  Seen in game: the sandbag nest walled up the diner's door ("how do I get in?").
+  Now the nest's pieces (the shoulder slots) keep 150 clear of anything 200+ tall,
+  so a walkway stays open before every building; the barricade lines on the road
+  only must not touch things.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and
