@@ -371,6 +371,32 @@ bool LogisticsSim::siteTaken(NodeIndex n) const {
     return false;
 }
 
+const Checkpoint* LogisticsSim::checkpointNear(Vec2 p, double radius) const {
+    const Checkpoint* best = nullptr;
+    double bestDistance = radius;
+    for (const auto& cp : threat_.checkpoints()) {
+        if (cp.node >= graph_.nodeCount()) continue;
+        const double d = distance(graph_.node(cp.node).pos, p);
+        if (d <= bestDistance) {
+            bestDistance = d;
+            best = &cp;
+        }
+    }
+    return best;
+}
+
+double LogisticsSim::siteHeading(NodeIndex n) const {
+    if (n >= graph_.nodeCount()) return 0.0;
+    EdgeIndex pick = kInvalidEdge;
+    for (EdgeIndex e : graph_.edgesAt(n))
+        if (pick == kInvalidEdge || threat_.rawEdgeIndex(e) > threat_.rawEdgeIndex(pick)) pick = e;
+    if (pick == kInvalidEdge) return 0.0;
+    const Vec2 a = graph_.node(n).pos;
+    const Vec2 b = graph_.node(graph_.edge(pick).other(n)).pos;
+    double deg = std::atan2(b.x - a.x, b.y - a.y) * 180.0 / 3.14159265358979323846;
+    return deg < 0.0 ? deg + 360.0 : deg;
+}
+
 int LogisticsSim::siteTier(const std::string& nodeId) const {
     const int danger = siteDanger(nodeId);
     return danger < 0 ? -1 : static_cast<int>(balance_.checkpointTier(danger));

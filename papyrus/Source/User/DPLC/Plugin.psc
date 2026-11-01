@@ -53,6 +53,18 @@ int[] Function TierScraps(int aiTier) global native
 int[] Function TierCounts(int aiTier) global native
 float Function CheckpointBuildHours() global native
 ; Construction convoy from the paying settlement: the convoy id, or -(error), 5 = site taken.
+; Checkpoint 3D sets (spawned near the player, deleted when he leaves). Stage: 0 none,
+; 1 being built, 2 manned, 3 mothballed. Heading: degrees clockwise from north along
+; the road. Pieces: Fallout4.esm base forms; offsets x (across), y (along), rot each.
+string Function NearestCheckpoint(float afX, float afY, float afRadius) global native
+int Function CheckpointStage(string asNode) global native
+int Function CheckpointTroopsAt(string asNode) global native
+int Function CheckpointTierAt(string asNode) global native
+float Function NodeHeading(string asNode) global native
+int[] Function SetPieceForms(int aiTier, bool abBuilding) global native
+float[] Function SetPieceOffsets(int aiTier, bool abBuilding) global native
+float[] Function CheckpointSetRanges() global native  ; [spawn, despawn]
+int Function CheckpointSoldier() global native  ; Fallout4.esm NPC form id
 int Function BuildRefusal(string asOrigin, string asSite) global native  ; 0 = it would go (check before paying)
 int Function DispatchBuild(string asOrigin, string asSite, float afEscortPower, float afMorale, Form[] akItems, int[] aiCounts, bool abAutomatic) global native
 Function SetAutoCheckpoints(bool abOn) global native

@@ -282,6 +282,11 @@ public:
     // Sends the construction convoy: origin = the paying settlement, cargo = the tier's
     // scrap, escort = the tier's soldiers from the pool. Refused if the site is taken.
     DispatchResult dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic);
+    // The 3D set: the checkpoint nearest to p within radius (nullptr if none), and the
+    // way the road runs there (degrees clockwise from north, along the most dangerous
+    // road meeting at the node) so the set stands across it.
+    const Checkpoint* checkpointNear(Vec2 p, double radius) const;
+    double siteHeading(NodeIndex n) const;
     // Why that convoy would be refused (checked before any materials are taken).
     DispatchError buildRefusal(const std::string& originId, const std::string& siteId) const;
     // Owned, unoccupied settlements nearest to a site (they pay the materials).

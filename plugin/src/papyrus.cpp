@@ -294,6 +294,87 @@ float CheckpointBuildHours(std::monostate) {
     return static_cast<float>(Runtime::Get().BalanceData().checkpointBuildHours);
 }
 
+// ------------------------------------------------------------- checkpoint 3D sets
+// The checkpoint nearest to a point within radius, "" if none.
+RE::BSFixedString NearestCheckpoint(std::monostate, float a_x, float a_y, float a_radius) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const Checkpoint* cp = rt.Sim().checkpointNear({a_x, a_y}, a_radius);
+    return cp ? rt.Graph().node(cp->node).id.c_str() : "";
+}
+
+const Checkpoint* CheckpointAtNode(const RE::BSFixedString& a_node) {
+    auto& rt = Runtime::Get();
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    for (const auto& cp : rt.Sim().threat().checkpoints())
+        if (cp.node == n) return &cp;
+    return nullptr;
+}
+
+// 0 none, 1 being built, 2 manned, 3 mothballed.
+std::int32_t CheckpointStage(std::monostate, RE::BSFixedString a_node) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const Checkpoint* cp = Runtime::Get().Loaded() ? CheckpointAtNode(a_node) : nullptr;
+    return !cp ? 0 : cp->building ? 1 : cp->mothballed ? 3 : 2;
+}
+
+std::int32_t CheckpointTroopsAt(std::monostate, RE::BSFixedString a_node) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const Checkpoint* cp = Runtime::Get().Loaded() ? CheckpointAtNode(a_node) : nullptr;
+    return cp ? static_cast<std::int32_t>(std::lround(cp->troops)) : 0;
+}
+
+std::int32_t CheckpointTierAt(std::monostate, RE::BSFixedString a_node) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const Checkpoint* cp = Runtime::Get().Loaded() ? CheckpointAtNode(a_node) : nullptr;
+    return cp ? static_cast<std::int32_t>(Runtime::Get().BalanceData().tierOfStrength(cp->strength)) : -1;
+}
+
+float NodeHeading(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().siteHeading(rt.Graph().find(a_node.c_str()))) : 0.0f;
+}
+
+const std::vector<SetPiece>* PiecesOf(std::int32_t a_tier, bool a_building) {
+    const auto* t = TierAt(a_tier);
+    return t ? (a_building ? &t->building : &t->built) : nullptr;
+}
+
+std::vector<std::int32_t> SetPieceForms(std::monostate, std::int32_t a_tier, bool a_building) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    std::vector<std::int32_t> out;
+    if (const auto* pieces = PiecesOf(a_tier, a_building))
+        for (const auto& p : *pieces) out.push_back(static_cast<std::int32_t>(p.form));
+    return out;
+}
+
+// x, y, rot for each piece, flattened.
+std::vector<float> SetPieceOffsets(std::monostate, std::int32_t a_tier, bool a_building) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    std::vector<float> out;
+    if (const auto* pieces = PiecesOf(a_tier, a_building))
+        for (const auto& p : *pieces) {
+            out.push_back(static_cast<float>(p.x));
+            out.push_back(static_cast<float>(p.y));
+            out.push_back(static_cast<float>(p.rot));
+        }
+    return out;
+}
+
+// [spawn range, despawn range]
+std::vector<float> CheckpointSetRanges(std::monostate) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto& b = Runtime::Get().BalanceData();
+    return {static_cast<float>(b.checkpointSpawnRange), static_cast<float>(b.checkpointDespawnRange)};
+}
+
+std::int32_t CheckpointSoldier(std::monostate) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    return static_cast<std::int32_t>(Runtime::Get().BalanceData().checkpointSoldier);
+}
+
 // 0 if a construction convoy from origin to site would go, else the DispatchError
 // (2 same place, 5 taken or occupied, 4 no road); checked before paying.
 std::int32_t BuildRefusal(std::monostate, RE::BSFixedString a_origin, RE::BSFixedString a_site) {
@@ -1590,6 +1671,15 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(CheckpointBuildHours);
     BIND(DispatchBuild);
     BIND(BuildRefusal);
+    BIND(NearestCheckpoint);
+    BIND(CheckpointStage);
+    BIND(CheckpointTroopsAt);
+    BIND(CheckpointTierAt);
+    BIND(NodeHeading);
+    BIND(SetPieceForms);
+    BIND(SetPieceOffsets);
+    BIND(CheckpointSetRanges);
+    BIND(CheckpointSoldier);
     BIND(SiteDanger);
     BIND(CheckpointSuppliers);
     BIND(SetAutoCheckpoints);

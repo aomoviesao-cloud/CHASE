@@ -359,7 +359,19 @@ Agreed (every number in balance.json):
   could not be paid for, so it took the next site: fixed the same day, it used to
   lose the day), building, then "ready". Not yet seen: an ambushed construction
   convoy, mothballing and re-manning.
-- **3D (next, its own round):** the construction convoy in 3D like any convoy;
+- *3D sets, first version built 2026-11-01, not yet seen in game:* the
+  checkpoint nearest to the player (within `checkpointSpawnRange` 6000, outdoors
+  in the Commonwealth) gets its tier's "built" or "building" set from balance.json
+  (vanilla base objects: SandbagWall01, FlagpoleMinutemen01, the guard post
+  furniture, JerseyBarricade01, ShackGuardTower, BarricadeWall01; while building:
+  WoodPallet01, DebrisWoodPile01, SandbagPileSmall01 and a Brahmin), turned to the
+  road's heading (`siteHeading`: along the most dangerous road at the node), each
+  piece and soldier put on the nearest navmesh. Soldiers = the post's troops
+  (`checkpointSoldier` LvlMinuteman_Auto); a mothballed post stands empty. All of
+  it is deleted beyond `checkpointDespawnRange` (9000), when the post changes
+  stage, and on load. Layout numbers are first guesses, to tune in game. Not yet:
+  looking for other mods' objects before placing.
+- **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and
   deleted after; check for other mods' objects first.

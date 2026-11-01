@@ -108,22 +108,35 @@
   "autoCheckpointCooldownHours": 24,
   "autoCheckpointQuietDays": 7,
   "checkpointBuildHours": 6,
+  // 3D sets ("built", "building" per tier): Fallout4.esm base objects placed when
+  // the player comes within checkpointSpawnRange, deleted beyond checkpointDespawnRange;
+  // x across the road (right +), y along it, rot added to the road heading. Soldiers
+  // (the post's troops) are checkpointSoldier; a Brahmin stands by while building.
+  "checkpointSpawnRange": 6000,
+  "checkpointDespawnRange": 9000,
+  "checkpointSoldier": "0x001BF0C4",
   "checkpointTiers": [
     {"name": "Small post", "minDanger": 0, "troops": 2, "strength": 1.0, "materials": [
       {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 15},
       {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 10},
-      {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 10}]},
+      {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 10}],
+      "built": [{"form": "0x00045762", "x": -450, "y": 0, "rot": 90}, {"form": "0x00045762", "x": 450, "y": 0, "rot": 90}, {"form": "0x0016BD74", "x": -650, "y": -200, "rot": 0}, {"form": "0x001A90C4", "x": 520, "y": -320, "rot": 180}],
+      "building": [{"form": "0x00045762", "x": -450, "y": 0, "rot": 90}, {"form": "0x000C3884", "x": 420, "y": 220, "rot": 0}, {"form": "0x0001D8F6", "x": 480, "y": -220, "rot": 30}, {"form": "0x0002FC43", "x": 300, "y": 0, "rot": 0}]},
     {"name": "Fortified post", "minDanger": 3, "troops": 3, "strength": 1.5, "materials": [
       {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 25},
       {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 20},
       {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 20},
-      {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 5}]},
+      {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 5}],
+      "built": [{"form": "0x00045762", "x": -450, "y": 0, "rot": 90}, {"form": "0x00045762", "x": 450, "y": 0, "rot": 90}, {"form": "0x0016BD74", "x": -650, "y": -200, "rot": 0}, {"form": "0x001A90C4", "x": 520, "y": -320, "rot": 180}, {"form": "0x00001E02", "x": -150, "y": 600, "rot": 0}, {"form": "0x00001E02", "x": 150, "y": -600, "rot": 0}, {"form": "0x00045762", "x": -450, "y": 420, "rot": 90}, {"form": "0x00045762", "x": 450, "y": -420, "rot": 90}],
+      "building": [{"form": "0x00045762", "x": -450, "y": 0, "rot": 90}, {"form": "0x000C3884", "x": 420, "y": 220, "rot": 0}, {"form": "0x0001D8F6", "x": 480, "y": -220, "rot": 30}, {"form": "0x0002FC43", "x": 300, "y": 0, "rot": 0}]},
     {"name": "Bunker", "minDanger": 5, "troops": 4, "strength": 2.0, "materials": [
       {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 30},
       {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 35},
       {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 40},
       {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 10},
-      {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}]}
+      {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}],
+      "built": [{"form": "0x00045762", "x": -450, "y": 0, "rot": 90}, {"form": "0x00045762", "x": 450, "y": 0, "rot": 90}, {"form": "0x0016BD74", "x": -650, "y": -200, "rot": 0}, {"form": "0x001A90C4", "x": 520, "y": -320, "rot": 180}, {"form": "0x00001E02", "x": -150, "y": 600, "rot": 0}, {"form": "0x00001E02", "x": 150, "y": -600, "rot": 0}, {"form": "0x00045762", "x": -450, "y": 420, "rot": 90}, {"form": "0x00045762", "x": 450, "y": -420, "rot": 90}, {"form": "0x001AE17A", "x": -850, "y": 320, "rot": 90}, {"form": "0x000726CF", "x": 820, "y": 320, "rot": 90}],
+      "building": [{"form": "0x00045762", "x": -450, "y": 0, "rot": 90}, {"form": "0x000C3884", "x": 420, "y": 220, "rot": 0}, {"form": "0x0001D8F6", "x": 480, "y": -220, "rot": 30}, {"form": "0x0002FC43", "x": 300, "y": 0, "rot": 0}]}
   ],
   "raidSuppression": 0.3,
   "raidDays": 3,

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -36,12 +37,21 @@ struct TierMaterial {
     std::uint32_t scrap = 0;      // MISC
     std::uint32_t count = 0;
 };
+// One vanilla object of a checkpoint's 3D set, placed by the game layer when the
+// player comes near: x across the road (right +), y along it (ahead +), rot added to
+// the road's heading, all relative to the site; form = a Fallout4.esm base object.
+struct SetPiece {
+    std::uint32_t form = 0;
+    double x = 0.0, y = 0.0, rot = 0.0;
+};
 struct CheckpointTier {
     std::string name;
     int minDanger = 0;        // the site's Threat Index from which this tier is built
     int troops = 2;
     double strength = 1.0;    // x checkpointCover and checkpointDefense (up to 2)
     std::vector<TierMaterial> materials;
+    std::vector<SetPiece> built;     // the finished post
+    std::vector<SetPiece> building;  // while it goes up (with the convoy's Brahmin)
 };
 
 struct Balance {
@@ -88,14 +98,28 @@ struct Balance {
     // Chosen and automatic checkpoints go up by convoy from the paying settlement (it
     // can be ambushed), then take this long to build.
     double checkpointBuildHours = 6.0;
+    // 3D sets are in balance.json ("built", "building"); the built-in tiers have none.
     std::vector<CheckpointTier> checkpointTiers{
-        {"Small post", 0, 2, 1.0, {{0x1FAC2, 0x731A3, 15}, {0x1FABD, 0x731A4, 10}, {0x5A0C4, 0x106D99, 10}}},
+        {"Small post", 0, 2, 1.0, {{0x1FAC2, 0x731A3, 15}, {0x1FABD, 0x731A4, 10}, {0x5A0C4, 0x106D99, 10}}, {}, {}},
         {"Fortified post", 3, 3, 1.5,
-         {{0x1FAC2, 0x731A3, 25}, {0x1FABD, 0x731A4, 20}, {0x5A0C4, 0x106D99, 20}, {0x1223C7, 0xAEC5F, 5}}},
+         {{0x1FAC2, 0x731A3, 25}, {0x1FABD, 0x731A4, 20}, {0x5A0C4, 0x106D99, 20}, {0x1223C7, 0xAEC5F, 5}}, {}, {}},
         {"Bunker", 5, 4, 2.0,
          {{0x1FAC2, 0x731A3, 30}, {0x1FABD, 0x731A4, 35}, {0x5A0C4, 0x106D99, 40}, {0x1223C7, 0xAEC5F, 10},
-          {0x1FA9B, 0x6907B, 3}}},
+          {0x1FA9B, 0x6907B, 3}}, {}, {}},
     };
+    // The 3D set appears when the player is this close (world units) and is deleted
+    // beyond checkpointDespawnRange; the soldiers standing there are this NPC.
+    double checkpointSpawnRange = 6000.0;
+    double checkpointDespawnRange = 9000.0;
+    std::uint32_t checkpointSoldier = 0x1BF0C4;  // LvlMinuteman_Auto
+    // A checkpoint's tier, from its strength (posts keep no tier of their own).
+    std::size_t tierOfStrength(double strength) const {
+        std::size_t best = 0;
+        for (std::size_t i = 1; i < checkpointTiers.size(); ++i)
+            if (std::abs(checkpointTiers[i].strength - strength) < std::abs(checkpointTiers[best].strength - strength))
+                best = i;
+        return best;
+    }
     // The tier for a site of this danger (the last whose minDanger it reaches).
     std::size_t checkpointTier(int danger) const {
         std::size_t t = 0;

@@ -1115,6 +1115,15 @@ TEST(construction_convoys_build_checkpoints_by_tier) {
     CHECK(built);
     CHECK(sim.threat().edgeThreat(abEdge) < sim.threat().edgeSample(abEdge).raw);
 
+    // The 3D set: the nearest post within reach, its tier from its strength, and the
+    // road's heading (degrees clockwise from north).
+    CHECK(sim.checkpointNear({41000, 500}, 2000.0) == post);
+    CHECK(sim.checkpointNear({41000, 500}, 500.0) == nullptr);
+    CHECK(b.tierOfStrength(post->strength) == 1 && b.tierOfStrength(1.0) == 0 && b.tierOfStrength(2.0) == 2);
+    const double heading = sim.siteHeading(g.find("bridge"));
+    CHECK(heading >= 0.0 && heading < 360.0);
+    CHECK_NEAR(sim.siteHeading(g.find("sanctuary")), 90.0, 1e-9);  // its only road runs east
+
     // Chokepoints on quiet roads are no sites at all.
     CHECK(!sim.checkpointSites().empty());
     sim.setZoneModifier("bridge_raiders", 0.0);

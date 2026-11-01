@@ -180,6 +180,7 @@ Function Boot()
         string node = DefendNode
         StartDefense(node, NodeLocation(node))  ; aliases are empty after a quest restart
     endif
+    ClearCheckpointSet()  ; a set left from before the save; the next tick places it again
     UpdateRecruitment()  ; owned settlements are not saved: known before any holotape order
     TicksToRecruit = RECRUIT_EVERY_TICKS
     GiveHolotape()
@@ -224,6 +225,7 @@ Event OnTimer(int aiTimerID)
     CheckOccupied()
     CheckDefense()
     CheckAutoCheckpoint()
+    CheckCheckpointSet()
     StartTimer(TickSeconds, TickTimer)
 EndEvent
 
@@ -1668,6 +1670,134 @@ Function HoloBuildSite()
     HoloClearMarker()
     SiteIds = new string[0]  ; the next "Next site" starts from the most dangerous again
     Debug.MessageBox("Construction convoy #" + id + " left " + DPLC:Plugin.NodeName(payer) + " for " + DPLC:Plugin.NodeName(site) + ".\n" + troops + " soldiers. Then " + (DPLC:Plugin.CheckpointBuildHours() as int) + " h to build.")
+EndFunction
+
+; ---------------------------------------------------------------- checkpoint 3D sets
+; The checkpoint nearest to the player gets its set of vanilla objects (balance.json
+; "built" / "building" per tier) and its soldiers while he is near; all of it is
+; deleted when he leaves or the post changes (built, mothballed, lost). One set at a
+; time; nothing is placed indoors. Not yet: looking for other mods' objects first.
+ObjectReference[] SetRefs
+string SetNode = ""
+int SetStage = 0
+ObjectReference SetAnchor  ; two persistent markers, placed once and moved
+ObjectReference SetCursor
+
+Function CheckCheckpointSet()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    bool outdoors = ws && ws.GetFormID() == 0x3C
+    float[] ranges = DPLC:Plugin.CheckpointSetRanges()
+    if SetNode != ""
+        float[] at = DPLC:Plugin.NodePosition(SetNode)
+        bool far = !outdoors || at.Length < 3 || FlatDistance(player, at[0], at[1]) > ranges[1]
+        if !far && DPLC:Plugin.CheckpointStage(SetNode) == SetStage
+            return
+        endif
+        ClearCheckpointSet()
+    endif
+    if outdoors
+        string node = DPLC:Plugin.NearestCheckpoint(player.GetPositionX(), player.GetPositionY(), ranges[0])
+        if node != ""
+            SpawnCheckpointSet(node)
+        endif
+    endif
+EndFunction
+
+float Function FlatDistance(ObjectReference akRef, float afX, float afY)
+    float dx = akRef.GetPositionX() - afX
+    float dy = akRef.GetPositionY() - afY
+    return Math.Sqrt(dx * dx + dy * dy)
+EndFunction
+
+; A persistent marker next to the Commonwealth anchor (SetPosition never changes cells).
+ObjectReference Function SetMarker(ObjectReference akMarker)
+    ObjectReference anchor = Game.GetFormFromFile(WorldAnchorID, "Fallout4.esm") as ObjectReference
+    if !anchor
+        return None
+    endif
+    if akMarker
+        akMarker.MoveTo(anchor)
+        return akMarker
+    endif
+    return anchor.PlaceAtMe(XMarkerHeading, 1, true)
+EndFunction
+
+; Puts the cursor on walkable ground at (x, y) across/along the road from the anchor.
+Function MoveCursor(float afX, float afY, float afHeading)
+    float wx = SetAnchor.GetPositionX() + afX * Math.Cos(afHeading) + afY * Math.Sin(afHeading)
+    float wy = SetAnchor.GetPositionY() - afX * Math.Sin(afHeading) + afY * Math.Cos(afHeading)
+    SetCursor.SetPosition(wx, wy, SetAnchor.GetPositionZ())
+    SetCursor.MoveToNearestNavmeshLocation()
+EndFunction
+
+Function SpawnCheckpointSet(string asNode)
+    int stage = DPLC:Plugin.CheckpointStage(asNode)
+    float[] pos = DPLC:Plugin.NodePosition(asNode)
+    if stage == 0 || pos.Length < 3
+        return
+    endif
+    SetAnchor = SetMarker(SetAnchor)
+    SetCursor = SetMarker(SetCursor)
+    if !SetAnchor || !SetCursor
+        return
+    endif
+    SetAnchor.SetPosition(pos[0], pos[1], pos[2])
+    SetAnchor.MoveToNearestNavmeshLocation()
+    float heading = DPLC:Plugin.NodeHeading(asNode)
+    int tier = DPLC:Plugin.CheckpointTierAt(asNode)
+    int[] forms = DPLC:Plugin.SetPieceForms(tier, stage == 1)
+    float[] offsets = DPLC:Plugin.SetPieceOffsets(tier, stage == 1)
+    SetRefs = new ObjectReference[0]
+    int i = 0
+    while i < forms.Length && i * 3 + 2 < offsets.Length
+        Form base = Game.GetFormFromFile(forms[i], "Fallout4.esm")
+        if base
+            MoveCursor(offsets[i * 3], offsets[i * 3 + 1], heading)
+            ObjectReference piece = SetCursor.PlaceAtMe(base, 1, false, false, true)
+            if piece
+                piece.SetAngle(0.0, 0.0, heading + offsets[i * 3 + 2])
+                SetRefs.Add(piece)
+            endif
+        endif
+        i += 1
+    endwhile
+    if stage != 3  ; a mothballed post stands empty
+        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(), "Fallout4.esm") as ActorBase
+        int troops = DPLC:Plugin.CheckpointTroopsAt(asNode)
+        int k = 0
+        while soldier && k < troops
+            MoveCursor(-150.0 + 300.0 * (k % 2), -150.0 * (k / 2), heading)
+            Actor man = SetCursor.PlaceActorAtMe(soldier)
+            if man
+                SetRefs.Add(man)
+            endif
+            k += 1
+        endwhile
+        if stage == 1 && LvlBrahmin
+            MoveCursor(300.0, 450.0, heading)
+            SetRefs.Add(SetCursor.PlaceActorAtMe(LvlBrahmin))
+        endif
+    endif
+    SetNode = asNode
+    SetStage = stage
+    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + ": stage " + stage + ", tier " + tier + ", " + SetRefs.Length + " refs, heading " + heading)
+EndFunction
+
+Function ClearCheckpointSet()
+    if SetRefs
+        int i = 0
+        while i < SetRefs.Length
+            if SetRefs[i]
+                SetRefs[i].Disable()
+                SetRefs[i].Delete()
+            endif
+            i += 1
+        endwhile
+    endif
+    SetRefs = new ObjectReference[0]
+    SetNode = ""
+    SetStage = 0
 EndFunction
 
 Function HoloToggleAutoCheckpoints()

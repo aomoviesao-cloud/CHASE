@@ -289,6 +289,14 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     if (j.contains("artilleryNode") && j["artilleryNode"].is_string())
         out.artilleryNode = j["artilleryNode"].get<std::string>();
     readNumber(j, "checkpointBuildHours", out.checkpointBuildHours, report);
+    readNumber(j, "checkpointSpawnRange", out.checkpointSpawnRange, report, 500.0);
+    readNumber(j, "checkpointDespawnRange", out.checkpointDespawnRange, report, 500.0);
+    if (j.contains("checkpointSoldier") && j["checkpointSoldier"].is_string()) {
+        try {
+            out.checkpointSoldier = static_cast<std::uint32_t>(std::stoul(j["checkpointSoldier"].get<std::string>(), nullptr, 16));
+        } catch (...) {
+        }
+    }
     // Tiers replace the built-in ones as a whole; form ids are Fallout4.esm hex strings.
     if (j.contains("checkpointTiers") && j["checkpointTiers"].is_array() && !j["checkpointTiers"].empty()) {
         auto formId = [](const nlohmann::json& v) -> std::uint32_t {
@@ -315,6 +323,15 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
                                      static_cast<std::uint32_t>(std::max(0, m.value("count", 0)))};
                     if (mat.component && mat.scrap && mat.count) tier.materials.push_back(mat);
                 }
+            for (auto [key, set] : {std::pair<const char*, std::vector<SetPiece>*>{"built", &tier.built},
+                                    {"building", &tier.building}})
+                if (t.contains(key) && t[key].is_array())
+                    for (const auto& s : t[key]) {
+                        if (!s.is_object()) continue;
+                        SetPiece piece{formId(s.value("form", nlohmann::json())), s.value("x", 0.0), s.value("y", 0.0),
+                                       s.value("rot", 0.0)};
+                        if (piece.form) set->push_back(piece);
+                    }
             tiers.push_back(std::move(tier));
         }
         if (!tiers.empty()) out.checkpointTiers = std::move(tiers);
