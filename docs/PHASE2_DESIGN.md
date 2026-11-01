@@ -347,6 +347,13 @@ Agreed (every number in balance.json):
   longer listed. The 4 junctions without their own Location take the nearest
   one's name for the marker (Kendall Hospital, Poseidon Energy Turbine #18-F,
   Gwinnett Brewery, Hub City Auto Wreckers) instead of `[...]`.
+- Seen in game 2026-11-01 (console): Drumlin Diner (danger 4) offered as a
+  Fortified post paid by Starlight Drive-In and nearby; construction convoy #4
+  left, arrived ("is building") and finished ("is ready") after the waits.
+  Warwick Homestead (a settlement that is a chokepoint) was offered and refused
+  after paying: fixed (settlements and lairs are no sites; BuildRefusal before
+  paying). Not yet seen: an ambushed construction convoy, automatic mode,
+  mothballing; the holotape menu (CK part H).
 - **3D (next, its own round):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and
