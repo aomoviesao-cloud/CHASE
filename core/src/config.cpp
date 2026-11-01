@@ -109,6 +109,10 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
         node.faction = n.value("faction", std::string());
         node.location = n.value("location", std::string());
         node.zone = n.value("zone", std::string());
+        if (n.contains("heading") && n["heading"].is_number()) {
+            node.heading = std::fmod(n["heading"].get<double>(), 360.0);
+            if (node.heading < 0.0) node.heading += 360.0;
+        }
         if (node.kind == NodeKind::Lair && node.faction.empty())
             report.warnings.push_back("roads.json: lair '" + node.id + "' has no faction");
         if (node.kind == NodeKind::Settlement && node.location.empty())

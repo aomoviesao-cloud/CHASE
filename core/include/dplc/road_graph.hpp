@@ -23,6 +23,8 @@ struct RoadNode {
     std::string faction;  // for lairs: owning hostile faction id
     std::string location; // "Plugin.esm|0xFORMID" of the LCTN: settlement menu names, lair clearing
     std::string zone;     // lairs: zones.json id of the zone they feed (optional)
+    double heading = -1.0; // road direction here in game degrees (0 north, 90 east), logged
+                           // in game with Debug.Mark; < 0 = take it from the most dangerous road
 };
 
 struct RoadEdge {

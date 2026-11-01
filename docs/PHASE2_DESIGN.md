@@ -377,6 +377,15 @@ Agreed (every number in balance.json):
   Drumlin Diner moved to the road (logged with Debug.Mark), sandbags without a
   skirt, a tighter layout, a per-piece `z`, every piece's position in DPLC.log.
   Junctions taken from map markers may need the same: Mark them where a post goes.
+  Seen again 2026-11-01: still no checkpoint to be seen; the pieces stood 4-6 m from
+  the centre among the diner's patio and the woods, and the heading was the straight
+  line to the next node, not the asphalt. Changed (60 unit tests, installed, not yet
+  seen): a node may carry a `heading` in roads.json (Debug.Mark now logs the
+  player's facing: stand mid-road facing along it); a tight layout per tier (Jersey
+  barricades narrowing the road, a sandbag nest with the guard post and the flag on
+  the right shoulder); `cgf "DPLC:Debug.CheckpointSet"` reloads the JSON files and
+  puts the nearest set up again, so the layout is tuned in game by editing
+  Data\DPLC\balance.json.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and

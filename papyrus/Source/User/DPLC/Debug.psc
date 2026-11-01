@@ -194,7 +194,9 @@ Function Recruit() global
 EndFunction
 
 ; CK part D: logs where the player stands as a road node position (one "MARK|" line
-; in DPLC.log: id, x, y, z, worldspace form ID, cell name) and shows it on screen.
+; in DPLC.log: id, x, y, z, worldspace form ID, cell name, facing) and shows it on
+; screen. Stand in the middle of the road facing along it: the facing becomes the
+; node's "heading" (the checkpoint set lines up with it).
 ;     cgf "DPLC:Debug.Mark" "sanctuary_bridge"
 Function Mark(string asId = "spot") global
     Actor player = Game.GetPlayer()
@@ -209,12 +211,27 @@ Function Mark(string asId = "spot") global
     int x = player.GetPositionX() as int
     int y = player.GetPositionY() as int
     int z = player.GetPositionZ() as int
-    DPLC:Plugin.NoteDiagnostic("MARK|" + asId + "|" + x + "|" + y + "|" + z + "|" + world + "|" + cellName)
+    int facing = player.GetAngleZ() as int
+    DPLC:Plugin.NoteDiagnostic("MARK|" + asId + "|" + x + "|" + y + "|" + z + "|" + world + "|" + cellName + "|" + facing)
     if world != 0x3C
         Debug.MessageBox("DPLC: " + asId + " marked, but you are not outdoors in the Commonwealth.")
     else
-        Debug.MessageBox("DPLC: " + asId + " marked at " + x + ", " + y + ", " + z + ".")
+        Debug.MessageBox("DPLC: " + asId + " marked at " + x + ", " + y + ", " + z + ", facing " + facing + ".")
     endif
+EndFunction
+
+; Tuning the 3D checkpoint sets: reads the JSON files again (edit balance.json /
+; roads.json in the game's Data\DPLC first) and puts the nearest set up anew.
+;     cgf "DPLC:Debug.CheckpointSet"
+Function CheckpointSet() global
+    DPLC:Controller ctl = Game.GetFormFromFile(0x00000F99, "DPLC.esp") as DPLC:Controller
+    if !ctl || !DPLC:Plugin.ReloadData()
+        Debug.MessageBox("DPLC: reload failed. See F4SE/DPLC.log.")
+        return
+    endif
+    ctl.ClearCheckpointSet()
+    ctl.CheckCheckpointSet()
+    Debug.Notification("DPLC: checkpoint set placed again.")
 EndFunction
 
 ; Every workshop the game knows, written to DPLC.log (one "WS|" line each): ref form

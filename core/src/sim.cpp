@@ -387,6 +387,7 @@ const Checkpoint* LogisticsSim::checkpointNear(Vec2 p, double radius) const {
 
 double LogisticsSim::siteHeading(NodeIndex n) const {
     if (n >= graph_.nodeCount()) return 0.0;
+    if (graph_.node(n).heading >= 0.0) return graph_.node(n).heading;  // marked in game
     EdgeIndex pick = kInvalidEdge;
     for (EdgeIndex e : graph_.edgesAt(n))
         if (pick == kInvalidEdge || threat_.rawEdgeIndex(e) > threat_.rawEdgeIndex(pick)) pick = e;

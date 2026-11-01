@@ -2090,6 +2090,21 @@ TEST(config_loads_and_reports_bad_entries) {
     CHECK(!bad.ok());
 }
 
+TEST(marked_road_heading_turns_the_checkpoint_set) {
+    // A heading marked in game wins over the straight line to the next node.
+    const std::string roads = R"({"nodes": [
+            {"id": "a", "pos": [0, 0], "heading": -30},
+            {"id": "b", "pos": [1000, 0]}],
+        "edges": [{"a": "a", "b": "b", "road": "highway"}]})";
+    RoadGraph g;
+    ConfigReport rep;
+    CHECK(loadRoads(roads, g, rep) && rep.ok());
+    Balance b;
+    LogisticsSim sim(g, b, 1);
+    CHECK_NEAR(sim.siteHeading(g.find("a")), 330.0, 1e-9);
+    CHECK_NEAR(sim.siteHeading(g.find("b")), 270.0, 1e-9);  // unmarked: towards a, west
+}
+
 // ------------------------------------------------------------------ reports
 
 TEST(reports_fit_the_terminal) {
