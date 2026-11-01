@@ -78,6 +78,10 @@ bool Function ScuttleCheckpoint(string asNode) global native    ; blow up our ow
 bool Function AddEnemyPost(string asNode, string asFaction, int aiTier = -1) global native  ; console tests
 bool Function WarTight(string asFaction) global native
 int Function FactionStandingOf(string asFaction) global native  ; 0 absent, 1 friendly, 2 neutral, 3 hostile, 4 destroyed
+; 3D morale: men who broke and got away regroup in their faction's nearest sector.
+int Function EnemyFled(string asFaction, float afX, float afY, int aiMen) global native  ; the sector, -1 none
+float Function ConvoyMorale(int aiConvoy) global native  ; 0..100, -1 unknown
+float[] Function FactionHome(string asFaction, float afX, float afY) global native  ; its nearest sector [x, y], empty if none
 string[] Function OwnCheckpoints(float afX, float afY) global native  ; ours, nearest first
 float[] Function BattleSpots() global native  ; [x, y, kind, faction 1 gunners / 2 other] per battle under way
 int Function BuildRefusal(string asOrigin, string asSite) global native  ; 0 = it would go (check before paying)

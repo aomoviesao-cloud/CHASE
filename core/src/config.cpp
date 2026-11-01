@@ -360,6 +360,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "warTightDays", out.warTightDays, report);
     readNumber(j, "diversionShare", out.diversionShare, report);
     readNumber(j, "diversionHours", out.diversionHours, report);
+    readNumber(j, "fledStrength", out.fledStrength, report);
     readNumber(j, "glowingAttack", out.glowingAttack, report);
     readNumber(j, "glowingMorale", out.glowingMorale, report);
     readNumber(j, "reinfestAt", out.reinfestAt, report);

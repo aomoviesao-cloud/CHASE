@@ -314,6 +314,8 @@ struct Balance {
         {"deathclaws", 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0, 0, 0, 1, 0.0, 1.5, 0.0, 0.0, 0.0, 1},
         {"forged", 0.3, 0.0, 0.3, 0.15, 1.3, 0.3, 0, 0, 0, 0, 0.0, 1.0, 0.0, 0.0, 0.5, 0},
     };
+    // 3D morale: one enemy who got away adds this much (x its sector's strength) back.
+    double fledStrength = 0.04;
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

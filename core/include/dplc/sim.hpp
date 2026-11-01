@@ -323,6 +323,11 @@ public:
     bool scuttleCheckpoint(const std::string& nodeId);
     // How much of a faction is drawn away from this sector by our feints (0..1).
     double diversionAgainst(const std::string& faction, int zone) const;
+    // 3D morale: `men` of a faction broke and got away near p. An army's survivors
+    // regroup in its nearest sector (Balance::fledStrength each, x retreatShare for
+    // the organized, half that for a rabble); creatures never flee. Returns the zone
+    // they joined, -1 if none.
+    int enemyFled(const std::string& faction, Vec2 p, int men);
     // Manual override (console, terminal): stays until changed. 1.0 restores.
     bool setZoneModifier(const std::string& zoneId, double modifier);
     // Index into threat().zones() of the zone a lair feeds (roads.json "zone", else the

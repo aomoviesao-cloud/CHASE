@@ -808,6 +808,37 @@ bool AddEnemyPost(std::monostate, RE::BSFixedString a_node, RE::BSFixedString a_
     return rt.Loaded() && rt.Sim().addEnemyPost(a_node.c_str(), a_faction.c_str(), a_tier).has_value();
 }
 
+// 3D morale: men of a faction broke and got away near (x, y); they regroup in its
+// nearest sector. The sector index, -1 if none (creatures never count).
+std::int32_t EnemyFled(std::monostate, RE::BSFixedString a_faction, float a_x, float a_y, std::int32_t a_men) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().enemyFled(a_faction.c_str(), {a_x, a_y}, a_men) : -1;
+}
+
+// [x, y] of the faction's nearest sector it still holds, empty if none (where its
+// fighters come from in 3D).
+std::vector<float> FactionHome(std::monostate, RE::BSFixedString a_faction, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const InfluenceZone* best = nullptr;
+    if (rt.Loaded())
+        for (const auto& z : rt.Sim().threat().zones())
+            if (!z.playerHeld && sameId(z.faction, a_faction.c_str()) &&
+                (!best || distance(z.center, {a_x, a_y}) < distance(best->center, {a_x, a_y})))
+                best = &z;
+    return best ? std::vector<float>{static_cast<float>(best->center.x), static_cast<float>(best->center.y)}
+                : std::vector<float>{};
+}
+
+// A convoy's escort morale (0..100), -1 if unknown.
+float ConvoyMorale(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c ? static_cast<float>(c->morale) : -1.0f;
+}
+
 // 0 absent, 1 friendly, 2 neutral, 3 hostile, 4 destroyed (as SetFactionStanding).
 std::int32_t FactionStandingOf(std::monostate, RE::BSFixedString a_faction) {
     auto& rt = Runtime::Get();
@@ -1952,6 +1983,9 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(AddEnemyPost);
     BIND(WarTight);
     BIND(FactionStandingOf);
+    BIND(EnemyFled);
+    BIND(ConvoyMorale);
+    BIND(FactionHome);
     BIND(OwnCheckpoints);
     BIND(BattleSpots);
     BIND(CheckpointStage);

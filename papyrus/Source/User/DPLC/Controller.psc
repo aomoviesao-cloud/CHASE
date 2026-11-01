@@ -521,15 +521,12 @@ Function UpdateActiveSOS()
         return  ; the Raided event clears the SOS
     endif
 
-    int alive = 0
-    k = 0
-    while k < SpawnedAttackers.Length
-        if SpawnedAttackers[k] && !SpawnedAttackers[k].IsDead()
-            alive += 1
-        endif
-        k += 1
-    endwhile
+    UpdateSOSMorale()
+    int alive = StillFighting(SpawnedAttackers, SOSMarker, SOSBroken)
     if alive == 0
+        if SOSBroken
+            CountEscapees(SpawnedAttackers, SOSMarker, ActiveSOSFaction)
+        endif
         ; Survival scales with how many guards made it.
         int guardsAlive = 0
         int guards = 0
@@ -549,6 +546,159 @@ Function UpdateActiveSOS()
         endif
         DPLC:Plugin.ResolveByPlayer(ActiveSOS, true, survival)
     endif
+EndFunction
+
+; ---------------------------------------------------------------- morale in 3D
+; docs/PHASE2_DESIGN.md "Smarter enemies in 3D": attackers come from out of sight on
+; their sector's side and are told to attack; Gunners come in a squad with a leader
+; (LvlGunnerBoss), a marksman and riflemen, and the leader radios a second wave once
+; half the first is down. A group breaks when half of it is dead, or (Gunners) its
+; leader is: the living lose their nerve and run (Confidence 0). Gunners fall back in
+; order, raiders and the Forged scatter; super mutants and creatures fight to the end.
+; Whoever gets away (FLED_DISTANCE from the fight) regroups in their sector in the
+; simulation (EnemyFled). Our convoy guards break too when half are down and the
+; escort's morale is low.
+float FLED_DISTANCE = 3000.0 Const
+float ESCORT_BREAK_MORALE = 40.0 Const
+
+bool Function FactionBreaks(string asFaction)
+    return asFaction == "gunners" || asFaction == "raiders" || asFaction == "forged"
+EndFunction
+
+int Function DeadIn(Actor[] akGroup)
+    int dead = 0
+    int k = 0
+    while k < akGroup.Length
+        if akGroup[k] && akGroup[k].IsDead()
+            dead += 1
+        endif
+        k += 1
+    endwhile
+    return dead
+EndFunction
+
+; Half of them dead, or (Gunners, abLeader) the leader: index 0.
+bool Function GroupShouldBreak(Actor[] akGroup, string asFaction, bool abLeader)
+    if !FactionBreaks(asFaction) || akGroup.Length == 0
+        return false
+    endif
+    if abLeader && akGroup[0] && akGroup[0].IsDead()
+        return true
+    endif
+    return DeadIn(akGroup) * 2 >= akGroup.Length
+EndFunction
+
+; The living lose their nerve and run.
+Function BreakGroup(Actor[] akGroup)
+    ActorValue nerve = Game.GetConfidenceAV()
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !a.IsDead()
+            a.SetValue(nerve, 0.0)
+            a.EvaluatePackage()
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+; Alive and still in it: not broken, or broken but not yet away.
+int Function StillFighting(Actor[] akGroup, ObjectReference akCenter, bool abBroken)
+    int n = 0
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !a.IsDead() && (!abBroken || a.GetDistance(akCenter) < FLED_DISTANCE)
+            n += 1
+        endif
+        k += 1
+    endwhile
+    return n
+EndFunction
+
+; Broken ones that got away regroup in their sector (the simulation).
+Function CountEscapees(Actor[] akGroup, ObjectReference akCenter, string asFaction)
+    int away = 0
+    int k = 0
+    while k < akGroup.Length
+        if akGroup[k] && !akGroup[k].IsDead()
+            away += 1
+        endif
+        k += 1
+    endwhile
+    if away > 0 && akCenter
+        DPLC:Plugin.EnemyFled(asFaction, akCenter.GetPositionX(), akCenter.GetPositionY(), away)
+    endif
+EndFunction
+
+Function AnnounceBreak(string asFaction, bool abLeaderDown)
+    if asFaction == "gunners"
+        if abLeaderDown
+            Debug.Notification("Their leader is down. The Gunners fall back!")
+        else
+            Debug.Notification("The Gunners fall back in order!")
+        endif
+    else
+        Debug.Notification("The " + asFaction + " break and run!")
+    endif
+EndFunction
+
+; Heading (degrees) from akCenter toward the faction's nearest sector; random if none.
+float Function SideOfHome(ObjectReference akCenter, string asFaction)
+    float[] home = DPLC:Plugin.FactionHome(asFaction, akCenter.GetPositionX(), akCenter.GetPositionY())
+    if home.Length < 2
+        return Utility.RandomFloat(0.0, 360.0)
+    endif
+    return HeadingOf(home[0] - akCenter.GetPositionX(), home[1] - akCenter.GetPositionY())
+EndFunction
+
+; A Gunner squad: the leader first, then a marksman, the rest riflemen and shotguns.
+ActorBase Function GunnerRole(int aiIndex)
+    int id = 0x000DE964  ; LvlGunnerSemiAuto
+    if aiIndex == 0
+        id = 0x00075345  ; LvlGunnerBoss
+    elseif aiIndex == 1
+        id = 0x0007050B  ; LvlGunnerSniper
+    elseif aiIndex % 3 == 0
+        id = 0x0015BDD1  ; LvlGunnerShotgun
+    endif
+    ActorBase base = Game.GetFormFromFile(id, "Fallout4.esm") as ActorBase
+    if !base
+        base = LvlGunner
+    endif
+    return base
+EndFunction
+
+; Spawns aiCount of a faction out of sight around akCenter, within 40 degrees of
+; afSide (360 = all round), between afMin and afMax away, told to attack akTarget.
+; abSquad: Gunner roles from aiFirstIndex (0 = with the leader).
+Actor[] Function SpawnGroup(ObjectReference akCenter, string asFaction, int aiCount, float afSide, float afMin, float afMax, Actor akTarget, int aiFirstIndex = 0)
+    Actor[] squad = new Actor[0]
+    ActorBase base = EnemyBase(asFaction)
+    int k = 0
+    while k < aiCount
+        ActorBase who = base
+        if asFaction == "gunners"
+            who = GunnerRole(aiFirstIndex + k)
+        endif
+        Actor a = akCenter.PlaceActorAtMe(who)
+        if a
+            float angle = Utility.RandomFloat(0.0, 360.0)
+            if afSide < 360.0
+                angle = afSide + Utility.RandomFloat(-40.0, 40.0)
+            endif
+            float dist = Utility.RandomFloat(afMin, afMax)
+            ; Heading: 0 north (+y), clockwise; MoveTo offsets are x, y.
+            a.MoveTo(akCenter, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+            a.MoveToNearestNavmeshLocation()
+            if akTarget
+                a.StartCombat(akTarget)
+            endif
+            squad.Add(a)
+        endif
+        k += 1
+    endwhile
+    return squad
 EndFunction
 
 ; The leveled enemy of a faction: the quest's properties for the three armies, the
@@ -588,32 +738,86 @@ Function SpawnFight()
     SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
     SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
 
-    ActorBase attacker = EnemyBase(ActiveSOSFaction)
     int n = Utility.RandomInt(AttackersMin, AttackersMax)
     if ActiveSOSFaction == "deathclaws"
         n = 1  ; one is plenty
     elseif ActiveSOSFaction == "ghouls"
         n += 3  ; a swarm
     endif
-    int k = 0
-    while k < n
-        ; Spread attackers around the convoy so they come from cover, not on top of it.
-        ActorBase who = attacker
-        if k == 0 && ActiveSOSGlowing
-            who = Game.GetFormFromFile(0x000B7ED3, "Fallout4.esm") as ActorBase  ; LvlFeralGhoulGlowingOneAggro1024
-            if !who
-                who = attacker
+    SOSBroken = false
+    SOSEscortBroken = false
+    SOSWaveCalled = false
+    SOSWave2 = 0
+    Actor guard = SpawnedConvoy[1]
+    if ActiveSOSFaction == "gunners" && n >= 4
+        SOSWave2 = n / 3  ; held back: the leader radios for them
+        n -= SOSWave2
+    endif
+    ; Armies come from their sector's side, out of sight; creatures from all round.
+    float side = 360.0
+    if FactionBreaks(ActiveSOSFaction) || ActiveSOSFaction == "supermutants"
+        side = SideOfHome(SOSMarker, ActiveSOSFaction)
+    endif
+    SpawnedAttackers = SpawnGroup(SOSMarker, ActiveSOSFaction, n, side, 1800.0, 2800.0, guard)
+    if ActiveSOSGlowing && SpawnedAttackers.Length > 0
+        ; One of them is a Glowing One: it takes the first one's place.
+        ActorBase glow = Game.GetFormFromFile(0x000B7ED3, "Fallout4.esm") as ActorBase  ; LvlFeralGhoulGlowingOneAggro1024
+        Actor first = SpawnedAttackers[0]
+        if glow && first
+            Actor one = first.PlaceActorAtMe(glow)
+            if one
+                one.StartCombat(guard)
+                first.Delete()
+                SpawnedAttackers[0] = one
             endif
         endif
-        Actor a = SOSMarker.PlaceActorAtMe(who)
-        if a
-            float angle = Utility.RandomFloat(0.0, 360.0)
-            float dist = Utility.RandomFloat(1200.0, 2200.0)
-            a.MoveTo(SOSMarker, dist * Math.Cos(angle), dist * Math.Sin(angle), 0.0)
-            SpawnedAttackers.Add(a)
+    endif
+EndFunction
+
+; The convoy fight's morale: their second wave, their break, our escort's break.
+bool SOSBroken = false
+bool SOSEscortBroken = false
+bool SOSWaveCalled = false
+int SOSWave2 = 0
+
+Function UpdateSOSMorale()
+    if !SOSWaveCalled && SOSWave2 > 0 && SpawnedAttackers.Length > 0 && SpawnedAttackers[0] && !SpawnedAttackers[0].IsDead() && DeadIn(SpawnedAttackers) * 2 >= SpawnedAttackers.Length
+        SOSWaveCalled = true
+        Actor[] more = SpawnGroup(SOSMarker, ActiveSOSFaction, SOSWave2, SideOfHome(SOSMarker, ActiveSOSFaction), 2500.0, 3200.0, Game.GetPlayer(), SpawnedAttackers.Length)
+        int k = 0
+        while k < more.Length
+            SpawnedAttackers.Add(more[k])
+            k += 1
+        endwhile
+        Debug.Notification("The Gunner leader radios for help. More are coming!")
+    endif
+    if !SOSBroken && (SOSWaveCalled || SOSWave2 == 0) && GroupShouldBreak(SpawnedAttackers, ActiveSOSFaction, ActiveSOSFaction == "gunners")
+        SOSBroken = true
+        BreakGroup(SpawnedAttackers)
+        AnnounceBreak(ActiveSOSFaction, SpawnedAttackers[0] && SpawnedAttackers[0].IsDead())
+    elseif !SOSBroken && ActiveSOSFaction == "gunners" && SpawnedAttackers.Length > 0 && SpawnedAttackers[0] && SpawnedAttackers[0].IsDead()
+        SOSBroken = true  ; the leader fell before calling the second wave
+        SOSWave2 = 0
+        BreakGroup(SpawnedAttackers)
+        AnnounceBreak(ActiveSOSFaction, true)
+    endif
+    ; Our escort: half the guards down and their morale low, the rest run.
+    if !SOSEscortBroken
+        Actor[] guards = new Actor[0]
+        int g = 0
+        while g < SpawnedConvoy.Length
+            if SpawnedConvoy[g] && SpawnedConvoy[g].GetActorBase() == LvlConvoyGuard
+                guards.Add(SpawnedConvoy[g])
+            endif
+            g += 1
+        endwhile
+        float morale = DPLC:Plugin.ConvoyMorale(ActiveSOS)
+        if guards.Length > 0 && DeadIn(guards) * 2 >= guards.Length && morale >= 0.0 && morale < ESCORT_BREAK_MORALE
+            SOSEscortBroken = true
+            BreakGroup(guards)
+            Debug.Notification("Our escort breaks and runs!")
         endif
-        k += 1
-    endwhile
+    endif
 EndFunction
 
 Function ClearSOS(bool abWon)
@@ -1052,20 +1256,15 @@ Function CheckDefense()
         endif
         return
     endif
-    int alive = 0
-    int dead = 0
-    int k = 0
-    while k < DefendAttackers.Length
-        if DefendAttackers[k]
-            if DefendAttackers[k].IsDead()
-                dead += 1
-            else
-                alive += 1
-            endif
-        endif
-        k += 1
-    endwhile
+    ObjectReference workshop = NodeRef(DefendNode)
+    string enemy = DPLC:Plugin.SettlementEnemy(DefendNode)
+    UpdateDefenseMorale(workshop, enemy)
+    int dead = DeadIn(DefendAttackers)
+    int alive = StillFighting(DefendAttackers, workshop, DefendBroken)
     if alive == 0
+        if DefendBroken
+            CountEscapees(DefendAttackers, workshop, enemy)
+        endif
         DPLC:Plugin.ResolveSettlementBattle(DefendNode, true)  ; SettlementHeld follows
     elseif !here
         ; Left during the fight: the simulation fights the rest.
@@ -1093,21 +1292,42 @@ Function StartDefenseFight()
     endif
     DPLC:Plugin.PlayerDefendsSettlement(DefendNode, true)
     DefendEngaged = true
-    DefendAttackers = new Actor[0]
-    ; They come from outside, all from one side.
-    float side = Utility.RandomFloat(0.0, 360.0)
-    int k = 0
-    while k < n
-        Actor a = workshop.PlaceActorAtMe(base)
-        if a
-            float angle = side + Utility.RandomFloat(-30.0, 30.0)
-            float dist = Utility.RandomFloat(2000.0, 3000.0)
-            a.MoveTo(workshop, dist * Math.Cos(angle), dist * Math.Sin(angle), 0.0)
-            DefendAttackers.Add(a)
-        endif
-        k += 1
-    endwhile
+    DefendBroken = false
+    DefendWaveCalled = false
+    DefendWave2 = 0
+    if enemy == "gunners" && n >= 4
+        DefendWave2 = n / 3  ; held back: the leader radios for them
+        n -= DefendWave2
+    endif
+    ; They come from outside, from their own sector's side.
+    DefendAttackers = SpawnGroup(workshop, enemy, n, SideOfHome(workshop, enemy), 2000.0, 3000.0, Game.GetPlayer())
     Debug.Notification("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(DefendNode) + "!")
+EndFunction
+
+bool DefendBroken = false
+bool DefendWaveCalled = false
+int DefendWave2 = 0
+
+Function UpdateDefenseMorale(ObjectReference akWorkshop, string asEnemy)
+    if !akWorkshop || DefendAttackers.Length == 0
+        return
+    endif
+    bool leaderDown = asEnemy == "gunners" && DefendAttackers[0] && DefendAttackers[0].IsDead()
+    if !DefendWaveCalled && DefendWave2 > 0 && !leaderDown && DeadIn(DefendAttackers) * 2 >= DefendAttackers.Length
+        DefendWaveCalled = true
+        Actor[] more = SpawnGroup(akWorkshop, asEnemy, DefendWave2, SideOfHome(akWorkshop, asEnemy), 2500.0, 3200.0, Game.GetPlayer(), DefendAttackers.Length)
+        int k = 0
+        while k < more.Length
+            DefendAttackers.Add(more[k])
+            k += 1
+        endwhile
+        Debug.Notification("The Gunner leader radios for help. More are coming!")
+    endif
+    if !DefendBroken && (leaderDown || ((DefendWaveCalled || DefendWave2 == 0) && GroupShouldBreak(DefendAttackers, asEnemy, false)))
+        DefendBroken = true
+        BreakGroup(DefendAttackers)
+        AnnounceBreak(asEnemy, leaderDown)
+    endif
 EndFunction
 
 Function DeleteDefenseSpawns()
@@ -1165,6 +1385,7 @@ EndFunction
 ; Minutemen are with the player. Turrets stay off until the fight is over.
 string OccupiedNode = ""
 Actor[] OccupierActors
+bool OccupyBroken = false  ; the occupiers lost their nerve (morale in 3D)
 int OCCUPIERS_MIN = 3 Const
 int OCCUPIERS_MAX = 8 Const
 Actor[] CaptiveSettlers
@@ -1187,15 +1408,18 @@ Function CheckOccupied()
             EndOccupierFight()  ; left before it was over
             return
         endif
-        int alive = 0
-        int k = 0
-        while k < OccupierActors.Length
-            if OccupierActors[k] && !OccupierActors[k].IsDead()
-                alive += 1
-            endif
-            k += 1
-        endwhile
+        ObjectReference bench = NodeRef(OccupiedNode)
+        string enemy = DPLC:Plugin.SettlementEnemy(OccupiedNode)
+        if !OccupyBroken && bench && GroupShouldBreak(OccupierActors, enemy, enemy == "gunners")
+            OccupyBroken = true
+            BreakGroup(OccupierActors)
+            AnnounceBreak(enemy, enemy == "gunners" && OccupierActors[0] && OccupierActors[0].IsDead())
+        endif
+        int alive = StillFighting(OccupierActors, bench, OccupyBroken)
         if alive == 0
+            if OccupyBroken
+                CountEscapees(OccupierActors, bench, enemy)
+            endif
             EndOccupierFight()  ; DamageOccupiers(1.0): SettlementLiberated follows
         elseif !BreakoutRolled && (OccupierActors.Length - alive) * 2 >= OccupierActors.Length
             RollBreakout()
@@ -1260,7 +1484,7 @@ Function EndOccupierFight()
     int k = 0
     while k < OccupierActors.Length
         if OccupierActors[k]
-            if OccupierActors[k].IsDead()
+            if OccupierActors[k].IsDead() || OccupyBroken  ; those who ran count as gone
                 dead += 1
             endif
             OccupierActors[k].Delete()  ; dead or alive: no save bloat
@@ -1274,6 +1498,7 @@ Function EndOccupierFight()
     endif
     OccupierActors = new Actor[0]
     OccupiedNode = ""
+    OccupyBroken = false
 EndFunction
 
 ; Settlers locked up, turrets off: everything linked to the workbench that is an actor.

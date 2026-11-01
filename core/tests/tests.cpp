@@ -2412,6 +2412,21 @@ TEST(creatures_ghouls_mirelurks_deathclaws_forged) {
     // They never counterattack nor build posts.
     CHECK(b.doctrine("ghouls").attackPerDay == 0.0 && b.doctrine("ghouls").postsCalm == 0.0);
 
+    // 3D morale: Gunners who got away regroup in their nearest sector; raiders mostly
+    // scatter (half); creatures never flee.
+    LogisticsSim fled(g, b, 27);
+    fled.threat().zones().push_back(zone("q_gunners", "gunners", {40000, 0}, 4.0));
+    fled.threat().zones().push_back(zone("r_raiders", "raiders", {60000, 0}, 4.0));
+    fled.threat().zones().push_back(zone("lex_ghouls", "ghouls", {20000, 0}, 4.0));
+    fled.threat().zones()[0].modifier = 0.5;
+    fled.threat().zones()[1].modifier = 0.5;
+    CHECK(fled.enemyFled("gunners", {30000, 0}, 3) == 0);
+    CHECK_NEAR(fled.threat().zones()[0].modifier, 0.5 + 3 * b.fledStrength, 1e-9);
+    CHECK(fled.enemyFled("raiders", {30000, 0}, 4) == 1);
+    CHECK_NEAR(fled.threat().zones()[1].modifier, 0.5 + 4 * b.fledStrength * 0.5, 1e-9);
+    CHECK(fled.enemyFled("ghouls", {20000, 0}, 3) == -1);
+    CHECK(fled.enemyFled("supermutants", {0, 0}, 2) == -1);  // no sector of theirs
+
     // Mirelurk nests multiply while nobody burns them out.
     LogisticsSim nests(g, b, 23);
     nests.threat().zones().push_back(zone("river_lurks", "mirelurks", {40000, 0}, 2.0));

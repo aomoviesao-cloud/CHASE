@@ -733,6 +733,23 @@ Cargo LogisticsSim::takeRoadLoot(Vec2 p, double radius, Vec2* where) {
     return out;
 }
 
+int LogisticsSim::enemyFled(const std::string& faction, Vec2 p, int men) {
+    const Doctrine& d = balance_.doctrine(faction);
+    if (men <= 0 || d.infestation > 0.0) return -1;
+    const double share = d.retreatShare > 0.0 ? 1.0 : 0.5;  // an army regroups, a rabble mostly scatters
+    auto& zones = threat_.zones();
+    int best = -1;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        if (zones[i].playerHeld || !sameId(zones[i].faction, faction)) continue;
+        if (best < 0 || distance(zones[i].center, p) < distance(zones[best].center, p)) best = static_cast<int>(i);
+    }
+    if (best < 0) return -1;
+    auto& z = zones[static_cast<std::size_t>(best)];
+    z.modifier = std::min(balance_.maxZoneModifier, z.modifier + balance_.fledStrength * men * share);
+    threat_.rebuild();
+    return best;
+}
+
 double LogisticsSim::diversionAgainst(const std::string& faction, int zone) const {
     double share = 0.0;
     for (const auto& d : diversions_)
