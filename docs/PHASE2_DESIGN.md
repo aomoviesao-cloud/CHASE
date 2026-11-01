@@ -313,6 +313,19 @@ Agreed (every number in balance.json):
 - C.H.A.S.E. builds checkpoints by itself where convoys get hit most (the
   chokepoint report), when the pool has soldiers to spare and a settlement has
   the materials; capped in number; on/off from the holotape.
+- Owner's decisions 2026-11-01 (NOT built yet; CK part D first): two separate
+  ways. **Chosen:** a holotape order "Build checkpoint" cycles the chokepoints
+  (most dangerous first, Pip-Boy marker like order targets), a confirm page names
+  the settlement paying and the troops; built from anywhere. "Establish
+  checkpoint here" stays (player's own materials). **Automatic** (switch, OFF on
+  a new install): picks unheld chokepoints with roads at index 2+, most
+  dangerous first, ties by ambush memory; 10 wood + 10 steel + 10 concrete taken
+  from the workbench of one of the 5 nearest owned, unoccupied settlements
+  (components in junk count); at most 3 automatic checkpoints, 1 per day, 2
+  soldiers each, never below 10 soldiers left in the pool; stood down after 7
+  quiet days (index 0), soldiers back, materials not refunded. C.H.A.S.E. never
+  touches the player's own checkpoints. CK: an Orders > Checkpoints menu (next
+  site, build, automatic on/off, back).
 - 3D set spawned from vanilla objects by script (layout table in JSON, deleted
   when the checkpoint falls) after CK part D gives real road coordinates.
 

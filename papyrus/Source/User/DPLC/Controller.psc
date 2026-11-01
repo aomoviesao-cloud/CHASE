@@ -455,7 +455,11 @@ Function UpdateActiveSOS()
     Actor player = Game.GetPlayer()
 
     if !ActiveSOSEngaged
-        if player.GetDistance(SOSMarker) <= EngageDistance && DPLC:Plugin.PlayerEngaged(ActiveSOS)
+        ; Flat distance: the spot's height comes from the road node and may be off
+        ; until the player is there (SpawnFight puts it on the ground).
+        float dx = player.GetPositionX() - SOSMarker.GetPositionX()
+        float dy = player.GetPositionY() - SOSMarker.GetPositionY()
+        if player.GetWorldSpace() == SOSMarker.GetWorldSpace() && Math.Sqrt(dx * dx + dy * dy) <= EngageDistance && DPLC:Plugin.PlayerEngaged(ActiveSOS)
             ActiveSOSEngaged = true
             SpawnFight()
         endif
@@ -509,6 +513,8 @@ EndFunction
 Function SpawnFight()
     SpawnedAttackers = new Actor[0]
     SpawnedConvoy = new Actor[0]
+    ; The player is near, so the navmesh is loaded: stand the spot on walkable ground.
+    SOSMarker.MoveToNearestNavmeshLocation()
 
     SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlBrahmin))
     SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))

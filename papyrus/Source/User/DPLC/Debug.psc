@@ -193,6 +193,30 @@ Function Recruit() global
     Debug.MessageBox(text)
 EndFunction
 
+; CK part D: logs where the player stands as a road node position (one "MARK|" line
+; in DPLC.log: id, x, y, z, worldspace form ID, cell name) and shows it on screen.
+;     cgf "DPLC:Debug.Mark" "sanctuary_bridge"
+Function Mark(string asId = "spot") global
+    Actor player = Game.GetPlayer()
+    int world = 0
+    if player.GetWorldSpace()
+        world = player.GetWorldSpace().GetFormID()
+    endif
+    string cellName = ""
+    if player.GetParentCell()
+        cellName = player.GetParentCell().GetName()
+    endif
+    int x = player.GetPositionX() as int
+    int y = player.GetPositionY() as int
+    int z = player.GetPositionZ() as int
+    DPLC:Plugin.NoteDiagnostic("MARK|" + asId + "|" + x + "|" + y + "|" + z + "|" + world + "|" + cellName)
+    if world != 0x3C
+        Debug.MessageBox("DPLC: " + asId + " marked, but you are not outdoors in the Commonwealth.")
+    else
+        Debug.MessageBox("DPLC: " + asId + " marked at " + x + ", " + y + ", " + z + ".")
+    endif
+EndFunction
+
 ; Every workshop the game knows, written to DPLC.log (one "WS|" line each): ref form
 ; ID, location name, position, location form ID, worldspace form ID, owned. Used to
 ; put all settlements into roads.json.

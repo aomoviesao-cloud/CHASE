@@ -53,7 +53,7 @@ verified in game · TODO = not built yet. Scope from `docs/DESIGN.md`.
 |---|---|
 | 5 settlements: real position, workshop `form`, `location` | DONE |
 | All 29 Commonwealth settlements (2026-10-31, from `DPLC:Debug.DumpWorkshops` in game) | DONE; their roads are placeholders (each joins its two nearest nodes). DLC / other worldspaces left out. The crate lists only owned, unoccupied settlements |
-| Junctions, bridges, lairs: real positions | TODO (placeholders; SOS spots can be wrong or underground) |
+| Junctions, bridges, lairs: real positions | 2026-11-01: rebuilt from the game's map markers (`tools/esm/map_markers.py` reads Fallout4.esm + the strings file): 36 junctions/bridges/lairs, 81 roads following the Pip-Boy map. 5 bridges without a marker are guesses marked `"capture": true`; the owner stands there and runs `cgf "DPLC:Debug.Mark" "<id>"` (a `MARK|` line in DPLC.log). The SOS spot is put on the navmesh when the player arrives (heights come from nodes). Not yet checked in game |
 
 ## 7. Terminal and holotape (CK_SETUP part C)
 | Item | Status |
