@@ -442,6 +442,13 @@ Agreed (every number in balance.json):
   (BOSBarricadeBase01Military) behind and around the nest, the shack guard tower,
   watchtower and tent. Spotlights were left out (small fixtures without a mount);
   working turrets later (they must know friend from foe).
+  Seen in game: the Diamond City watchtower cannot be climbed ("why bring it if
+  you can't go up"), the barbed wire pieces were chain-link fences leaning in
+  the grass, and the wrought iron scrap pieces stood in the woods. Owner's rule:
+  only pieces a player can use or that stop someone. Now: the settlement guard
+  tower (WorkshopGuardTowerFurniture, GuardTower01.nif) instead of the
+  watchtower, wooden barricade panels (BarricadePanel01) at the ends of the
+  barricade lines, no fences or scrap walls, no tent on the Fortified post.
 - **3D (planned):** the construction convoy in 3D like any convoy;
   at the site, while building: 2-4 Minutemen, a Brahmin, a material pile, half
   the sandbags; finished: the full set by tier. Spawned only near the player and
