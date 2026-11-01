@@ -326,6 +326,14 @@ Agreed (every number in balance.json):
   quiet days (index 0), soldiers back, materials not refunded. C.H.A.S.E. never
   touches the player's own checkpoints. CK: an Orders > Checkpoints menu (next
   site, build, automatic on/off, back).
+- **Mined roads (idea, owner 2026-11-01, not agreed in detail):** Tucker Memorial
+  Bridge (the only Mystic crossing) is mined and its mines respawn. Today its
+  roads are just "rubble" (slow). Later: a mined road costs passing convoys a
+  little; clearing it (player or troops) lasts until the game resets the area,
+  unless a checkpoint holds it (like ghouls drifting back).
+- Other mods place their own checkpoints on the same roads (seen 2026-11-01: a
+  You and What Army 2 checkpoint next to the Charlestown bridge). The 3D set must
+  check for objects already there and not build on top of them.
 - 3D set spawned from vanilla objects by script (layout table in JSON, deleted
   when the checkpoint falls) after CK part D gives real road coordinates.
 

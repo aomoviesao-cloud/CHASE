@@ -21,8 +21,8 @@ in-game text are in English.
   **All compile** (CK PapyrusCompiler 2.8 + F4SE sources). The natives script is
   `DPLC:Plugin` because `Native` is a Papyrus keyword.
 - `data/DPLC/` — roads/zones/balance JSON. Road nodes are the game's map markers
-  (read from Fallout4.esm with `tools/esm/`, 2026-11-01); 5 bridges marked
-  `"capture"` are guesses until logged in game with `DPLC:Debug.Mark`.
+  (read from Fallout4.esm with `tools/esm/`, 2026-11-01); bridges without a
+  marker were logged in game with `DPLC:Debug.Mark`.
 - `docs/` — DESIGN.md (architecture, phases), TESTING.md (4 test levels),
   CHASE_TERMINAL.md (holotape text).
 
@@ -34,7 +34,8 @@ doctrine, Minutemen manpower, escorts by faction, player-led assaults; Brahmin
 only). Round 1 (war layer) code done 2026-10-30, not yet seen in game; the owner
 did CK part E 2026-10-30 (`QUEST_VERSION` 3); the attack menu works in game. Round 2 (escorts) code done 2026-10-30, waits for CK part F. Rounds 4 (quest factions) and 5 (battles in rounds) code done 2026-10-31; recruiting and an ordered assault seen working in game 2026-10-31. Owner answered the 3 open questions 2026-10-31 (occupied settlements in our system only, settlers stay; assault-taken lairs swept of generic enemies; interior assaults later): code done, installed, 54 tests. CK parts F and G done 2026-10-31 (`QUEST_VERSION` 4: Liberate objective 20, Defend objective 30). Failed Defend seen in game 2026-10-31 (Finch Farm). Package A (captive settlers, turrets off, break-out, off-screen uprisings; save v9, 55 tests) built 2026-10-31, not yet seen in game. Agreed but not built: packages B-D in docs/PHASE2_DESIGN.md "Occupation, uprisings, reinforcements". Roadmap agreed 2026-10-31 in PHASE2_DESIGN.md "Roadmap agreed": holotape first; CK part C (holotape) done 2026-10-31, QUEST_VERSION 5, seen working in game 2026-11-01; CK-compiled fragment scripts backed up in esp/Scripts/Fragments. Guns now cost shells/reload/spotter (built, not seen in game); a shells redesign (war industry, batteries, ammo runs) is agreed, not built: PHASE2_DESIGN.md "Shells". **Next session: read the 'Open questions' and 'Status' in docs/PHASE2_DESIGN.md first.** Console test commands: DPLC:Debug (War, Troops, Assault, Raid, Battles, Recruit...). CK part D
 (real coordinates) started 2026-11-01: the network was rebuilt from map markers
-(installed, not yet seen in game); next the owner logs the 5 `"capture"` bridges.
+and the 4 unmarked bridges logged in game (installed; convoys on the new roads
+not yet seen in game).
 Then automatic + chosen checkpoints (PHASE2_DESIGN.md "Automatic checkpoints").
 
 Current step: **TESTING.md Level 3** — Creation Kit setup. The owner clicks in the
