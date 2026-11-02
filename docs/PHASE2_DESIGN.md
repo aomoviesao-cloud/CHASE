@@ -577,6 +577,19 @@ parts he does himself"):
   demand caps before attacking (writer's lines).
 - Script controls where/when/which wave; the game's combat AI does the moving
   under fire (scripting moves mid-fight fights the AI).
+- *First part built 2026-11-01 (63 unit tests), installed 2026-11-02, not yet seen
+  in game:* in convoy ambushes, settlement defenses and liberations the attackers
+  spawn 1800-3200 away on their sector's side (`FactionHome`; creatures all
+  round) and are told to attack. Gunners come as a squad from vanilla role NPCs
+  (no CK): LvlGunnerBoss leader, LvlGunnerSniper, LvlGunnerSemiAuto,
+  LvlGunnerShotgun; with 4+ attackers a third is held back and the leader radios
+  it in once half the first wave is down. A group breaks at half dead, or
+  (Gunners) when the leader dies: the living get Confidence 0 and run. Gunners,
+  raiders and the Forged break; super mutants and creatures never. Those who get
+  3000 away regroup in their nearest sector (core `enemyFled`, `fledStrength`;
+  half for a rabble). Our convoy guards break when half are down and the escort's
+  morale is under 40. Not yet: enemy-post soldiers, CK combat styles per role,
+  raider and super mutant special roles, Gunner plans.
 
 ### Enemy counters to our plans (agreed)
 - Frontal into Gunners/Brotherhood: Fat Man / mines on our line; Flank: a flank
