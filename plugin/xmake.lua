@@ -42,7 +42,8 @@ task("dplc-package")
         usage = "xmake dplc-package [options]",
         description = "Pack DPLC.dll and Data/DPLC/*.json into a mod archive.",
         options = {
-            { nil, "no-pdb", "k", nil, "Leave DPLC.pdb out of the archive." }
+            { nil, "no-pdb", "k", nil, "Leave DPLC.pdb out of the archive." },
+            { nil, "full", "k", nil, "For players: also DPLC.esp and the holotape's fragment scripts (from esp/), as DPLC-<version>-full.zip." }
         }
     })
     on_run(function()
@@ -80,7 +81,18 @@ task("dplc-package")
             cprint("${yellow}no compiled scripts${clear} (run `xmake dplc-papyrus` first)")
         end
 
-        local zip = path.join(dist, "DPLC-" .. project.version() .. ".zip")
+        -- The owner's own install keeps the esp loose (the CK edits it in Data); a
+        -- player needs it in the archive, with the CK-compiled terminal fragments.
+        local name = "DPLC-" .. project.version()
+        if option.get("full") then
+            os.cp(path.join(repo, "esp", "DPLC.esp"), stage .. "/")
+            os.cp(path.join(repo, "esp", "Scripts", "Fragments", "Terminals", "*.pex"),
+                  path.join(stage, "Scripts", "Fragments", "Terminals") .. "/")
+            os.cp(path.join(repo, "docs", "PLAYER_README.txt"), stage .. "/")
+            table.join2(roots, { "DPLC.esp", "PLAYER_README.txt" })
+            name = name .. "-full"
+        end
+        local zip = path.join(dist, name .. ".zip")
         os.tryrm(zip)
         -- Windows 10+ ships bsdtar, which writes zip files with -a.
         local argv = { "-a", "-c", "-f", zip, "-C", stage }
