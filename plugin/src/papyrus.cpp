@@ -799,7 +799,16 @@ std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a
     if (!rt.Loaded()) return 0;
     std::uint32_t battle = 0;
     const auto id = rt.Sim().startMarch(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan), &battle);
-    if (!id) return 0;
+    if (!id) {
+        Log(std::string("March refused: ") + a_target.c_str());
+        return 0;
+    }
+    if (const Caravan* c = *id > 0 ? rt.Sim().caravan(*id) : nullptr)
+        Log("Army #" + std::to_string(*id) + " marching from " + rt.Graph().node(c->origin).id + " to " +
+            rt.Graph().node(c->destination).id + " (" + a_target.c_str() + "), " +
+            std::to_string(static_cast<int>(c->escortTroops)) + " men");
+    else
+        Log("No settlement to march from: battle #" + std::to_string(battle) + " at once");
     return *id > 0 ? static_cast<std::int32_t>(*id) : -static_cast<std::int32_t>(battle);
 }
 
@@ -815,6 +824,68 @@ float MarchHoursLeft(std::monostate, std::int32_t a_convoy) {
         left += (e.length - (i == c->stepIndex ? c->progress : 0.0)) / rt.Sim().balance().speed(e.road);
     }
     return static_cast<float>(left);
+}
+
+// Armies on the march, oldest first.
+std::vector<std::int32_t> MarchIds(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& c : rt.Sim().caravans())
+        if (c.march) out.push_back(static_cast<std::int32_t>(c.id));
+    return out;
+}
+
+// [x, y, z] of a convoy or army on its road now (z from the nodes it walks between),
+// then [x, y] of where it is heading next; empty if gone.
+std::vector<float> ConvoyPosition(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    const auto at = rt.Loaded() ? rt.Sim().caravanPosition(static_cast<CaravanId>(a_convoy)) : std::nullopt;
+    if (!c || !at) return {};
+    NodeIndex from = c->origin, to = c->destination;
+    double t = 0.0;
+    if (c->stepIndex < c->route.steps.size()) {
+        const auto& s = c->route.steps[c->stepIndex];
+        from = s.from;
+        to = s.to;
+        const double len = rt.Graph().edge(s.edge).length;
+        t = len > 0.0 ? std::clamp(c->progress / len, 0.0, 1.0) : 0.0;
+    }
+    const auto& a = rt.Graph().node(from);
+    const auto& b = rt.Graph().node(to);
+    return {static_cast<float>(at->x), static_cast<float>(at->y), static_cast<float>(a.z + (b.z - a.z) * t),
+            static_cast<float>(b.pos.x), static_cast<float>(b.pos.y)};
+}
+
+// Where a convoy or army is going (node id), "" if gone.
+RE::BSFixedString ConvoyDestination(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c && c->destination < rt.Graph().nodeCount() ? rt.Graph().node(c->destination).id.c_str() : "";
+}
+
+// "Army #n to <target>: <men> men, about <h> h" for the Battles page.
+RE::BSFixedString MarchLine(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    if (!c || !c->march) return "";
+    double left = 0.0;
+    for (std::size_t i = c->stepIndex; i < c->route.steps.size(); ++i) {
+        const auto& e = rt.Graph().edge(c->route.steps[i].edge);
+        left += (e.length - (i == c->stepIndex ? c->progress : 0.0)) / rt.Sim().balance().speed(e.road);
+    }
+    char hours[16];
+    std::snprintf(hours, sizeof hours, "%.0f", std::ceil(left));
+    const std::string state = c->state == CaravanState::EnRoute ? "marching" : "UNDER ATTACK";
+    return ("Army #" + std::to_string(c->id) + " to " + rt.Graph().node(c->destination).name + ": " +
+            std::to_string(static_cast<int>(std::lround(c->escortTroops + c->escortSynths))) + " men, " + state +
+            ", about " + hours + " h")
+        .c_str();
 }
 
 bool EventMarch(std::monostate, std::int32_t i) {
@@ -2136,6 +2207,10 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(StartMarch);
     BIND(MarchHoursLeft);
     BIND(EventMarch);
+    BIND(MarchIds);
+    BIND(ConvoyPosition);
+    BIND(MarchLine);
+    BIND(ConvoyDestination);
     BIND(ConvoyTroops);
     BIND(BattleState);
     BIND(BattleFactionOf);

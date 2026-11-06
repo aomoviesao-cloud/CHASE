@@ -195,6 +195,7 @@ Function Boot()
     ClearCheckpointSet()  ; a set left from before the save; the next tick places it again
     ClearDistantBattle()
     EndBattle3D()  ; a 3D battle ends with the load (the simulation fights on)
+    HideMarchers()
     ClearDead3D(Game.GetPlayer())
     UpdateRecruitment()  ; owned settlements are not saved: known before any holotape order
     TicksToRecruit = RECRUIT_EVERY_TICKS
@@ -242,6 +243,7 @@ Event OnTimer(int aiTimerID)
     CheckDefense()
     CheckAutoCheckpoint()
     CheckCheckpointSet()
+    CheckMarchers()
     CheckBattle3D()
     CheckDistantBattle()
     StartTimer(TickSeconds, TickTimer)
@@ -567,6 +569,115 @@ Function UpdateActiveSOS()
         endif
         DPLC:Plugin.ResolveByPlayer(ActiveSOS, true, survival)
     endif
+EndFunction
+
+; ---------------------------------------------------------------- armies on the march in 3D
+; An army near the player (MARCH_SHOW) is seen on the road: up to MARCH_MAX of its
+; Minutemen walk toward the next crossroads on its route (PathToReference, started
+; without waiting). Deleted when he is far (MARCH_HIDE), when it is ambushed (the SOS
+; fight has its own) and when it arrives (the battle has its own).
+float MARCH_SHOW = 5000.0 Const
+float MARCH_HIDE = 8000.0 Const
+int MARCH_MAX = 8 Const
+int VisibleMarch = 0
+Actor[] Marchers
+ObjectReference MarchGoal
+float MarchGoalX = 0.0
+float MarchGoalY = 0.0
+
+Function CheckMarchers()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    bool outdoors = ws && ws.GetFormID() == 0x3C
+    if VisibleMarch != 0
+        float[] at = DPLC:Plugin.ConvoyPosition(VisibleMarch)
+        bool gone = at.Length < 5 || !outdoors || (ActiveSOS == VisibleMarch && ActiveSOSEngaged)
+        if !gone && Marchers.Length > 0 && Marchers[0] && player.GetDistance(Marchers[0]) > MARCH_HIDE
+            gone = true
+        endif
+        if gone
+            HideMarchers()
+        elseif at[3] != MarchGoalX || at[4] != MarchGoalY
+            MarchOn(at)  ; the next crossroads on its route
+        endif
+        return
+    endif
+    if !outdoors
+        return
+    endif
+    int[] ids = DPLC:Plugin.MarchIds()
+    int i = 0
+    while i < ids.Length
+        float[] at = DPLC:Plugin.ConvoyPosition(ids[i])
+        if at.Length >= 5 && ids[i] != ActiveSOS && FlatDistance(player, at[0], at[1]) <= MARCH_SHOW
+            ShowMarchers(ids[i], at)
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ShowMarchers(int aiMarch, float[] afAt)
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    DistantCursor = SetMarker(DistantCursor)
+    if !soldier || !DistantCursor
+        return
+    endif
+    DistantCursor.SetPosition(afAt[0], afAt[1], afAt[2])
+    DistantCursor.MoveToNearestNavmeshLocation()
+    int men = Math.Ceiling(DPLC:Plugin.ConvoyTroops(aiMarch))
+    if men > MARCH_MAX
+        men = MARCH_MAX
+    endif
+    Marchers = new Actor[0]
+    int k = 0
+    while k < men
+        Actor man = DistantCursor.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(DistantCursor, Utility.RandomFloat(-150.0, 150.0), Utility.RandomFloat(-150.0, 150.0), 0.0)
+            Marchers.Add(man)
+        endif
+        k += 1
+    endwhile
+    VisibleMarch = aiMarch
+    MarchGoalX = 0.0
+    MarchGoalY = 0.0
+    MarchOn(afAt)
+EndFunction
+
+; Points the column at the next crossroads and sets it walking.
+Function MarchOn(float[] afAt)
+    MarchGoal = SetMarker(MarchGoal)
+    if !MarchGoal
+        return
+    endif
+    MarchGoalX = afAt[3]
+    MarchGoalY = afAt[4]
+    MarchGoal.SetPosition(MarchGoalX, MarchGoalY, afAt[2])
+    MarchGoal.MoveToNearestNavmeshLocation()
+    Var[] args = new Var[2]
+    args[0] = MarchGoal
+    args[1] = 1.0
+    int k = 0
+    while k < Marchers.Length
+        if Marchers[k] && !Marchers[k].IsDead() && !Marchers[k].IsInCombat()
+            Marchers[k].CallFunctionNoWait("PathToReference", args)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function HideMarchers()
+    int k = 0
+    while Marchers && k < Marchers.Length
+        if Marchers[k]
+            Marchers[k].Disable()
+            Marchers[k].Delete()
+        endif
+        k += 1
+    endwhile
+    Marchers = new Actor[0]
+    VisibleMarch = 0
 EndFunction
 
 ; ---------------------------------------------------------------- battles in 3D
@@ -2812,7 +2923,7 @@ Location Function OrderTargetLocation(string asTarget)
     if OrderOnNode()
         return NodeLocation(asTarget)
     endif
-    return ZoneLocation(DPLC:Plugin.FindZone(asTarget))
+    return ZoneNameLocation(DPLC:Plugin.FindZone(asTarget))
 EndFunction
 
 ; A sector's Location: its lair's, else its own (zones.json "location"), else None.
@@ -2820,6 +2931,20 @@ Location Function ZoneLocation(int aiZone)
     Location loc = NodeLocation(DPLC:Plugin.ZoneLair(aiZone))
     if !loc && DPLC:Plugin.ZoneLocationID(aiZone) != 0
         loc = Game.GetFormFromFile(DPLC:Plugin.ZoneLocationID(aiZone), DPLC:Plugin.ZoneLocationFile(aiZone)) as Location
+    endif
+    return loc
+EndFunction
+
+; For names only (the objective "C.H.A.S.E. target: ..."): a sector with no Location
+; of its own (the Glowing Sea, Nahant, the Charles River) borrows the nearest
+; crossroads' or settlement's, so the objective never shows [...].
+Location Function ZoneNameLocation(int aiZone)
+    Location loc = ZoneLocation(aiZone)
+    if !loc
+        float[] at = DPLC:Plugin.ZonePosition(aiZone)
+        if at.Length >= 2
+            loc = NodeLocation(DPLC:Plugin.NearestNodeId(at[0], at[1], 40000.0))
+        endif
     endif
     return loc
 EndFunction
@@ -2934,15 +3059,19 @@ Function MarkOrderTarget()
         HoloClearMarker()
         return
     endif
-    Location loc = OrderTargetLocation(target)
+    Location loc = OrderTargetLocation(target)  ; may be borrowed, for the name only
     ObjectReference ref = None
     if OrderKind == ORDER_LIBERATE
         ref = NodeRef(target)
     elseif OrderKind == ORDER_POST  ; the crossroads itself
         ref = PlaceOrderMarker(DPLC:Plugin.NodePosition(target))
     endif
-    if !ref && loc
-        ref = DPLC:Plugin.LocationMarker(loc)
+    Location own = loc
+    if !OrderOnNode()
+        own = ZoneLocation(DPLC:Plugin.FindZone(target))
+    endif
+    if !ref && own
+        ref = DPLC:Plugin.LocationMarker(own)
     endif
     if !ref && !OrderOnNode()
         ; A sector without a lair Location (Lexington, Concord): our own marker at its centre.
@@ -3023,7 +3152,7 @@ Function HoloNextBattle()
     int[] ids = DPLC:Plugin.BattleIds()
     if ids.Length == 0
         OrderBattleIndex = -1
-        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
+        ShowMarches()
         return
     endif
     OrderBattleIndex = (OrderBattleIndex + 1) % ids.Length
@@ -3042,6 +3171,26 @@ Function HoloNextBattle()
     endif
     ShowMarker(ref, loc)
     ShowBattle(battle, "")
+EndFunction
+
+; No battle yet: the armies on the march, the marker on the first one.
+Function ShowMarches()
+    int[] marches = DPLC:Plugin.MarchIds()
+    if marches.Length == 0
+        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
+        return
+    endif
+    string text = "No battle yet. ARMIES ON THE MARCH:\n"
+    int i = 0
+    while i < marches.Length && i < 5
+        text += DPLC:Plugin.MarchLine(marches[i]) + "\n"
+        i += 1
+    endwhile
+    float[] at = DPLC:Plugin.ConvoyPosition(marches[0])
+    if at.Length >= 3
+        ShowMarker(PlaceOrderMarker(at), NodeLocation(DPLC:Plugin.ConvoyDestination(marches[0])))
+    endif
+    Debug.MessageBox(text)
 EndFunction
 
 Function ShowBattle(int aiBattle, string asNote)

@@ -115,6 +115,10 @@ int Function SendOrder(int aiKind, string asTarget, float afMinutemen, float afS
 int Function StartMarch(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native
 float Function MarchHoursLeft(int aiConvoy) global native  ; -1 none
 bool Function EventMarch(int aiIndex) global native        ; the event's convoy is an army
+int[] Function MarchIds() global native                    ; armies on the march
+float[] Function ConvoyPosition(int aiConvoy) global native  ; [x, y, z, next x, next y], empty if gone
+string Function MarchLine(int aiConvoy) global native      ; "Army #n to X: men, state, about h"
+string Function ConvoyDestination(int aiConvoy) global native  ; node id, "" if gone
 float Function ConvoyTroops(int aiConvoy) global native
 ; Battles fought in 3D: state [x, y, kind, ours, enemy, morale] (empty = over), the
 ; enemy, taking it (rounds wait), the result (0 left, 1 won, 2 lost, 3 our men ran).

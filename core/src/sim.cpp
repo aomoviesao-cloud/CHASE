@@ -2146,6 +2146,12 @@ std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::str
     return id;
 }
 
+std::optional<Vec2> LogisticsSim::caravanPosition(CaravanId id) const {
+    const Caravan* c = caravan(id);
+    if (!c) return std::nullopt;
+    return caravanPos(*c);
+}
+
 bool LogisticsSim::takeBattle3D(std::uint32_t id) {
     for (auto& b : battles_) {
         if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;

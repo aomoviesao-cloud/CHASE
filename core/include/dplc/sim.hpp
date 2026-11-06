@@ -543,6 +543,8 @@ public:
 
     const std::vector<Caravan>& caravans() const { return caravans_; }
     const Caravan* caravan(CaravanId id) const;
+    // Where a convoy (or army on the march) is on its road now.
+    std::optional<Vec2> caravanPosition(CaravanId id) const;
     const SimStats& stats() const { return stats_; }
 
     // Route preview for the terminal, without dispatching.
