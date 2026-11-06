@@ -3290,9 +3290,20 @@ Function ShowMarches()
         text += DPLC:Plugin.MarchLine(marches[i]) + "\n"
         i += 1
     endwhile
+    ; Seen in game 2026-11-06: the marker was named after the crossroads the army walks
+    ; to (Swan's Pond for Mass Bay Medical Center). Now it names the order's target.
     float[] at = DPLC:Plugin.ConvoyPosition(marches[0])
     if at.Length >= 3
-        ShowMarker(PlaceOrderMarker(at), NodeLocation(DPLC:Plugin.ConvoyDestination(marches[0])))
+        string goal = DPLC:Plugin.MarchTarget(marches[0])
+        int kind = DPLC:Plugin.MarchKind(marches[0])
+        Location name = None
+        if kind == ORDER_LIBERATE || kind == ORDER_POST
+            name = NodeLocation(goal)
+        else
+            name = ZoneNameLocation(DPLC:Plugin.FindZone(goal))
+        endif
+        ShowMarker(PlaceOrderMarker(at), name)
+        text += "The marker shows army #" + marches[0] + " on the road."
     endif
     Debug.MessageBox(text)
 EndFunction

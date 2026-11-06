@@ -868,6 +868,22 @@ RE::BSFixedString ConvoyDestination(std::monostate, std::int32_t a_convoy) {
     return c && c->destination < rt.Graph().nodeCount() ? rt.Graph().node(c->destination).id.c_str() : "";
 }
 
+// An army's order: its target (sector or node id, as the holotape sent it), "" if none.
+RE::BSFixedString MarchTarget(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c && c->march ? c->marchTarget.c_str() : "";
+}
+
+// An army's order kind (OrderKind: 0 assault, 1 raid, 2 liberation, 3 post, 4 feint), -1 if none.
+std::int32_t MarchKind(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c && c->march ? c->marchKind : -1;
+}
+
 // "Army #n to <target>: <men> men, about <h> h" for the Battles page.
 RE::BSFixedString MarchLine(std::monostate, std::int32_t a_convoy) {
     auto& rt = Runtime::Get();
@@ -882,7 +898,11 @@ RE::BSFixedString MarchLine(std::monostate, std::int32_t a_convoy) {
     char hours[16];
     std::snprintf(hours, sizeof hours, "%.0f", std::ceil(left));
     const std::string state = c->state == CaravanState::EnRoute ? "marching" : "UNDER ATTACK";
-    return ("Army #" + std::to_string(c->id) + " to " + rt.Graph().node(c->destination).name + ": " +
+    // The order's target (a sector's name), not the crossroads the army walks to.
+    std::string where = rt.Graph().node(c->destination).name;
+    const int zone = rt.Sim().findZone(c->marchTarget);
+    if (zone >= 0) where = rt.Sim().zoneName(zone);
+    return ("Army #" + std::to_string(c->id) + " to " + where + ": " +
             std::to_string(static_cast<int>(std::lround(c->escortTroops + c->escortSynths))) + " men, " + state +
             ", about " + hours + " h")
         .c_str();
@@ -2211,6 +2231,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ConvoyPosition);
     BIND(MarchLine);
     BIND(ConvoyDestination);
+    BIND(MarchTarget);
+    BIND(MarchKind);
     BIND(ConvoyTroops);
     BIND(BattleState);
     BIND(BattleFactionOf);

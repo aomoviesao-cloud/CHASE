@@ -119,6 +119,8 @@ int[] Function MarchIds() global native                    ; armies on the march
 float[] Function ConvoyPosition(int aiConvoy) global native  ; [x, y, z, next x, next y], empty if gone
 string Function MarchLine(int aiConvoy) global native      ; "Army #n to X: men, state, about h"
 string Function ConvoyDestination(int aiConvoy) global native  ; node id, "" if gone
+string Function MarchTarget(int aiConvoy) global native  ; the order's target id (sector or node), "" if none
+int Function MarchKind(int aiConvoy) global native      ; the order's kind (ORDER_*), -1 if none
 float Function ConvoyTroops(int aiConvoy) global native
 ; Battles fought in 3D: state [x, y, kind, ours, enemy, morale] (empty = over), the
 ; enemy, taking it (rounds wait), the result (0 left, 1 won, 2 lost, 3 our men ran).
