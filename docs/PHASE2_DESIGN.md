@@ -36,6 +36,27 @@ deleted after each fight). No vanilla record edits; WATM/YAWA2/SS2 are only read
   one by one in a cycling menu, absent from their settlement while on duty.
 
 ## 4. Player-led battles (round 3)
+*Owner's feedback 2026-11-06:* an order ended at once ("no march, by the time I get
+there it is over, and even in time there is nothing to see"). Agreed and built
+(save v16, 64 unit tests, not yet seen in game): an order sends an **army on the
+march** from the nearest owned settlement with a road to the target
+(`startMarch`; the target's node: settlement, post, a sector's lair or the
+crossroads nearest its centre). It walks like a convoy and can be ambushed (the
+SOS fight spawns up to six of its Minutemen, no Brahmin; lost when none is left).
+On arrival the battle starts (event 33 MarchArrived). With the player within 4500
+of an assault, raid, attack on a post or feint, the battle is **fought in 3D**
+(`takeBattle3D`): up to 9 of our Minutemen come in from his side, up to 10 enemies
+(Gunner squads) at the target, morale in 3D on both sides; the result and the
+losses, scaled to the real numbers, go back with `resolveBattle3D` (won, lost,
+routed); walking away 8000 hands the rest back to the rounds. A 3D battle ends
+with a load. With no settlement to march from, the battle starts at once as
+before. Liberations keep their own 3D fight (walking into the settlement).
+Also fixed from the same play: sectors with no lair node were never swept (now by
+their Location or around their centre); "C.H.A.S.E. target" popped up on every
+target cycle (now once, cleared on arrival); a crash showing the sector report
+(not reproduced outside the game: every report is now logged and capped).
+Agreed, not built: checkpoints anywhere on a road (not only at crossroads).
+
 - Battle plan before an assault: frontal, flank (second squad from a flank point),
   encircle. Orders during the fight from a hotkey menu: advance, hold, retreat.
 - On screen at most ~8-12 friendly soldiers; reinforcement waves drawn from the
