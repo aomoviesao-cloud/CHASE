@@ -110,6 +110,18 @@ int Function LatestBattle() global native
 ; (target = occupied settlement node id). Targets come nearest to (afX, afY) first.
 string[] Function OrderTargets(int aiKind, float afX, float afY) global native  ; kinds: 0 assault, 1 raid, 2 liberation, 3 enemy post, 4 diversion
 int Function SendOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; battle id, 0 refused
+; Armies march (owner's decision 2026-11-06): the convoy id (> 0), -(battle id) if the
+; battle started at once (no settlement to march from), 0 refused.
+int Function StartMarch(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native
+float Function MarchHoursLeft(int aiConvoy) global native  ; -1 none
+bool Function EventMarch(int aiIndex) global native        ; the event's convoy is an army
+float Function ConvoyTroops(int aiConvoy) global native
+; Battles fought in 3D: state [x, y, kind, ours, enemy, morale] (empty = over), the
+; enemy, taking it (rounds wait), the result (0 left, 1 won, 2 lost, 3 our men ran).
+float[] Function BattleState(int aiBattle) global native
+string Function BattleFactionOf(int aiBattle) global native
+bool Function TakeBattle3D(int aiBattle) global native
+bool Function ResolveBattle3D(int aiBattle, float afOursLost, float afEnemyLost, int aiResult) global native
 float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; 0..1, -1 refused
 int Function EffectiveOrderPlan(int aiKind, string asTarget, int aiPlan) global native  ; Barrage with no guns ready -> Frontal
 int[] Function OrderPlans(int aiKind) global native  ; plans that suit this kind of order

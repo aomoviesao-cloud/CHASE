@@ -105,6 +105,7 @@ int EVENT_CHECKPOINT_CAPTURED = 29 Const
 int EVENT_CHECKPOINT_SCUTTLED = 30 Const
 int EVENT_DIVERSION_DRAWN = 31 Const
 int EVENT_ZONE_REINFESTED = 32 Const
+int EVENT_MARCH_ARRIVED = 33 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
@@ -133,6 +134,7 @@ ObjectReference SOSMarker  ; placed at the first SOS, then moved for every later
 int ActiveSOS = 0
 string ActiveSOSFaction = ""
 bool ActiveSOSGlowing = false  ; a Glowing One leads the creatures
+bool ActiveSOSMarch = false    ; the convoy is an army on the march: soldiers, no Brahmin
 bool ActiveSOSEngaged = false
 Actor[] SpawnedAttackers
 Actor[] SpawnedConvoy
@@ -192,6 +194,8 @@ Function Boot()
     endif
     ClearCheckpointSet()  ; a set left from before the save; the next tick places it again
     ClearDistantBattle()
+    EndBattle3D()  ; a 3D battle ends with the load (the simulation fights on)
+    ClearDead3D(Game.GetPlayer())
     UpdateRecruitment()  ; owned settlements are not saved: known before any holotape order
     TicksToRecruit = RECRUIT_EVERY_TICKS
     GiveHolotape()
@@ -238,6 +242,7 @@ Event OnTimer(int aiTimerID)
     CheckDefense()
     CheckAutoCheckpoint()
     CheckCheckpointSet()
+    CheckBattle3D()
     CheckDistantBattle()
     StartTimer(TickSeconds, TickTimer)
 EndEvent
@@ -259,14 +264,20 @@ Function ProcessEvents()
                 OnAmbush(i, convoy)
             endif
         elseif type == EVENT_REPELLED
-            Debug.Notification("Convoy #" + convoy + " repelled the attack and is moving again.")
+            if DPLC:Plugin.EventMarch(i)
+                Debug.Notification("Army #" + convoy + " beat off the attack and marches on.")
+            else
+                Debug.Notification("Convoy #" + convoy + " repelled the attack and is moving again.")
+            endif
             if convoy == ActiveSOS
                 FireFlare(GreenFlareExplosion)
                 ClearSOS(true)
             endif
         elseif type == EVENT_RAIDED
             string who = DPLC:Plugin.EventFaction(i)
-            if DPLC:Plugin.EventNodeId(i) == ""  ; creatures carry nothing off
+            if DPLC:Plugin.EventMarch(i)
+                Debug.Notification("Army #" + convoy + " was beaten on the march by the " + who + ".")
+            elseif DPLC:Plugin.EventNodeId(i) == ""  ; creatures carry nothing off
                 Debug.Notification("Convoy #" + convoy + " was overrun by " + who + ". The cargo lies on the road.")
             else
                 Debug.Notification("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
@@ -304,6 +315,14 @@ Function ProcessEvents()
             OnPostEvent(i, type)
         elseif type == EVENT_ZONE_REINFESTED
             Debug.Notification(DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i)) + ": the " + DPLC:Plugin.EventFaction(i) + " are back.")
+        elseif type == EVENT_MARCH_ARRIVED
+            string place = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
+            if DPLC:Plugin.EventBattle(i) > 0
+                Debug.Notification("Army #" + convoy + " reached " + place + ". Battle #" + DPLC:Plugin.EventBattle(i) + " begins.")
+            else
+                Debug.Notification("Army #" + convoy + " reached " + place + ": nothing left to fight. The men go home.")
+            endif
+            HoloClearMarker()
         endif
         i += 1
     endwhile
@@ -445,6 +464,7 @@ Function OnAmbush(int i, int aiConvoy)
     ActiveSOS = aiConvoy
     ActiveSOSFaction = DPLC:Plugin.EventFaction(i)
     ActiveSOSGlowing = DPLC:Plugin.EventFlag(i)
+    ActiveSOSMarch = DPLC:Plugin.EventMarch(i)
     if ActiveSOSGlowing
         Debug.Notification("Convoy #" + aiConvoy + ": a Glowing One is with them!")
     endif
@@ -508,10 +528,11 @@ Function UpdateActiveSOS()
     endif
 
     ; Engaged: decide the outcome from the living actors.
+    ; A convoy is lost with its Brahmin, an army when none of its men is left.
     bool brahminAlive = false
     int k = 0
     while k < SpawnedConvoy.Length
-        if SpawnedConvoy[k] && !SpawnedConvoy[k].IsDead() && SpawnedConvoy[k].GetActorBase() == LvlBrahmin
+        if SpawnedConvoy[k] && !SpawnedConvoy[k].IsDead() && (ActiveSOSMarch || SpawnedConvoy[k].GetActorBase() == LvlBrahmin)
             brahminAlive = true
         endif
         k += 1
@@ -532,7 +553,7 @@ Function UpdateActiveSOS()
         int guards = 0
         k = 0
         while k < SpawnedConvoy.Length
-            if SpawnedConvoy[k] && SpawnedConvoy[k].GetActorBase() == LvlConvoyGuard
+            if SpawnedConvoy[k] && SpawnedConvoy[k].GetActorBase() != LvlBrahmin
                 guards += 1
                 if !SpawnedConvoy[k].IsDead()
                     guardsAlive += 1
@@ -546,6 +567,198 @@ Function UpdateActiveSOS()
         endif
         DPLC:Plugin.ResolveByPlayer(ActiveSOS, true, survival)
     endif
+EndFunction
+
+; ---------------------------------------------------------------- battles in 3D
+; Owner's decision 2026-11-06: an army that arrived fights in 3D when the player is
+; there. While he is near (BATTLE3D_TAKE) an assault, raid, attack on a post or feint
+; is taken out of the rounds: our Minutemen come in from his side, the enemy stands at
+; the target (up to BATTLE3D_MAX each, the losses scaled to the real numbers), both
+; sides with morale in 3D. All of theirs dead or run = won; all of ours = lost (or
+; routed); walking away (BATTLE3D_LEAVE) hands the rest back to the rounds.
+float BATTLE3D_TAKE = 4500.0 Const
+float BATTLE3D_LEAVE = 8000.0 Const
+int BATTLE3D_MAX = 9 Const
+int Battle3DId = 0
+string Battle3DFaction = ""
+float Battle3DOurs = 0.0     ; the battle's real numbers when it was taken
+float Battle3DEnemy = 0.0
+Actor[] Our3D
+Actor[] Enemy3D
+Actor[] Dead3D               ; left lying until the player goes
+bool Our3DBroken = false
+bool Enemy3DBroken = false
+ObjectReference Battle3DMarker
+
+bool Function KindIn3D(int aiKind)
+    return aiKind == 1 || aiKind == 2 || aiKind == BATTLE_POST_ASSAULT || aiKind == BATTLE_DIVERSION
+EndFunction
+
+Function CheckBattle3D()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    bool outdoors = ws && ws.GetFormID() == 0x3C
+    if Battle3DId == 0
+        ClearDead3D(player)
+        if !outdoors
+            return
+        endif
+        int[] ids = DPLC:Plugin.BattleIds()
+        int i = 0
+        while i < ids.Length
+            float[] s = DPLC:Plugin.BattleState(ids[i])
+            if s.Length >= 6 && KindIn3D(s[2] as int) && FlatDistance(player, s[0], s[1]) <= BATTLE3D_TAKE
+                StartBattle3D(ids[i], s, player)
+                return
+            endif
+            i += 1
+        endwhile
+        return
+    endif
+    float[] now3D = DPLC:Plugin.BattleState(Battle3DId)
+    if now3D.Length < 6
+        EndBattle3D()  ; settled meanwhile (a retreat order, the sim)
+        return
+    endif
+    ; Morale on both sides.
+    if !Enemy3DBroken && GroupShouldBreak(Enemy3D, Battle3DFaction, Battle3DFaction == "gunners")
+        Enemy3DBroken = true
+        BreakGroup(Enemy3D)
+        AnnounceBreak(Battle3DFaction, Battle3DFaction == "gunners" && Enemy3D[0] && Enemy3D[0].IsDead())
+    endif
+    if !Our3DBroken && Our3D.Length > 0 && DeadIn(Our3D) * 2 >= Our3D.Length && now3D[5] < ESCORT_BREAK_MORALE
+        Our3DBroken = true
+        BreakGroup(Our3D)
+        Debug.Notification("Our men break and run!")
+    endif
+    float oursLost = 0.0
+    float enemyLost = 0.0
+    if Our3D.Length > 0
+        oursLost = Battle3DOurs * (DeadIn(Our3D) as float / Our3D.Length as float)
+    endif
+    if Enemy3D.Length > 0
+        enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
+    endif
+    int theirs = StillFighting(Enemy3D, Battle3DMarker, Enemy3DBroken)
+    int ours = StillFighting(Our3D, Battle3DMarker, Our3DBroken)
+    if theirs == 0
+        if Enemy3DBroken
+            CountEscapees(Enemy3D, Battle3DMarker, Battle3DFaction)
+        endif
+        DPLC:Plugin.ResolveBattle3D(Battle3DId, oursLost, Battle3DEnemy, 1)
+        EndBattle3D()
+    elseif ours == 0
+        int result = 2
+        if Our3DBroken
+            result = 3
+        endif
+        DPLC:Plugin.ResolveBattle3D(Battle3DId, oursLost, enemyLost, result)
+        EndBattle3D()
+    elseif player.GetDistance(Battle3DMarker) > BATTLE3D_LEAVE || !outdoors
+        DPLC:Plugin.ResolveBattle3D(Battle3DId, oursLost, enemyLost, 0)  ; he left: the rounds go on
+        Debug.Notification("You left battle #" + Battle3DId + ". The men fight on without you.")
+        EndBattle3D()
+    endif
+EndFunction
+
+Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
+    Battle3DMarker = SetMarker(Battle3DMarker)
+    if !Battle3DMarker || !DPLC:Plugin.TakeBattle3D(aiBattle)
+        return
+    endif
+    Battle3DMarker.SetPosition(afState[0], afState[1], akPlayer.GetPositionZ())
+    Battle3DMarker.MoveToNearestNavmeshLocation()
+    Battle3DId = aiBattle
+    Battle3DFaction = DPLC:Plugin.BattleFactionOf(aiBattle)
+    Battle3DOurs = afState[3]
+    Battle3DEnemy = afState[4]
+    Our3DBroken = false
+    Enemy3DBroken = false
+    int ourCount = Math.Ceiling(Battle3DOurs)
+    int theirCount = Math.Ceiling(Battle3DEnemy)
+    if ourCount > BATTLE3D_MAX
+        ourCount = BATTLE3D_MAX
+    endif
+    if theirCount > BATTLE3D_MAX + 1
+        theirCount = BATTLE3D_MAX + 1
+    elseif theirCount < 3
+        theirCount = 3
+    endif
+    ; Theirs at the target; ours come in from the player's side.
+    Enemy3D = SpawnGroup(Battle3DMarker, Battle3DFaction, theirCount, 360.0, 300.0, 1200.0, None)
+    float fromPlayer = HeadingOf(akPlayer.GetPositionX() - afState[0], akPlayer.GetPositionY() - afState[1])
+    Our3D = new Actor[0]
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    int k = 0
+    while soldier && k < ourCount
+        Actor man = Battle3DMarker.PlaceActorAtMe(soldier)
+        if man
+            float angle = fromPlayer + Utility.RandomFloat(-25.0, 25.0)
+            float dist = Utility.RandomFloat(1800.0, 2500.0)
+            man.MoveTo(Battle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+            man.MoveToNearestNavmeshLocation()
+            Our3D.Add(man)
+        endif
+        k += 1
+    endwhile
+    ; Each side goes for the other.
+    k = 0
+    while k < Our3D.Length && Enemy3D.Length > 0
+        Our3D[k].StartCombat(Enemy3D[k % Enemy3D.Length])
+        k += 1
+    endwhile
+    k = 0
+    while k < Enemy3D.Length && Our3D.Length > 0
+        Enemy3D[k].StartCombat(Our3D[k % Our3D.Length])
+        k += 1
+    endwhile
+    Debug.Notification("Battle #" + aiBattle + ": you are here. Lead them!")
+EndFunction
+
+; The fight is over (or handed back): the living go, the dead stay until he leaves.
+Function EndBattle3D()
+    int k = 0
+    while k < Our3D.Length
+        KeepOrDelete(Our3D[k])
+        k += 1
+    endwhile
+    k = 0
+    while k < Enemy3D.Length
+        KeepOrDelete(Enemy3D[k])
+        k += 1
+    endwhile
+    Our3D = new Actor[0]
+    Enemy3D = new Actor[0]
+    Battle3DId = 0
+EndFunction
+
+Function KeepOrDelete(Actor akWho)
+    if !akWho
+        return
+    endif
+    if akWho.IsDead()
+        if !Dead3D
+            Dead3D = new Actor[0]
+        endif
+        Dead3D.Add(akWho)
+    else
+        akWho.Disable()
+        akWho.Delete()
+    endif
+EndFunction
+
+Function ClearDead3D(Actor akPlayer)
+    if !Dead3D || Dead3D.Length == 0 || (Battle3DMarker && akPlayer.GetDistance(Battle3DMarker) < BATTLE3D_LEAVE)
+        return
+    endif
+    int k = 0
+    while k < Dead3D.Length
+        if Dead3D[k]
+            Dead3D[k].Delete()
+        endif
+        k += 1
+    endwhile
+    Dead3D = new Actor[0]
 EndFunction
 
 ; ---------------------------------------------------------------- morale in 3D
@@ -734,9 +947,25 @@ Function SpawnFight()
     ; The player is near, so the navmesh is loaded: stand the spot on walkable ground.
     SOSMarker.MoveToNearestNavmeshLocation()
 
-    SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlBrahmin))
-    SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
-    SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
+    if ActiveSOSMarch
+        ; An army on the march: its Minutemen (up to six of them in 3D), no Brahmin.
+        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+        int men = Math.Ceiling(DPLC:Plugin.ConvoyTroops(ActiveSOS))
+        if men > 6
+            men = 6
+        elseif men < 2
+            men = 2
+        endif
+        int m = 0
+        while soldier && m < men
+            SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(soldier))
+            m += 1
+        endwhile
+    else
+        SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlBrahmin))
+        SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
+        SpawnedConvoy.Add(SOSMarker.PlaceActorAtMe(LvlConvoyGuard))
+    endif
 
     int n = Utility.RandomInt(AttackersMin, AttackersMax)
     if ActiveSOSFaction == "deathclaws"
@@ -806,7 +1035,7 @@ Function UpdateSOSMorale()
         Actor[] guards = new Actor[0]
         int g = 0
         while g < SpawnedConvoy.Length
-            if SpawnedConvoy[g] && SpawnedConvoy[g].GetActorBase() == LvlConvoyGuard
+            if SpawnedConvoy[g] && SpawnedConvoy[g].GetActorBase() != LvlBrahmin
                 guards.Add(SpawnedConvoy[g])
             endif
             g += 1
@@ -2684,21 +2913,18 @@ Function HoloSend()
             return  ; Cancel
         endif
     endif
-    int id = 0
-    if OrderKind == ORDER_POST || OrderKind == ORDER_DIVERSION
-        id = DPLC:Plugin.SendOrder(OrderKind, target, troops, 0.0, OrderPlan)
-    elseif OrderKind == ORDER_LIBERATE
-        id = DPLC:Plugin.OrderLiberation(target, troops, 0.0, OrderPlan)
-    elseif OrderKind == ORDER_RAID
-        id = DPLC:Plugin.OrderRaid(DPLC:Plugin.FindZone(target), troops, 0.0, OrderPlan)
-    else
-        id = DPLC:Plugin.OrderAssault(DPLC:Plugin.FindZone(target), troops, 0.0, OrderPlan)
-    endif
-    if id <= 0
+    ; The army marches from the nearest settlement and fights on arrival (owner's
+    ; decision 2026-11-06); the target marker stays so the player can meet it there.
+    int id = DPLC:Plugin.StartMarch(OrderKind, target, troops, 0.0, OrderPlan)
+    if id == 0
         Debug.MessageBox("C.H.A.S.E.: order refused.")
         return
+    elseif id > 0
+        float hours = DPLC:Plugin.MarchHoursLeft(id)
+        Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + ": army #" + id + " (" + (troops as int) + " Minutemen) is marching.\nArrives in about " + (Math.Ceiling(hours) as int) + " h. Be there to lead it.")
+        return
     endif
-    HoloClearMarker()  ; sent: the target marker goes (Battles under way shows the fight)
+    id = -id  ; no settlement to march from: the battle started at once
     Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + " under way (#" + id + ", " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ", " + (troops as int) + " Minutemen).")
 EndFunction
 

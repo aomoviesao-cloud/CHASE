@@ -790,6 +790,81 @@ std::int32_t SendOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_
     return id ? static_cast<std::int32_t>(*id) : 0;
 }
 
+// The order as an army on the march: its convoy id (> 0); -(battle id) when there was
+// no settlement to march from and the battle started at once; 0 refused.
+std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_minutemen, float a_synths,
+                        std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    std::uint32_t battle = 0;
+    const auto id = rt.Sim().startMarch(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan), &battle);
+    if (!id) return 0;
+    return *id > 0 ? static_cast<std::int32_t>(*id) : -static_cast<std::int32_t>(battle);
+}
+
+// Hours an army on the march still needs, -1 if none.
+float MarchHoursLeft(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    if (!c) return -1.0f;
+    double left = 0.0;
+    for (std::size_t i = c->stepIndex; i < c->route.steps.size(); ++i) {
+        const auto& e = rt.Graph().edge(c->route.steps[i].edge);
+        left += (e.length - (i == c->stepIndex ? c->progress : 0.0)) / rt.Sim().balance().speed(e.road);
+    }
+    return static_cast<float>(left);
+}
+
+bool EventMarch(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e && e->march;
+}
+
+// Soldiers with a convoy (an army on the march: its men), 0 if none.
+float ConvoyTroops(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c ? static_cast<float>(c->escortTroops + c->escortSynths) : 0.0f;
+}
+
+// A battle in 3D: [x, y, kind, ours, enemy, morale], empty if it is over.
+std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b || b->outcome != BattleOutcome::Ongoing) return {};
+    return {static_cast<float>(b->pos.x), static_cast<float>(b->pos.y), static_cast<float>(static_cast<int>(b->kind)),
+            static_cast<float>(b->ours()), static_cast<float>(b->enemy), static_cast<float>(b->hasPeople() ? b->morale : 100.0)};
+}
+
+RE::BSFixedString BattleFactionOf(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    return b ? b->faction.c_str() : "";
+}
+
+bool TakeBattle3D(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().takeBattle3D(static_cast<std::uint32_t>(a_battle));
+    if (ok) Log("Battle #" + std::to_string(a_battle) + " fought in 3D");
+    return ok;
+}
+
+bool ResolveBattle3D(std::monostate, std::int32_t a_battle, float a_oursLost, float a_enemyLost, std::int32_t a_result) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().resolveBattle3D(static_cast<std::uint32_t>(a_battle), a_oursLost, a_enemyLost, a_result);
+    Log("Battle #" + std::to_string(a_battle) + " 3D result " + std::to_string(a_result) + ": ours lost " +
+        std::to_string(a_oursLost) + ", theirs lost " + std::to_string(a_enemyLost));
+    return ok;
+}
+
 // ---- enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints")
 // "" ours, else the faction holding the post at the node ("" too if none).
 RE::BSFixedString CheckpointFaction(std::monostate, RE::BSFixedString a_node) {
@@ -2058,6 +2133,14 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(BuildRefusal);
     BIND(NearestCheckpoint);
     BIND(SendOrder);
+    BIND(StartMarch);
+    BIND(MarchHoursLeft);
+    BIND(EventMarch);
+    BIND(ConvoyTroops);
+    BIND(BattleState);
+    BIND(BattleFactionOf);
+    BIND(TakeBattle3D);
+    BIND(ResolveBattle3D);
     BIND(CheckpointFaction);
     BIND(PostClearedByPlayer);
     BIND(ScuttleCheckpoint);

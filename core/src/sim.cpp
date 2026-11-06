@@ -1771,6 +1771,7 @@ void LogisticsSim::startAmbush(Caravan& c, GameHours when, const std::string& fa
     e.holdHours = hold;
     e.winChance = c.winChance;
     e.flag = glows;  // a Glowing One is with them
+    e.march = c.march;
     emit(std::move(e));
 }
 
@@ -1802,11 +1803,12 @@ void LogisticsSim::resolveAmbush(Caravan& c, bool won, double survival, GameHour
     SimEvent e;
     e.type = EventType::AmbushRepelled;
     e.caravan = c.id;
+    e.march = c.march;
     e.time = when;
     e.pos = caravanPos(c);
     emit(std::move(e));
 
-    if (c.cargo.empty()) {  // won the fight but nothing left to deliver
+    if (c.cargo.empty() && !c.march) {  // won the fight but nothing left to deliver (an army marches on)
         returnTroops(c.escortTroops);
         returnSynths(c.escortSynths);
         finished_.push_back(c.id);
@@ -1843,6 +1845,7 @@ void LogisticsSim::raid(Caravan& c, GameHours when) {
     SimEvent e;
     e.type = EventType::Raided;
     e.caravan = c.id;
+    e.march = c.march;
     e.time = when;
     e.pos = pos;
     e.node = entry.lair;
@@ -1860,6 +1863,24 @@ void LogisticsSim::raid(Caravan& c, GameHours when) {
 }
 
 void LogisticsSim::deliver(Caravan& c, GameHours when) {
+    if (c.march) {  // the army is there: the battle starts with whoever made it
+        manpower_ += c.escortTroops;  // sendOrder takes them again
+        synths_ += c.escortSynths;
+        const auto kind = static_cast<OrderKind>(std::min<std::uint8_t>(c.marchKind, 4));
+        const auto plan = static_cast<BattlePlan>(std::min<std::uint8_t>(c.marchPlan, kBattlePlanCount - 1));
+        const auto id = sendOrder(kind, c.marchTarget, c.escortTroops, c.escortSynths, plan);
+        SimEvent e;
+        e.type = EventType::MarchArrived;
+        e.caravan = c.id;
+        e.time = when;
+        e.pos = graph_.node(c.destination).pos;
+        e.node = c.destination;
+        e.battle = id ? *id : 0;  // 0: nothing to fight any more (the men go home)
+        e.march = true;
+        emit(std::move(e));
+        finished_.push_back(c.id);
+        return;
+    }
     bool taken = false;  // a construction convoy finding a post already there turns back
     if (c.build)
         for (const auto& cp : threat_.checkpoints()) taken |= cp.node == c.destination;
@@ -2043,6 +2064,123 @@ std::uint32_t LogisticsSim::startBattle(Battle b) {
         finishBattle(stored);
     }
     return stored.id;
+}
+
+// ---------------------------------------------------------------- marches, 3D battles
+
+NodeIndex LogisticsSim::orderTargetNode(OrderKind kind, const std::string& target) const {
+    if (kind == OrderKind::Liberation || kind == OrderKind::Post) return graph_.find(target);
+    const int zone = findZone(target);
+    if (zone < 0) return kInvalidNode;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
+        if (zoneOfLair(n) == zone) return n;
+    NodeIndex best = kInvalidNode;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
+        if (graph_.node(n).kind == NodeKind::Settlement) continue;
+        if (best == kInvalidNode || distance(graph_.node(n).pos, threat_.zones()[zone].center) <
+                                        distance(graph_.node(best).pos, threat_.zones()[zone].center))
+            best = n;
+    }
+    return best;
+}
+
+std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::string& target, double minutemen,
+                                                  double synths, BattlePlan plan, std::uint32_t* battle) {
+    if (battle) *battle = 0;
+    const auto b = orderBattle(kind, target, minutemen, synths, plan);  // refused now = refused
+    const NodeIndex dest = orderTargetNode(kind, target);
+    if (!b || dest == kInvalidNode) return std::nullopt;
+    // From the nearest owned settlement with a road there.
+    NodeIndex origin = kInvalidNode;
+    std::optional<Route> route;
+    double best = 0.0;
+    for (NodeIndex s : ownedSettlements_) {
+        if (isOccupied(s) || s == dest) continue;
+        auto r = planRoute(graph_.node(s).id, graph_.node(dest).id, CarrierKind::Brahmin);
+        if (!r || r->empty()) continue;
+        if (origin == kInvalidNode || r->totalLength < best) {
+            origin = s;
+            best = r->totalLength;
+            route = std::move(r);
+        }
+    }
+    if (origin == kInvalidNode) {  // nowhere to march from: the old way, at once
+        const auto id = sendOrder(kind, target, minutemen, synths, plan);
+        if (!id) return std::nullopt;
+        if (battle) *battle = *id;
+        return CaravanId{0};
+    }
+    Caravan c;
+    c.id = nextCaravanId_++;
+    c.label = "army";
+    c.origin = origin;
+    c.destination = dest;
+    c.route = std::move(*route);
+    c.carrierCount = 0;
+    c.escortTroops = b->minutemen;
+    c.escortSynths = b->synths;
+    manpower_ -= c.escortTroops;
+    synths_ -= c.escortSynths;
+    EscortSpec spec;
+    spec.minutemen = c.escortTroops;
+    spec.synths = c.escortSynths;
+    spec.progressBonus = recruitBonus_;
+    c.morale = escortMorale(balance_, spec);
+    c.escortPower = escortPower(balance_, spec) * moraleFactor(c.morale);
+    c.departedAt = now_;
+    c.march = true;
+    c.marchKind = static_cast<std::uint8_t>(kind);
+    c.marchTarget = target;
+    c.marchPlan = static_cast<std::uint8_t>(plan);
+    SimEvent e;
+    e.type = EventType::Departed;
+    e.caravan = c.id;
+    e.time = now_;
+    e.pos = graph_.node(origin).pos;
+    e.node = origin;
+    e.march = true;
+    emit(std::move(e));
+    ++stats_.dispatched;
+    const CaravanId id = c.id;
+    caravans_.push_back(std::move(c));
+    return id;
+}
+
+bool LogisticsSim::takeBattle3D(std::uint32_t id) {
+    for (auto& b : battles_) {
+        if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
+        if (!b.playerPresent) b.morale = std::min(100.0, b.morale + balance_.generalMorale);
+        b.playerPresent = true;
+        b.in3D = true;
+        return true;
+    }
+    return false;
+}
+
+bool LogisticsSim::resolveBattle3D(std::uint32_t id, double oursLost, double enemyLost, int result) {
+    for (auto& b : battles_) {
+        if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
+        // Losses: Minutemen first, then synths.
+        double lost = std::max(0.0, oursLost);
+        const double fromMen = std::min(lost, b.minutemen);
+        b.minutemen -= fromMen;
+        b.synths = std::max(0.0, b.synths - (lost - fromMen));
+        b.enemy = std::max(0.0, b.enemy - std::max(0.0, enemyLost));
+        b.in3D = false;
+        if (result == 0) {  // he left: the rounds go on
+            b.playerPresent = false;
+            b.nextRound = now_ + 1.0;
+            if (b.enemy < 0.5) b.outcome = BattleOutcome::Won;
+            else if (b.ours() < 0.5) b.outcome = BattleOutcome::Lost;
+            else return true;
+        } else {
+            b.outcome = result == 1 ? BattleOutcome::Won : result == 3 ? BattleOutcome::Routed : BattleOutcome::Lost;
+            if (result == 1) b.enemyRouted = b.enemy >= 0.5;  // the rest ran
+        }
+        finishBattle(b);
+        return true;
+    }
+    return false;
 }
 
 bool LogisticsSim::orderPlan(std::uint32_t id, BattlePlan plan) {
@@ -2592,7 +2730,7 @@ void LogisticsSim::stepBattles() {
             if (b.kind == BattleKind::Uprising)
                 for (auto& st : settlements_)
                     if (st.node == b.node) rebels = &st;
-            if (rebels && rebels->playerDefending) {  // the 3D fight decides meanwhile
+            if ((rebels && rebels->playerDefending) || b.in3D) {  // the 3D fight decides meanwhile
                 b.nextRound = now_ + 1.0;
                 break;
             }
@@ -3021,6 +3159,18 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.f64(z.center.y);
         w.f64(z.roamAt);
     }
+
+    // v16: armies on the march (a 3D battle is not saved: it ends with the load).
+    std::uint32_t marches = 0;
+    for (const auto& c : caravans_) marches += c.march ? 1u : 0u;
+    w.u32(marches);
+    for (const auto& c : caravans_) {
+        if (!c.march) continue;
+        w.u32(c.id);
+        w.u8(c.marchKind);
+        w.str(c.marchTarget);
+        w.u8(c.marchPlan);
+    }
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3424,6 +3574,22 @@ bool LogisticsSim::load(ByteReader& r) {
                 }
         }
         threat_.rebuild();
+    }
+    if (version >= 16) {
+        if (!r.count(n)) return fail();
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::uint32_t id = 0;
+            std::uint8_t kind = 0, plan = 0;
+            std::string target;
+            if (!r.u32(id) || !r.u8(kind) || !r.str(target) || !r.u8(plan)) return fail();
+            for (auto& c : caravans_) {
+                if (c.id != id) continue;
+                c.march = true;
+                c.marchKind = std::min<std::uint8_t>(kind, 4);
+                c.marchTarget = target;
+                c.marchPlan = std::min<std::uint8_t>(plan, kBattlePlanCount - 1);
+            }
+        }
     }
 
     if (!r.ok()) return fail();

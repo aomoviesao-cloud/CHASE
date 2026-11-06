@@ -97,6 +97,7 @@ struct Battle {
 
     int round = 0;
     GameHours nextRound = 0.0;
+    bool in3D = false;           // the player fights it in 3D: no rounds meanwhile (v16)
     double startMinutemen = 0.0, startSynths = 0.0, startEnemy = 0.0;
     BattleOutcome outcome = BattleOutcome::Ongoing;
 

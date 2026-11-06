@@ -2478,6 +2478,88 @@ TEST(creatures_ghouls_mirelurks_deathclaws_forged) {
     CHECK(!forged.loot().empty() && forged.loot()[0].lair == fg.find("forge"));
 }
 
+TEST(armies_march_and_battles_in_3d) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.ambushPerHour = {0, 0, 0, 0, 0, 0};  // no ambush on the way here
+    LogisticsSim sim(g, b, 31);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(30.0);
+
+    // The order marches from Sanctuary to the raiders' lair; nothing is fought yet.
+    using K = LogisticsSim::OrderKind;
+    CHECK(sim.orderTargetNode(K::Assault, "bridge_raiders") == g.find("lair"));
+    std::uint32_t at = 99;
+    const auto march = sim.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal, &at);
+    CHECK(march && *march > 0 && at == 0);
+    CHECK_NEAR(sim.manpower(), 10.0, 1e-9);
+    CHECK(sim.battles().empty() && sim.caravan(*march) && sim.caravan(*march)->march);
+    bool departed = false;
+    for (const auto& e : sim.drainEvents()) departed |= e.type == EventType::Departed && e.march;
+    CHECK(departed);
+
+    // Saved on the way, it is still an army after a load.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim restored(g, b, 32);
+    restored.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(restored.load(r) && r.atEnd());
+    CHECK(restored.caravan(*march) && restored.caravan(*march)->march &&
+          restored.caravan(*march)->marchTarget == "bridge_raiders");
+
+    // On arrival the battle starts with the men who made it.
+    sim.advance(1.0);
+    CHECK(sim.battles().empty());
+    std::uint32_t battle = 0;
+    for (int h = 0; h < 24 && battle == 0; ++h) {
+        sim.advance(1.0);
+        for (const auto& e : sim.drainEvents())
+            if (e.type == EventType::MarchArrived) battle = e.battle;
+    }
+    CHECK(battle > 0);
+    CHECK(!sim.caravan(*march));
+
+    // With no settlement to march from, the old way: at once.
+    LogisticsSim direct(g, b, 33);
+    direct.threat().zones().push_back(raiderZone());
+    direct.threat().rebuild();
+    direct.returnTroops(30.0);
+    at = 0;
+    const auto none = direct.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal, &at);
+    CHECK(none && *none == 0 && at > 0 && direct.battle(at));
+
+    // A battle the player fights in 3D waits for him, then takes his result.
+    LogisticsSim fight(g, b, 34);
+    fight.threat().zones().push_back(raiderZone());
+    fight.threat().rebuild();
+    fight.returnTroops(30.0);
+    const auto id = fight.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
+    CHECK(id && fight.takeBattle3D(*id));
+    fight.advance(5.0);
+    CHECK(fight.battle(*id) && fight.battle(*id)->round == 0 && fight.battle(*id)->playerPresent);
+    const double enemy = fight.battle(*id)->enemy;
+    CHECK(fight.resolveBattle3D(*id, 3.0, enemy, 1));
+    fight.advance(0.5);
+    CHECK(!fight.battle(*id) && fight.threat().zones()[0].playerHeld);
+    // He leaves halfway: the rounds go on with what is left.
+    LogisticsSim left(g, b, 35);
+    left.threat().zones().push_back(raiderZone());
+    left.threat().rebuild();
+    left.returnTroops(30.0);
+    const auto id2 = left.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
+    CHECK(id2 && left.takeBattle3D(*id2));
+    const double before = left.battle(*id2)->enemy;
+    CHECK(left.resolveBattle3D(*id2, 1.0, before / 2.0, 0));
+    CHECK(left.battle(*id2) && !left.battle(*id2)->in3D && std::abs(left.battle(*id2)->enemy - before / 2.0) < 1e-9);
+    left.advance(2.0);
+    CHECK(!left.battle(*id2) || left.battle(*id2)->round > 0);
+}
+
 TEST(marked_road_heading_turns_the_checkpoint_set) {
     // A heading marked in game wins over the straight line to the next node.
     const std::string roads = R"({"nodes": [

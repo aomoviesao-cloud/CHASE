@@ -58,6 +58,13 @@ struct Caravan {
     bool buildAutomatic = false;
     std::uint32_t buildTier = 0;
 
+    // An army on the march to an order's target (v16): no cargo, its soldiers are the
+    // escort; on arrival the battle (marchKind, marchTarget, marchPlan) starts.
+    bool march = false;
+    std::uint8_t marchKind = 0;  // LogisticsSim::OrderKind
+    std::string marchTarget;
+    std::uint8_t marchPlan = 0;  // BattlePlan
+
     bool arrived() const { return stepIndex >= route.steps.size(); }
 };
 
@@ -154,6 +161,7 @@ enum class EventType : std::uint8_t {
     CheckpointScuttled,   // we blew up our own post; ours = soldiers back to the pool
     DiversionDrawn,       // a feint drew `faction` away from its other sectors for holdHours; zone = the feint
     ZoneReinfested,       // a sector we took from creatures is theirs again (they crept back); zone, faction
+    MarchArrived,         // an army reached its target: battle = the battle it started (0 = nothing to fight), node
 };
 
 struct SimEvent {
@@ -175,6 +183,7 @@ struct SimEvent {
     double ours = 0.0;          // our troops left
     double enemyEstimate = 0.0; // fog of war
     double morale = 0.0;
+    bool march = false;         // the convoy in a caravan event is an army on the march
 };
 
 enum class FieldCommander : std::uint8_t { None, Preston, Ronnie };
@@ -407,6 +416,21 @@ public:
     // Any kind of order: the battle id, or nothing if refused.
     std::optional<std::uint32_t> sendOrder(OrderKind kind, const std::string& target, double minutemen,
                                            double synths, BattlePlan plan);
+    // The order as an army on the march (owner's decision 2026-11-06): it leaves the
+    // nearest owned settlement with a road to the target, walks there like a convoy
+    // (it can be ambushed) and starts the battle on arrival. The march (caravan) id,
+    // or nothing if refused; with no settlement to march from the battle starts at
+    // once and its id is in *battle.
+    std::optional<CaravanId> startMarch(OrderKind kind, const std::string& target, double minutemen, double synths,
+                                        BattlePlan plan, std::uint32_t* battle = nullptr);
+    // Where an order's army goes: the target's node (a sector: its lair, else the
+    // crossroads nearest its centre).
+    NodeIndex orderTargetNode(OrderKind kind, const std::string& target) const;
+    // A battle fought in 3D (owner's decision 2026-11-06): while the player fights it
+    // the rounds wait; he reports the losses (our men, theirs) and the result: 0 he
+    // left (the simulation goes on with what is left), 1 won, 2 lost, 3 our men ran.
+    bool takeBattle3D(std::uint32_t id);
+    bool resolveBattle3D(std::uint32_t id, double oursLost, double enemyLost, int result);
     // Targets for an order, nearest to `from` first: sector ids (enemy sectors) for
     // an assault, raid or diversion, settlement node ids (occupied) for a liberation,
     // enemy post node ids for a post.
@@ -527,7 +551,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 15;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers
+    static constexpr std::uint32_t kSaveVersion = 16;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
