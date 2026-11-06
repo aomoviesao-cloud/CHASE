@@ -181,7 +181,8 @@ int main(int argc, char** argv) {
     sim.threat().zones() = zones;
     sim.threat().rebuild();
 
-    std::printf("%s\n%s\n", threatReport(sim, graph).c_str(), chokepointReport(sim, graph).c_str());
+    std::printf("%s\n%s\n%s\n", threatReport(sim, graph).c_str(), chokepointReport(sim, graph).c_str(),
+                warReport(sim).c_str());
 
     if (argc >= 4) {
         DispatchOrder o;

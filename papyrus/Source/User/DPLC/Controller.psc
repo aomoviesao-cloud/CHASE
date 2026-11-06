@@ -1650,11 +1650,79 @@ Function CheckSweep()
         endif
         i += 1
     endwhile
+    CheckZoneSweeps()
 EndFunction
 
 ; Kills the generic enemies loaded in the lair; returns how many.
 int Function SweepNow(Location akLair)
-    Actor[] targets = DPLC:Plugin.SweepTargets(akLair)
+    return KillAll(DPLC:Plugin.SweepTargets(akLair))
+EndFunction
+
+; Sectors with no lair node (Lexington, the creature sectors): swept by their own
+; Location, else around their centre (generic enemies of their faction), once the
+; player is in the sector; done after SWEEP_DONE_DAYS with nobody left to kill.
+float[] ZoneSweepLastKill  ; by zone index, game day of the last kill (0 = not started)
+
+Function CheckZoneSweeps()
+    int[] zones = DPLC:Plugin.SweepZones()
+    if zones.Length == 0
+        return
+    endif
+    if !ZoneSweepLastKill || ZoneSweepLastKill.Length < 64
+        ZoneSweepLastKill = new float[64]
+    endif
+    Actor player = Game.GetPlayer()
+    float today = Utility.GetCurrentGameTime()
+    int i = 0
+    while i < zones.Length
+        int zone = zones[i]
+        float[] area = DPLC:Plugin.ZoneArea(zone)
+        if area.Length >= 3 && zone < 64 && FlatDistance(player, area[0], area[1]) <= area[2] * 1.2
+            Location loc = ZoneLocation(zone)
+            Actor[] targets
+            if loc
+                targets = DPLC:Plugin.SweepTargets(loc)
+            else
+                Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
+                targets = DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2], who)
+            endif
+            int killed = KillAll(targets)
+            if killed > 0
+                if ZoneSweepLastKill[zone] <= 0.0
+                    DPLC:Plugin.NoteDiagnostic("Sweep started: zone " + DPLC:Plugin.ZoneName(zone))
+                endif
+                ZoneSweepLastKill[zone] = today
+            elseif ZoneSweepLastKill[zone] > 0.0 && today - ZoneSweepLastKill[zone] >= SWEEP_DONE_DAYS
+                DPLC:Plugin.ZoneSwept(zone)
+                ZoneSweepLastKill[zone] = 0.0
+                DPLC:Plugin.NoteDiagnostic("Sweep done: zone " + DPLC:Plugin.ZoneName(zone))
+            elseif ZoneSweepLastKill[zone] <= 0.0
+                ZoneSweepLastKill[zone] = today  ; nobody there now: count from here
+            endif
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+; Fallout4.esm faction of a simulation faction id (for the sweep around a centre).
+int Function FactionFormOf(string asFaction)
+    if asFaction == "gunners"
+        return 0x00058303  ; GunnerFaction
+    elseif asFaction == "supermutants"
+        return 0x00058305  ; SuperMutantFaction
+    elseif asFaction == "ghouls"
+        return 0x00077C6C  ; FeralGhoulFaction
+    elseif asFaction == "mirelurks"
+        return 0x0002689D  ; MirelurkFaction
+    elseif asFaction == "deathclaws"
+        return 0x0001E722  ; DeathclawFaction
+    elseif asFaction == "forged"
+        return 0x0013101D  ; TheForgedFaction
+    endif
+    return 0x0001CBED  ; RaiderFaction
+EndFunction
+
+int Function KillAll(Actor[] targets)
     int killed = 0
     int k = 0
     while k < targets.Length
@@ -2630,6 +2698,7 @@ Function HoloSend()
         Debug.MessageBox("C.H.A.S.E.: order refused.")
         return
     endif
+    HoloClearMarker()  ; sent: the target marker goes (Battles under way shows the fight)
     Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + " under way (#" + id + ", " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ", " + (troops as int) + " Minutemen).")
 EndFunction
 
@@ -2695,8 +2764,12 @@ Function ShowMarker(ObjectReference akRef, Location akLoc)
         return
     endif
     target.ForceRefTo(akRef)
-    SetObjectiveCompleted(ORDER_OBJECTIVE, false)
-    SetObjectiveDisplayed(ORDER_OBJECTIVE, true, true)
+    ; Shown once: cycling targets only moves the marker (the order's message box names
+    ; the target), so "C.H.A.S.E. target" does not pop up again and again.
+    if !IsObjectiveDisplayed(ORDER_OBJECTIVE)
+        SetObjectiveCompleted(ORDER_OBJECTIVE, false)
+        SetObjectiveDisplayed(ORDER_OBJECTIVE, true, true)
+    endif
 EndFunction
 
 Function HoloClearMarker()

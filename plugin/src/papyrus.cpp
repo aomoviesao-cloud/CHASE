@@ -716,10 +716,19 @@ RE::BSFixedString PlanName(std::monostate, std::int32_t a_plan) {
     return planName(PlanOf(a_plan));
 }
 
+// A report for a message box: logged first (if the game dies showing it, DPLC.log
+// says which and how long), and cut to a size a message box surely takes.
+RE::BSFixedString Shown(const char* a_name, std::string a_text) {
+    constexpr std::size_t kMax = 1200;
+    Log(std::string("Report shown: ") + a_name + ", " + std::to_string(a_text.size()) + " chars");
+    if (a_text.size() > kMax) a_text = a_text.substr(0, kMax) + "\n...";
+    return RE::BSFixedString(a_text.c_str());
+}
+
 RE::BSFixedString BattleReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? battleReport(rt.Sim()).c_str() : "Uplink dead. Blame the Pentagon.";
+    return rt.Loaded() ? Shown("battles", battleReport(rt.Sim())) : "Uplink dead. Blame the Pentagon.";
 }
 
 // The sector whose centre is nearest (enemy-held only if asked), or -1.
@@ -1399,6 +1408,49 @@ std::int32_t SweepPendingCount(std::monostate) {
     return n;
 }
 
+// Sectors waiting for a sweep that have no lair node (their own Location, or only an
+// area): the Controller sweeps them by their Location or around their centre.
+std::vector<std::int32_t> SweepZones(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    const auto& zones = rt.Sim().threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        if (!zones[i].sweepPending) continue;
+        bool lair = false;
+        for (NodeIndex n = 0; n < rt.Graph().nodeCount() && !lair; ++n) lair = rt.Sim().zoneOfLair(n) == static_cast<int>(i);
+        if (!lair) out.push_back(static_cast<std::int32_t>(i));
+    }
+    return out;
+}
+
+bool ZoneSwept(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().zoneSwept(a_zone);
+    Log("Sweep closed: zone " + std::to_string(a_zone) + (ok ? "" : " (was not waiting)"));
+    return ok;
+}
+
+// [x, y, radius] of a sector.
+std::vector<float> ZoneArea(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
+    const auto& z = zones[static_cast<std::size_t>(a_zone)];
+    return {static_cast<float>(z.center.x), static_cast<float>(z.center.y), static_cast<float>(z.radius)};
+}
+
+RE::BSFixedString ZoneFaction(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return "";
+    return zones[static_cast<std::size_t>(a_zone)].faction.c_str();
+}
+
 // a_loc is a_parent or inside it (walks the parent chain; Papyrus' IsChild is
 // ambiguous about its direction).
 bool Within(const RE::BGSLocation* a_loc, const RE::BGSLocation* a_parent) {
@@ -1446,6 +1498,35 @@ std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
         Log("Sweep " + std::string(RE::TESFullName::GetFullName(*a_lair)) + ": " + std::to_string(inside) +
             " alive inside, " + std::to_string(out.size()) + " to kill, skipped " + std::to_string(named) +
             " named/essential, " + std::to_string(quest) + " in quests, " + std::to_string(friendly) + " not hostile");
+    return out;
+}
+
+// The same for a sector with no Location of its own: generic hostile actors of
+// a_faction (by their base's faction list) within a_radius of (x, y).
+std::vector<RE::Actor*> SweepTargetsNear(std::monostate, float a_x, float a_y, float a_radius, RE::TESFaction* a_faction) {
+    std::vector<RE::Actor*> out;
+    auto* lists = RE::ProcessLists::GetSingleton();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!a_faction || !lists || !player) return out;
+    const RE::NiPoint3 c{a_x, a_y, 0.0f};
+    int inside = 0;
+    for (const auto& handle : lists->highActorHandles) {
+        const auto ptr = handle.get();
+        RE::Actor* a = ptr.get();
+        if (!a || a == player || a->IsDead(false)) continue;
+        const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
+        if (dx * dx + dy * dy > a_radius * a_radius) continue;
+        auto* npc = a->GetNPC();
+        if (!npc || !npc->IsInFaction(a_faction)) continue;
+        ++inside;
+        if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) continue;
+        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) continue;
+        if (!a->GetHostileToActor(player)) continue;
+        out.push_back(a);
+    }
+    if (inside > 0)
+        Log("Sweep around " + std::to_string(static_cast<int>(a_x)) + ", " + std::to_string(static_cast<int>(a_y)) + ": " +
+            std::to_string(inside) + " of the faction there, " + std::to_string(out.size()) + " to kill");
     return out;
 }
 
@@ -1509,7 +1590,7 @@ float AssignGarrison(std::monostate, std::int32_t a_zone, float a_troops) {
 RE::BSFixedString WarReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? warReport(rt.Sim()).c_str() : "Uplink dead. Blame the Pentagon.";
+    return rt.Loaded() ? Shown("sectors", warReport(rt.Sim())) : "Uplink dead. Blame the Pentagon.";
 }
 
 // Lairs, in roads.json order (a handful, so the Controller can match a Location).
@@ -1930,25 +2011,25 @@ RE::BSFixedString ThreatReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     // 6 roads (2 lines each): the message box must fit on the screen.
-    return rt.Loaded() ? threatReport(rt.Sim(), rt.Graph(), 6).c_str() : "Uplink dead. Blame the Pentagon.";
+    return rt.Loaded() ? Shown("threat", threatReport(rt.Sim(), rt.Graph(), 6)) : "Uplink dead. Blame the Pentagon.";
 }
 
 RE::BSFixedString ConvoyReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? convoyReport(rt.Sim(), rt.Graph()).c_str() : "Uplink dead. Blame the Pentagon.";
+    return rt.Loaded() ? Shown("convoys", convoyReport(rt.Sim(), rt.Graph())) : "Uplink dead. Blame the Pentagon.";
 }
 
 RE::BSFixedString StatsReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? statsReport(rt.Sim()).c_str() : "Uplink dead. Blame the Pentagon.";
+    return rt.Loaded() ? Shown("stats", statsReport(rt.Sim())) : "Uplink dead. Blame the Pentagon.";
 }
 
 RE::BSFixedString ChokepointReport(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? chokepointReport(rt.Sim(), rt.Graph()).c_str() : "Uplink dead. Blame the Pentagon.";
+    return rt.Loaded() ? Shown("checkpoints", chokepointReport(rt.Sim(), rt.Graph())) : "Uplink dead. Blame the Pentagon.";
 }
 
 }  // namespace
@@ -2121,6 +2202,11 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(LocationWithin);
     // Walks the process lists: must run on the main thread, not a VM tasklet.
     a_vm->BindNativeMethod(kScript, "SweepTargets", SweepTargets, false);
+    a_vm->BindNativeMethod(kScript, "SweepTargetsNear", SweepTargetsNear, false);
+    BIND(SweepZones);
+    BIND(ZoneSwept);
+    BIND(ZoneArea);
+    BIND(ZoneFaction);
     a_vm->BindNativeMethod(kScript, "AlliesNear", AlliesNear, false);
     a_vm->BindNativeMethod(kScript, "PlanCheckpointSet", PlanCheckpointSet, false);
     BIND(NoteMod);

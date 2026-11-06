@@ -194,6 +194,13 @@ bool Function LairSwept(string asLair) global native
 int Function SweepPendingCount() global native
 bool Function RequestSweep(string asLair) global native  ; console tests: a held lair waits for a sweep again
 Actor[] Function SweepTargets(Location akLair) global native
+; Sectors with no lair node: which wait for a sweep, their area and faction, the
+; generic enemies of a faction around a centre, and closing the sweep.
+int[] Function SweepZones() global native
+float[] Function ZoneArea(int aiZone) global native  ; [x, y, radius]
+string Function ZoneFaction(int aiZone) global native
+Actor[] Function SweepTargetsNear(float afX, float afY, float afRadius, Faction akFaction) global native
+bool Function ZoneSwept(int aiZone) global native
 int Function AlliesNear(Faction akFaction, ObjectReference akCenter, float afRadius) global native  ; living, not hostile, loaded
 bool Function LocationWithin(Location akLoc, Location akParent) global native  ; akLoc is akParent or inside it
 Function NoteMod(string asPlugin) global native  ; logs a detected compatibility mod

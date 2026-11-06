@@ -1592,6 +1592,13 @@ bool LogisticsSim::requestSweep(const std::string& lairId) {
     return true;
 }
 
+bool LogisticsSim::zoneSwept(int zone) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || !zones[zone].sweepPending) return false;
+    zones[zone].sweepPending = false;
+    return true;
+}
+
 bool LogisticsSim::lairSwept(const std::string& lairId) {
     const int zi = zoneOfLair(graph_.find(lairId));
     if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].sweepPending) return false;
