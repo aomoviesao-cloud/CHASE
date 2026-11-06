@@ -545,7 +545,7 @@ Function UpdateActiveSOS()
     endif
 
     UpdateSOSMorale()
-    int alive = StillFighting(SpawnedAttackers, SOSMarker, SOSBroken)
+    int alive = StillFighting(SpawnedAttackers, SOSMarker, SOSBroken, FLEE_SOS)
     if alive == 0
         if SOSBroken
             CountEscapees(SpawnedAttackers, SOSMarker, ActiveSOSFaction)
@@ -699,6 +699,7 @@ Actor[] Enemy3D
 Actor[] Dead3D               ; left lying until the player goes
 bool Our3DBroken = false
 bool Enemy3DBroken = false
+float Battle3DOurSide = 0.0  ; heading from the target to where our men came in
 ObjectReference Battle3DMarker
 
 bool Function KindIn3D(int aiKind)
@@ -734,12 +735,12 @@ Function CheckBattle3D()
     ; Morale on both sides.
     if !Enemy3DBroken && GroupShouldBreak(Enemy3D, Battle3DFaction, Battle3DFaction == "gunners")
         Enemy3DBroken = true
-        BreakGroup(Enemy3D)
+        BreakGroup(Enemy3D, FLEE_ENEMY3D, Battle3DMarker, SideOfHome(Battle3DMarker, Battle3DFaction))
         AnnounceBreak(Battle3DFaction, Battle3DFaction == "gunners" && Enemy3D[0] && Enemy3D[0].IsDead())
     endif
     if !Our3DBroken && Our3D.Length > 0 && DeadIn(Our3D) * 2 >= Our3D.Length && now3D[5] < ESCORT_BREAK_MORALE
         Our3DBroken = true
-        BreakGroup(Our3D)
+        BreakGroup(Our3D, FLEE_OURS3D, Battle3DMarker, Battle3DOurSide)
         Debug.Notification("Our men break and run!")
     endif
     float oursLost = 0.0
@@ -750,8 +751,8 @@ Function CheckBattle3D()
     if Enemy3D.Length > 0
         enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
     endif
-    int theirs = StillFighting(Enemy3D, Battle3DMarker, Enemy3DBroken)
-    int ours = StillFighting(Our3D, Battle3DMarker, Our3DBroken)
+    int theirs = StillFighting(Enemy3D, Battle3DMarker, Enemy3DBroken, FLEE_ENEMY3D)
+    int ours = StillFighting(Our3D, Battle3DMarker, Our3DBroken, FLEE_OURS3D)
     if theirs == 0
         if Enemy3DBroken
             CountEscapees(Enemy3D, Battle3DMarker, Battle3DFaction)
@@ -798,6 +799,7 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     ; Theirs at the target; ours come in from the player's side.
     Enemy3D = SpawnGroup(Battle3DMarker, Battle3DFaction, theirCount, 360.0, 300.0, 1200.0, None)
     float fromPlayer = HeadingOf(akPlayer.GetPositionX() - afState[0], akPlayer.GetPositionY() - afState[1])
+    Battle3DOurSide = fromPlayer
     Our3D = new Actor[0]
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     int k = 0
@@ -912,28 +914,90 @@ bool Function GroupShouldBreak(Actor[] akGroup, string asFaction, bool abLeader)
     return DeadIn(akGroup) * 2 >= akGroup.Length
 EndFunction
 
-; The living lose their nerve and run.
-Function BreakGroup(Actor[] akGroup)
+; Seen in game 2026-11-06: a broken Forged stayed stuck (cornered cowards cower in
+; place), so the fight never ended. Now the broken stop fighting and walk off toward
+; a point on their side (afSide); one that has not got away after FLEE_GIVE_UP real
+; seconds slips away once the player cannot see it, after FLEE_FORCE in any case.
+float FLEE_GIVE_UP = 45.0 Const
+float FLEE_FORCE = 120.0 Const
+int FLEE_SOS = 0 Const
+int FLEE_ESCORT = 1 Const
+int FLEE_DEFENSE = 2 Const
+int FLEE_OCCUPIERS = 3 Const
+int FLEE_ENEMY3D = 4 Const
+int FLEE_OURS3D = 5 Const
+ObjectReference[] FleeGoals
+float[] FleeSince
+
+Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float afSide)
+    if !FleeGoals || FleeGoals.Length < 6
+        FleeGoals = new ObjectReference[6]
+        FleeSince = new float[6]
+    endif
+    FleeSince[aiSlot] = Utility.GetCurrentRealTime()
+    ObjectReference goal = None
+    if akCenter
+        goal = SetMarker(FleeGoals[aiSlot])
+        FleeGoals[aiSlot] = goal
+    endif
+    if goal
+        float dist = FLED_DISTANCE + 1500.0
+        goal.SetPosition(akCenter.GetPositionX() + dist * Math.Sin(afSide), akCenter.GetPositionY() + dist * Math.Cos(afSide), akCenter.GetPositionZ())
+        goal.MoveToNearestNavmeshLocation()
+    endif
     ActorValue nerve = Game.GetConfidenceAV()
+    ActorValue temper = Game.GetAggressionAV()
+    Var[] args = new Var[2]
+    args[0] = goal
+    args[1] = 1.0
     int k = 0
     while k < akGroup.Length
         Actor a = akGroup[k]
         if a && !a.IsDead()
             a.SetValue(nerve, 0.0)
-            a.EvaluatePackage()
+            a.SetValue(temper, 0.0)
+            if goal
+                a.StopCombat()
+                a.CallFunctionNoWait("PathToReference", args)
+            else
+                a.EvaluatePackage()
+            endif
         endif
         k += 1
     endwhile
 EndFunction
 
-; Alive and still in it: not broken, or broken but not yet away.
-int Function StillFighting(Actor[] akGroup, ObjectReference akCenter, bool abBroken)
+; Real seconds since the group in aiSlot broke (FLEE_FORCE if unknown, e.g. a load).
+float Function BrokenFor(int aiSlot)
+    if aiSlot < 0 || !FleeSince || aiSlot >= FleeSince.Length
+        return FLEE_FORCE
+    endif
+    float since = Utility.GetCurrentRealTime() - FleeSince[aiSlot]
+    if since < 0.0
+        return FLEE_FORCE
+    endif
+    return since
+EndFunction
+
+; Alive and still in it: not broken, or broken but not yet away. A broken one stuck
+; too long is taken off (disabled; it counts as got away).
+int Function StillFighting(Actor[] akGroup, ObjectReference akCenter, bool abBroken, int aiSlot = -1)
+    float since = 0.0
+    if abBroken
+        since = BrokenFor(aiSlot)
+    endif
+    Actor player = Game.GetPlayer()
     int n = 0
     int k = 0
     while k < akGroup.Length
         Actor a = akGroup[k]
-        if a && !a.IsDead() && (!abBroken || a.GetDistance(akCenter) < FLED_DISTANCE)
-            n += 1
+        if a && !a.IsDead() && !a.IsDisabled() && (!abBroken || a.GetDistance(akCenter) < FLED_DISTANCE)
+            if abBroken && (since >= FLEE_FORCE || (since >= FLEE_GIVE_UP && !player.HasDetectionLOS(a)))
+                a.Disable(true)
+                DPLC:Plugin.NoteDiagnostic("A broken fighter stuck " + (since as int) + " s was taken off")
+            else
+                n += 1
+            endif
         endif
         k += 1
     endwhile
@@ -1133,12 +1197,12 @@ Function UpdateSOSMorale()
     endif
     if !SOSBroken && (SOSWaveCalled || SOSWave2 == 0) && GroupShouldBreak(SpawnedAttackers, ActiveSOSFaction, ActiveSOSFaction == "gunners")
         SOSBroken = true
-        BreakGroup(SpawnedAttackers)
+        BreakGroup(SpawnedAttackers, FLEE_SOS, SOSMarker, SideOfHome(SOSMarker, ActiveSOSFaction))
         AnnounceBreak(ActiveSOSFaction, SpawnedAttackers[0] && SpawnedAttackers[0].IsDead())
     elseif !SOSBroken && ActiveSOSFaction == "gunners" && SpawnedAttackers.Length > 0 && SpawnedAttackers[0] && SpawnedAttackers[0].IsDead()
         SOSBroken = true  ; the leader fell before calling the second wave
         SOSWave2 = 0
-        BreakGroup(SpawnedAttackers)
+        BreakGroup(SpawnedAttackers, FLEE_SOS, SOSMarker, SideOfHome(SOSMarker, ActiveSOSFaction))
         AnnounceBreak(ActiveSOSFaction, true)
     endif
     ; Our escort: half the guards down and their morale low, the rest run.
@@ -1154,7 +1218,7 @@ Function UpdateSOSMorale()
         float morale = DPLC:Plugin.ConvoyMorale(ActiveSOS)
         if guards.Length > 0 && DeadIn(guards) * 2 >= guards.Length && morale >= 0.0 && morale < ESCORT_BREAK_MORALE
             SOSEscortBroken = true
-            BreakGroup(guards)
+            BreakGroup(guards, FLEE_ESCORT, SOSMarker, SideOfHome(SOSMarker, ActiveSOSFaction) + 180.0)
             Debug.Notification("Our escort breaks and runs!")
         endif
     endif
@@ -1600,7 +1664,7 @@ Function CheckDefense()
     string enemy = DPLC:Plugin.SettlementEnemy(DefendNode)
     UpdateDefenseMorale(workshop, enemy)
     int dead = DeadIn(DefendAttackers)
-    int alive = StillFighting(DefendAttackers, workshop, DefendBroken)
+    int alive = StillFighting(DefendAttackers, workshop, DefendBroken, FLEE_DEFENSE)
     if alive == 0
         if DefendBroken
             CountEscapees(DefendAttackers, workshop, enemy)
@@ -1665,7 +1729,7 @@ Function UpdateDefenseMorale(ObjectReference akWorkshop, string asEnemy)
     endif
     if !DefendBroken && (leaderDown || ((DefendWaveCalled || DefendWave2 == 0) && GroupShouldBreak(DefendAttackers, asEnemy, false)))
         DefendBroken = true
-        BreakGroup(DefendAttackers)
+        BreakGroup(DefendAttackers, FLEE_DEFENSE, akWorkshop, SideOfHome(akWorkshop, asEnemy))
         AnnounceBreak(asEnemy, leaderDown)
     endif
 EndFunction
@@ -1752,10 +1816,10 @@ Function CheckOccupied()
         string enemy = DPLC:Plugin.SettlementEnemy(OccupiedNode)
         if !OccupyBroken && bench && GroupShouldBreak(OccupierActors, enemy, enemy == "gunners")
             OccupyBroken = true
-            BreakGroup(OccupierActors)
+            BreakGroup(OccupierActors, FLEE_OCCUPIERS, bench, SideOfHome(bench, enemy))
             AnnounceBreak(enemy, enemy == "gunners" && OccupierActors[0] && OccupierActors[0].IsDead())
         endif
-        int alive = StillFighting(OccupierActors, bench, OccupyBroken)
+        int alive = StillFighting(OccupierActors, bench, OccupyBroken, FLEE_OCCUPIERS)
         if alive == 0
             if OccupyBroken
                 CountEscapees(OccupierActors, bench, enemy)
