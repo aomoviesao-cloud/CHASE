@@ -55,6 +55,13 @@ Also fixed from the same play: sectors with no lair node were never swept (now b
 their Location or around their centre); "C.H.A.S.E. target" popped up on every
 target cycle (now once, cleared on arrival); a crash showing the sector report
 (not reproduced outside the game: every report is now logged and capped).
+*Second look 2026-11-06:* nothing was seen during the march, "Battles under way"
+was empty and the objective read "C.H.A.S.E. target: [...]". Built (installed,
+not yet seen in game): an army within 5000 of the player is **seen on the road**
+(up to 8 Minutemen walking toward its next crossroads; hidden again past 8000 or
+on load); the Battles page lists armies on the march (target, men, hours left)
+while no battle runs; 14 creature sectors got their Location, and the three with
+none (Glowing Sea, Nahant, Charles River) borrow the nearest place's name.
 Agreed, not built: checkpoints anywhere on a road (not only at crossroads).
 
 - Battle plan before an assault: frontal, flank (second squad from a flank point),
