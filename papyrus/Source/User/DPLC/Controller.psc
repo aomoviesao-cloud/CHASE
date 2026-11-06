@@ -188,6 +188,7 @@ Function Boot()
         ReleaseSettlement()  ; settlers or turrets left locked up by a fight cut short
     endif
     SweepDiagDone = false  ; log a waiting lair again after each load
+    DefendRescan = true
     if DefendNode != "" && !DefendEngaged && DPLC:Plugin.SettlementUnderAttack(DefendNode)
         string node = DefendNode
         StartDefense(node, NodeLocation(node))  ; aliases are empty after a quest restart
@@ -1619,8 +1620,8 @@ bool DefendEngaged = false
 int ATTACKERS_MIN = 3 Const
 int ATTACKERS_MAX = 8 Const
 
-Function StartDefense(string asNode, Location akLoc)
-    if DefendNode != "" && DefendNode != asNode && DPLC:Plugin.SettlementUnderAttack(DefendNode)
+Function StartDefense(string asNode, Location akLoc, bool abForce = false)
+    if !abForce && DefendNode != "" && DefendNode != asNode && DPLC:Plugin.SettlementUnderAttack(DefendNode)
         Debug.Notification("Already defending " + DPLC:Plugin.NodeName(DefendNode) + ".")
         return
     endif
@@ -1642,7 +1643,39 @@ Function StartDefense(string asNode, Location akLoc)
     SetObjectiveDisplayed(DEFEND_OBJECTIVE, true, true)
 EndFunction
 
+; Seen in game 2026-11-06: the player went to a settlement under attack, waited, no
+; one came, and it fell. The fight only started for the settlement answered with
+; "Defend" (a second attack at the same time, or a menu closed another way, left it
+; untracked). Now walking into any settlement under attack makes it the one defended.
+Location DefendScanAt = None
+bool DefendRescan = true
+bool DefendDiagDone = false
+
+Function CheckDefenseHere()
+    if DefendEngaged
+        return
+    endif
+    Location here = Game.GetPlayer().GetCurrentLocation()
+    if !here || (here == DefendScanAt && !DefendRescan)
+        return
+    endif
+    DefendScanAt = here
+    DefendRescan = false
+    int count = DPLC:Plugin.DestinationCount("")
+    int i = 0
+    while i < count
+        string node = DPLC:Plugin.DestinationAt("", i)
+        if node != DefendNode && DPLC:Plugin.SettlementUnderAttack(node) && DPLC:Plugin.LocationWithin(here, NodeLocation(node))
+            DPLC:Plugin.NoteDiagnostic("Player is at " + node + " under attack: defending it")
+            StartDefense(node, NodeLocation(node), true)
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
 Function CheckDefense()
+    CheckDefenseHere()
     if DefendNode == ""
         return
     endif
@@ -1684,10 +1717,16 @@ EndFunction
 Function StartDefenseFight()
     ObjectReference workshop = NodeRef(DefendNode)
     if !workshop || !workshop.Is3DLoaded()
+        if !DefendDiagDone
+            DefendDiagDone = true
+            DPLC:Plugin.NoteDiagnostic("Defense of " + DefendNode + " waits: workbench found " + (workshop != None) + ", loaded false")
+        endif
         return  ; next tick, once the cell is loaded
     endif
+    DefendDiagDone = false
     string enemy = DPLC:Plugin.SettlementEnemy(DefendNode)
     ActorBase base = EnemyBase(enemy)
+    DPLC:Plugin.NoteDiagnostic("Defense of " + DefendNode + " starts: " + enemy)
     int n = Math.Ceiling(DPLC:Plugin.SettlementAttackers(DefendNode))
     if n < ATTACKERS_MIN
         n = ATTACKERS_MIN
@@ -1761,6 +1800,7 @@ Function OnSettlementAttacked(int i, string asNode, string asName)
     if !DPLC:Plugin.SettlementUnderAttack(asNode)
         return  ; already settled (withdrawn, or fought while waiting): its own event reports it
     endif
+    DefendRescan = true  ; the player may already be standing in it
     float hours = DPLC:Plugin.EventHoldHours(i)
     if !DPLC_ZoneAttackMenu
         Debug.Notification("Attack on " + asName + " in " + (hours as int) + " h.")
