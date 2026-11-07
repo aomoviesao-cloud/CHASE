@@ -122,11 +122,26 @@ void LogisticsSim::setFactionStanding(const std::string& f, FactionStanding stan
     updateZoneActivity();
 }
 
+void LogisticsSim::setModPresent(const std::string& gate, bool present) {
+    if (present)
+        modsPresent_.insert(gate);
+    else
+        modsPresent_.erase(gate);
+    updateZoneActivity();
+}
+
 void LogisticsSim::updateZoneActivity() {
     bool changed = false;
     for (auto& z : threat_.zones()) {
         double a = 1.0;
-        if (isQuestFaction(z.faction)) {
+        const bool skip = !z.skipWith.empty() && modsPresent_.count(z.skipWith) > 0;
+        if (skip != z.skipped) {
+            z.skipped = skip;
+            changed = true;
+        }
+        if (skip) {
+            a = 0.0;
+        } else if (isQuestFaction(z.faction)) {
             const FactionState* s = faction(z.faction);
             const FactionStanding st = s ? s->standing : FactionStanding::Absent;
             a = st == FactionStanding::Hostile ? 1.0 : st == FactionStanding::Destroyed ? s->remnant : 0.0;
@@ -740,7 +755,7 @@ int LogisticsSim::enemyFled(const std::string& faction, Vec2 p, int men) {
     auto& zones = threat_.zones();
     int best = -1;
     for (std::size_t i = 0; i < zones.size(); ++i) {
-        if (zones[i].playerHeld || !sameId(zones[i].faction, faction)) continue;
+        if (zones[i].playerHeld || zones[i].skipped || !sameId(zones[i].faction, faction)) continue;
         if (best < 0 || distance(zones[i].center, p) < distance(zones[best].center, p)) best = static_cast<int>(i);
     }
     if (best < 0) return -1;
@@ -2238,7 +2253,7 @@ std::optional<Battle> LogisticsSim::assaultBattle(int zone, double minutemen, do
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || plan >= BattlePlan::Count) return std::nullopt;
     const auto& z = zones[static_cast<std::size_t>(zone)];
-    if (z.playerHeld || zoneInBattle(zone) || balance_.doctrine(z.faction).roaming > 0.0 ||
+    if (z.playerHeld || z.skipped || zoneInBattle(zone) || balance_.doctrine(z.faction).roaming > 0.0 ||
         !pickTroops(minutemen, synths, manpower_, synths_))
         return std::nullopt;
     Battle b;
@@ -2320,7 +2335,8 @@ std::optional<Battle> LogisticsSim::raidBattle(int zone, double minutemen, doubl
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || plan >= BattlePlan::Count) return std::nullopt;
     const auto& z = zones[static_cast<std::size_t>(zone)];
-    if (z.playerHeld || balance_.doctrine(z.faction).roaming > 0.0 || !pickTroops(minutemen, synths, manpower_, synths_))
+    if (z.playerHeld || z.skipped || balance_.doctrine(z.faction).roaming > 0.0 ||
+        !pickTroops(minutemen, synths, manpower_, synths_))
         return std::nullopt;
     Battle b;
     b.kind = BattleKind::Raid;

@@ -6,6 +6,7 @@
 // The game layer drives it with advance(deltaGameHours) and drains events.
 
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -392,6 +393,9 @@ public:
     double ambushRateFactor(const RoadEdge& edge) const;
     // Recomputes InfluenceZone::activity; call after replacing the zones.
     void updateZoneActivity();
+    // Another mod's record (InfluenceZone::skipWith, "Plugin.esm|0xID") is loaded or
+    // not: sectors that name it are left out. Not saved; set on every game load.
+    void setModPresent(const std::string& gate, bool present);
 
     // ----- battles in rounds (round 5, battle.hpp) -----
     // Operations against an enemy sector, with troops from the pools. Return the
@@ -646,6 +650,7 @@ private:
     bool autoCheckpoints_ = false;     // off on a new install (owner); saved (v11)
     GameHours autoCheckpointTried_ = -1e9;  // saved (v11)
     std::vector<FactionState> factions_;
+    std::set<std::string> modsPresent_;  // setModPresent; not saved
 
     struct PlanMemory {
         std::string faction;

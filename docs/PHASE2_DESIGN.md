@@ -685,6 +685,18 @@ parts he does himself"):
   target). 3D enemies from Fallout4.esm without CK: LvlFeralGhoulNoLegendary,
   LvlMirelurkAll, LvlDeathclaw_LevelGated (one), LvlForgedAggro. Not yet: the
   Forged lair has no boss chest (`form`), so cargo they keep stays in the ledger.
+- **Gunners Plaza** (owner's decision 2026-11-07): the Gunners' main base, a
+  strength-5 sector (`gunners_plaza`, lair node `gunners_plaza_lair` at the map
+  marker, LCTN `GNNLocation` 0x291CE: the game names it "GNN", so the objective
+  reads "C.H.A.S.E. target: GNN"; roads to Cutler Bend and West Roxbury Station).
+  With Sim Settlements 2 Chapter 2 or later installed it is left out (that mod uses
+  the place); without SS2, or with Chapter 1 only, it stays. Built as a general
+  switch: a zone with `"skipWith": "Plugin.esm|0xID"` is left out (no threat, no
+  orders, not in reports, no regrouping there) while that record is loaded; the
+  Controller checks it on every load (`CheckModGates`, DPLC.log "Mod gate ...").
+  *Not finished:* the SS2 record that only exists from Chapter 2 is not known yet
+  (SS2 is not on the dev machine), so `skipWith` is `SS2.esm|0x00000000` and the
+  Plaza stays for everyone; DPLC.log notes SS2 found but the check unset.
 - Later: Rust Devils only if Automatron is installed; Children of Atom;
   Nuka-World and Far Harbor factions (outside the Commonwealth).
 

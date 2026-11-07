@@ -121,6 +121,11 @@ string Function MarchLine(int aiConvoy) global native      ; "Army #n to X: men,
 string Function ConvoyDestination(int aiConvoy) global native  ; node id, "" if gone
 string Function MarchTarget(int aiConvoy) global native  ; the order's target id (sector or node), "" if none
 int Function MarchKind(int aiConvoy) global native      ; the order's kind (ORDER_*), -1 if none
+; Sectors left out when another mod owns the place (zones.json "skipWith").
+int Function ModGateCount() global native
+string Function ModGateFile(int aiIndex) global native
+int Function ModGateID(int aiIndex) global native       ; 0 = the record is not known yet
+Function SetModGate(int aiIndex, bool abPresent) global native
 float Function ConvoyTroops(int aiConvoy) global native
 ; Battles fought in 3D: state [x, y, kind, ours, enemy, morale] (empty = over), the
 ; enemy, taking it (rounds wait), the result (0 left, 1 won, 2 lost, 3 our men ran).

@@ -999,7 +999,7 @@ std::vector<float> FactionHome(std::monostate, RE::BSFixedString a_faction, floa
     const InfluenceZone* best = nullptr;
     if (rt.Loaded())
         for (const auto& z : rt.Sim().threat().zones())
-            if (!z.playerHeld && sameId(z.faction, a_faction.c_str()) &&
+            if (!z.playerHeld && !z.skipped && sameId(z.faction, a_faction.c_str()) &&
                 (!best || distance(z.center, {a_x, a_y}) < distance(best->center, {a_x, a_y})))
                 best = &z;
     return best ? std::vector<float>{static_cast<float>(best->center.x), static_cast<float>(best->center.y)}
@@ -2053,6 +2053,66 @@ std::int32_t ZoneLocationID(std::monostate, std::int32_t a_zone) {
     return static_cast<std::int32_t>(id);
 }
 
+// ---- sectors left out when another mod owns the place (zones.json "skipWith")
+// The distinct "Plugin.esm|0xID" gates, in zone order; Papyrus checks each record
+// with Game.GetFormFromFile on every load and answers with SetModGate.
+namespace {
+std::vector<std::string> ModGates(const LogisticsSim& sim) {
+    std::vector<std::string> out;
+    for (const auto& z : sim.threat().zones())
+        if (!z.skipWith.empty() && std::find(out.begin(), out.end(), z.skipWith) == out.end()) out.push_back(z.skipWith);
+    return out;
+}
+}  // namespace
+
+std::int32_t ModGateCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<std::int32_t>(ModGates(rt.Sim()).size()) : 0;
+}
+
+RE::BSFixedString ModGateFile(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const auto gates = ModGates(rt.Sim());
+    std::string file;
+    std::uint32_t id = 0;
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= gates.size()) return "";
+    if (!ParseFormString(gates[static_cast<std::size_t>(a_index)], file, id)) {
+        const auto& g = gates[static_cast<std::size_t>(a_index)];
+        return g.substr(0, g.find('|')).c_str();  // "Plugin.esm|0x0": record not known yet
+    }
+    return file.c_str();
+}
+
+std::int32_t ModGateID(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto gates = ModGates(rt.Sim());
+    std::string file;
+    std::uint32_t id = 0;
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= gates.size() ||
+        !ParseFormString(gates[static_cast<std::size_t>(a_index)], file, id))
+        return 0;
+    return static_cast<std::int32_t>(id);
+}
+
+void SetModGate(std::monostate, std::int32_t a_index, bool a_present) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    const auto gates = ModGates(rt.Sim());
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= gates.size()) return;
+    const auto& gate = gates[static_cast<std::size_t>(a_index)];
+    rt.Sim().setModPresent(gate, a_present);
+    std::string left;
+    for (const auto& z : rt.Sim().threat().zones())
+        if (z.skipWith == gate) left += " " + z.id;
+    Log("Mod gate " + gate + (a_present ? ": found, left out:" : ": not found, kept:") + left);
+}
+
 // Sets the name `<Alias=...>` prints for one of a quest's aliases (None clears it).
 // Messages do not read the live alias: they read the quest instance's stored text,
 // which the engine only writes for "Stores Text" aliases, so ForceLocationTo alone
@@ -2233,6 +2293,10 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ConvoyDestination);
     BIND(MarchTarget);
     BIND(MarchKind);
+    BIND(ModGateCount);
+    BIND(ModGateFile);
+    BIND(ModGateID);
+    BIND(SetModGate);
     BIND(ConvoyTroops);
     BIND(BattleState);
     BIND(BattleFactionOf);

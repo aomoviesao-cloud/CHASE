@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <set>
 
@@ -2621,6 +2622,53 @@ TEST(reports_fit_the_terminal) {
     CHECK(fit("abcdef", 4) == "abc.");
     CHECK(warReport(sim).find("OURS: Raider Camp") != std::string::npos);
     CHECK(warReport(sim).find("UNDER ATTACK in") != std::string::npos);
+}
+
+// Owner's decision 2026-11-07: Gunners Plaza is the Gunners' main base, left out
+// when Sim Settlements 2 Chapter 2+ is installed (zones.json "skipWith").
+TEST(sector_left_out_when_another_mod_owns_the_place) {
+    std::vector<InfluenceZone> zones;
+    ConfigReport rep;
+    loadZones(R"({"zones": [
+        {"id": "bridge_raiders", "faction": "raiders", "center": [40000, 0], "radius": 15000, "strength": 4},
+        {"id": "plaza", "faction": "gunners", "center": [60000, 20000], "radius": 9000, "strength": 5,
+         "name": "Gunners Plaza", "skipWith": "SS2.esm|0x00ABCDEF"}]})",
+              zones, rep);
+    CHECK(rep.errors.empty() && zones.size() == 2 && zones[1].skipWith == "SS2.esm|0x00ABCDEF");
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b, 41);
+    sim.threat().zones() = zones;
+    sim.updateZoneActivity();
+    sim.threat().rebuild();
+    using K = LogisticsSim::OrderKind;
+    const auto targets = [&] { return sim.orderTargets(K::Assault, {0, 0}); };
+    const auto hasPlaza = [&](const std::vector<std::string>& t) {
+        return std::find(t.begin(), t.end(), "plaza") != t.end();
+    };
+
+    // Without the mod: a Gunner sector like any other.
+    CHECK(!sim.threat().zones()[1].skipped && sim.threat().zones()[1].activity > 0.0);
+    CHECK(hasPlaza(targets()));
+    const double before = sim.threat().samplePoint({60000, 20000}).value;
+    CHECK(before > 0.0);
+
+    // Another record loaded: not that one. With it: gone from the map, orders, report.
+    sim.setModPresent("SS2.esm|0x00000001", true);
+    CHECK(!sim.threat().zones()[1].skipped);
+    sim.setModPresent("SS2.esm|0x00ABCDEF", true);
+    CHECK(sim.threat().zones()[1].skipped && sim.threat().zones()[1].activity == 0.0);
+    CHECK(!hasPlaza(targets()));
+    CHECK(sim.threat().samplePoint({60000, 20000}).value < before);
+    sim.returnTroops(30.0);
+    CHECK(!sim.orderAssault(1, 10.0, 0.0, BattlePlan::Frontal));
+    CHECK(sim.enemyFled("gunners", {60000, 20000}, 3) == -1);  // no Gunner sector left to regroup in
+    CHECK(warReport(sim).find("Gunners Plaza") == std::string::npos);
+    CHECK(warReport(sim).find("Raider Camp") != std::string::npos);
+
+    // The mod removed: back on the next load.
+    sim.setModPresent("SS2.esm|0x00ABCDEF", false);
+    CHECK(!sim.threat().zones()[1].skipped && hasPlaza(targets()));
 }
 
 int main() {

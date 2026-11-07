@@ -183,6 +183,7 @@ Function Boot()
     endif
     RegisterForRemoteEvent(Game.GetPlayer(), "OnLocationChange")  ; lairs, see below
     NoteMods()
+    CheckModGates()
     RefreshOccupied()  ; map marker names are not saved by the game
     if OccupiedNode == ""
         ReleaseSettlement()  ; settlers or turrets left locked up by a fight cut short
@@ -202,6 +203,29 @@ Function Boot()
     TicksToRecruit = RECRUIT_EVERY_TICKS
     GiveHolotape()
     StartTimer(TickSeconds, TickTimer)
+EndFunction
+
+; Owner's decision 2026-11-07: Gunners Plaza is the Gunners' main base, unless Sim
+; Settlements 2 Chapter 2 or later is installed (that mod uses the place). A sector
+; with "skipWith": "Plugin.esm|0xID" in zones.json is left out while that record is
+; loaded; checked on every load, so adding or removing the mod takes effect.
+Function CheckModGates()
+    int count = DPLC:Plugin.ModGateCount()
+    int i = 0
+    while i < count
+        string file = DPLC:Plugin.ModGateFile(i)
+        int id = DPLC:Plugin.ModGateID(i)
+        bool present = false
+        if file != "" && Game.IsPluginInstalled(file)
+            if id == 0
+                DPLC:Plugin.NoteDiagnostic(file + " is installed, but the record that tells its version is not set in zones.json")
+            else
+                present = Game.GetFormFromFile(id, file) != None
+            endif
+        endif
+        DPLC:Plugin.SetModGate(i, present)
+        i += 1
+    endwhile
 EndFunction
 
 ; Other mods DPLC will work with (docs/DESIGN.md); Phase 1 only logs them.
