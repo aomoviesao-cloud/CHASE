@@ -2081,7 +2081,7 @@ RE::BSFixedString ModGateFile(std::monostate, std::int32_t a_index) {
     if (a_index < 0 || static_cast<std::size_t>(a_index) >= gates.size()) return "";
     if (!ParseFormString(gates[static_cast<std::size_t>(a_index)], file, id)) {
         const auto& g = gates[static_cast<std::size_t>(a_index)];
-        return g.substr(0, g.find('|')).c_str();  // "Plugin.esm|0x0": record not known yet
+        return g.substr(0, g.find('|')).c_str();  // "Plugin.esm": the plugin itself
     }
     return file.c_str();
 }

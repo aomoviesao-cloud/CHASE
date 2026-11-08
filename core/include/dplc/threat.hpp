@@ -17,8 +17,9 @@ struct InfluenceZone {
     double strength = 3.0;   // 0..5 at full influence
     std::string location;    // optional "Plugin.esm|0xID" LCTN naming it when it has no lair node
     std::string name;        // optional display name, same case (else the lair's name, else id)
-    // Optional "Plugin.esm|0xID": the sector is left out while that record is loaded
-    // (another mod owns the place). Gunners Plaza with Sim Settlements 2 Chapter 2+.
+    // Optional "Plugin.esm" or "Plugin.esm|0xID": the sector is left out while that
+    // plugin (or record) is loaded: another mod owns the place. Gunners Plaza with
+    // Sim Settlements 2 Chapter 2+ (SS2_XPAC_Chapter2.esm).
     std::string skipWith;
     bool skipped = false;    // runtime, derived from skipWith each load: as if absent
     double modifier = 1.0;   // runtime: lowered when lairs are cleared, saved

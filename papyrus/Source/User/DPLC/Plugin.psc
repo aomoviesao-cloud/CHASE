@@ -124,7 +124,7 @@ int Function MarchKind(int aiConvoy) global native      ; the order's kind (ORDE
 ; Sectors left out when another mod owns the place (zones.json "skipWith").
 int Function ModGateCount() global native
 string Function ModGateFile(int aiIndex) global native
-int Function ModGateID(int aiIndex) global native       ; 0 = the record is not known yet
+int Function ModGateID(int aiIndex) global native       ; 0 = the plugin itself counts
 Function SetModGate(int aiIndex, bool abPresent) global native
 float Function ConvoyTroops(int aiConvoy) global native
 ; Battles fought in 3D: state [x, y, kind, ours, enemy, morale] (empty = over), the

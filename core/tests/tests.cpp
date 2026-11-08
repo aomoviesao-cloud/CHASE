@@ -2632,9 +2632,9 @@ TEST(sector_left_out_when_another_mod_owns_the_place) {
     loadZones(R"({"zones": [
         {"id": "bridge_raiders", "faction": "raiders", "center": [40000, 0], "radius": 15000, "strength": 4},
         {"id": "plaza", "faction": "gunners", "center": [60000, 20000], "radius": 9000, "strength": 5,
-         "name": "Gunners Plaza", "skipWith": "SS2.esm|0x00ABCDEF"}]})",
+         "name": "Gunners Plaza", "skipWith": "SS2_XPAC_Chapter2.esm"}]})",
               zones, rep);
-    CHECK(rep.errors.empty() && zones.size() == 2 && zones[1].skipWith == "SS2.esm|0x00ABCDEF");
+    CHECK(rep.errors.empty() && zones.size() == 2 && zones[1].skipWith == "SS2_XPAC_Chapter2.esm");
     RoadGraph g = makeGraph();
     Balance b;
     LogisticsSim sim(g, b, 41);
@@ -2653,10 +2653,10 @@ TEST(sector_left_out_when_another_mod_owns_the_place) {
     const double before = sim.threat().samplePoint({60000, 20000}).value;
     CHECK(before > 0.0);
 
-    // Another record loaded: not that one. With it: gone from the map, orders, report.
-    sim.setModPresent("SS2.esm|0x00000001", true);
+    // SS2 alone (Chapter 1): not that one. With it: gone from the map, orders, report.
+    sim.setModPresent("SS2.esm", true);
     CHECK(!sim.threat().zones()[1].skipped);
-    sim.setModPresent("SS2.esm|0x00ABCDEF", true);
+    sim.setModPresent("SS2_XPAC_Chapter2.esm", true);
     CHECK(sim.threat().zones()[1].skipped && sim.threat().zones()[1].activity == 0.0);
     CHECK(!hasPlaza(targets()));
     CHECK(sim.threat().samplePoint({60000, 20000}).value < before);
@@ -2667,7 +2667,7 @@ TEST(sector_left_out_when_another_mod_owns_the_place) {
     CHECK(warReport(sim).find("Raider Camp") != std::string::npos);
 
     // The mod removed: back on the next load.
-    sim.setModPresent("SS2.esm|0x00ABCDEF", false);
+    sim.setModPresent("SS2_XPAC_Chapter2.esm", false);
     CHECK(!sim.threat().zones()[1].skipped && hasPlaza(targets()));
 }
 

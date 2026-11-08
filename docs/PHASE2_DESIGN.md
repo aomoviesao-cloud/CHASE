@@ -691,12 +691,12 @@ parts he does himself"):
   reads "C.H.A.S.E. target: GNN"; roads to Cutler Bend and West Roxbury Station).
   With Sim Settlements 2 Chapter 2 or later installed it is left out (that mod uses
   the place); without SS2, or with Chapter 1 only, it stays. Built as a general
-  switch: a zone with `"skipWith": "Plugin.esm|0xID"` is left out (no threat, no
-  orders, not in reports, no regrouping there) while that record is loaded; the
-  Controller checks it on every load (`CheckModGates`, DPLC.log "Mod gate ...").
-  *Not finished:* the SS2 record that only exists from Chapter 2 is not known yet
-  (SS2 is not on the dev machine), so `skipWith` is `SS2.esm|0x00000000` and the
-  Plaza stays for everyone; DPLC.log notes SS2 found but the check unset.
+  switch: a zone with `"skipWith": "Plugin.esm"` (or `"Plugin.esm|0xID"` for one
+  record) is left out (no threat, no orders, not in reports, no regrouping there)
+  while that plugin is loaded; the Controller checks it on every load
+  (`CheckModGates`, DPLC.log "Mod gate ..."). SS2 Chapter 2 is its own file,
+  `SS2_XPAC_Chapter2.esm`, and `SS2_XPAC_Chapter3.esm` has it as a master (read
+  2026-11-08), so the Plaza's gate is `SS2_XPAC_Chapter2.esm`.
 - Later: Rust Devils only if Automatron is installed; Children of Atom;
   Nuka-World and Far Harbor factions (outside the Commonwealth).
 

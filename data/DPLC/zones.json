@@ -11,7 +11,7 @@
     {"id": "lexington", "faction": "ghouls",       "center": [-34491, 43176], "radius": 7000,  "strength": 3,
      "location": "Fallout4.esm|0x00024FA8", "name": "Lexington"},
     {"id": "quincy",    "faction": "gunners",      "center": [27462, -85580], "radius": 24000, "strength": 5},
-    {"id": "gunners_plaza", "faction": "gunners",  "center": [-14182, -78684], "radius": 9000, "strength": 5, "name": "Gunners Plaza", "skipWith": "SS2.esm|0x00000000"},
+    {"id": "gunners_plaza", "faction": "gunners",  "center": [-14182, -78684], "radius": 9000, "strength": 5, "name": "Gunners Plaza", "skipWith": "SS2_XPAC_Chapter2.esm"},
     {"id": "concord",   "faction": "raiders",      "center": [-60286, 72978], "radius": 6000,  "strength": 2,
      "location": "Fallout4.esm|0x00017E00", "name": "Concord"},
 

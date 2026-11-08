@@ -207,8 +207,10 @@ EndFunction
 
 ; Owner's decision 2026-11-07: Gunners Plaza is the Gunners' main base, unless Sim
 ; Settlements 2 Chapter 2 or later is installed (that mod uses the place). A sector
-; with "skipWith": "Plugin.esm|0xID" in zones.json is left out while that record is
-; loaded; checked on every load, so adding or removing the mod takes effect.
+; with "skipWith": "Plugin.esm" (that plugin loaded) or "Plugin.esm|0xID" (that
+; record loaded) in zones.json is left out; checked on every load, so adding or
+; removing the mod takes effect. SS2 Chapter 2 is its own SS2_XPAC_Chapter2.esm,
+; and Chapter 3 needs it as a master.
 Function CheckModGates()
     int count = DPLC:Plugin.ModGateCount()
     int i = 0
@@ -217,11 +219,7 @@ Function CheckModGates()
         int id = DPLC:Plugin.ModGateID(i)
         bool present = false
         if file != "" && Game.IsPluginInstalled(file)
-            if id == 0
-                DPLC:Plugin.NoteDiagnostic(file + " is installed, but the record that tells its version is not set in zones.json")
-            else
-                present = Game.GetFormFromFile(id, file) != None
-            endif
+            present = id == 0 || Game.GetFormFromFile(id, file) != None
         endif
         DPLC:Plugin.SetModGate(i, present)
         i += 1
