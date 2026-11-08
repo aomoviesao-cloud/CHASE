@@ -713,7 +713,73 @@ parts he does himself"):
   reinforcements and air support in the sim; can be shot down (all aboard
   lost). 3D vertibirds last (CK, heavy testing).
 
+## Talk of 2026-11-08 (owner and his team; nothing here is built yet)
+Bugs found in game that day are listed in the session notes
+(`2026-11-08_mass_bay_assault_bugs.md`, items 1-12). First to fix: the CTD on the
+Assault page / Next target (the native `LocationMarker` reads
+`BGSLocation::worldLocMarker`, probably the wrong offset on 1.11.240: stop using
+it; always place our own marker at the lair node or the sector centre; owner
+agreed, still dynamic), then soldiers vanishing in front of the player (hand
+the marching column over to the 3D battle; never delete men in view), Mass Bay
+is Gunner ground and USS Riptide is raider ground (not ghouls / mirelurks), and
+the Pip-Boy quest text not refreshing when the target changes.
+
+Agreed:
+- **Garrison by number (owner: do option 1 first):** a holotape item opens a
+  Message showing "<Place> garrison: N (reserve: M)" with buttons -10, -1, +1,
+  +10, All, Done; Done moves the soldiers (`assignGarrison` /
+  `assignSettlementGarrison`, already in core). Needs one new MESG (CK part).
+  A slider or typed number comes later with the War Map UI.
+- **Settlers' barricades (uprisings), CK way chosen:** in an uprising the settlers
+  throw up a barricade (3D set from vanilla junk: car wrecks, tyres, furniture,
+  crates, planks, sheet metal, sandbags, flags) across the road or entrance facing
+  the occupiers' home side, with gaps to walk through. The settlers **stay behind
+  it and fire from it** (a new AI package in the CK: hold within a radius of the
+  barricade marker, use cover, shoot from there; on a quest alias, new records
+  only) while the player or our army fights. **They come out when they see we
+  are winning** (e.g. half the occupiers down, or our side clearly ahead: the
+  package condition is cleared and they charge). No one comes: the uprising ends
+  by the existing rules (crushed: the occupiers storm the barricade). A longer
+  uprising grows the barricade (the agreed "three-day fight"); wrecks stay a while
+  after a win, then are deleted. CK steps to be written in docs/CK_SETUP.md.
+
+Proposed, the owner liked them; to be written up with numbers for the team:
+- **War costs things:** an armory (each new soldier needs a weapon kit; the dead
+  lose theirs) and supplies used per battle (ammo, food, medicine) from a war
+  stock fed by our Brahmin convoys to the front, which can be ambushed.
+- **Taking a lair pays:** salvage (weapons, ammo, scrap to The Castle, different
+  per place), freed captives as recruits, trade routes on safe roads, a main
+  base taken breaks the faction (Gunners Plaza), local gains (a bridge, high
+  ground).
+- **The General delegates:** a quartermaster (supplies, ammo runs), front
+  commanders with a stance (attack / hold / fall back) and a character, automatic
+  garrison spreading, a morning report from C.H.A.S.E.; every one can be switched
+  between "the system does it" and "I do it".
+- **Soldiers rise in rank:** a roster of notable soldiers (a few per army, a few
+  dozen in all, in the co-save); experience from surviving and winning battles and
+  from real kills in 3D; Private -> Corporal -> Sergeant -> Lieutenant -> Captain
+  (better morale, leadership, gear); Captains can become front commanders; death
+  is final. Names drawn at random from lists of common first names and surnames
+  (data in data/DPLC, canon names left out; owner: random names are fine).
+  Nicknames by the writer later, optional. Must fit the escort rank rule.
+- **HOI4-style War Map (owner's wish):** provinces coloured by owner, armies push
+  the line province by province, a withdrawal lets the enemy flow back. Steps:
+  province layer and front orders on the holotape first, then a view-only map
+  (Scaleform UI via F4SE), then clicking/dragging orders. Art brief:
+  docs/art/WAR_MAP_ART_BRIEF.md (the mod draws provinces; artist gives the base
+  map, textures, icons).
+
 ## Open questions for the owner
+- (2026-11-08) 3D plans round 1 (Flank, Encircle, Night Raid, Siege, Hit and Run)
+  with enemy familiarity shown in 3D and battle reports that tell what happened:
+  start?
+- (2026-11-08) Keep the last 3 DPLC.log files instead of overwriting on launch?
+- (2026-11-08) Taken lairs change in 3D (Minutemen garrison present, flag and camp
+  like a checkpoint set, vanilla enemies kept from respawning while we hold it)?
+- (2026-11-08) Placeholder icons drawn by code until the artist's arrive (bends
+  the "art is human" rule), or plain colour boxes?
+- (2026-11-08) Which Gunner overhaul / rename mods to check for compatibility
+  (send names; a mod that moves the Gunner base can use a `skipWith` gate).
 - The Institute counts as hostile whenever its faction is the player's enemy,
   which may be early in the game (round 4).
 
