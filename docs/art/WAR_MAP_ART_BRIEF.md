@@ -63,7 +63,7 @@ on the paper map.
 
 | File | Size | What |
 |---|---|---|
-| `map_base.png` | 2048 x 2048 | The whole Commonwealth as a paper planning map: coast, rivers (the Charles, the Mystic), main roads and highways, towns as simple blocks, the Glowing Sea area in the south-west. No labels. Not transparent. |
+| `map_base.png` | 2048 x 2048 | The whole Commonwealth as a paper planning map: coast, rivers (the Charles, the Mystic), main roads and highways, towns as simple blocks, the Glowing Sea area in the south-west. Land kept light and plain (the mod paints territory colours over it); water clearly different. No labels, no borders. Not transparent. |
 | `map_frame.png` | 2048 x 2048 | A frame / border for the map (worn edge, corner marks, compass rose in a corner). Transparent centre. |
 | `paper_panel.png` | 512 x 1024 | A plain paper or clipboard panel for a side list (legend, orders). Not transparent. |
 
@@ -78,10 +78,19 @@ on the paper map.
 
 ### 3. Territory and frontline (priority 3)
 
+The territory works like a grand-strategy map: the Commonwealth is cut into many
+small **provinces**, each filled flat with its owner's colour, with a darker
+border between owners. When our army pushes in, provinces turn blue one by one;
+when we pull back, the enemy colour flows back in. **The mod draws the provinces
+itself** (their shapes and colours change during play), so please do **not**
+draw province borders or territory colours on `map_base.png`. We only need
+textures that make the flat colour look hand-made:
+
 | File | Size | What |
 |---|---|---|
-| `territory_fill.png` | 512 x 512 | A soft round patch of grease-pencil shading, **white/grey only** (we tint it with the faction colour in the mod). Fades out at the edge. |
-| `territory_hatch.png` | 512 x 512 | Same, but hatched lines instead of solid shading (for "contested / under attack"). White/grey only. |
+| `territory_texture.png` | 512 x 512 | A grease-pencil / printed-ink texture laid over the flat territory colour. Repeats on all four sides without a seam. **White/grey only** (we tint it). |
+| `territory_hatch.png` | 512 x 512 | Diagonal hatching that repeats without a seam, laid over a province being fought over. White/grey only. |
+| `border_segment.png` | 512 x 32 | The border line between two owners, repeating left to right without a seam (a slightly uneven ink line). White/grey only. |
 | `frontline_segment.png` | 512 x 64 | A piece of frontline that repeats left to right without a seam (a hand-drawn military line, e.g. line with small teeth or barbed marks). White/grey only. |
 | `arrow_attack.png` | 256 x 256 | A bold attack arrow pointing right (we rotate it). White/grey only. |
 | `arrow_retreat.png` | 256 x 256 | A dashed or broken arrow pointing right, for a retreat. White/grey only. |
