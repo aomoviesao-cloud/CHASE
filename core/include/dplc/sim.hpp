@@ -171,6 +171,11 @@ enum class EventType : std::uint8_t {
     EnemySpyCaught,       // counter-intelligence caught one of theirs
     DailyReport,          // once a game day: the game layer shows dailyReport()
     FrontOrder,           // a front commander sent an army: battle 0, caravan = the march
+    // 2026-11-11 (save v19, war3.cpp)
+    EnemyRelief,          // a relief army for battle: zone = where it comes from, ours = its men,
+                          // flag = arrived (false: seen on its way, holdHours = time to arrive)
+    FeintRevealed,        // the attack on node/zone was a feint: the real one hits here
+                          // (zone or node); note says where
 };
 
 // Ranks (owner's decision 2026-11-11): notable soldiers rise by surviving and winning.
@@ -460,6 +465,25 @@ public:
     void setAutoGarrison(bool on) { autoGarrison_ = on; }
     bool autoGarrison() const { return autoGarrison_; }
 
+    // ----- relief armies, feints, quartermaster (war3.cpp, save v19) -----
+    // Enemy men on their way to a battle (relief not yet arrived).
+    double reliefOnWay(std::uint32_t battle) const;
+    // Share (0..1) of a sector's men away helping elsewhere.
+    double reliefAway(int zone) const;
+    // The attack keyed like rollEnemyPlan (zone, or 100000 + settlement node) is a
+    // feint: 0 no, 1 yes, 2 yes and our scouts saw through it.
+    int feintAt(int key) const;
+    // How readily a faction feints at us (0..1): rises each time we take the bait.
+    double feintBait(const std::string& faction) const;
+    // Quartermaster: supply runs to the arsenal on their own (off on a new install).
+    void setQuartermaster(bool on) { quartermaster_ = on; }
+    bool quartermaster() const { return quartermaster_; }
+    // Origins (settlement node ids) whose run is due now, safest road first; the game
+    // layer packs and dispatches each (Dispatch to Balance::artilleryNode). Empty
+    // most of the time; at most once per run interval.
+    std::vector<std::string> nextSupplyRuns();
+    GameHours nextSupplyRunAt() const { return nextSupplyRun_; }
+
     // ----- provinces (war2.cpp; the War Map's layer) -----
     // A grid of Balance::provinceSide x provinceSide cells over the map; each cell's
     // owner: -1 nobody, 0 us, 1 + zone index of the enemy sector holding it.
@@ -662,7 +686,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 18;  // 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 19;  // 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -711,6 +735,19 @@ private:
     void stepFronts(double dt);
     void stepProvinces(double dt);
     void initProvinces();
+    // war3.cpp
+    void saveV19(ByteWriter& w) const;
+    bool loadV19(ByteReader& r);
+    void resetV19();
+    void stepV19(double dt);              // relief armies, feints come due
+    void battleStartedV19(Battle& b);     // a feint's attackers are quick to break
+    void battleEndedV19(const Battle& b); // relief armies go home
+    // An attack about to be announced on `key` (zone or 100000 + node): maybe it is a
+    // feint; returns x attack power (feintPower if so, else 1).
+    double planFeint(const std::string& faction, int key, int fromZone, Vec2 pos);
+    void tookBait(int key);               // the player answered the attack on key
+    void stepRelief(double dt);
+    void stepFeints();
     void usePlan(Battle& b, BattlePlan plan);
     // The battle an order would start (troops clamped to the pools), or nothing.
     std::optional<Battle> assaultBattle(int zone, double minutemen, double synths, BattlePlan plan) const;
@@ -779,6 +816,31 @@ private:
     int provinceSide_ = 0;
     std::vector<std::int16_t> provinces_;
     Vec2 provinceMin_, provinceMax_;
+    // v19 (war3.cpp)
+    struct ReliefArmy {
+        std::uint32_t battle = 0;
+        int fromZone = -1;
+        double troops = 0.0;
+        double share = 0.0;      // of its sector's men
+        GameHours arrive = 0.0;
+        bool arrived = false;
+        bool seen = false;       // announced on its way
+    };
+    std::vector<ReliefArmy> reliefs_;
+    struct FeintPlan {
+        std::string faction;
+        int fakeKey = -1;        // zone, or 100000 + settlement node
+        int realKey = -1;
+        int fromZone = -1;       // the sector that strikes
+        GameHours realAt = 0.0;
+        bool known = false;      // our scouts saw through it
+        bool baited = false;     // the player (or his men) answered the feint
+    };
+    std::vector<FeintPlan> feints_;
+    std::vector<std::pair<std::string, double>> feintBait_;  // faction -> 0..1
+    bool quartermaster_ = false;
+    GameHours nextSupplyRun_ = 0.0;
+    bool feintsOff_ = false;  // while the real strike after a feint starts (not saved)
     int recruitSettlements_ = 0;
     double recruitBonus_ = 0.0;
     double synths_ = 0.0;

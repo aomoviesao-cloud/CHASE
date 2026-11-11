@@ -113,6 +113,8 @@ int EVENT_SPY_CAUGHT = 37 Const
 int EVENT_ENEMY_SPY_CAUGHT = 38 Const
 int EVENT_DAILY_REPORT = 39 Const
 int EVENT_FRONT_ORDER = 40 Const
+int EVENT_ENEMY_RELIEF = 41 Const     ; relief armies, feints (2026-11-11)
+int EVENT_FEINT_REVEALED = 42 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
@@ -290,6 +292,7 @@ Event OnTimer(int aiTimerID)
     CheckOccupied()
     CheckDefense()
     CheckAutoCheckpoint()
+    CheckSupplyRuns()
     CheckCheckpointSet()
     CheckMarchers()
     CheckHeldSectors()
@@ -368,7 +371,7 @@ Function ProcessEvents()
             OnPostEvent(i, type)
         elseif type == EVENT_ZONE_REINFESTED
             Debug.Notification(DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i)) + ": the " + DPLC:Plugin.EventFaction(i) + " are back.")
-        elseif type >= EVENT_SOLDIER_PROMOTED && type <= EVENT_FRONT_ORDER
+        elseif type >= EVENT_SOLDIER_PROMOTED && type <= EVENT_FEINT_REVEALED
             OnWar2Event(i, type)
         elseif type == EVENT_MARCH_ARRIVED
             string place = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
@@ -1971,7 +1974,39 @@ Function OnWar2Event(int i, int aiType)
         endif
     elseif aiType == EVENT_FRONT_ORDER
         Debug.Notification(note)
+    elseif aiType == EVENT_ENEMY_RELIEF
+        Debug.Notification(note)
+        if DPLC:Plugin.EventFlag(i) && DPLC:Plugin.EventBattle(i) == Battle3DId && Battle3DId > 0
+            SpawnRelief3D(DPLC:Plugin.EventZone(i), DPLC:Plugin.EventOurs(i))
+        endif
+    elseif aiType == EVENT_FEINT_REVEALED
+        Debug.Notification(note)
     endif
+EndFunction
+
+; A relief army reaches the battle the player fights in 3D: it comes in from the side
+; of the sector that sent it, out of sight, and joins the enemy group.
+Function SpawnRelief3D(int aiFromZone, float afMen)
+    if !Battle3DMarker || Enemy3DBroken
+        return
+    endif
+    int count = Math.Ceiling(afMen)
+    int cap = DPLC:Plugin.Battle3DMax() / 2
+    if cap < 2
+        cap = 2
+    endif
+    if count > cap
+        count = cap
+    endif
+    float side = Utility.RandomFloat(0.0, 360.0)
+    float[] from = DPLC:Plugin.ZonePosition(aiFromZone)
+    if from.Length >= 2
+        side = HeadingOf(from[0] - Battle3DMarker.GetPositionX(), from[1] - Battle3DMarker.GetPositionY())
+    endif
+    Actor[] relief = SpawnGroup(Battle3DMarker, Battle3DFaction, count, side, 2500.0, 3200.0, Game.GetPlayer(), Enemy3D.Length)
+    AddAll(Enemy3D, relief)
+    Battle3DEnemy += afMen
+    Debug.Notification("Enemy reinforcements coming in!")
 EndFunction
 
 Function OnWarEvent(int i, int aiType)
@@ -3308,7 +3343,98 @@ Function HoloCommandPage(int aiItem)
         else
             ShowSpyOrder("Refused: no free agent, or not a valid target.")
         endif
+    elseif aiItem == 9
+        DPLC:Plugin.SetQuartermaster(!DPLC:Plugin.QuartermasterOn())
+        string arsenal = DPLC:Plugin.NodeName(DPLC:Plugin.ArsenalNode())
+        if DPLC:Plugin.QuartermasterOn()
+            float[] info = DPLC:Plugin.SupplyRunInfo()
+            string text = "QUARTERMASTER: ON\nSupply runs to " + arsenal + " by\nthemselves, from the settlements\nwith the safest roads.\n"
+            text += "They take food, water and aid\nfrom the workbench, never weapons,\narmor or ammo.\n"
+            if info.Length >= 4
+                text += "Kept at home: " + ((info[1] * 100.0) as int) + "% of each item.\n"
+                text += "Escort: " + (info[0] as int) + " soldiers per run.\n"
+                text += "Arsenal supplies now: " + (info[3] as int)
+            endif
+            Debug.MessageBox(text)
+        else
+            Debug.MessageBox("QUARTERMASTER: OFF\nSend supplies to " + arsenal + "\nwith a convoy crate yourself.")
+        endif
     endif
+EndFunction
+
+; ---------------------------------------------------------------- quartermaster
+; Owner's decision 2026-11-11: the General does not haul crates. Every tick; the plugin
+; names the settlements whose run to the arsenal is due (about every two days). Each
+; packs the food, water and aid in its workbench above the share kept at home and
+; sends it with a small escort; the run can be ambushed like any convoy.
+Function CheckSupplyRuns()
+    string[] origins = DPLC:Plugin.NextSupplyRuns()
+    if origins.Length == 0
+        return
+    endif
+    string arsenal = DPLC:Plugin.ArsenalNode()
+    float[] info = DPLC:Plugin.SupplyRunInfo()
+    if info.Length < 4 || arsenal == ""
+        return
+    endif
+    int sent = 0
+    int i = 0
+    while i < origins.Length
+        int id = SendSupplyRun(origins[i], arsenal, info[0], info[1])
+        if id > 0
+            sent += 1
+            Debug.Notification("Quartermaster: convoy #" + id + " from " + DPLC:Plugin.NodeName(origins[i]) + " to " + DPLC:Plugin.NodeName(arsenal) + ".")
+        endif
+        i += 1
+    endwhile
+    if sent == 0
+        DPLC:Plugin.NoteDiagnostic("Quartermaster: " + origins.Length + " runs due, nothing to send (empty workbenches or no escort)")
+    endif
+EndFunction
+
+; Packs and dispatches one run. The convoy id, or <= 0 (the items go back).
+int Function SendSupplyRun(string asOrigin, string asArsenal, float afEscort, float afKeep)
+    ObjectReference bench = NodeRef(asOrigin)
+    if !bench
+        return 0
+    endif
+    Form[] stock = bench.GetInventoryItems()
+    Form[] items = new Form[0]
+    int[] counts = new int[0]
+    int i = 0
+    while i < stock.Length && items.Length < 120
+        Potion aid = stock[i] as Potion  ; food, drink and chems; never weapons, armor or ammo
+        if aid
+            int have = bench.GetItemCount(aid)
+            int take = have - Math.Ceiling(have * afKeep)
+            if take > 0
+                bench.RemoveItem(aid, take, true)
+                items.Add(aid)
+                counts.Add(take)
+            endif
+        endif
+        i += 1
+    endwhile
+    if items.Length == 0
+        return 0
+    endif
+    float troops = afEscort
+    if troops > DPLC:Plugin.Manpower()
+        troops = Math.Floor(DPLC:Plugin.Manpower())
+    endif
+    float bonus = DPLC:Plugin.RecruitBonus()
+    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, Game.GetPlayer().GetLevel(), bonus, 0.0)
+    float morale = DPLC:Plugin.EscortMorale(troops, 0.0, 0.0, 0.0, bonus, 0.0)
+    int brahmin = 1
+    int id = DPLC:Plugin.Dispatch("Supply run", asOrigin, asArsenal, 0, brahmin, power, items, counts, troops, 0.0, morale)
+    while id == -4 && brahmin < 4  ; over capacity: another pack animal
+        brahmin += 1
+        id = DPLC:Plugin.Dispatch("Supply run", asOrigin, asArsenal, 0, brahmin, power, items, counts, troops, 0.0, morale)
+    endwhile
+    if id <= 0
+        GiveToNode(asOrigin, items, counts)
+    endif
+    return id
 EndFunction
 
 Function RefreshSpyTargets()
@@ -4680,6 +4806,10 @@ Function ShowBattle(int aiBattle, string asNote)
     string last = DPLC:Plugin.BattleNote(aiBattle)
     if last != ""
         text += "Last hour: " + last + "\n"
+    endif
+    float relief = DPLC:Plugin.ReliefOnWay(aiBattle)
+    if relief >= 1.0
+        text += "Enemy help on its way: " + (relief as int) + " men\n"
     endif
     text += "New plan: " + DPLC:Plugin.PlanName(OrderBattlePlan) + "\n"
     text += DPLC:Plugin.PlanBlurb(OrderBattlePlan) + "\n"

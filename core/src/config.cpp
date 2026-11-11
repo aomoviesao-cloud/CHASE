@@ -326,6 +326,27 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         out.provinceSide = std::clamp(j["provinceSide"].get<int>(), 4, 64);
     readNumber(j, "enemyGrowth", out.enemyGrowth, report);
     readNumber(j, "enemyGrowthMax", out.enemyGrowthMax, report);
+    if (j.contains("reliefAfterRounds") && j["reliefAfterRounds"].is_number_integer())
+        out.reliefAfterRounds = std::clamp(j["reliefAfterRounds"].get<int>(), 1, 48);
+    readNumber(j, "reliefShare", out.reliefShare, report);
+    readNumber(j, "reliefRange", out.reliefRange, report);
+    readNumber(j, "reliefSpeed", out.reliefSpeed, report, 100.0);
+    if (j.contains("reliefMax") && j["reliefMax"].is_number_integer())
+        out.reliefMax = std::clamp(j["reliefMax"].get<int>(), 0, 10);
+    readNumber(j, "feintPower", out.feintPower, report);
+    readNumber(j, "feintDelayHours", out.feintDelayHours, report);
+    readNumber(j, "feintRange", out.feintRange, report);
+    readNumber(j, "feintWarning", out.feintWarning, report);
+    readNumber(j, "supplyRunHours", out.supplyRunHours, report, 1.0);
+    readNumber(j, "supplyRunLow", out.supplyRunLow, report);
+    if (j.contains("supplyRunOrigins") && j["supplyRunOrigins"].is_number_integer())
+        out.supplyRunOrigins = std::clamp(j["supplyRunOrigins"].get<int>(), 1, 8);
+    readNumber(j, "supplyRunEscort", out.supplyRunEscort, report);
+    readNumber(j, "supplyRunKeep", out.supplyRunKeep, report);
+    out.reliefShare = std::clamp(out.reliefShare, 0.0, 0.9);
+    out.feintPower = std::clamp(out.feintPower, 0.05, 1.0);
+    out.feintWarning = std::clamp(out.feintWarning, 0.1, 1.0);
+    out.supplyRunKeep = std::clamp(out.supplyRunKeep, 0.0, 1.0);
     readNumber(j, "escortSoldierPower", out.escortSoldierPower, report);
     readNumber(j, "escortSynthPower", out.escortSynthPower, report);
     readNumber(j, "escortSettlerPower", out.escortSettlerPower, report);
@@ -520,6 +541,9 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "salvageWeapons", doc.salvageWeapons, report);
             readNumber(d, "salvageSupplies", doc.salvageSupplies, report);
             readNumber(d, "captives", doc.captives, report);
+            readNumber(d, "relief", doc.relief, report);
+            readNumber(d, "feint", doc.feint, report);
+            doc.feint = std::clamp(doc.feint, 0.0, 0.9);
             if (d.contains("plans") && d["plans"].is_array() && d["plans"].size() == doc.planWeights.size())
                 for (std::size_t k = 0; k < doc.planWeights.size(); ++k)
                     doc.planWeights[k] = d["plans"][k].is_number() ? std::max(0.0, d["plans"][k].get<double>()) : 0.0;

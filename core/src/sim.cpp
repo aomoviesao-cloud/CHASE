@@ -1089,6 +1089,7 @@ void LogisticsSim::emitZone(EventType type, int zone, bool flag) {
         const double defense = zoneDefense(zone);
         e.winChance = defense + z.attackPower > 0.0 ? defense / (defense + z.attackPower) : 0.0;
         rollEnemyPlan(z.faction, zone, z.center, e.note);  // war2.cpp
+        if (feintAt(zone) == 2) e.note = "Scouts: only a few of them. It may be a feint.";  // war3.cpp
     }
     emit(std::move(e));
 }
@@ -1105,6 +1106,19 @@ void LogisticsSim::startZoneAttack(int zone, double rateFactor) {
             break;
         }
     z.attackPower = z.strength * balance_.attackPerStrength * d.attackMult * rateFactor;
+    if (feintsOff_) {  // the real strike after a feint: less time to answer it (war3.cpp)
+        z.attackDeadline = now_ + (z.attackDeadline - now_) * balance_.feintWarning;
+    } else {           // or this one is the feint
+        int from = -1;
+        const auto& zones = threat_.zones();
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            const auto& o = zones[i];
+            if (o.playerHeld || o.skipped || o.activity <= 0.0 || o.faction != z.faction) continue;
+            if (from < 0 || distance(o.center, z.center) < distance(zones[static_cast<std::size_t>(from)].center, z.center))
+                from = static_cast<int>(i);
+        }
+        z.attackPower *= planFeint(z.faction, zone, from, z.center);
+    }
     emitZone(EventType::ZoneAttacked, zone);
 }
 
@@ -1144,6 +1158,7 @@ bool LogisticsSim::playerDefendsZone(int zone) {
     auto& z = zones[static_cast<std::size_t>(zone)];
     if (!z.underAttack) return false;
     z.playerDefending = true;
+    tookBait(zone);  // war3.cpp: if it was a feint, he fell for it
     return true;
 }
 
@@ -1418,6 +1433,8 @@ void LogisticsSim::emitSettlement(EventType type, const SettlementState& s, bool
         const double defense = settlementDefense(s);
         e.winChance = defense + s.attackPower > 0.0 ? defense / (defense + s.attackPower) : 0.0;
         rollEnemyPlan(s.attacker, 100000 + static_cast<int>(s.node), e.pos, e.note);  // war2.cpp
+        if (feintAt(100000 + static_cast<int>(s.node)) == 2)  // war3.cpp
+            e.note = "Scouts: only a few of them. It may be a feint.";
     }
     emit(std::move(e));
 }
@@ -1437,6 +1454,10 @@ void LogisticsSim::startSettlementAttack(SettlementState& s, int zone) {
         }
     s.attackPower = z.strength * z.modifier * z.activity * (1.0 - z.suppression) * balance_.attackPerStrength *
                     balance_.doctrine(z.faction).attackMult * balance_.settlementAttackPower;
+    if (feintsOff_)  // the real strike after a feint (war3.cpp)
+        s.attackDeadline = now_ + (s.attackDeadline - now_) * balance_.feintWarning;
+    else
+        s.attackPower *= planFeint(z.faction, 100000 + static_cast<int>(s.node), zone, p);
     emitSettlement(EventType::SettlementAttacked, s);
 }
 
@@ -1601,6 +1622,7 @@ bool LogisticsSim::playerDefendsSettlement(const std::string& nodeId, bool prese
     SettlementState* s = findSettlement(nodeId);
     if (!s || !(s->underAttack || s->occupied)) return false;
     s->playerDefending = present;
+    if (present && s->underAttack) tookBait(100000 + static_cast<int>(s->node));  // war3.cpp
     return true;
 }
 
@@ -1727,6 +1749,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepCreatures(dt);
         stepBattles();
         stepV18(dt);  // roster, spies, fronts, provinces, daily report (war2.cpp)
+        stepV19(dt);  // relief armies, feints (war3.cpp)
     }
 }
 
@@ -2160,6 +2183,7 @@ std::uint32_t LogisticsSim::startBattle(Battle b) {
     b.nextRound = now_ + 1.0;
     usePlan(b, b.plan);
     battleStartedV18(b);  // named soldiers, the enemy's plan, leaks (war2.cpp)
+    battleStartedV19(b);  // a feint's attackers break quickly (war3.cpp)
     battles_.push_back(b);
     Battle& stored = battles_.back();
     emitBattle(EventType::BattleStarted, stored);
@@ -2321,6 +2345,7 @@ double LogisticsSim::reinforceBattle(std::uint32_t id, double minutemen) {
         b.minutemen += n;
         b.startMinutemen += n;
         b.morale = std::min(100.0, b.morale + balance_.reinforceMorale);
+        if (b.kind == BattleKind::ZoneDefense) tookBait(b.zone);  // war3.cpp
         return n;
     }
     return 0.0;
@@ -2380,7 +2405,7 @@ std::optional<Battle> LogisticsSim::assaultBattle(int zone, double minutemen, do
     b.artillery = artilleryAt(z.center);
     b.enemy = enemyTroops(z.strength * z.modifier * z.activity * (1.0 - z.suppression) *
                           balance_.attackPerStrength * balance_.doctrine(z.faction).attackMult) *
-              (1.0 - diversionAgainst(z.faction, zone));
+              (1.0 - diversionAgainst(z.faction, zone)) * (1.0 - reliefAway(zone));  // men away helping (war3.cpp)
     b.plan = plan;
     return b;
 }
@@ -2461,7 +2486,7 @@ std::optional<Battle> LogisticsSim::raidBattle(int zone, double minutemen, doubl
     b.supply = supplyAt(z.center);
     // Only the supply train and its guards: a third of the sector's strength.
     b.enemy = enemyTroops(z.strength * z.modifier * z.activity * balance_.attackPerStrength) / 3.0 *
-              (1.0 - diversionAgainst(z.faction, zone));
+              (1.0 - diversionAgainst(z.faction, zone)) * (1.0 - reliefAway(zone));
     b.plan = plan;
     return b;
 }
@@ -2674,6 +2699,7 @@ void LogisticsSim::takeZone(int zone, bool decisive) {
 
 void LogisticsSim::finishBattle(Battle& b) {
     battleEndedV18(b);  // xp, promotions, the fallen (war2.cpp)
+    battleEndedV19(b);  // relief armies go home (war3.cpp)
     const bool won = b.outcome == BattleOutcome::Won;
     auto& zones = threat_.zones();
     if (b.kind != BattleKind::Uprising && b.kind != BattleKind::Diversion) markTight(b.faction);  // a feint is no real fight
@@ -3006,6 +3032,7 @@ void LogisticsSim::reset() {
     supplies_ = balance_.armoryStartSupplies;
     lastSalvage_ = {};
     resetV18();
+    resetV19();
     recruitSettlements_ = 0;
     recruitBonus_ = 0.0;
     synths_ = 0.0;
@@ -3331,6 +3358,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     w.f64(weapons_);
     w.f64(supplies_);
     saveV18(w);
+    saveV19(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3757,6 +3785,7 @@ bool LogisticsSim::load(ByteReader& r) {
         supplies_ = std::max(0.0, supplies_);
     }
     if (version >= 18 && !loadV18(r)) return fail();
+    if (version >= 19 && !loadV19(r)) return fail();
 
     if (!r.ok()) return fail();
     return true;

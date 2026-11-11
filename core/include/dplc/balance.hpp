@@ -58,6 +58,11 @@ struct Doctrine {
     // Its plans when it attacks us (owner's decision 2026-11-11), weights by
     // EnemyPlan: assault, flank, swarm, siege, infiltrate. All 0 = assault only.
     std::array<double, 5> planWeights{1.0, 0.0, 0.0, 0.0, 0.0};
+    // Owner's decisions 2026-11-11 (war3.cpp). relief: chance per hour that one of
+    // its other sectors sends help to a battle we drag on (0 = never). feint: share
+    // of its attacks on us that are feints covering a real attack elsewhere.
+    double relief = 0.0;
+    double feint = 0.0;
 };
 
 // What a checkpoint costs and gives, by the danger of its site (owner's table
@@ -255,6 +260,32 @@ struct Balance {
     double garrisonFront = 8.0;
     double enemyGrowth = 0.5;
     double enemyGrowthMax = 3.0;
+    // Enemy relief armies (war3.cpp): after reliefAfterRounds rounds of our attack, a
+    // sector of the same faction within reliefRange may send reliefShare of its men
+    // (Doctrine::relief), marching at reliefSpeed units an hour; reliefMax per battle.
+    // While they are away their own sector is that much weaker.
+    int reliefAfterRounds = 3;
+    double reliefShare = 0.3;
+    double reliefRange = 40000.0;
+    double reliefSpeed = 12000.0;
+    int reliefMax = 2;
+    // Enemy feints (war3.cpp, Doctrine::feint): a small attack (feintPower of a real
+    // one, quick to break) on one place, then the real attack on another of ours
+    // within feintRange feintDelayHours later, with feintWarning of the usual time
+    // to answer it.
+    double feintPower = 0.3;
+    double feintDelayHours = 3.0;
+    double feintRange = 40000.0;
+    double feintWarning = 0.5;
+    // Quartermaster (war3.cpp): a supply run to the arsenal every supplyRunHours (or
+    // sooner when the arsenal's supplies fall under supplyRunLow), from up to
+    // supplyRunOrigins settlements, supplyRunEscort soldiers each; the game layer
+    // packs the origin workbench's food, water and aid above supplyRunKeep of it.
+    double supplyRunHours = 48.0;
+    double supplyRunLow = 60.0;
+    int supplyRunOrigins = 2;
+    double supplyRunEscort = 4.0;
+    double supplyRunKeep = 0.5;
 
     // Escorts: power per person, + per player level, Minutemen progress bonus
     // (x (1 + progressBonus x escortProgressBonus)), gear counted up to escortGearCap

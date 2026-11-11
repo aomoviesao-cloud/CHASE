@@ -4,6 +4,17 @@ Hello! Thank you for helping. This sheet lists every image we need for the **War
 Map**. Please make **one PNG per image**; we put them together in the mod
 ourselves, so you never need to draw the full screen.
 
+## Game icons first (owner's decision 2026-11-11)
+
+The War Map uses Fallout 4's own art wherever the game already has it: the Pip-Boy
+world map as the base, and the game's map-marker and Pip-Boy icons for settlements,
+bases and factions. The mod loads them from the game's own files when it runs; it
+does not copy or ship them. The code-drawn placeholders were removed.
+
+So **please wait before drawing anything below**. When the War Map is built we will
+check which of these images the game really lacks and send you a short list. Only
+those are needed, in the style and with the rules on this sheet.
+
 ## What the mod is (short)
 
 *Dynamic Faction Patrol & Logistics Commander* turns the player (the Minutemen

@@ -1,109 +1,114 @@
 # Dynamic Faction Patrol & Logistics Commander (DPLC)
 
-A Fallout 4 mod that turns supply lines into a real logistics war. Convoys travel
-on actual roads, carry real cargo, get ambushed in dangerous territory, radio for
-help — and if they fall, the raiders who took the cargo start using it. On top of
-that runs a territorial war: the Minutemen take sectors, the enemy strikes back,
-settlements fall and rise again.
+A Fallout 4 modification that adds a persistent simulation of supply logistics and
+territorial conflict to the Commonwealth. The simulation runs independently of the
+player's position; the game layer renders only the parts near the player (convoys,
+checkpoints, battles) and removes them again when they are no longer needed.
 
-In game the system is **C.H.A.S.E.** (*Convoy Handling And Supply Execution*), a
-pre-war field manual written by Gen. Constantine Chase during the Alaskan War, who
-would like you to know the acronym spelling his name is a coincidence.
+In game the system is presented as C.H.A.S.E., a pre-war Army field manual on a
+holotape. Its text is written by a hired writer, not generated.
 
-> **Status: in development, playable for testing.** Phase 1 (supply lines) works
-> in game; most of Phase 2 (the war) is built and being tested in game. Targets
-> Fallout 4 Anniversary Edition 1.11.x with F4SE. Road positions are still
-> placeholders, so the 3D parts (checkpoint sets, real map positions) come later.
+**Status:** in development. Targets Fallout 4 Anniversary Edition 1.11.x with F4SE
+0.7.x (Address Library). Parts of it have been verified in game; the current state of
+each feature is kept in [`docs/PHASE2_DESIGN.md`](docs/PHASE2_DESIGN.md) ("Status").
 
-## Features
+## Design
 
-### Supply lines (Phase 1)
-- **Road network, not straight lines.** Convoys path-find over junctions, bridges
-  and roads, and planners avoid dangerous roads when a detour is worth it.
-- **Threat (C.H.A.S.E. Threat Index 0–5)** per road segment from hostile sectors.
-- **Real cargo.** Ammo, weapons, armor, aid and materials with real weights and
-  Brahmin / robot carry limits. Sent from a buildable **convoy crate** in any
-  settlement; delivered into the destination's workbench.
-- **Escorts** of Minutemen, synths or settlers, with morale.
-- **Ambush + SOS.** Map marker, red flare and radio call (green flare when the
-  attack is beaten off); how long the convoy holds depends on your distance and
-  the escort's real gear.
-- **Raided gear is used against you.** Stolen cargo goes to the lair that took it.
-- **Checkpoints** on bridges and crossroads lower threat on nearby roads.
+The mod has three layers:
 
-### The war (Phase 2)
-- **Sectors** held until retaken, a frontline, and **faction doctrine** (raiders,
-  gunners, super mutants fight differently). Quest factions (Brotherhood,
-  Railroad, Institute) join or fade with the story.
-- **Minutemen manpower** recruited from your settlements; garrisons; field
-  commanders (Preston Garvey, Ronnie Shaw) and artillery after Old Guns.
-- **Battles in rounds** with nine plans (flank, siege, barrage, night raid...);
-  the enemy learns plans you overuse, and a familiar trick backfires.
-- **Counterattacks:** defend or withdraw; fight it yourself in 3D if you get
-  there in time.
-- **Occupied settlements** (in our system only; the workshop and settlers stay
-  yours): they show as `<Name> - OCCUPIED` on the Pip-Boy map. Liberate them by
-  an ordered assault or in person; during the fight the settlers are locked up
-  and may break out. Settlers also **rise up** on their own; a crushed uprising
-  is punished.
-- **Lairs taken by an assault** are found swept of their fighters when you walk
-  in; named characters are left alone.
-- **The C.H.A.S.E. holotape:** order assaults, raids and liberations (the target
-  shows on the Pip-Boy map, with a win estimate before you send anyone), steer
-  battles under way, read reports.
+1. **Simulation (`core/`)**: a self-contained C++20 library with no game headers.
+   It owns all state, advances in fixed steps (at most 0.25 game hours) with a
+   seeded random generator, and is covered by unit tests.
+2. **Game bridge (`plugin/`)**: an F4SE DLL built on CommonLibF4. It stores the
+   simulation in the F4SE co-save, exposes it to Papyrus as native functions and
+   performs the few operations Papyrus cannot (scanning loaded cells to place
+   checkpoints, renaming map markers, finding actors inside a location).
+3. **Scripts (`papyrus/`)**: a quest script that synchronises the game clock with
+   the simulation, reacts to its events and spawns or removes actors and objects
+   near the player.
 
-### Under the hood
-- **Save-safe.** The simulation lives in C++ and the F4SE co-save; spawned actors
-  are deleted; no Papyrus arrays piling up. Anniversary Edition (1.11.x) via
-  Address Library; Old-Gen and Next-Gen builds planned.
+Static data lives in JSON (`data/DPLC/`): the road graph, faction sectors, balance
+values and name lists. No vanilla record is edited; other mods are detected at run
+time.
+
+## Models
+
+**Road network.** Nodes are the game's own map markers, read from `Fallout4.esm`
+(`tools/esm/`), plus a few bridges measured in game. Routes are found with A* on a
+cost of length weighted by threat, so planners take a detour when a road is
+dangerous enough.
+
+**Threat.** Each faction sector is an influence zone (centre, radius, strength,
+activity). The threat on a road segment is derived from the zones it crosses and is
+reduced by checkpoints. Ambushes follow a hazard rate per hour that depends on the
+threat level, time of day (for creatures) and the faction's memory of that road.
+
+**Convoys.** Cargo consists of real item forms with their weights; carrier capacity
+limits a convoy. A convoy under attack holds for a time derived from the player's
+travel time to it and the escort's chance of winning. A convoy that is overrun
+transfers its cargo to the attacking lair, where it later equips the enemy.
+
+**Territory.** Sectors change hands when their lair is cleared or an assault
+succeeds. Held sectors are counterattacked at a rate that depends on the frontline
+and on faction doctrine (e.g. organised retreat for Gunners, scattering for
+raiders). A 32 x 32 province grid follows the frontline for map display.
+
+**Battles.** Off-screen battles are resolved in hourly rounds. Each side inflicts
+losses proportional to its effective power (troops x plan modifiers x supply x
+morale); morale falls with losses and a side below the rout threshold breaks.
+Enemies learn plans that are used often against them, and a familiar trick
+backfires. Organised factions may send relief from neighbouring sectors when an
+attack lasts, and may feint at one target before striking another. When the
+player is present, the battle is fought in 3D and the result is written back.
+
+**Army.** Manpower is recruited from owned settlements up to a cap per settlement;
+enemy strength scales with the size of the player's army. Weapons and supplies are
+held in an arsenal, consumed in battle and replenished by convoys and salvage.
+Named soldiers gain rank with experience; spies, a front commander, automatic
+garrisons and a quartermaster let the player delegate.
 
 ## Repository layout
 
-| Path | What |
+| Path | Contents |
 |---|---|
-| `core/` | Pure C++20 simulation (no game headers) + unit tests + `dplc_cli` |
-| `plugin/` | F4SE DLL (CommonLibF4): co-save, Papyrus natives |
-| `papyrus/` | `.psc` scripts |
+| `core/` | Simulation library, unit tests (`dplc_core_tests`), data validator and test driver (`dplc_cli`) |
+| `plugin/` | F4SE DLL (CommonLibF4 as a git submodule, built with xmake) |
+| `papyrus/` | Papyrus sources; the native interface is `DPLC:Plugin` |
 | `esp/` | Backup of `DPLC.esp` (made in the Creation Kit) and its compiled fragments |
-| `data/DPLC/` | `roads.json`, `zones.json`, `balance.json` (**road positions are placeholders**) |
-| `docs/` | Design documents, Creation Kit guide, testing, C.H.A.S.E. text |
-| `assets/icons/` | Quest/HUD icons (SVG) |
+| `data/DPLC/` | `roads.json`, `zones.json`, `balance.json`, `names.json` and placement data |
+| `docs/` | Design documents, Creation Kit setup, test levels, holotape text |
+| `tools/` | Scripts that read `Fallout4.esm` to extract map markers and placement data |
 
-## Build and test the core (any OS)
+## Building
+
+Core library and tests (any OS with CMake and a C++20 compiler):
 
 ```bash
 cmake -S core -B core/build
-cmake --build core/build
-./core/build/dplc_core_tests
-./core/build/dplc_cli data/DPLC sanctuary castle 24
+cmake --build core/build --config Release
+./core/build/Release/dplc_core_tests
+./core/build/Release/dplc_cli data/DPLC
 ```
 
-`dplc_cli` validates the data files, prints the terminal reports and simulates a
-test convoy, so road and balance changes can be checked without launching the game.
+`dplc_cli` validates the data files and prints the terminal reports, so changes to
+roads or balance values can be checked without starting the game.
 
-Building the DLL: see [`plugin/README.md`](plugin/README.md).
-Creation Kit setup: see [`docs/CK_SETUP.md`](docs/CK_SETUP.md).
-Design: see [`docs/DESIGN.md`](docs/DESIGN.md) and [`docs/PHASE2_DESIGN.md`](docs/PHASE2_DESIGN.md).
-Testing: see [`docs/TESTING.md`](docs/TESTING.md).
+The DLL and Papyrus scripts: see [`plugin/README.md`](plugin/README.md). Creation Kit
+steps: [`docs/CK_SETUP.md`](docs/CK_SETUP.md). Test procedure:
+[`docs/TESTING.md`](docs/TESTING.md).
 
-## Compatibility goals
+## Compatibility
 
-Unofficial Fallout 4 Patch, We Are The Minutemen, You and What Army 2, Addictol and
-Sim Settlements 2 — by never editing vanilla records and detecting other mods at
-runtime. See the design doc.
+Designed to load alongside the Unofficial Fallout 4 Patch, We Are The Minutemen, You
+and What Army 2, Addictol and Sim Settlements 2. Sectors that another mod takes over
+(for example Gunners Plaza with Sim Settlements 2 Chapter 2) are switched off when
+that mod's file is present. All simulation state is kept in the co-save, and every
+actor the mod spawns is deleted when it is no longer needed, so the mod does not grow
+the save file.
 
-## Roadmap
+## Documentation
 
-Done or being tested: supply lines, the war layer, escorts, quest factions,
-battles in rounds, occupied settlements and uprisings, the holotape.
-
-Next, in this order (details in [`docs/PHASE2_DESIGN.md`](docs/PHASE2_DESIGN.md)):
-1. Checkpoints the Minutemen build by themselves
-2. Smarter enemies in 3D (combat styles, squads, Gunner tactics)
-3. Enemies that answer your plans
-4. Unrest and revolution; the army supports uprisings
-5. Creeping barrage
-6. Vertibirds (after the Brotherhood falls)
-
-Also planned: more sectors and factions (feral ghouls, mirelurks, deathclaws,
-the Forged), real road positions captured in game, a map-based order screen.
+- [`docs/DESIGN.md`](docs/DESIGN.md): architecture and phases
+- [`docs/PHASE2_DESIGN.md`](docs/PHASE2_DESIGN.md): the war layer, decisions and status
+- [`docs/SOS_HOLD_TIME.md`](docs/SOS_HOLD_TIME.md): how long a convoy holds under attack
+- [`docs/CHASE_TERMINAL.md`](docs/CHASE_TERMINAL.md): holotape text

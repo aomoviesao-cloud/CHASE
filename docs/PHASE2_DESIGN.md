@@ -797,7 +797,9 @@ Proposed, the owner liked them; to be written up with numbers for the team:
   Garrison box (-10/-1/+1/+10/All/None/Next place/Done). After part J:
   QUEST_VERSION 6.
 - Placeholder War Map images by code (`tools/art/placeholders.py` ->
-  art/placeholder/, owner's OK), same names as the art brief.
+  art/placeholder/, owner's OK), same names as the art brief. Removed later the
+  same day (owner: they looked machine-made): the War Map will use the game's own
+  Pip-Boy map and icons, loaded at run time; the artist draws only what is missing.
 - Gunners Plaza still listed with SS2 Chapter 2/3 (seen 2026-11-10): the log
   showed no gate line; diagnostics added (DPLC.log "Mod gates: n"), cause not found.
 
@@ -848,6 +850,39 @@ Proposed, the owner liked them; to be written up with numbers for the team:
 - Holotape: CK part K (Command menu: morning report, named soldiers, army and
   arsenal, front commander, automatic garrisons, spy mission/target/send);
   console `cgf "DPLC:HoloMenu.Run" 7 <n>` until then.
+
+### Built 2026-11-11, third batch: relief armies, feints, quartermaster (save v19, core/src/war3.cpp), not yet seen in game
+Owner's questions that day: does a Gunner sector get help when our attack drags on;
+do enemies feint; does the General have to haul supplies himself.
+- **Relief armies**: after `reliefAfterRounds` (3) rounds of our assault or
+  liberation, another sector of the same faction within `reliefRange` (40000) may
+  send `reliefShare` (30%) of its men (doctrine `relief`: chance per hour; Gunners
+  0.25, Brotherhood 0.3, super mutants 0.1, raiders 0.08, the Forged 0.05,
+  creatures never), at most `reliefMax` (2) per battle, marching `reliefSpeed`
+  (12000/h). A manned post of ours within 10000 of the sending sector, or recon on
+  it, sees them leave ("Scouts: ..."); on arrival they join the battle (+morale) and,
+  in 3D, come in from that sector's side. While they are away their own sector is
+  that much weaker (our assaults and raids there meet fewer men). The Battle page
+  shows "Enemy help on its way".
+- **Enemy feints** (doctrine `feint`: Gunners 0.3, Brotherhood 0.25; raiders,
+  mutants and creatures never): an attack announced as usual but with
+  `feintPower` (30%) of the men and low morale (they shoot a while and fall back);
+  `feintDelayHours` (3) later the real attack hits another sector of ours (taken
+  from that faction) or a settlement within `feintRange`, with `feintWarning` (50%)
+  of the usual time to answer. Their spies help them pick our weakest place.
+  Seen through with a manned post near the feint or recon on the striking sector
+  ("Scouts: only a few of them. It may be a feint."). Otherwise automatic
+  garrisons take the bait: half the real target's garrison goes to the feint.
+  **They learn**: going there in person, answering Defend or sending reinforcements
+  to the feint makes the next feint likelier (+0.15), ignoring it less likely (-0.1).
+- **Quartermaster** (holotape Command item 9, CK part K; off on a new install):
+  about every `supplyRunHours` (48), sooner when the arsenal's supplies fall under
+  `supplyRunLow` (60), up to `supplyRunOrigins` (2) settlements with the safest
+  roads to the arsenal (The Castle) each send a convoy with `supplyRunEscort` (4)
+  soldiers. It packs the workbench's food, drink and chems (Potion forms) above
+  `supplyRunKeep` (50%) of each stack; weapons, armor and ammo are never taken. The
+  convoy is a normal one: it can be ambushed and raised by SOS, and its cargo feeds
+  the arsenal on delivery.
 
 ## Open questions for the owner
 - (2026-11-08) Which Gunner overhaul / rename mods to check for compatibility

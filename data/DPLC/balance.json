@@ -46,6 +46,31 @@
   "manpowerPerSettlementCap": 40,
   "enemyGrowth": 0.5,
   "enemyGrowthMax": 3.0,
+  // Enemy relief armies (owner's decision 2026-11-11): after reliefAfterRounds rounds
+  // of our attack, another sector of theirs within reliefRange may send reliefShare of
+  // its men (doctrine "relief": chance per hour), reliefSpeed units an hour, at most
+  // reliefMax per battle. Their own sector is that much weaker while they are away.
+  "reliefAfterRounds": 3,
+  "reliefShare": 0.3,
+  "reliefRange": 40000,
+  "reliefSpeed": 12000,
+  "reliefMax": 2,
+  // Enemy feints (doctrine "feint": share of attacks): a small attack (feintPower of a
+  // real one) on one place, the real one on another of ours within feintRange
+  // feintDelayHours later, with feintWarning of the usual time to answer it.
+  "feintPower": 0.3,
+  "feintDelayHours": 3,
+  "feintRange": 40000,
+  "feintWarning": 0.5,
+  // Quartermaster: a supply run to the arsenal every supplyRunHours (sooner when its
+  // supplies fall under supplyRunLow) from up to supplyRunOrigins settlements with
+  // supplyRunEscort soldiers each; it packs the workbench's food, water and aid above
+  // supplyRunKeep of each stack (weapons, armor and ammo are never taken).
+  "supplyRunHours": 48,
+  "supplyRunLow": 60,
+  "supplyRunOrigins": 2,
+  "supplyRunEscort": 4,
+  "supplyRunKeep": 0.5,
   // Fighters per side in a 3D battle (losses are scaled to the real numbers). 12 is
   // safe; strong PCs can go up to 25 (Fallout 4's combat AI is heavy).
   "battle3DMax": 12,
@@ -287,10 +312,14 @@
   // swarm, siege, infiltration] (owner's decisions 2026-11-11).
   "doctrine": {
     "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8,
-                     "salvageWeapons": 8, "salvageSupplies": 40, "captives": 2, "plans": [0.4, 0.1, 0.4, 0, 0.1]},
+                     "salvageWeapons": 8, "salvageSupplies": 40, "captives": 2, "plans": [0.4, 0.1, 0.4, 0, 0.1],
+                     "relief": 0.08},
     "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2,
                      "postsCalm": 2, "postsTight": 4, "postScuttle": 0.5,
-                     "salvageWeapons": 15, "salvageSupplies": 60, "captives": 3, "plans": [0.3, 0.35, 0.1, 0.15, 0.1]},
+                     "salvageWeapons": 15, "salvageSupplies": 60, "captives": 3, "plans": [0.3, 0.35, 0.1, 0.15, 0.1],
+                     "relief": 0.25, "feint": 0.3},
+    // Only when the Brotherhood is our enemy (quest factions); the rest is built in.
+    "brotherhood":  {"relief": 0.3, "feint": 0.25},
     // Creatures (owner's decisions 2026-10-31): infestation 1 = no counterattacks or
     // posts, cargo stays on the road, a taken sector creeps back at driftPerDay unless
     // a post of ours stands in it; nightMult: ambushes at night; growthPerDay: nests
@@ -303,9 +332,10 @@
                      "infestation": 1, "nightMult": 1.5, "roaming": 1},
     "forged":       {"residual": 0.3, "routResidual": 0.3, "attackPerDay": 0.15, "attackMult": 1.3, "learning": 0.3,
                      "burnShare": 0.5, "salvageWeapons": 8, "salvageSupplies": 30, "captives": 2,
-                     "plans": [0.5, 0.1, 0.3, 0, 0.1]},
+                     "plans": [0.5, 0.1, 0.3, 0, 0.1], "relief": 0.05},
     "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5,
-                     "salvageWeapons": 6, "salvageSupplies": 20, "captives": 2, "plans": [0.6, 0, 0.4, 0, 0]}
+                     "salvageWeapons": 6, "salvageSupplies": 20, "captives": 2, "plans": [0.6, 0, 0.4, 0, 0],
+                     "relief": 0.1}
   },
   "maxStepHours": 0.25,
 

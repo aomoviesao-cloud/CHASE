@@ -678,7 +678,8 @@ new property).
 
 One new menu (owner's decisions 2026-11-11). You can do it together with J (same
 CK session). No quest change. Until it is done the console runs the same:
-`cgf "DPLC:HoloMenu.Run" 7 1` (morning report) ... `7 8` (send the agent).
+`cgf "DPLC:HoloMenu.Run" 7 1` (morning report) ... `7 8` (send the agent),
+`7 9` (quartermaster on/off).
 
 ### K1. Command menu (Terminal record) — page 7
 Like J2:
@@ -696,6 +697,10 @@ Like J2:
 | 6 | `Spy mission: next kind` | `DPLC:HoloMenu.Run(7, 6)` |
 | 7 | `Spy target: next` | `DPLC:HoloMenu.Run(7, 7)` |
 | 8 | `Send the agent` | `DPLC:HoloMenu.Run(7, 8)` |
+| 9 | `Quartermaster: on/off` | `DPLC:HoloMenu.Run(7, 9)` |
+
+Item 9 was added 2026-11-11 (quartermaster). If you already made this menu with 8
+items, just add item 9 at the end.
 
 ### K2. Link it from the main menu
 1. Open **`DPLC_HolotapeMain`** → **Menu Items** → right-click → **New** at the end

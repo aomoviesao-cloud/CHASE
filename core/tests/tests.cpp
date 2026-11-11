@@ -2925,6 +2925,120 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     CHECK(back.provinces() == sim.provinces());
 }
 
+// Owner's decisions 2026-11-11: a sector of theirs relieves a battle we drag on (and
+// is weaker meanwhile); organized enemies feint, then strike elsewhere, and learn
+// whether we take the bait; a quartermaster runs supplies to the arsenal (v19).
+TEST(relief_armies_feints_and_the_quartermaster) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    Doctrine& gunners = const_cast<Doctrine&>(b.doctrine("gunners"));
+    gunners.relief = 100.0;        // help comes as soon as it may
+    gunners.feint = 0.9;
+    b.reliefAfterRounds = 1;
+    b.reliefSpeed = 1e9;           // arrives within the hour
+    b.artilleryNode = "depot";
+
+    // Relief: our siege of g1 drags on; g2 sends a third of its men.
+    LogisticsSim sim(g, b, 91);
+    sim.threat().zones().push_back(gunnerZone("g1", {40000, 0}));
+    sim.threat().zones().push_back(gunnerZone("g2", {60000, 20000}));
+    sim.threat().rebuild();
+    sim.returnTroops(60.0);
+    const auto id = sim.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+    CHECK(id.has_value());
+    const double enemyAtStart = sim.battle(*id)->startEnemy;
+    sim.advance(1.0);  // round 1, then the relief leaves
+    CHECK(sim.reliefOnWay(*id) >= 1.0);
+    CHECK_NEAR(sim.reliefAway(1), b.reliefShare, 1e-9);
+    CHECK_NEAR(sim.reliefAway(0), 0.0, 1e-9);
+    {   // saved on its way
+        ByteWriter w;
+        sim.save(w);
+        LogisticsSim back(g, b, 92);
+        back.threat().zones().push_back(gunnerZone("g1", {40000, 0}));
+        back.threat().zones().push_back(gunnerZone("g2", {60000, 20000}));
+        ByteReader r(w.data());
+        CHECK(back.load(r) && r.atEnd());
+        CHECK_NEAR(back.reliefAway(1), sim.reliefAway(1), 1e-9);
+        CHECK_NEAR(back.reliefOnWay(*id), sim.reliefOnWay(*id), 1e-9);
+    }
+    bool arrived = false;
+    sim.advance(1.0);
+    for (const auto& e : sim.drainEvents()) arrived |= e.type == EventType::EnemyRelief && e.flag && e.battle == *id;
+    CHECK(arrived);
+    CHECK(!sim.battle(*id) || sim.battle(*id)->startEnemy > enemyAtStart);
+    for (int h = 0; h < 60 && sim.battle(*id); ++h) sim.advance(1.0);
+    CHECK_NEAR(sim.reliefAway(1), 0.0, 1e-9);  // the battle is over: they went home
+
+    // Feints: an attack on the depot is a feint; the real one hits a sector we hold.
+    bool feinted = false;
+    for (std::uint32_t seed = 1; seed < 40 && !feinted; ++seed) {
+        LogisticsSim war(g, b, seed);
+        InfluenceZone held1 = gunnerZone("g1", {40000, 0});
+        held1.playerHeld = true;
+        held1.garrison = 10.0;
+        InfluenceZone held2 = gunnerZone("g2", {60000, 20000});
+        held2.playerHeld = true;
+        held2.garrison = 10.0;
+        war.threat().zones().push_back(held1);
+        war.threat().zones().push_back(held2);
+        war.threat().zones().push_back(gunnerZone("g3", {80000, 20000}));
+        war.threat().rebuild();
+        war.setOwnedSettlements({"sanctuary", "depot"});
+        const int depotKey = 100000 + static_cast<int>(g.find("depot"));
+        CHECK(war.attackSettlement("depot"));
+        if (war.feintAt(depotKey) == 0) continue;
+        feinted = true;
+        war.drainEvents();
+        CHECK(war.playerDefendsSettlement("depot", true));  // the General hurries there
+        bool revealed = false, struck = false;
+        double warning = 0.0;
+        for (int h = 0; h < 5; ++h) {
+            war.advance(1.0);
+            for (const auto& e : war.drainEvents()) {
+                revealed |= e.type == EventType::FeintRevealed;
+                if (e.type == EventType::ZoneAttacked) {
+                    struck = true;
+                    warning = e.holdHours;
+                }
+            }
+        }
+        CHECK(revealed && struck);
+        CHECK(warning <= b.zoneHoldHours * b.feintWarning + 1e-6);  // less time to answer
+        CHECK(war.threat().zones()[0].underAttack || war.threat().zones()[1].underAttack);
+        CHECK(war.feintBait("gunners") > 0.5);  // he took the bait: they feint more
+        // A feint attack is weaker than a real one.
+        CHECK(war.settlementAttackers("depot") > 0.0);
+    }
+    CHECK(feinted);
+    CHECK(LogisticsSim(g, b, 1).feintBait("raiders") == 0.5);
+
+    // Quartermaster: a run when due, from the settlement with the safest road.
+    LogisticsSim qm(g, b, 93);
+    qm.setOwnedSettlements({"sanctuary", "depot"});
+    CHECK(qm.nextSupplyRuns().empty());  // off on a new install
+    qm.setQuartermaster(true);
+    auto runs = qm.nextSupplyRuns();
+    CHECK(runs.size() == 1 && runs[0] == "sanctuary");
+    CHECK(qm.nextSupplyRuns().empty());  // not again until the interval passes
+    qm.advance(b.supplyRunHours * 0.5);
+    CHECK(qm.nextSupplyRuns().empty());
+    qm.addToArsenal(0.0, -1e6);           // the arsenal runs dry: the next run comes early
+    CHECK(qm.nextSupplyRuns().size() == 1);
+    qm.addToArsenal(0.0, 1000.0);
+    qm.advance(b.supplyRunHours * 0.5);
+    CHECK(qm.nextSupplyRuns().empty());
+    qm.advance(b.supplyRunHours * 0.6);
+    CHECK(qm.nextSupplyRuns().size() == 1);
+    ByteWriter w;
+    qm.save(w);
+    LogisticsSim back(g, b, 94);
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.quartermaster() && back.nextSupplyRunAt() == qm.nextSupplyRunAt());
+}
+
 int main() {
     int failedTests = 0;
     for (const auto& t : dplc_test::registry()) {

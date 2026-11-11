@@ -13,6 +13,7 @@ add_library(dplc_core STATIC
     src/report.cpp
     src/battle.cpp
     src/war2.cpp
+    src/war3.cpp
 )
 target_compile_features(dplc_core PUBLIC cxx_std_20)
 target_include_directories(dplc_core

@@ -1395,6 +1395,54 @@ bool AutoGarrisonOn(std::monostate) {
     return rt.Loaded() && rt.Sim().autoGarrison();
 }
 
+// ------------------------------------------------------------- relief, feints, quartermaster (2026-11-11)
+
+void SetQuartermaster(std::monostate, bool a_on) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setQuartermaster(a_on);
+}
+
+bool QuartermasterOn(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().quartermaster();
+}
+
+// Settlement node ids whose supply run to the arsenal is due now (usually none).
+std::vector<RE::BSFixedString> NextSupplyRuns(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& id : rt.Sim().nextSupplyRuns()) out.emplace_back(id.c_str());
+    return out;
+}
+
+// [escort soldiers per run, share of each stack kept, hours to the next run, arsenal supplies]
+std::vector<float> SupplyRunInfo(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& b = rt.BalanceData();
+    const auto& sim = rt.Sim();
+    return {static_cast<float>(b.supplyRunEscort), static_cast<float>(b.supplyRunKeep),
+            static_cast<float>(std::max(0.0, sim.nextSupplyRunAt() - sim.now())), static_cast<float>(sim.supplies())};
+}
+
+RE::BSFixedString ArsenalNode(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? RE::BSFixedString(rt.BalanceData().artilleryNode.c_str()) : RE::BSFixedString("");
+}
+
+// Enemy men on their way to relieve a battle (not yet arrived).
+float ReliefOnWay(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().reliefOnWay(static_cast<std::uint32_t>(a_battle))) : 0.0f;
+}
+
 // "Sgt. Walter Brennan" lines of the named soldiers in a battle.
 std::vector<RE::BSFixedString> SoldiersInBattle(std::monostate, std::int32_t a_battle) {
     auto& rt = Runtime::Get();
@@ -2106,6 +2154,13 @@ std::int32_t EventBattle(std::monostate, std::int32_t i) {
     return e ? static_cast<std::int32_t>(e->battle) : 0;
 }
 
+// Troops in the event (our men left, or an enemy relief army's men).
+float EventOurs(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? static_cast<float>(e->ours) : 0.0f;
+}
+
 // 0 defense, 1 assault, 2 raid, 3 checkpoint, 4 spoiling.
 std::int32_t EventBattleKind(std::monostate, std::int32_t i) {
     std::scoped_lock lock(Runtime::Get().Mutex());
@@ -2583,6 +2638,13 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(FrontStanceNow);
     BIND(SetAutoGarrison);
     BIND(AutoGarrisonOn);
+    BIND(SetQuartermaster);
+    BIND(QuartermasterOn);
+    BIND(NextSupplyRuns);
+    BIND(SupplyRunInfo);
+    BIND(ArsenalNode);
+    BIND(ReliefOnWay);
+    BIND(EventOurs);
     BIND(SoldiersInBattle);
     BIND(RearCampSites);
     BIND(GarrisonPlaces);

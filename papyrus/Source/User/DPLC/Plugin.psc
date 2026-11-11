@@ -137,6 +137,17 @@ Function SetFrontStance(int aiStance) global native  ; 0 off, 1 attack, 2 hold, 
 int Function FrontStanceNow() global native
 Function SetAutoGarrison(bool abOn) global native
 bool Function AutoGarrisonOn() global native
+; Relief armies, feints, quartermaster (2026-11-11). The quartermaster runs supplies to
+; the arsenal (ArsenalNode) by itself: NextSupplyRuns gives the settlements whose run is
+; due now; SupplyRunInfo = [escort soldiers, share of each stack kept, hours to the next
+; run, arsenal supplies]. ReliefOnWay: enemy men marching to relieve a battle.
+Function SetQuartermaster(bool abOn) global native
+bool Function QuartermasterOn() global native
+string[] Function NextSupplyRuns() global native
+float[] Function SupplyRunInfo() global native
+string Function ArsenalNode() global native
+float Function ReliefOnWay(int aiBattle) global native
+float Function EventOurs(int i) global native  ; troops in the event (ours left, or a relief army's men)
 string[] Function SoldiersInBattle(int aiBattle) global native
 string[] Function RearCampSites() global native  ; our camp nodes, "|", enemy camp nodes
 string[] Function GarrisonPlaces() global native  ; held sector ids first, then our settlement node ids
