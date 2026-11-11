@@ -67,6 +67,34 @@ double planEffect(BattlePlan p, double familiarity, bool& backfire) {
     return 1.0 - 0.5 * f;
 }
 
+const char* enemyPlanName(EnemyPlan p) {
+    static const char* names[] = {"a straight assault", "a flank attack", "a swarm from all sides", "a siege",
+                                  "infiltration"};
+    const auto i = static_cast<std::size_t>(p);
+    return i < static_cast<std::size_t>(EnemyPlan::Count) ? names[i] : "?";
+}
+
+double enemyPlanEdge(EnemyPlan p, BattlePlan ours, bool known) {
+    double edge = 1.0;
+    switch (p) {
+        case EnemyPlan::Flank:  // a ring or our own flank meets it; a straight line is turned
+            edge = ours == BattlePlan::Encircle || ours == BattlePlan::Flank ? 0.8
+                   : ours == BattlePlan::Frontal                           ? 1.25 : 1.05;
+            break;
+        case EnemyPlan::Swarm:  // many small groups: a line holds, a thin ring breaks
+            edge = ours == BattlePlan::Frontal ? 0.85 : ours == BattlePlan::Encircle ? 1.2 : 1.0;
+            break;
+        case EnemyPlan::Siege:  // they wait; a sally hurts them
+            edge = ours == BattlePlan::HitAndRun || ours == BattlePlan::NightRaid ? 0.55 : 0.7;
+            break;
+        case EnemyPlan::Infiltrate:
+            edge = known ? 0.8 : 1.3;
+            break;
+        default: break;
+    }
+    return known ? edge * 0.85 : edge;
+}
+
 const char* compassWord(double heading) {
     static const char* words[] = {"north", "north-east", "east", "south-east",
                                   "south", "south-west", "west", "north-west"};
@@ -89,6 +117,11 @@ std::string battleNote(const Battle& before, const Battle& after, double ourSide
     const double ourLoss = before.ours() - after.ours();
     const double enemyLoss = before.enemy - after.enemy;
     const bool changed = before.round > 0 && before.plan != after.plan;
+    const bool defending = after.kind == BattleKind::ZoneDefense || after.kind == BattleKind::CheckpointDefense ||
+                           after.kind == BattleKind::SettlementDefense;
+    if (defending && after.round == 1 && after.enemyPlan != 0)
+        return std::string(after.enemyKnown ? "As our scouts said: " : "They come at us with ") +
+               enemyPlanName(static_cast<EnemyPlan>(std::min<std::uint8_t>(after.enemyPlan, 4))) + ".";
     if (after.round == 1 || changed) {
         switch (after.plan) {
             case BattlePlan::Frontal: return "Our line goes straight at them" + from + ".";
@@ -136,7 +169,12 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
                          b.synths * spec.synths) * bal.troopPower * spec.attack * factor +
                         b.fixedDefense +
                         (b.round == 1 && b.plan == BattlePlan::Barrage ? b.artillery : 0.0);
-    const double theirs = b.enemy * bal.troopPower * moraleMult(b.enemyMorale);
+    const bool defending = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense ||
+                           b.kind == BattleKind::SettlementDefense;
+    const auto enemyPlan = static_cast<EnemyPlan>(std::min<std::uint8_t>(b.enemyPlan, 4));
+    const double theirs = b.enemy * bal.troopPower * moraleMult(b.enemyMorale) *
+                          (defending ? enemyPlanEdge(enemyPlan, b.plan, b.enemyKnown) : 1.0);
+    if (defending && enemyPlan == EnemyPlan::Siege && b.hasPeople()) b.morale -= 3.0;  // hunger, nerves
 
     const double enemyLoss = std::min(b.enemy, ours * bal.battleLethality);
     const double ourLoss = std::min(b.ours(), theirs * bal.battleLethality * spec.losses);

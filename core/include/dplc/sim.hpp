@@ -163,7 +163,42 @@ enum class EventType : std::uint8_t {
     DiversionDrawn,       // a feint drew `faction` away from its other sectors for holdHours; zone = the feint
     ZoneReinfested,       // a sector we took from creatures is theirs again (they crept back); zone, faction
     MarchArrived,         // an army reached its target: battle = the battle it started (0 = nothing to fight), node
+    // 2026-11-11 (save v18)
+    SoldierPromoted,      // note = name, round = new rank
+    SoldierFell,          // note = name
+    SpyReport,            // a mission ended: flag = success, note = what happened, zone
+    SpyCaught,            // note = name, zone
+    EnemySpyCaught,       // counter-intelligence caught one of theirs
+    DailyReport,          // once a game day: the game layer shows dailyReport()
+    FrontOrder,           // a front commander sent an army: battle 0, caravan = the march
 };
+
+// Ranks (owner's decision 2026-11-11): notable soldiers rise by surviving and winning.
+enum class Rank : std::uint8_t { Private, Corporal, Sergeant, Lieutenant, Captain, Count };
+const char* rankName(Rank r);       // "Pvt." ...
+struct Soldier {
+    std::uint32_t id = 0;
+    std::string name;
+    Rank rank = Rank::Private;
+    double xp = 0.0;
+    std::uint8_t role = 0;          // 0 line, 1 agent (spy)
+    std::uint8_t status = 0;        // 0 active, 1 fallen, 2 captured
+    std::uint32_t posting = 0;      // battle id (line) or mission index + 1 (agent); 0 = free
+};
+
+// Spy missions (owner's decision 2026-11-11).
+enum class SpyMission : std::uint8_t { Recon, Sabotage, Agitate, Disinform, Assassinate, CounterIntel, Count };
+const char* spyMissionName(SpyMission m);
+struct SpyJob {
+    std::uint32_t agent = 0;
+    SpyMission mission = SpyMission::Recon;
+    int zone = -1;                  // an enemy sector (counter-intelligence: -1)
+    NodeIndex node = kInvalidNode;  // Agitate: an occupied settlement
+    GameHours due = 0.0;
+};
+
+// What a front commander does on his own (owner's decision 2026-11-11).
+enum class FrontStance : std::uint8_t { Off, Attack, Hold, FallBack };
 
 struct SimEvent {
     EventType type = EventType::Departed;
@@ -373,6 +408,65 @@ public:
     // Manpower: recruits per day = settlements x manpowerPerSettlementDay x (1 + bonus).
     void setRecruitment(int settlements, double bonus);
     double manpower() const { return manpower_; }
+    // The reserve's ceiling: Balance::manpowerPerSettlementCap per recruiting
+    // settlement, never below Balance::manpowerCap (owner's decision 2026-11-11).
+    double manpowerLimit() const;
+    // Every Minuteman we have: reserve, garrisons, battles, armies on the march.
+    double armySize() const;
+    // The war grows on both sides: enemy troops x this (Balance::enemyGrowth).
+    double enemyScale() const;
+
+    // ----- the arsenal (owner's decision 2026-11-11: the war costs things) -----
+    double weapons() const { return weapons_; }
+    double supplies() const { return supplies_; }
+    void addToArsenal(double weapons, double supplies);
+    // Share of the army that has a weapon kit (1 if all), and the power that gives:
+    // armed + (1 - armed) x Balance::unarmedPower.
+    double armedShare() const;
+    double armedPower() const;
+    // What the last taken sector gave (shown once by the game layer).
+    struct Salvage { double weapons = 0.0, supplies = 0.0, recruits = 0.0; int zone = -1; };
+    const Salvage& lastSalvage() const { return lastSalvage_; }
+
+    // ----- notable soldiers (war2.cpp) -----
+    const std::vector<Soldier>& roster() const { return roster_; }
+    const Soldier* soldier(std::uint32_t id) const;
+    // Named soldiers in a battle (their ids), for reports and 3D notices.
+    std::vector<std::uint32_t> soldiersIn(std::uint32_t battle) const;
+    // Adds a named soldier now (console tests; the roster also grows by itself).
+    std::uint32_t enlist(Rank rank = Rank::Private);
+
+    // ----- spies (war2.cpp) -----
+    // Sends a free agent on a mission (zone: an enemy sector; node: an occupied
+    // settlement for Agitate). Returns the agent id, 0 if refused.
+    std::uint32_t sendSpy(SpyMission mission, int zone, const std::string& nodeId = std::string());
+    // Chance (0..1) the mission succeeds with this agent (by rank; harder missions lower).
+    double spyChance(SpyMission mission, std::uint32_t agent) const;
+    const std::vector<SpyJob>& spyJobs() const { return spyJobs_; }
+    bool intelOn(int zone) const;          // recon: numbers exact, their plan known
+    double enemySpies() const { return enemySpies_; }  // 0..1: how much of our plans leaks
+
+    // ----- enemy plans (war2.cpp) -----
+    // The plan an enemy uses against one of our defenses (EnemyPlan in battle.hpp).
+    // Chosen when the attack is announced; known in advance with intel nearby.
+    std::uint8_t pendingEnemyPlan(int key) const;  // bit 0x80: known in advance
+    // Picks it (doctrine weights; their spies favour infiltration) for an attack keyed
+    // by zone index or 100000 + settlement node; `warning` gets the scouts' line when known.
+    std::uint8_t rollEnemyPlan(const std::string& faction, int key, Vec2 pos, std::string& warning);
+
+    // ----- delegation (war2.cpp) -----
+    void setFrontStance(FrontStance s) { frontStance_ = s; }
+    FrontStance frontStance() const { return frontStance_; }
+    void setAutoGarrison(bool on) { autoGarrison_ = on; }
+    bool autoGarrison() const { return autoGarrison_; }
+
+    // ----- provinces (war2.cpp; the War Map's layer) -----
+    // A grid of Balance::provinceSide x provinceSide cells over the map; each cell's
+    // owner: -1 nobody, 0 us, 1 + zone index of the enemy sector holding it.
+    int provinceSide() const { return provinceSide_; }
+    const std::vector<std::int16_t>& provinces() const { return provinces_; }
+    int provinceAt(Vec2 p) const;
+    double provinceShareOurs() const;  // share of the claimed cells that are ours
     double recruitBonus() const { return recruitBonus_; }
     // Institute synths: a separate pool, produced at Balance::synthPerDay once the
     // player is the Institute's Director.
@@ -568,7 +662,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 16;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 18;  // 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -604,6 +698,19 @@ private:
     void finishBattle(Battle& b);
     void emitBattle(EventType type, const Battle& b);
     double ourSideOf(Vec2 p) const;
+    void paySalvage(int zone);
+    // war2.cpp
+    void saveV18(ByteWriter& w) const;
+    bool loadV18(ByteReader& r);
+    void resetV18();
+    void stepV18(double dt);              // roster growth, spies, fronts, provinces, daily report
+    void battleStartedV18(Battle& b);     // named soldiers posted, enemy plan, enemy spies
+    void battleEndedV18(const Battle& b); // xp, promotions, the fallen
+    std::string newSoldierName();
+    void stepSpies();
+    void stepFronts(double dt);
+    void stepProvinces(double dt);
+    void initProvinces();
     void usePlan(Battle& b, BattlePlan plan);
     // The battle an order would start (troops clamped to the pools), or nothing.
     std::optional<Battle> assaultBattle(int zone, double minutemen, double synths, BattlePlan plan) const;
@@ -652,6 +759,26 @@ private:
     std::vector<SimEvent> events_;
     SimStats stats_;
     double manpower_ = 0.0;
+    double weapons_ = 0.0;   // arsenal: weapon kits (v17), set from Balance in the constructor
+    double supplies_ = 0.0;  // arsenal: supplies (v17)
+    Salvage lastSalvage_;    // not saved
+    // v18 (war2.cpp)
+    std::vector<Soldier> roster_;
+    std::uint32_t nextSoldierId_ = 1;
+    std::vector<SpyJob> spyJobs_;
+    std::vector<GameHours> intelUntil_;       // by zone
+    std::vector<GameHours> disinfoUntil_;     // by zone: their reading of our plans is fooled
+    double enemySpies_ = 0.2;                 // 0..1
+    std::vector<std::pair<int, std::uint8_t>> pendingEnemyPlans_;  // key -> plan
+    std::vector<std::pair<NodeIndex, GameHours>> agitated_;
+    FrontStance frontStance_ = FrontStance::Off;
+    bool autoGarrison_ = false;
+    GameHours nextFrontOrder_ = 0.0;
+    GameHours nextDailyReport_ = 0.0;
+    GameHours nextRosterGrowth_ = 0.0;
+    int provinceSide_ = 0;
+    std::vector<std::int16_t> provinces_;
+    Vec2 provinceMin_, provinceMax_;
     int recruitSettlements_ = 0;
     double recruitBonus_ = 0.0;
     double synths_ = 0.0;

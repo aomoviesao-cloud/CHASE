@@ -1,5 +1,7 @@
 #include "dplc/config.hpp"
 
+#include <algorithm>
+
 #include <nlohmann/json.hpp>
 
 namespace dplc {
@@ -194,6 +196,23 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
     return true;
 }
 
+bool loadNames(const std::string& text, Balance& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "names.json")) return false;
+    out.firstNames.clear();
+    out.lastNames.clear();
+    for (const char* key : {"first", "last"}) {
+        if (!j.is_object() || !j.contains(key) || !j[key].is_array()) {
+            report.errors.push_back(std::string("names.json: expected a '") + key + "' array");
+            return false;
+        }
+        auto& list = std::string(key) == "first" ? out.firstNames : out.lastNames;
+        for (const auto& n : j[key])
+            if (n.is_string() && !n.get<std::string>().empty()) list.push_back(n.get<std::string>());
+    }
+    return !out.firstNames.empty() && !out.lastNames.empty();
+}
+
 bool loadRoadPieces(const std::string& text, std::vector<std::uint32_t>& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "road_pieces.json")) return false;
@@ -288,6 +307,25 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "garrisonSurviveOnLoss", out.garrisonSurviveOnLoss, report);
     readNumber(j, "manpowerPerSettlementDay", out.manpowerPerSettlementDay, report);
     readNumber(j, "manpowerCap", out.manpowerCap, report);
+    readNumber(j, "manpowerPerSettlementCap", out.manpowerPerSettlementCap, report);
+    readNumber(j, "armoryStartWeapons", out.armoryStartWeapons, report);
+    readNumber(j, "armoryStartSupplies", out.armoryStartSupplies, report);
+    readNumber(j, "unarmedPower", out.unarmedPower, report);
+    readNumber(j, "kitLoss", out.kitLoss, report);
+    readNumber(j, "supplyPerSoldierHour", out.supplyPerSoldierHour, report);
+    readNumber(j, "ammoPerSupply", out.ammoPerSupply, report, 1.0);
+    readNumber(j, "aidSupply", out.aidSupply, report);
+    readNumber(j, "rosterPer", out.rosterPer, report, 1.0);
+    readNumber(j, "spyHours", out.spyHours, report, 1.0);
+    readNumber(j, "spyPerRank", out.spyPerRank, report);
+    readNumber(j, "intelDays", out.intelDays, report);
+    readNumber(j, "frontOrderHours", out.frontOrderHours, report, 1.0);
+    readNumber(j, "frontShare", out.frontShare, report);
+    readNumber(j, "garrisonFront", out.garrisonFront, report);
+    if (j.contains("provinceSide") && j["provinceSide"].is_number_integer())
+        out.provinceSide = std::clamp(j["provinceSide"].get<int>(), 4, 64);
+    readNumber(j, "enemyGrowth", out.enemyGrowth, report);
+    readNumber(j, "enemyGrowthMax", out.enemyGrowthMax, report);
     readNumber(j, "escortSoldierPower", out.escortSoldierPower, report);
     readNumber(j, "escortSynthPower", out.escortSynthPower, report);
     readNumber(j, "escortSettlerPower", out.escortSettlerPower, report);
@@ -363,6 +401,11 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "diversionHours", out.diversionHours, report);
     readNumber(j, "fledStrength", out.fledStrength, report);
     readNumber(j, "reinforceMorale", out.reinforceMorale, report);
+    if (j.contains("battle3DMax") && j["battle3DMax"].is_number_integer()) {
+        const int v = j["battle3DMax"].get<int>();
+        out.battle3DMax = std::clamp(v, 4, 25);
+        if (v != out.battle3DMax) report.warnings.push_back("balance.json: battle3DMax kept to 4..25");
+    }
     readNumber(j, "glowingAttack", out.glowingAttack, report);
     readNumber(j, "glowingMorale", out.glowingMorale, report);
     readNumber(j, "reinfestAt", out.reinfestAt, report);
@@ -474,6 +517,12 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "glowingChance", doc.glowingChance, report);
             readNumber(d, "burnShare", doc.burnShare, report);
             readNumber(d, "roaming", doc.roaming, report);
+            readNumber(d, "salvageWeapons", doc.salvageWeapons, report);
+            readNumber(d, "salvageSupplies", doc.salvageSupplies, report);
+            readNumber(d, "captives", doc.captives, report);
+            if (d.contains("plans") && d["plans"].is_array() && d["plans"].size() == doc.planWeights.size())
+                for (std::size_t k = 0; k < doc.planWeights.size(); ++k)
+                    doc.planWeights[k] = d["plans"][k].is_number() ? std::max(0.0, d["plans"][k].get<double>()) : 0.0;
             bool replaced = false;
             for (auto& existing : out.doctrines) {
                 if (&out.doctrine(faction) == &existing) {

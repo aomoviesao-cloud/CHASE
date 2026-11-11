@@ -50,6 +50,14 @@ struct Doctrine {
     double glowingChance = 0.0;
     double burnShare = 0.0;
     double roaming = 0.0;
+    // Taking its sector pays (owner's decision 2026-11-11): weapon kits and supplies
+    // for the arsenal, and captives freed who join the reserve.
+    double salvageWeapons = 0.0;
+    double salvageSupplies = 0.0;
+    double captives = 0.0;
+    // Its plans when it attacks us (owner's decision 2026-11-11), weights by
+    // EnemyPlan: assault, flank, swarm, siege, infiltrate. All 0 = assault only.
+    std::array<double, 5> planWeights{1.0, 0.0, 0.0, 0.0, 0.0};
 };
 
 // What a checkpoint costs and gives, by the danger of its site (owner's table
@@ -205,6 +213,48 @@ struct Balance {
     double garrisonSurviveOnLoss = 0.3; // share that escapes when the sector falls
     double manpowerPerSettlementDay = 0.5; // recruits per settlement per day (x bonus)
     double manpowerCap = 200.0;
+    // Owner's decision 2026-11-11 (no engine limit on the simulated army): the reserve
+    // can hold manpowerPerSettlementCap per recruiting settlement, never less than
+    // manpowerCap. The war grows on both sides: enemy forces are multiplied by
+    // 1 + enemyGrowth x (our army above manpowerCap) / manpowerCap, at most enemyGrowthMax.
+    double manpowerPerSettlementCap = 40.0;
+    // The arsenal (owner's decision 2026-11-11: the war costs things). Weapon kits:
+    // soldiers beyond the kits fight at unarmedPower; the fallen lose kitLoss of
+    // theirs. Supplies (ammo, food, medicine): each soldier in a battle uses
+    // supplyPerSoldierHour; without them the battle fights at outOfSupply. Fed by
+    // cargo delivered to the arsenal (artilleryNode): a weapon = a kit, ammoPerSupply
+    // rounds = 1 supply, an aid item = aidSupply.
+    double armoryStartWeapons = 60.0;
+    double armoryStartSupplies = 300.0;
+    double unarmedPower = 0.4;
+    double kitLoss = 0.6;
+    double supplyPerSoldierHour = 0.05;
+    double ammoPerSupply = 20.0;
+    double aidSupply = 2.0;
+    // Notable soldiers (owner's decision 2026-11-11): one named soldier per
+    // rosterPer of our army (rosterMin..rosterMax), names drawn from names.json;
+    // xp to reach Corporal, Sergeant, Lieutenant, Captain.
+    double rosterPer = 10.0;
+    int rosterMin = 5;
+    int rosterMax = 60;
+    std::array<double, 4> rankXp{3.0, 7.0, 12.0, 18.0};
+    std::vector<std::string> firstNames;
+    std::vector<std::string> lastNames;
+    // Spies: a mission takes spyHours; base success by mission (Recon .. CounterIntel)
+    // + spyPerRank per rank; intel and disinformation last intelDays.
+    double spyHours = 24.0;
+    std::array<double, 6> spyBase{0.75, 0.5, 0.6, 0.55, 0.3, 0.6};
+    double spyPerRank = 0.08;
+    double intelDays = 3.0;
+    // The War Map's provinces: provinceSide x provinceSide cells (32 = 1024).
+    int provinceSide = 32;
+    // Front commander: one order every frontOrderHours at most, with frontShare of
+    // the reserve; automatic garrisons keep garrisonFront per frontline sector.
+    double frontOrderHours = 12.0;
+    double frontShare = 0.4;
+    double garrisonFront = 8.0;
+    double enemyGrowth = 0.5;
+    double enemyGrowthMax = 3.0;
 
     // Escorts: power per person, + per player level, Minutemen progress bonus
     // (x (1 + progressBonus x escortProgressBonus)), gear counted up to escortGearCap
@@ -318,6 +368,10 @@ struct Balance {
     double fledStrength = 0.04;
     // Reinforcements sent into a battle under way lift its morale by this much.
     double reinforceMorale = 5.0;
+    // Owner's decision 2026-11-11: how many fighters a 3D battle spawns per side (the
+    // losses are scaled to the real numbers). Fallout 4's combat AI is heavy: 12 is
+    // safe, up to 25 for strong PCs (clamped 4..25).
+    int battle3DMax = 12;
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

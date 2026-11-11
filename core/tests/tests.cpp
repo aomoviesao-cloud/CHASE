@@ -292,6 +292,7 @@ TEST(cleared_lair_is_held_until_retaken) {
 
     sim.advance(24.0 * 60);  // no timer: still ours two months later
     CHECK(sim.threat().zones()[0].playerHeld);
+    sim.drainEvents();  // morning reports meanwhile
 
     // The game respawned the lair: the raiders attack; nobody defends, so it falls.
     CHECK(sim.lairRespawned("lair"));
@@ -2685,6 +2686,18 @@ TEST(sector_left_out_when_another_mod_owns_the_place) {
     // The mod removed: back on the next load.
     sim.setModPresent("SS2_XPAC_Chapter2.esm", false);
     CHECK(!sim.threat().zones()[1].skipped && hasPlaza(targets()));
+
+    // Seen in game 2026-11-10: after loading a save the gate was gone (the loader
+    // rebuilt the zones without skipWith).
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim loaded(g, b, 42);
+    loaded.threat().zones() = zones;
+    ByteReader r(w.data());
+    CHECK(loaded.load(r));
+    CHECK(loaded.threat().zones()[1].skipWith == "SS2_XPAC_Chapter2.esm");
+    loaded.setModPresent("SS2_XPAC_Chapter2.esm", true);
+    CHECK(loaded.threat().zones()[1].skipped);
 }
 
 // Owner's decision 2026-11-11: round reports tell what happened (system text).
@@ -2768,6 +2781,148 @@ TEST(reinforce_a_battle_under_way) {
     sim.returnTroops(5.0);
     CHECK(sim.takeBattle3D(*id));
     CHECK_NEAR(sim.reinforceBattle(*id, 5.0), 0.0, 1e-9);  // fought in 3D: not by radio
+}
+
+// Owner's decision 2026-11-11: the army grows with our land; so does the enemy.
+TEST(army_cap_by_settlements_and_the_enemy_grows_too) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b, 71);
+    CHECK_NEAR(sim.manpowerLimit(), b.manpowerCap, 1e-9);  // no settlements: the floor
+    sim.setRecruitment(10, 0.0);
+    CHECK_NEAR(sim.manpowerLimit(), 400.0, 1e-9);           // 10 x 40
+    sim.returnTroops(1000.0);
+    CHECK_NEAR(sim.manpower(), 400.0, 1e-9);
+    CHECK_NEAR(sim.armySize(), 400.0, 1e-9);
+    // 400 is 200 above the floor: x (1 + 0.5 x 200 / 200) = 1.5.
+    CHECK_NEAR(sim.enemyScale(), 1.5, 1e-9);
+    sim.setRecruitment(100, 0.0);
+    sim.returnTroops(10000.0);
+    CHECK_NEAR(sim.enemyScale(), b.enemyGrowthMax, 1e-9);  // capped
+    LogisticsSim small(g, b, 72);
+    small.returnTroops(50.0);
+    CHECK_NEAR(small.enemyScale(), 1.0, 1e-9);
+}
+
+// Owner's decisions 2026-11-11: the arsenal, salvage, enemy plans, ranks, spies,
+// front commanders, provinces, the morning report, and all of it saved (v17/v18).
+TEST(war_costs_ranks_spies_fronts_and_provinces) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    Doctrine& raiders = const_cast<Doctrine&>(b.doctrine("raiders"));
+    raiders.salvageWeapons = 9.0;
+    raiders.salvageSupplies = 30.0;
+    raiders.captives = 3.0;
+    raiders.planWeights = {0.0, 1.0, 0.0, 0.0, 0.0};  // always a flank attack
+    b.firstNames = {"Walter"};
+    b.lastNames = {"Brennan", "Delgado"};
+    LogisticsSim sim(g, b, 81);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(30.0);
+
+    // The arsenal starts stocked; deliveries to the arsenal feed it.
+    CHECK_NEAR(sim.weapons(), b.armoryStartWeapons, 1e-9);
+    CHECK_NEAR(sim.armedShare(), 1.0, 1e-9);
+    sim.addToArsenal(-55.0, 0.0);  // 5 kits for 30 men
+    CHECK(sim.armedShare() < 0.2 && sim.armedPower() < 0.6);
+    sim.addToArsenal(60.0, 0.0);
+
+    // A roster appears with names from the lists.
+    sim.advance(1.0);
+    CHECK(sim.roster().size() >= static_cast<std::size_t>(b.rosterMin));
+    CHECK(sim.roster()[0].name.rfind("Walter ", 0) == 0);
+
+    // An assault: named men go with it; supplies are used; the sector pays salvage.
+    const double suppliesBefore = sim.supplies();
+    const auto id = sim.orderAssault(0, 25.0, 0.0, BattlePlan::Flank);
+    CHECK(id.has_value());
+    CHECK(sim.soldiersIn(*id).size() == 3);
+    sim.addToArsenal(0.0, 0.0);
+    const double weaponsBefore = sim.weapons();
+    const double reserveBefore = sim.manpower();
+    for (int h = 0; h < 30 && sim.battle(*id); ++h) sim.advance(1.0);
+    CHECK(sim.threat().zones()[0].playerHeld);
+    CHECK(sim.supplies() < suppliesBefore + sim.lastSalvage().supplies);  // the battle ate some
+    CHECK(sim.lastSalvage().zone == 0 && sim.lastSalvage().weapons > 0.0 && sim.lastSalvage().recruits >= 1.0);
+    CHECK(sim.weapons() > weaponsBefore - 25.0);  // losses cost kits, salvage paid some back
+    CHECK(sim.manpower() >= reserveBefore);
+    CHECK(sim.soldiersIn(*id).empty());  // back from the battle (or fallen)
+    double xp = 0.0;
+    for (const auto& s : sim.roster()) xp += s.xp;
+    CHECK(xp > 0.0);
+
+    // Promotion by xp.
+    const auto vet = sim.enlist(Rank::Sergeant);
+    CHECK(sim.soldier(vet)->rank == Rank::Sergeant && sim.soldier(vet)->xp >= b.rankXp[1]);
+
+    // Spies: recon makes intel; the enemy's plan against our defense is then known.
+    LogisticsSim war(g, b, 82);
+    war.threat().zones().push_back(raiderZone());
+    war.threat().rebuild();
+    war.advance(1.0);
+    CHECK(war.spyChance(SpyMission::Recon, war.roster()[0].id) > war.spyChance(SpyMission::Assassinate, war.roster()[0].id));
+    CHECK(war.sendSpy(SpyMission::Recon, 0) != 0);
+    CHECK(war.sendSpy(SpyMission::Agitate, -1, "sanctuary") == 0);  // not occupied
+    CHECK(war.spyJobs().size() == 1);
+    bool reported = false;
+    for (int h = 0; h < 30; ++h) {
+        war.advance(1.0);
+        for (const auto& e : war.drainEvents()) reported |= e.type == EventType::SpyReport;
+    }
+    CHECK(reported && war.spyJobs().empty());
+
+    // Enemy plans: announced with the attack, used in the battle (always a flank here).
+    std::string warning;
+    CHECK(war.rollEnemyPlan("raiders", 0, raiderZone().center, warning) == 1);
+    CHECK(war.pendingEnemyPlan(0) % 128 == 1);
+    CHECK(enemyPlanEdge(EnemyPlan::Flank, BattlePlan::Frontal, false) > enemyPlanEdge(EnemyPlan::Flank, BattlePlan::Encircle, false));
+    CHECK(enemyPlanEdge(EnemyPlan::Infiltrate, BattlePlan::Frontal, true) < 1.0);
+
+    // Provinces: a grid; ours grow around a sector we hold.
+    CHECK(sim.provinceSide() == b.provinceSide);
+    CHECK(sim.provinces().size() == static_cast<std::size_t>(b.provinceSide * b.provinceSide));
+    sim.advance(48.0);
+    CHECK(sim.provinceShareOurs() > 0.0);
+    CHECK(sim.provinceAt(raiderZone().center) >= 0);
+
+    // Front commander: attack stance sends an army on his own.
+    LogisticsSim front(g, b, 83);
+    front.threat().zones().push_back(raiderZone());
+    front.threat().rebuild();
+    front.setOwnedSettlements({"sanctuary"});
+    front.returnTroops(40.0);
+    front.setFrontStance(FrontStance::Attack);
+    front.advance(1.0);
+    bool ordered = false;
+    for (const auto& e : front.drainEvents()) ordered |= e.type == EventType::FrontOrder;
+    CHECK(ordered);
+
+    // The morning report.
+    const std::string report = dailyReport(sim);
+    CHECK(report.find("MORNING REPORT") != std::string::npos);
+    for (std::size_t start = 0; start < report.size();) {
+        const auto end = report.find('\n', start);
+        const auto line = report.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        CHECK(line.size() <= 40);
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    CHECK(rosterReport(sim).find("NAMED SOLDIERS") != std::string::npos);
+
+    // Everything survives a save and load.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b, 84);
+    back.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK_NEAR(back.weapons(), sim.weapons(), 1e-9);
+    CHECK_NEAR(back.supplies(), sim.supplies(), 1e-9);
+    CHECK(back.roster().size() == sim.roster().size() && back.roster()[0].name == sim.roster()[0].name);
+    CHECK(back.provinces() == sim.provinces());
 }
 
 int main() {

@@ -1,0 +1,697 @@
+// The war's second layer (owner's decisions 2026-11-11, docs/PHASE2_DESIGN.md):
+// notable soldiers who rise in rank, spies on both sides, the enemy's plans when it
+// attacks us, front commanders who act on their own, and the War Map's provinces.
+// Saved as version 18 (saveV18 / loadV18, appended after everything else).
+
+#include <algorithm>
+#include <cmath>
+
+#include "dplc/battle.hpp"
+#include "dplc/sim.hpp"
+
+namespace dplc {
+
+namespace {
+constexpr int kSettlementKey = 100000;  // pendingEnemyPlans_ keys: zone index, or this + settlement node
+constexpr int kCheckpointKey = 200000;
+constexpr std::uint8_t kKnownBit = 0x80;
+
+bool defendingKind(BattleKind k) {
+    return k == BattleKind::ZoneDefense || k == BattleKind::CheckpointDefense || k == BattleKind::SettlementDefense;
+}
+bool ourAttackKind(BattleKind k) {
+    return k == BattleKind::Assault || k == BattleKind::Raid || k == BattleKind::Liberation ||
+           k == BattleKind::PostAssault || k == BattleKind::Diversion || k == BattleKind::Spoiling;
+}
+}  // namespace
+
+const char* rankName(Rank r) {
+    static const char* names[] = {"Pvt.", "Cpl.", "Sgt.", "Lt.", "Capt."};
+    const auto i = static_cast<std::size_t>(r);
+    return i < static_cast<std::size_t>(Rank::Count) ? names[i] : "?";
+}
+
+const char* spyMissionName(SpyMission m) {
+    static const char* names[] = {"recon", "sabotage", "agitation", "disinformation", "assassination",
+                                  "counter-intelligence"};
+    const auto i = static_cast<std::size_t>(m);
+    return i < static_cast<std::size_t>(SpyMission::Count) ? names[i] : "?";
+}
+
+void LogisticsSim::resetV18() {
+    roster_.clear();
+    nextSoldierId_ = 1;
+    spyJobs_.clear();
+    intelUntil_.clear();
+    disinfoUntil_.clear();
+    enemySpies_ = 0.2;
+    pendingEnemyPlans_.clear();
+    agitated_.clear();
+    frontStance_ = FrontStance::Off;
+    autoGarrison_ = false;
+    nextFrontOrder_ = 0.0;
+    nextDailyReport_ = 0.0;
+    nextRosterGrowth_ = 0.0;
+    provinceSide_ = 0;
+    provinces_.clear();
+}
+
+// ---------------------------------------------------------------- notable soldiers
+
+std::string LogisticsSim::newSoldierName() {
+    const auto& first = balance_.firstNames;
+    const auto& last = balance_.lastNames;
+    if (first.empty() || last.empty()) return "Soldier " + std::to_string(nextSoldierId_);
+    std::string name;
+    for (int tries = 0; tries < 12; ++tries) {
+        name = first[static_cast<std::size_t>(rng_.uniform() * first.size()) % first.size()] + " " +
+               last[static_cast<std::size_t>(rng_.uniform() * last.size()) % last.size()];
+        const bool taken = std::any_of(roster_.begin(), roster_.end(),
+                                       [&](const Soldier& s) { return s.status == 0 && s.name == name; });
+        if (!taken) break;
+    }
+    return name;
+}
+
+std::uint32_t LogisticsSim::enlist(Rank rank) {
+    Soldier s;
+    s.id = nextSoldierId_++;
+    s.name = newSoldierName();
+    s.rank = std::min(rank, Rank::Captain);
+    const auto r = static_cast<std::size_t>(s.rank);
+    s.xp = r > 0 ? balance_.rankXp[r - 1] : 0.0;
+    roster_.push_back(s);
+    return s.id;
+}
+
+const Soldier* LogisticsSim::soldier(std::uint32_t id) const {
+    for (const auto& s : roster_)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+
+std::vector<std::uint32_t> LogisticsSim::soldiersIn(std::uint32_t battle) const {
+    std::vector<std::uint32_t> out;
+    for (const auto& s : roster_)
+        if (s.role == 0 && s.status == 0 && s.posting == battle && battle != 0) out.push_back(s.id);
+    return out;
+}
+
+void LogisticsSim::battleStartedV18(Battle& b) {
+    // The enemy's plan against one of our defenses (picked when it was announced).
+    if (defendingKind(b.kind)) {
+        int key = b.zone;
+        if (b.kind == BattleKind::SettlementDefense) key = kSettlementKey + static_cast<int>(b.node);
+        if (b.kind == BattleKind::CheckpointDefense) key = kCheckpointKey + static_cast<int>(b.node);
+        std::uint8_t plan = 0;
+        bool found = false;
+        for (auto it = pendingEnemyPlans_.begin(); it != pendingEnemyPlans_.end(); ++it) {
+            if (it->first != key) continue;
+            plan = it->second;
+            pendingEnemyPlans_.erase(it);
+            found = true;
+            break;
+        }
+        if (!found) {
+            std::string ignored;
+            rollEnemyPlan(b.faction, key, b.pos, ignored);
+            plan = pendingEnemyPlan(key);
+            pendingEnemyPlans_.erase(std::remove_if(pendingEnemyPlans_.begin(), pendingEnemyPlans_.end(),
+                                                    [&](const auto& p) { return p.first == key; }),
+                                     pendingEnemyPlans_.end());
+        }
+        b.enemyPlan = plan & static_cast<std::uint8_t>(~kKnownBit);
+        b.enemyKnown = (plan & kKnownBit) != 0;
+    }
+    if (ourAttackKind(b.kind)) {
+        // Their spies among our settlers: sometimes they knew we were coming...
+        if (rng_.chance(enemySpies_ * 0.5)) {
+            b.planFactor *= 0.85;
+            b.note = "They knew we were coming.";
+        }
+        // ...unless our agents fed them lies about this sector.
+        if (b.zone >= 0 && static_cast<std::size_t>(b.zone) < disinfoUntil_.size() && disinfoUntil_[b.zone] > now_) {
+            b.planFactor = std::max(b.planFactor, 1.0);
+            b.backfire = false;
+            b.note = "Our lies worked: they look the wrong way.";
+        }
+    }
+    // Up to three named soldiers go with a real force; their ranks steady the men.
+    if (b.minutemen >= 5.0 && (ourAttackKind(b.kind) || defendingKind(b.kind))) {
+        int posted = 0;
+        double ranks = 0.0;
+        for (auto& s : roster_) {
+            if (posted >= 3) break;
+            if (s.role != 0 || s.status != 0 || s.posting != 0) continue;
+            s.posting = b.id;
+            ranks += static_cast<double>(s.rank);
+            ++posted;
+        }
+        b.morale = std::min(100.0, b.morale + ranks * 1.5);
+    }
+}
+
+void LogisticsSim::battleEndedV18(const Battle& b) {
+    const bool won = b.outcome == BattleOutcome::Won;
+    const double start = std::max(1.0, b.startMinutemen);
+    const double lost = std::clamp(1.0 - b.minutemen / start, 0.0, 1.0);
+    const bool outnumbered = b.startEnemy > b.startMinutemen + b.startSynths;
+    for (auto& s : roster_) {
+        if (s.role != 0 || s.status != 0 || s.posting != b.id) continue;
+        s.posting = 0;
+        const double death = std::clamp(lost * 0.8 * (1.0 - 0.12 * static_cast<double>(s.rank)), 0.0, 0.9);
+        if (rng_.chance(death)) {
+            s.status = 1;
+            SimEvent e;
+            e.type = EventType::SoldierFell;
+            e.time = now_;
+            e.pos = b.pos;
+            e.battle = b.id;
+            e.note = std::string(rankName(s.rank)) + " " + s.name;
+            emit(std::move(e));
+            continue;
+        }
+        s.xp += 1.0 + (won ? 1.0 : 0.0) + (outnumbered ? 1.0 : 0.0);
+        while (s.rank < Rank::Captain && s.xp >= balance_.rankXp[static_cast<std::size_t>(s.rank)]) {
+            s.rank = static_cast<Rank>(static_cast<int>(s.rank) + 1);
+            SimEvent e;
+            e.type = EventType::SoldierPromoted;
+            e.time = now_;
+            e.battle = b.id;
+            e.round = static_cast<int>(s.rank);
+            e.note = std::string(rankName(s.rank)) + " " + s.name;
+            emit(std::move(e));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- enemy plans
+
+std::uint8_t LogisticsSim::rollEnemyPlan(const std::string& faction, int key, Vec2 pos, std::string& warning) {
+    const Doctrine& d = balance_.doctrine(faction);
+    auto w = d.planWeights;
+    if (d.retreatShare > 0.0) w[4] += enemySpies_ * 0.5;  // organized armies use their spies
+    double total = 0.0;
+    for (double v : w) total += v;
+    std::uint8_t plan = 0;
+    if (total > 0.0) {
+        double pick = rng_.uniform() * total;
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            if (pick < w[i]) {
+                plan = static_cast<std::uint8_t>(i);
+                break;
+            }
+            pick -= w[i];
+        }
+    }
+    // Known in advance: a manned checkpoint of ours near, or recon on its sector.
+    bool known = false;
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, pos) <= 8000.0) known = true;
+    if (key >= 0 && key < kSettlementKey && intelOn(key)) known = true;
+    if (known && plan != 0) warning = std::string("Scouts: they mean ") + enemyPlanName(static_cast<EnemyPlan>(plan)) + ".";
+    pendingEnemyPlans_.erase(std::remove_if(pendingEnemyPlans_.begin(), pendingEnemyPlans_.end(),
+                                            [&](const auto& p) { return p.first == key; }),
+                             pendingEnemyPlans_.end());
+    pendingEnemyPlans_.emplace_back(key, static_cast<std::uint8_t>(plan | (known ? kKnownBit : 0)));
+    return plan;
+}
+
+std::uint8_t LogisticsSim::pendingEnemyPlan(int key) const {
+    for (const auto& p : pendingEnemyPlans_)
+        if (p.first == key) return p.second;
+    return 0;
+}
+
+// ---------------------------------------------------------------- spies
+
+bool LogisticsSim::intelOn(int zone) const {
+    return zone >= 0 && static_cast<std::size_t>(zone) < intelUntil_.size() && intelUntil_[zone] > now_;
+}
+
+double LogisticsSim::spyChance(SpyMission mission, std::uint32_t agent) const {
+    const Soldier* s = soldier(agent);
+    const auto m = static_cast<std::size_t>(mission);
+    const double base = m < balance_.spyBase.size() ? balance_.spyBase[m] : 0.5;
+    return std::clamp(base + (s ? static_cast<double>(s->rank) * balance_.spyPerRank : 0.0), 0.05, 0.95);
+}
+
+std::uint32_t LogisticsSim::sendSpy(SpyMission mission, int zone, const std::string& nodeId) {
+    if (mission >= SpyMission::Count) return 0;
+    NodeIndex node = kInvalidNode;
+    if (mission == SpyMission::Agitate) {
+        node = graph_.find(nodeId);
+        if (node == kInvalidNode || !isOccupied(node)) return 0;
+    } else if (mission != SpyMission::CounterIntel) {
+        const auto& zones = threat_.zones();
+        if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0;
+        const auto& z = zones[static_cast<std::size_t>(zone)];
+        if (z.playerHeld || z.skipped || z.activity <= 0.0) return 0;
+    }
+    // The free soldier of the highest rank (agents first).
+    Soldier* best = nullptr;
+    for (auto& s : roster_) {
+        if (s.status != 0 || s.posting != 0) continue;
+        if (!best || (s.role > best->role) || (s.role == best->role && s.rank > best->rank)) best = &s;
+    }
+    if (!best) return 0;
+    best->role = 1;
+    best->posting = 1;
+    SpyJob job;
+    job.agent = best->id;
+    job.mission = mission;
+    job.zone = mission == SpyMission::CounterIntel || mission == SpyMission::Agitate ? -1 : zone;
+    job.node = node;
+    job.due = now_ + balance_.spyHours * (mission == SpyMission::Assassinate ? 1.5 : 1.0);
+    spyJobs_.push_back(job);
+    return best->id;
+}
+
+void LogisticsSim::stepSpies() {
+    auto& zones = threat_.zones();
+    if (intelUntil_.size() < zones.size()) intelUntil_.resize(zones.size(), 0.0);
+    if (disinfoUntil_.size() < zones.size()) disinfoUntil_.resize(zones.size(), 0.0);
+    for (std::size_t i = 0; i < spyJobs_.size();) {
+        const SpyJob job = spyJobs_[i];
+        if (job.due > now_) {
+            ++i;
+            continue;
+        }
+        spyJobs_.erase(spyJobs_.begin() + static_cast<std::ptrdiff_t>(i));
+        Soldier* agent = nullptr;
+        for (auto& s : roster_)
+            if (s.id == job.agent) agent = &s;
+        if (!agent) continue;
+        agent->posting = 0;
+        const bool zoneOk = job.zone >= 0 && static_cast<std::size_t>(job.zone) < zones.size();
+        const std::string where = zoneOk ? zoneName(job.zone)
+                                  : job.node != kInvalidNode ? graph_.node(job.node).name
+                                                             : std::string("our settlements");
+        const bool ok = rng_.chance(spyChance(job.mission, job.agent));
+        SimEvent e;
+        e.type = EventType::SpyReport;
+        e.time = now_;
+        e.zone = job.zone;
+        e.node = job.node;
+        e.flag = ok;
+        const std::string who = std::string(rankName(agent->rank)) + " " + agent->name;
+        if (ok) {
+            agent->xp += 1.0;
+            switch (job.mission) {
+                case SpyMission::Recon:
+                    if (zoneOk) intelUntil_[job.zone] = now_ + balance_.intelDays * 24.0;
+                    e.note = who + ": " + where + " scouted. Numbers and plans known.";
+                    break;
+                case SpyMission::Sabotage:
+                    if (zoneOk) {
+                        auto& z = zones[static_cast<std::size_t>(job.zone)];
+                        z.suppression = std::max(z.suppression, balance_.raidSuppression * 0.7);
+                        z.suppressedUntil = std::max(z.suppressedUntil, now_ + balance_.raidDays * 24.0);
+                        threat_.rebuild();
+                    }
+                    e.note = who + ": their stores at " + where + " burn.";
+                    break;
+                case SpyMission::Agitate:
+                    agitated_.emplace_back(job.node, now_ + balance_.intelDays * 24.0);
+                    e.note = who + ": " + where + " is ready to rise.";
+                    break;
+                case SpyMission::Disinform:
+                    if (zoneOk) disinfoUntil_[job.zone] = now_ + balance_.intelDays * 24.0;
+                    e.note = who + ": " + where + " believes our lies.";
+                    break;
+                case SpyMission::Assassinate:
+                    if (zoneOk) {
+                        auto& z = zones[static_cast<std::size_t>(job.zone)];
+                        z.modifier *= 0.75;
+                        markTight(z.faction);
+                        threat_.rebuild();
+                    }
+                    e.note = who + ": their leader at " + where + " is dead.";
+                    break;
+                case SpyMission::CounterIntel: {
+                    enemySpies_ = std::max(0.0, enemySpies_ - 0.15);
+                    e.note = who + ": one of their spies caught.";
+                    SimEvent caught;
+                    caught.type = EventType::EnemySpyCaught;
+                    caught.time = now_;
+                    caught.note = e.note;
+                    emit(std::move(caught));
+                    break;
+                }
+                default: break;
+            }
+        } else {
+            const double captureChance = job.mission == SpyMission::Assassinate ? 0.8 : 0.4;
+            if (rng_.chance(captureChance)) {
+                agent->status = 2;
+                if (zoneOk) markTight(zones[static_cast<std::size_t>(job.zone)].faction);
+                SimEvent c;
+                c.type = EventType::SpyCaught;
+                c.time = now_;
+                c.zone = job.zone;
+                c.note = who;
+                emit(std::move(c));
+                e.note = who + " was caught at " + where + ".";
+            } else {
+                e.note = who + " came back from " + where + " with nothing.";
+            }
+        }
+        emit(std::move(e));
+        while (agent->status == 0 && agent->rank < Rank::Captain &&
+               agent->xp >= balance_.rankXp[static_cast<std::size_t>(agent->rank)]) {
+            agent->rank = static_cast<Rank>(static_cast<int>(agent->rank) + 1);
+            SimEvent p;
+            p.type = EventType::SoldierPromoted;
+            p.time = now_;
+            p.round = static_cast<int>(agent->rank);
+            p.note = std::string(rankName(agent->rank)) + " " + agent->name;
+            emit(std::move(p));
+        }
+    }
+    agitated_.erase(std::remove_if(agitated_.begin(), agitated_.end(), [&](const auto& a) { return a.second <= now_; }),
+                    agitated_.end());
+}
+
+// ---------------------------------------------------------------- delegation
+
+void LogisticsSim::stepFronts(double dt) {
+    (void)dt;
+    auto& zones = threat_.zones();
+    // Automatic garrisons: the frontline gets garrisonFront, the rear keeps 2.
+    if (autoGarrison_) {
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            auto& z = zones[i];
+            if (!z.playerHeld || z.skipped || z.underAttack) continue;
+            const double target = isFrontline(static_cast<int>(i)) ? balance_.garrisonFront : 2.0;
+            if (z.garrison < target && manpower_ >= 1.0) {
+                const double move = std::min(target - z.garrison, std::floor(manpower_ * 0.5));
+                if (move >= 1.0) assignGarrison(static_cast<int>(i), move);
+            } else if (z.garrison > target + 1.0) {
+                assignGarrison(static_cast<int>(i), -(z.garrison - target));
+            }
+        }
+    }
+    if (frontStance_ == FrontStance::FallBack) {
+        // Pull the garrison out of a sector it cannot hold (it lives to fight again).
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            const auto& z = zones[i];
+            if (z.playerHeld && z.underAttack && !z.playerDefending && zoneDefense(static_cast<int>(i)) < z.attackPower * 0.6)
+                withdrawZone(static_cast<int>(i));
+        }
+    }
+    if (frontStance_ != FrontStance::Attack || now_ < nextFrontOrder_) return;
+    nextFrontOrder_ = now_ + balance_.frontOrderHours;
+    for (const auto& c : caravans_)
+        if (c.march) return;  // one army at a time
+    for (const auto& b : battles_)
+        if (b.outcome == BattleOutcome::Ongoing && b.kind == BattleKind::Assault) return;
+    const double troops = std::floor(manpower_ * balance_.frontShare);
+    if (troops < 8.0) return;
+    // The weakest enemy sector next to our ground.
+    int best = -1;
+    double bestScore = 0.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (z.playerHeld || z.skipped || z.activity <= 0.0 || balance_.doctrine(z.faction).roaming > 0.0) continue;
+        double near = 1e18;
+        for (const auto& o : zones)
+            if (o.playerHeld) near = std::min(near, distance(o.center, z.center));
+        for (const NodeIndex n : ownedSettlements_)
+            if (n < graph_.nodeCount()) near = std::min(near, distance(graph_.node(n).pos, z.center));
+        if (near - z.radius > 30000.0) continue;  // not next to our ground
+        const double score = z.strength * z.modifier * z.activity + near / 20000.0;
+        if (best < 0 || score < bestScore) {
+            best = static_cast<int>(i);
+            bestScore = score;
+        }
+    }
+    if (best < 0) return;
+    const auto plans = orderPlans(OrderKind::Assault);
+    BattlePlan plan = BattlePlan::Flank;
+    if (!plans.empty()) {
+        plan = plans[static_cast<std::size_t>(rng_.uniform() * plans.size()) % plans.size()];
+        if (plan == BattlePlan::Barrage) plan = BattlePlan::Flank;
+    }
+    const auto march = startMarch(OrderKind::Assault, zones[static_cast<std::size_t>(best)].id, troops, 0.0, plan);
+    if (!march) return;
+    SimEvent e;
+    e.type = EventType::FrontOrder;
+    e.time = now_;
+    e.caravan = *march;
+    e.zone = best;
+    e.pos = zones[static_cast<std::size_t>(best)].center;
+    e.ours = troops;
+    e.note = std::string("The front commander sends ") + std::to_string(static_cast<int>(troops)) +
+             " men against " + zoneName(best) + ".";
+    emit(std::move(e));
+}
+
+// ---------------------------------------------------------------- provinces
+
+void LogisticsSim::initProvinces() {
+    provinceSide_ = std::clamp(balance_.provinceSide, 4, 64);
+    provinces_.assign(static_cast<std::size_t>(provinceSide_ * provinceSide_), -1);
+    if (graph_.nodeCount() == 0) return;
+    Vec2 lo = graph_.node(0).pos, hi = lo;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
+        const Vec2 p = graph_.node(n).pos;
+        lo.x = std::min(lo.x, p.x);
+        lo.y = std::min(lo.y, p.y);
+        hi.x = std::max(hi.x, p.x);
+        hi.y = std::max(hi.y, p.y);
+    }
+    const double mx = (hi.x - lo.x) * 0.08 + 1.0, my = (hi.y - lo.y) * 0.08 + 1.0;
+    provinceMin_ = {lo.x - mx, lo.y - my};
+    provinceMax_ = {hi.x + mx, hi.y + my};
+}
+
+int LogisticsSim::provinceAt(Vec2 p) const {
+    if (provinceSide_ <= 0) return -1;
+    const double fx = (p.x - provinceMin_.x) / (provinceMax_.x - provinceMin_.x);
+    const double fy = (p.y - provinceMin_.y) / (provinceMax_.y - provinceMin_.y);
+    if (fx < 0.0 || fx >= 1.0 || fy < 0.0 || fy >= 1.0) return -1;
+    return static_cast<int>(fy * provinceSide_) * provinceSide_ + static_cast<int>(fx * provinceSide_);
+}
+
+double LogisticsSim::provinceShareOurs() const {
+    int ours = 0, claimed = 0;
+    for (const auto o : provinces_) {
+        if (o < 0) continue;
+        ++claimed;
+        ours += o == 0 ? 1 : 0;
+    }
+    return claimed > 0 ? static_cast<double>(ours) / claimed : 0.0;
+}
+
+void LogisticsSim::stepProvinces(double dt) {
+    if (provinceSide_ <= 0 || provinces_.size() != static_cast<std::size_t>(provinceSide_ * provinceSide_)) {
+        initProvinces();
+        if (provinceSide_ <= 0) return;
+    }
+    const auto& zones = threat_.zones();
+    const int side = provinceSide_;
+    const double cw = (provinceMax_.x - provinceMin_.x) / side, ch = (provinceMax_.y - provinceMin_.y) / side;
+    // Who should hold each cell now: the strongest sector covering it (ours if we hold
+    // it), else ours near one of our settlements, else nobody.
+    auto desired = [&](int cell) -> std::int16_t {
+        const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
+        int best = -1;
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            const auto& z = zones[i];
+            if (z.skipped || (!z.playerHeld && z.activity <= 0.0)) continue;
+            if (distance(z.center, c) > z.radius) continue;
+            if (best < 0 || z.strength > zones[static_cast<std::size_t>(best)].strength) best = static_cast<int>(i);
+        }
+        if (best >= 0) return zones[static_cast<std::size_t>(best)].playerHeld ? 0 : static_cast<std::int16_t>(1 + best);
+        for (const NodeIndex n : ownedSettlements_)
+            if (n < graph_.nodeCount() && distance(graph_.node(n).pos, c) <= 8000.0) return 0;
+        return -1;
+    };
+    // A cell changes hands only next to one already held by the new owner (the line
+    // creeps), or where nobody stands; a few cells an hour.
+    int budget = std::max(1, static_cast<int>(dt * side * 2.0));
+    for (int cell = 0; cell < side * side && budget > 0; ++cell) {
+        const std::int16_t want = desired(cell);
+        std::int16_t& now = provinces_[static_cast<std::size_t>(cell)];
+        if (now == want) continue;
+        bool next = now < 0 || want < 0;
+        const int x = cell % side, y = cell / side;
+        for (int dy = -1; dy <= 1 && !next; ++dy)
+            for (int dx = -1; dx <= 1 && !next; ++dx) {
+                const int nx = x + dx, ny = y + dy;
+                if ((dx || dy) && nx >= 0 && ny >= 0 && nx < side && ny < side)
+                    next = provinces_[static_cast<std::size_t>(ny * side + nx)] == want;
+            }
+        if (!next) {  // seed the change at the sector's own centre
+            for (std::size_t i = 0; i < zones.size() && !next; ++i)
+                next = provinceAt(zones[i].center) == cell && want == (zones[i].playerHeld ? 0 : 1 + static_cast<int>(i));
+        }
+        if (next) {
+            now = want;
+            --budget;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the step
+
+void LogisticsSim::stepV18(double dt) {
+    if (now_ >= nextRosterGrowth_) {
+        const bool first = nextRosterGrowth_ <= 0.0;
+        nextRosterGrowth_ = now_ + 24.0;
+        int active = 0;
+        for (const auto& s : roster_) active += s.status == 0 ? 1 : 0;
+        const int target = std::clamp(static_cast<int>(armySize() / balance_.rosterPer), balance_.rosterMin,
+                                      balance_.rosterMax);
+        // A new campaign starts with a few named men; then one a day at most.
+        int add = first ? std::max(0, target - active) : (active < target ? 1 : 0);
+        while (add-- > 0) enlist(Rank::Private);
+        if (!first) enemySpies_ = std::min(0.5, enemySpies_ + 0.01);  // they keep trying
+    }
+    stepSpies();
+    stepFronts(dt);
+    stepProvinces(dt);
+    if (nextDailyReport_ <= 0.0) {
+        nextDailyReport_ = (std::floor(now_ / 24.0) + 1.0) * 24.0 + 7.0;
+    } else if (now_ >= nextDailyReport_) {
+        nextDailyReport_ = (std::floor(now_ / 24.0) + 1.0) * 24.0 + 7.0;
+        SimEvent e;
+        e.type = EventType::DailyReport;
+        e.time = now_;
+        emit(std::move(e));
+    }
+}
+
+// ---------------------------------------------------------------- save v18
+
+void LogisticsSim::saveV18(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(roster_.size()));
+    for (const auto& s : roster_) {
+        w.u32(s.id);
+        w.str(s.name);
+        w.u8(static_cast<std::uint8_t>(s.rank));
+        w.f64(s.xp);
+        w.u8(s.role);
+        w.u8(s.status);
+        w.u32(s.posting);
+    }
+    w.u32(nextSoldierId_);
+    w.u32(static_cast<std::uint32_t>(spyJobs_.size()));
+    for (const auto& j : spyJobs_) {
+        w.u32(j.agent);
+        w.u8(static_cast<std::uint8_t>(j.mission));
+        w.u32(static_cast<std::uint32_t>(j.zone + 1));
+        w.u32(j.node == kInvalidNode ? 0u : static_cast<std::uint32_t>(j.node) + 1u);
+        w.f64(j.due);
+    }
+    for (const auto* list : {&intelUntil_, &disinfoUntil_}) {
+        w.u32(static_cast<std::uint32_t>(list->size()));
+        for (const double t : *list) w.f64(t);
+    }
+    w.f64(enemySpies_);
+    w.u32(static_cast<std::uint32_t>(pendingEnemyPlans_.size()));
+    for (const auto& p : pendingEnemyPlans_) {
+        w.u32(static_cast<std::uint32_t>(p.first));
+        w.u8(p.second);
+    }
+    w.u32(static_cast<std::uint32_t>(agitated_.size()));
+    for (const auto& a : agitated_) {
+        w.u32(static_cast<std::uint32_t>(a.first));
+        w.f64(a.second);
+    }
+    w.u8(static_cast<std::uint8_t>(frontStance_));
+    w.u8(autoGarrison_ ? 1 : 0);
+    w.f64(nextFrontOrder_);
+    w.f64(nextDailyReport_);
+    w.f64(nextRosterGrowth_);
+    std::uint32_t defended = 0;
+    for (const auto& b : battles_) defended += b.enemyPlan || b.enemyKnown ? 1u : 0u;
+    w.u32(defended);
+    for (const auto& b : battles_) {
+        if (!b.enemyPlan && !b.enemyKnown) continue;
+        w.u32(b.id);
+        w.u8(b.enemyPlan);
+        w.u8(b.enemyKnown ? 1 : 0);
+    }
+    w.u32(static_cast<std::uint32_t>(provinceSide_));
+    w.u32(static_cast<std::uint32_t>(provinces_.size()));
+    for (const auto o : provinces_) w.u8(static_cast<std::uint8_t>(o + 1));  // -1..254
+}
+
+bool LogisticsSim::loadV18(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        Soldier s;
+        std::uint8_t rank = 0;
+        if (!r.u32(s.id) || !r.str(s.name, 128) || !r.u8(rank) || !r.f64(s.xp) || !r.u8(s.role) || !r.u8(s.status) ||
+            !r.u32(s.posting))
+            return false;
+        s.rank = static_cast<Rank>(std::min<std::uint8_t>(rank, static_cast<std::uint8_t>(Rank::Captain)));
+        roster_.push_back(s);
+    }
+    if (!r.u32(nextSoldierId_) || !r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        SpyJob j;
+        std::uint8_t m = 0;
+        std::uint32_t zone = 0, node = 0;
+        if (!r.u32(j.agent) || !r.u8(m) || !r.u32(zone) || !r.u32(node) || !r.f64(j.due)) return false;
+        j.mission = static_cast<SpyMission>(std::min<std::uint8_t>(m, static_cast<std::uint8_t>(SpyMission::CounterIntel)));
+        j.zone = static_cast<int>(zone) - 1;
+        j.node = node == 0 || node > graph_.nodeCount() ? kInvalidNode : static_cast<NodeIndex>(node - 1);
+        spyJobs_.push_back(j);
+    }
+    for (auto* list : {&intelUntil_, &disinfoUntil_}) {
+        if (!r.count(n, 10000)) return false;
+        list->assign(n, 0.0);
+        for (auto& t : *list)
+            if (!r.f64(t)) return false;
+    }
+    if (!r.f64(enemySpies_) || !r.count(n, 10000)) return false;
+    enemySpies_ = std::clamp(enemySpies_, 0.0, 1.0);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t key = 0;
+        std::uint8_t plan = 0;
+        if (!r.u32(key) || !r.u8(plan)) return false;
+        pendingEnemyPlans_.emplace_back(static_cast<int>(key), plan);
+    }
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t node = 0;
+        double until = 0.0;
+        if (!r.u32(node) || !r.f64(until)) return false;
+        if (node < graph_.nodeCount()) agitated_.emplace_back(static_cast<NodeIndex>(node), until);
+    }
+    std::uint8_t stance = 0, autoG = 0;
+    if (!r.u8(stance) || !r.u8(autoG) || !r.f64(nextFrontOrder_) || !r.f64(nextDailyReport_) || !r.f64(nextRosterGrowth_))
+        return false;
+    frontStance_ = static_cast<FrontStance>(std::min<std::uint8_t>(stance, 3));
+    autoGarrison_ = autoG != 0;
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0;
+        std::uint8_t plan = 0, known = 0;
+        if (!r.u32(id) || !r.u8(plan) || !r.u8(known)) return false;
+        for (auto& b : battles_)
+            if (b.id == id) {
+                b.enemyPlan = std::min<std::uint8_t>(plan, 4);
+                b.enemyKnown = known != 0;
+            }
+    }
+    std::uint32_t side = 0;
+    if (!r.u32(side) || !r.count(n, 64 * 64)) return false;
+    std::vector<std::int16_t> cells(n);
+    for (auto& c : cells) {
+        std::uint8_t v = 0;
+        if (!r.u8(v)) return false;
+        c = static_cast<std::int16_t>(static_cast<int>(v) - 1);
+    }
+    // The grid is rebuilt when its size changed (balance.json provinceSide).
+    if (static_cast<int>(side) == std::clamp(balance_.provinceSide, 4, 64) && n == side * side) {
+        initProvinces();
+        provinces_ = std::move(cells);
+    }
+    return true;
+}
+
+}  // namespace dplc

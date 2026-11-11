@@ -101,6 +101,8 @@ struct Battle {
     double startMinutemen = 0.0, startSynths = 0.0, startEnemy = 0.0;
     BattleOutcome outcome = BattleOutcome::Ongoing;
     std::string note;            // what happened in the last round (battleNote), not saved
+    std::uint8_t enemyPlan = 0;  // EnemyPlan when they attack us (v18, saved apart)
+    bool enemyKnown = false;     // our scouts or spies saw it coming
 
     bool hasPeople() const { return minutemen > 0.0; }
     double ours() const { return minutemen + synths; }
@@ -112,6 +114,13 @@ BattleOutcome fightRound(Battle& b, const Balance& bal);
 // How much of a plan still works against an enemy that has seen it (familiarity
 // 0..1): 1 - 0.5 x familiarity; a trick seen often (> 0.5) backfires (x0.5).
 double planEffect(BattlePlan p, double familiarity, bool& backfire);
+
+// The enemy's plan when it attacks us (owner's decision 2026-11-11), by doctrine.
+enum class EnemyPlan : std::uint8_t { Assault, Flank, Swarm, Siege, Infiltrate, Count };
+const char* enemyPlanName(EnemyPlan p);
+// x the enemy's power this round, by its plan against our plan; known in advance
+// (intel) it is 15% weaker. Siege: weaker blows (x0.7) but our morale drains.
+double enemyPlanEdge(EnemyPlan p, BattlePlan ours, bool known);
 
 // Owner's decision 2026-11-11: the round report tells what happened, not only
 // numbers. One plain system line (<= 60 chars, ASCII) for the round just fought:

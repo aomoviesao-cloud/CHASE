@@ -863,6 +863,7 @@ float FEINT_BACK = 20.0 Const
 float FEINT_TURN = 25.0 Const
 float SIEGE_SALLY = 60.0 Const
 int Battle3DPlan = 0
+int Battle3DShells = 0  ; Barrage: shells still to fall before our men go in
 bool Battle3DReady = false
 int Battle3DPhase = 0
 float Battle3DStartTime = 0.0
@@ -964,13 +965,17 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     Battle3DEnemy = afState[4]
     Our3DBroken = false
     Enemy3DBroken = false
+    int cap = DPLC:Plugin.Battle3DMax()  ; balance.json battle3DMax (owner: as big as the PC takes)
+    if cap < 4
+        cap = BATTLE3D_MAX
+    endif
     int ourCount = Math.Ceiling(Battle3DOurs)
     int theirCount = Math.Ceiling(Battle3DEnemy)
-    if ourCount > BATTLE3D_MAX
-        ourCount = BATTLE3D_MAX
+    if ourCount > cap
+        ourCount = cap
     endif
-    if theirCount > BATTLE3D_MAX + 1
-        theirCount = BATTLE3D_MAX + 1
+    if theirCount > cap + 1
+        theirCount = cap + 1
     elseif theirCount < 3
         theirCount = 3
     endif
@@ -1058,6 +1063,14 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     elseif Battle3DPlan == PLAN_SIEGE
         enemyAware = false
         oursAttack = false
+    elseif Battle3DPlan == PLAN_BARRAGE
+        ; The guns first (the sim only keeps Barrage when guns are in range): our men
+        ; wait while the shells fall, then go in (RunPlan3D).
+        oursAttack = false
+        Battle3DShells = 2 + (info[3] as int)
+        if Battle3DShells > 6
+            Battle3DShells = 6
+        endif
     endif
     if oursAttack
         StartFighting(Our3D, Enemy3D)
@@ -1093,6 +1106,8 @@ string Function PlanOpening(int aiPlan, bool abReady, float afFlankSide)
         return "they have not seen us. First shot is ours."
     elseif aiPlan == PLAN_SIEGE
         return "our lines hold around them. Watch for a breakout."
+    elseif aiPlan == PLAN_BARRAGE
+        return "the guns fire first. Keep clear of the target!"
     endif
     return "you are here. Lead them!"
 EndFunction
@@ -1179,7 +1194,39 @@ bool Function RunPlan3D(Actor akPlayer)
     if since < 0.0
         since = 1000.0
     endif
-    if Battle3DPlan == PLAN_FLANK && Battle3DPhase == 0 && since > FLANK_DELAY
+    if Battle3DPlan == PLAN_BARRAGE && Battle3DPhase == 0
+        ; A smoke round marks the target, then one shell a tick on their positions
+        ; (real explosions: keep clear), then the assault.
+        if Battle3DShells > 0
+            Actor aim = None
+            int k = Utility.RandomInt(0, Enemy3D.Length - 1)
+            int tries = 0
+            while !aim && tries < Enemy3D.Length
+                if Enemy3D[k] && !Enemy3D[k].IsDead()
+                    aim = Enemy3D[k]
+                endif
+                k = (k + 1) % Enemy3D.Length
+                tries += 1
+            endwhile
+            Form shell = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
+            if aim && shell
+                if since < 6.0
+                    Debug.Notification("Incoming! The guns open up.")
+                endif
+                DistantCursor = SetMarker(DistantCursor)
+                if DistantCursor
+                    DistantCursor.SetPosition(aim.GetPositionX() + Utility.RandomFloat(-250.0, 250.0), aim.GetPositionY() + Utility.RandomFloat(-250.0, 250.0), aim.GetPositionZ())
+                    DistantCursor.PlaceAtMe(shell)
+                endif
+            endif
+            Battle3DShells -= 1
+        else
+            Battle3DPhase = 1
+            StartFighting(Our3D, Enemy3D)
+            StartFighting(Enemy3D, Our3D)
+            Debug.Notification("The guns fall silent. Go!")
+        endif
+    elseif Battle3DPlan == PLAN_FLANK && Battle3DPhase == 0 && since > FLANK_DELAY
         Battle3DPhase = 1
         StartFighting(Reserve3D, Enemy3D)
         AddAll(Our3D, Reserve3D)
@@ -3536,9 +3583,15 @@ EndFunction
 ; friendly, or destroyed: Preston then gives the Minutemen theirs). Everything is
 ; placed within the loaded cells and deleted after a while, on load, and when the
 ; battle ends.
-int DISTANT_MIN = 8000 Const        ; a battle closer than this is not "distant"
+; Seen in game 2026-11-11: never any smoke or bursts. A battle had to be 8000-60000
+; away (one battle at a time, walked to, never was), and the effects landed 5500-7000
+; out, often in cells not loaded. Now a battle counts from 2500 out (the player
+; walking up to it hears and sees it first), the effects land at most DISTANT_SHOW
+; out and closer for a near battle, and bursts are artillery shells lower in the sky.
+int DISTANT_MIN = 2500 Const        ; closer than this the player is at the battle
 int DISTANT_MAX = 60000 Const
-float DISTANT_SHOW = 5500.0 Const   ; effects this far from the player, toward the battle
+float DISTANT_SHOW = 3500.0 Const   ; effects at most this far from the player, toward the battle
+int DistantLoggedAt = 0             ; distance (/1000) of the battle last logged
 float VERTIBIRD_CLEAR = 4000.0 Const  ; a vertibird never comes closer than this
 int SMOKE_TICKS = 36 Const          ; a smoke column stays about 3 minutes (5 s ticks)
 ObjectReference DistantCursor
@@ -3614,7 +3667,7 @@ Function CheckDistantBattle()
     Actor player = Game.GetPlayer()
     WorldSpace ws = player.GetWorldSpace()
     TickDistantObjects(player)
-    if !ws || ws.GetFormID() != 0x3C || player.IsInCombat()
+    if !ws || ws.GetFormID() != 0x3C || player.IsInCombat() || Battle3DId != 0
         return
     endif
     float[] battle = NearestDistantBattle(player)
@@ -3630,13 +3683,22 @@ Function CheckDistantBattle()
     if !DistantCursor
         return
     endif
-    ; Shell bursts high in the sky: seen and heard, harmless.
-    if Utility.RandomFloat() < 0.35
-        float[] at = TowardBattle(player, battle[0], battle[1], DISTANT_SHOW + Utility.RandomFloat(0.0, 1500.0), Utility.RandomFloat(-1500.0, 1500.0))
-        DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ() + Utility.RandomFloat(1500.0, 2500.0))
-        Form burst = Game.GetFormFromFile(0x000E574F, "Fallout4.esm")  ; fragGrenadeExplosion
-        if Utility.RandomFloat() < 0.4
-            burst = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
+    float dist = FlatDistance(player, battle[0], battle[1])
+    float show = DISTANT_SHOW
+    if dist * 0.7 < show
+        show = dist * 0.7  ; a near battle: the effects over there, not behind it
+    endif
+    if (dist / 1000.0) as int != DistantLoggedAt
+        DistantLoggedAt = (dist / 1000.0) as int
+        DPLC:Plugin.NoteDiagnostic("Distant battle effects: battle " + (dist as int) + " away, shown " + (show as int) + " out")
+    endif
+    ; Shell bursts in the sky over there: seen and heard, harmless at this height.
+    if Utility.RandomFloat() < 0.5
+        float[] at = TowardBattle(player, battle[0], battle[1], show + Utility.RandomFloat(0.0, 800.0), Utility.RandomFloat(-1200.0, 1200.0))
+        DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ() + Utility.RandomFloat(700.0, 1300.0))
+        Form burst = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
+        if Utility.RandomFloat() < 0.3
+            burst = Game.GetFormFromFile(0x000E574F, "Fallout4.esm")  ; fragGrenadeExplosion
         endif
         if burst
             DistantCursor.PlaceAtMe(burst)
@@ -3644,7 +3706,7 @@ Function CheckDistantBattle()
     endif
     ; One smoke column on the ground over there.
     if !DistantSmoke
-        float[] at = TowardBattle(player, battle[0], battle[1], DISTANT_SHOW + 1500.0, Utility.RandomFloat(-1000.0, 1000.0))
+        float[] at = TowardBattle(player, battle[0], battle[1], show + 600.0, Utility.RandomFloat(-800.0, 800.0))
         DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ())
         DistantCursor.MoveToNearestNavmeshLocation()
         Form smoke = Game.GetFormFromFile(0x001DA026, "Fallout4.esm")  ; FXFireMedSmokey01

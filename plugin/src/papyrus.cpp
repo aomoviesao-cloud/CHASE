@@ -1293,6 +1293,13 @@ std::int32_t HeldZoneNear(std::monostate, float a_x, float a_y, float a_range) {
     return best;
 }
 
+// Fighters per side in a 3D battle (balance.json battle3DMax).
+std::int32_t Battle3DMax(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().balance().battle3DMax : 12;
+}
+
 // Holotape Battle page: Minutemen from the pool into a battle; how many went.
 float ReinforceBattle(std::monostate, std::int32_t a_battle, float a_minutemen) {
     auto& rt = Runtime::Get();
@@ -2414,6 +2421,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MarchKind);
     BIND(LairFoundRespawned);
     BIND(ReinforceBattle);
+    BIND(Battle3DMax);
     BIND(GarrisonPlaces);
     BIND(GarrisonSectorCount);
     BIND(SettlementGarrison);

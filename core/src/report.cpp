@@ -149,6 +149,9 @@ std::string statsReport(const LogisticsSim& sim) {
 std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
     std::string out = "SECTOR STATUS\n";
     out += "Minutemen in reserve . " + fmt("%.0f", sim.manpower()) + "\n";
+    out += fit("Kits " + fmt("%.0f", sim.weapons()) + ", supplies " + fmt("%.0f", sim.supplies()) +
+                   (sim.armedShare() < 1.0 ? ", some unarmed" : ""),
+               kTerminalWidth) + "\n";
     if (sim.synths() >= 1.0) out += "Synths in reserve .... " + fmt("%.0f", sim.synths()) + "\n";
     const std::string guns = gunsLine(sim);
     if (!guns.empty()) out += fit(guns, kTerminalWidth) + "\n";
@@ -195,6 +198,67 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
 
 // Battles under way: what the radio says (estimates under fog of war come from
 // the BattleReport events; this page shows our side, which we know).
+std::string dailyReport(const LogisticsSim& sim) {
+    const auto& zones = sim.threat().zones();
+    int held = 0, total = 0, front = 0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        if (zones[i].skipped || (zones[i].activity <= 0.0 && !zones[i].playerHeld)) continue;
+        ++total;
+        if (zones[i].playerHeld) {
+            ++held;
+            front += sim.isFrontline(static_cast<int>(i)) ? 1 : 0;
+        }
+    }
+    int battles = 0;
+    for (const auto& b : sim.battles()) battles += b.outcome == BattleOutcome::Ongoing ? 1 : 0;
+    int agents = 0, named = 0;
+    for (const auto& s : sim.roster()) named += s.status == 0 ? 1 : 0;
+    agents = static_cast<int>(sim.spyJobs().size());
+    std::string out = "C.H.A.S.E. MORNING REPORT\n";
+    out += fit("Army " + fmt("%.0f", sim.armySize()) + ", reserve " + fmt("%.0f", sim.manpower()) + " of " +
+                   fmt("%.0f", sim.manpowerLimit()),
+               kTerminalWidth) + "\n";
+    out += fit("Kits " + fmt("%.0f", sim.weapons()) + ", supplies " + fmt("%.0f", sim.supplies()), kTerminalWidth) +
+           "\n";
+    out += fit("Sectors held " + std::to_string(held) + " of " + std::to_string(total) + ", " + std::to_string(front) +
+                   " on the front",
+               kTerminalWidth) + "\n";
+    out += fit("Land " + fmt("%.0f", sim.provinceShareOurs() * 100.0) + "% ours, battles " + std::to_string(battles),
+               kTerminalWidth) + "\n";
+    out += fit("Named men " + std::to_string(named) + ", agents out " + std::to_string(agents), kTerminalWidth) + "\n";
+    const double leak = sim.enemySpies();
+    out += std::string("Enemy spies: ") + (leak < 0.15 ? "few" : leak < 0.3 ? "some" : "many") + "\n";
+    std::string needs;
+    if (sim.armedShare() < 0.9) needs += "\n- Weapons: men without kits";
+    if (sim.supplies() < sim.armySize() * 0.5) needs += "\n- Supplies running low";
+    if (sim.manpower() < 5.0) needs += "\n- Reserve nearly empty";
+    if (leak >= 0.3) needs += "\n- Hunt their spies";
+    out += needs.empty() ? "Nothing needs you this morning." : "NEEDS THE GENERAL:" + needs;
+    return out;
+}
+
+std::string rosterReport(const LogisticsSim& sim, std::size_t maxLines) {
+    std::string out = "NAMED SOLDIERS\n";
+    std::size_t lines = 0;
+    std::vector<const Soldier*> list;
+    for (const auto& s : sim.roster())
+        if (s.status == 0) list.push_back(&s);
+    std::stable_sort(list.begin(), list.end(), [](const Soldier* a, const Soldier* b) { return a->rank > b->rank; });
+    for (const Soldier* s : list) {
+        if (lines++ >= maxLines) break;
+        const std::string where = s->role == 1 && s->posting ? "on a mission" : s->posting ? "in battle" : "ready";
+        out += fit(std::string(rankName(s->rank)) + " " + s->name + ", " + (s->role == 1 ? "agent, " : "") + where,
+                   kTerminalWidth) + "\n";
+    }
+    int fallen = 0, caught = 0;
+    for (const auto& s : sim.roster()) {
+        fallen += s.status == 1 ? 1 : 0;
+        caught += s.status == 2 ? 1 : 0;
+    }
+    out += "Fallen " + std::to_string(fallen) + ", captured " + std::to_string(caught);
+    return out;
+}
+
 std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
     static const char* kinds[] = {"Defense of", "Assault on",  "Raid on",       "Checkpoint near",
                                   "Spoiling attack,", "Defense of", "Liberation of", "Uprising at",

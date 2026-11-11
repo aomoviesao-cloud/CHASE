@@ -1,0 +1,33 @@
+{
+  "comment": "Names for notable soldiers and agents (owner's decision 2026-11-11: random names from common first names and surnames; the game's main characters left out). Add or remove freely.",
+  "first": [
+    "Walter", "Rosa", "Henry", "Ada", "Frank", "Mae", "George", "Ruth", "Arthur", "Edna",
+    "Harold", "Irene", "Ray", "Hazel", "Earl", "Vera", "Clarence", "Opal", "Lloyd", "Mabel",
+    "Eugene", "Thelma", "Leon", "Gladys", "Albert", "Martha", "Floyd", "Doris", "Roy", "Esther",
+    "Howard", "Lucille", "Carl", "Bernice", "Ralph", "Pearl", "Louis", "Agnes", "Herman", "Myrtle",
+    "Chester", "Viola", "Lester", "Ethel", "Elmer", "Lillian", "Oscar", "Florence", "Willard", "Alma",
+    "Marvin", "June", "Vernon", "Faye", "Glenn", "Nora", "Wayne", "Rita", "Dale", "Joan",
+    "Hector", "Elena", "Luis", "Carmen", "Diego", "Lucia", "Tomas", "Ines", "Marco", "Paula",
+    "Sam", "Grace", "Ben", "Clara", "Jack", "Iris", "Leo", "Stella", "Max", "Ivy",
+    "Kenji", "Mei", "Hiro", "Lin", "Tariq", "Amira", "Omar", "Leila", "Nikolai", "Anya",
+    "Patrick", "Bridget", "Sean", "Maeve", "Dominic", "Gemma", "Felix", "Hilda", "Otto", "Greta",
+    "Abel", "Dinah", "Amos", "Lena", "Cyrus", "Tess", "Silas", "Wren", "Jonas", "Della",
+    "Ezra", "Celia", "Gus", "Alice", "Moses", "Hattie", "Jasper", "Nell", "Rufus", "Sadie"
+  ],
+  "last": [
+    "Brennan", "Delgado", "Holt", "Mercer", "Kowalski", "Okafor", "Lindqvist", "Russo", "Tanaka", "Moreau",
+    "Fischer", "Novak", "Gallagher", "Ramirez", "Petrov", "Whitfield", "Ashby", "Calloway", "Duarte", "Eklund",
+    "Farrow", "Gentry", "Harlan", "Ingram", "Jansen", "Keller", "Larkin", "Mancini", "Nolan", "Ortega",
+    "Pruitt", "Quinlan", "Reyes", "Sutton", "Thorne", "Underwood", "Vance", "Walsh", "Yates", "Zimmer",
+    "Abbott", "Barlow", "Cooper", "Doyle", "Ellison", "Fletcher", "Grady", "Hayes", "Irwin", "Jennings",
+    "Kirby", "Lowell", "Maddox", "Nash", "Oakley", "Pierce", "Rourke", "Sawyer", "Tolliver", "Upton",
+    "Vargas", "Webb", "Booker", "Castillo", "Dunbar", "Easton", "Foley", "Gibbs", "Hurley", "Jacoby",
+    "Kane", "Lomax", "Monroe", "Norris", "O'Neill", "Parrish", "Rhodes", "Slater", "Tate", "Voss",
+    "Warren", "Archer", "Bishop", "Crane", "Drummond", "Emery", "Finch", "Garland", "Hale", "Ives",
+    "Judd", "Knox", "Lyle", "Marsh", "Nyberg", "Osborne", "Pike", "Rowe", "Stroud", "Tilley",
+    "Vickers", "Wade", "Alvarez", "Brandt", "Chen", "Dimitrov", "Esposito", "Haddad", "Ivanova", "Kim",
+    "Lopez", "Murphy", "Nguyen", "O'Brien", "Patel", "Rossi", "Schultz", "Torres", "Weber", "Young",
+    "Baxter", "Coleman", "Dalton", "Everett", "Fairbanks", "Gilmore", "Hollis", "Kendrick", "Lockhart", "McAllister",
+    "Newcomb", "Pembroke", "Radcliffe", "Sterling", "Thatcher", "Wakefield", "Whitaker", "Winslow", "Yardley", "Ridley"
+  ]
+}

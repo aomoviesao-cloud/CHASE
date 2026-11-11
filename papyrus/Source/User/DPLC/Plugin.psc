@@ -123,6 +123,7 @@ string Function MarchTarget(int aiConvoy) global native  ; the order's target id
 int Function MarchKind(int aiConvoy) global native      ; the order's kind (ORDER_*), -1 if none
 int Function LairFoundRespawned(string asLair) global native  ; 1 garrison sweeps it, 2 retaken by attack, 0 nothing
 float Function ReinforceBattle(int aiBattle, float afMinutemen) global native  ; how many went
+int Function Battle3DMax() global native  ; fighters per side in a 3D battle (balance.json)
 string[] Function GarrisonPlaces() global native  ; held sector ids first, then our settlement node ids
 int Function GarrisonSectorCount() global native  ; how many of GarrisonPlaces are sectors
 float Function SettlementGarrison(string asNode) global native

@@ -38,7 +38,17 @@
   "garrisonLossOnWin": 0.2,
   "garrisonSurviveOnLoss": 0.3,
   "manpowerPerSettlementDay": 0.5,
+  // The reserve holds manpowerPerSettlementCap per recruiting settlement, never less
+  // than manpowerCap (owner's decision 2026-11-11: no engine limit on the simulated
+  // army). Enemy forces grow with ours: x (1 + enemyGrowth x our army above
+  // manpowerCap / manpowerCap), at most enemyGrowthMax.
   "manpowerCap": 200,
+  "manpowerPerSettlementCap": 40,
+  "enemyGrowth": 0.5,
+  "enemyGrowthMax": 3.0,
+  // Fighters per side in a 3D battle (losses are scaled to the real numbers). 12 is
+  // safe; strong PCs can go up to 25 (Fallout 4's combat AI is heavy).
+  "battle3DMax": 12,
   // Escorts: power per soldier / synth / settler, + per player level, Minutemen
   // progress bonus, gear (weapon damage + armor rating) counted up to escortGearCap
   // per person.

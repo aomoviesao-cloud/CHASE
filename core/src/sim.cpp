@@ -14,6 +14,8 @@ std::string nodeId(const RoadGraph& g, NodeIndex n);  // below, with the save co
 
 LogisticsSim::LogisticsSim(const RoadGraph& graph, const Balance& balance, std::uint64_t seed)
     : graph_(graph), balance_(balance), threat_(graph, balance), rng_(seed) {
+    weapons_ = balance_.armoryStartWeapons;
+    supplies_ = balance_.armoryStartSupplies;
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
         if (graph_.node(n).kind == NodeKind::Settlement) settlements_.push_back({n});
     threat_.rebuild();
@@ -1015,8 +1017,19 @@ bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
     z.strayUntil = routed ? now_ + balance_.strayDays * 24.0 : 0.0;
     markTight(z.faction);
     threat_.rebuild();
+    paySalvage(zi);
     emitZone(EventType::ZoneTaken, zi, routed);
     return true;
+}
+
+void LogisticsSim::paySalvage(int zone) {
+    const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
+    const Doctrine& d = balance_.doctrine(z.faction);
+    // Owner's decision 2026-11-11: the stronger the sector, the more it held.
+    const double size = std::max(0.5, z.strength / 3.0);
+    lastSalvage_ = {d.salvageWeapons * size, d.salvageSupplies * size, std::floor(d.captives * size), zone};
+    addToArsenal(lastSalvage_.weapons, lastSalvage_.supplies);
+    manpower_ = std::min(manpowerLimit(), manpower_ + lastSalvage_.recruits);
 }
 
 bool LogisticsSim::lairRespawned(const std::string& lairId) {
@@ -1075,6 +1088,7 @@ void LogisticsSim::emitZone(EventType type, int zone, bool flag) {
         e.holdHours = z.attackDeadline - now_;
         const double defense = zoneDefense(zone);
         e.winChance = defense + z.attackPower > 0.0 ? defense / (defense + z.attackPower) : 0.0;
+        rollEnemyPlan(z.faction, zone, z.center, e.note);  // war2.cpp
     }
     emit(std::move(e));
 }
@@ -1172,14 +1186,51 @@ double LogisticsSim::takeTroops(double troops) {
     return taken;
 }
 
+double LogisticsSim::manpowerLimit() const {
+    const int recruiting = std::max(0, recruitSettlements_ - occupiedCount());
+    return std::max(balance_.manpowerCap, recruiting * balance_.manpowerPerSettlementCap);
+}
+
+double LogisticsSim::armySize() const {
+    double n = manpower_;
+    for (const auto& z : threat_.zones()) n += z.playerHeld ? z.garrison : 0.0;
+    for (const auto& s : settlements_) n += s.garrison;
+    for (const auto& b : battles_)
+        if (b.outcome == BattleOutcome::Ongoing) n += b.minutemen;
+    for (const auto& c : caravans_)
+        if (c.march) n += c.escortTroops;
+    return n;
+}
+
+double LogisticsSim::enemyScale() const {
+    if (balance_.manpowerCap <= 0.0) return 1.0;
+    const double above = std::max(0.0, armySize() - balance_.manpowerCap);
+    return std::min(balance_.enemyGrowthMax, 1.0 + balance_.enemyGrowth * above / balance_.manpowerCap);
+}
+
+void LogisticsSim::addToArsenal(double weapons, double supplies) {
+    weapons_ = std::max(0.0, weapons_ + weapons);
+    supplies_ = std::max(0.0, supplies_ + supplies);
+}
+
+double LogisticsSim::armedShare() const {
+    const double army = armySize();
+    return army <= 0.0 ? 1.0 : std::clamp(weapons_ / army, 0.0, 1.0);
+}
+
+double LogisticsSim::armedPower() const {
+    const double a = armedShare();
+    return a + (1.0 - a) * balance_.unarmedPower;
+}
+
 void LogisticsSim::returnTroops(double troops) {
-    manpower_ = std::min(balance_.manpowerCap, manpower_ + std::max(0.0, troops));
+    manpower_ = std::min(manpowerLimit(), manpower_ + std::max(0.0, troops));
 }
 
 void LogisticsSim::stepWar(double dt) {
     // Occupied settlements are still owned in the game, but give no recruits.
     const int recruiting = std::max(0, recruitSettlements_ - occupiedCount());
-    manpower_ = std::min(balance_.manpowerCap,
+    manpower_ = std::min(manpowerLimit(),
                          manpower_ + dt / 24.0 * balance_.manpowerPerSettlementDay *
                                          recruiting * (1.0 + recruitBonus_));
     if (synthProduction_) returnSynths(dt / 24.0 * balance_.synthPerDay);
@@ -1366,6 +1417,7 @@ void LogisticsSim::emitSettlement(EventType type, const SettlementState& s, bool
         e.holdHours = s.attackDeadline - now_;
         const double defense = settlementDefense(s);
         e.winChance = defense + s.attackPower > 0.0 ? defense / (defense + s.attackPower) : 0.0;
+        rollEnemyPlan(s.attacker, 100000 + static_cast<int>(s.node), e.pos, e.note);  // war2.cpp
     }
     emit(std::move(e));
 }
@@ -1587,7 +1639,9 @@ void LogisticsSim::stepSettlements(double dt) {
             if (s.playerDefending || s.settlers < 1.0) continue;
             const double days = (now_ - s.occupiedSince) / 24.0;
             const double ramp = balance_.uprisingRampDays > 0.0 ? std::clamp(days / balance_.uprisingRampDays, 0.0, 1.0) : 1.0;
-            const double perDay = balance_.uprisingPerDay * std::clamp(s.happiness, 0.0, 100.0) / 50.0 * ramp;
+            double perDay = balance_.uprisingPerDay * std::clamp(s.happiness, 0.0, 100.0) / 50.0 * ramp;
+            for (const auto& a : agitated_)  // our agents stir them up (war2.cpp)
+                if (a.first == s.node && a.second > now_) perDay *= 3.0;
             if (perDay > 0.0 && rng_.chance(Rng::hazard(perDay / 24.0, dt))) rise(s);
             continue;
         }
@@ -1672,6 +1726,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepEnemyPosts(dt);
         stepCreatures(dt);
         stepBattles();
+        stepV18(dt);  // roster, spies, fronts, provinces, daily report (war2.cpp)
     }
 }
 
@@ -1952,6 +2007,11 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
     }
     ++stats_.delivered;
     stats_.weightDelivered += c.cargo.totalWeight();
+    if (graph_.node(c.destination).id == balance_.artilleryNode) {  // the arsenal is fed
+        addToArsenal(c.cargo.countOf(CargoCategory::Weapons),
+                     c.cargo.countOf(CargoCategory::Ammo) / balance_.ammoPerSupply +
+                         c.cargo.countOf(CargoCategory::Aid) * balance_.aidSupply);
+    }
     SimEvent e;
     e.type = EventType::Delivered;
     e.caravan = c.id;
@@ -1985,7 +2045,7 @@ bool LogisticsSim::zoneInBattle(int zone) const {
 
 double LogisticsSim::enemyTroops(double attackPower) const {
     const double per = balance_.troopPower * balance_.enemyTroopPower;
-    return per > 0.0 ? std::max(0.0, attackPower) / per : 0.0;
+    return per > 0.0 ? std::max(0.0, attackPower) / per * enemyScale() : 0.0;
 }
 
 double LogisticsSim::artilleryAt(Vec2 p) const {
@@ -2099,6 +2159,7 @@ std::uint32_t LogisticsSim::startBattle(Battle b) {
     b.morale = std::clamp(b.morale + b.moraleBonus, 0.0, 100.0);
     b.nextRound = now_ + 1.0;
     usePlan(b, b.plan);
+    battleStartedV18(b);  // named soldiers, the enemy's plan, leaks (war2.cpp)
     battles_.push_back(b);
     Battle& stored = battles_.back();
     emitBattle(EventType::BattleStarted, stored);
@@ -2607,10 +2668,12 @@ void LogisticsSim::takeZone(int zone, bool decisive) {
     z.strayUntil = decisive ? now_ + balance_.strayDays * 24.0 : 0.0;
     markTight(z.faction);
     threat_.rebuild();
+    paySalvage(zone);
     emitZone(EventType::ZoneTaken, zone, decisive);
 }
 
 void LogisticsSim::finishBattle(Battle& b) {
+    battleEndedV18(b);  // xp, promotions, the fallen (war2.cpp)
     const bool won = b.outcome == BattleOutcome::Won;
     auto& zones = threat_.zones();
     if (b.kind != BattleKind::Uprising && b.kind != BattleKind::Diversion) markTight(b.faction);  // a feint is no real fight
@@ -2814,8 +2877,19 @@ void LogisticsSim::stepBattles() {
             }
             if (b.retreatAt >= 0.0 && b.retreatAt <= b.nextRound) b.retreatOrdered = true;
             const Battle before = b;
+            // The arsenal: soldiers without kits fight weaker; the round eats supplies,
+            // and with none left the battle fights at outOfSupply.
+            const double baseSupply = b.supply;
+            const double need = b.minutemen * balance_.supplyPerSoldierHour;
+            const bool fed = supplies_ >= need;
+            supplies_ = std::max(0.0, supplies_ - need);
+            b.supply = baseSupply * armedPower() * (fed ? 1.0 : balance_.outOfSupply);
             fightRound(b, balance_);
+            b.supply = baseSupply;
+            weapons_ = std::max(0.0, weapons_ - std::max(0.0, before.minutemen - b.minutemen) * balance_.kitLoss);
             b.note = battleNote(before, b, ourSideOf(b.pos));
+            if (!fed && b.note.find("bleeding") == std::string::npos && b.outcome == BattleOutcome::Ongoing)
+                b.note = "Our men run short of ammo and food.";
             b.nextRound += 1.0;
             if (rebels) rebels->occupiers = std::max(0.0, b.enemy);  // the 3D fight spawns what is left
             emitBattle(EventType::BattleReport, b);
@@ -2921,10 +2995,17 @@ void LogisticsSim::reset() {
     diversions_.clear();
     diversionMemory_.clear();
     for (auto& z : threat_.zones()) {
-        const InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength, z.location, z.name};
+        // Config fields survive, runtime ones are reset. (Seen 2026-11-10: skipWith was
+        // left out here, so after any load Gunners Plaza ignored SS2 Chapter 2.)
+        InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength, z.location, z.name};
+        fresh.skipWith = z.skipWith;
         z = fresh;
     }
     manpower_ = 0.0;
+    weapons_ = balance_.armoryStartWeapons;
+    supplies_ = balance_.armoryStartSupplies;
+    lastSalvage_ = {};
+    resetV18();
     recruitSettlements_ = 0;
     recruitBonus_ = 0.0;
     synths_ = 0.0;
@@ -3246,6 +3327,10 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.str(c.marchTarget);
         w.u8(c.marchPlan);
     }
+    // v17: the arsenal.
+    w.f64(weapons_);
+    w.f64(supplies_);
+    saveV18(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3666,6 +3751,12 @@ bool LogisticsSim::load(ByteReader& r) {
             }
         }
     }
+    if (version >= 17) {
+        if (!r.f64(weapons_) || !r.f64(supplies_)) return fail();
+        weapons_ = std::max(0.0, weapons_);
+        supplies_ = std::max(0.0, supplies_);
+    }
+    if (version >= 18 && !loadV18(r)) return fail();
 
     if (!r.ok()) return fail();
     return true;
