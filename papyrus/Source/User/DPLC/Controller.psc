@@ -128,6 +128,7 @@ int ORDER_OBJECTIVE = 40 Const
 int ARMY_MARKER_FIRST_ALIAS = 17 Const  ; ArmyMarker1..3 (17-19, CK part L)
 int ARMY_MARKER_COUNT = 3 Const
 int ARMY_OBJECTIVE = 50 Const           ; "Our army on the march" (CK part L)
+float ARMY_MARKER_NEAR = 10000.0 Const  ; no army marker this close to the player
 int RECRUIT_EVERY_TICKS = 12 Const
 int TicksToRecruit = 0
 float LastTickGameTime = 0.0  ; game days at the last tick
@@ -4743,6 +4744,11 @@ Function UpdateArmyMarkers()
     if !first
         return  ; CK part L not done yet
     endif
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    if !ws || ws.GetFormID() != 0x3C
+        return  ; inside, or elsewhere: leave the markers as they are
+    endif
     int[] marches = DPLC:Plugin.MarchIds()
     if !ArmyMarkers || ArmyMarkers.Length != ARMY_MARKER_COUNT
         ArmyMarkers = new ObjectReference[3]
@@ -4755,6 +4761,12 @@ Function UpdateArmyMarkers()
         float[] at = new float[0]
         if k < marches.Length
             at = DPLC:Plugin.ConvoyPosition(marches[k])
+        endif
+        ; Seen in game 2026-11-11: fast travel to the settlement an army had just left
+        ; crashed on arrival. Near the player (the loaded area) there is no marker: the
+        ; column itself is seen on the road (CheckMarchers); markers only far away.
+        if at.Length >= 3 && FlatDistance(player, at[0], at[1]) <= ARMY_MARKER_NEAR
+            at = new float[0]
         endif
         if slot && anchor && at.Length >= 3
             ; Seen in game 2026-11-11: a crash as an army arrived, the marker having been
