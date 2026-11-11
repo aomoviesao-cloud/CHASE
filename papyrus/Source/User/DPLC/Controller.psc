@@ -4284,6 +4284,34 @@ int SMOKE_TICKS = 36 Const          ; a smoke column stays about 3 minutes (5 s 
 ObjectReference DistantCursor
 ObjectReference DistantSmoke
 int DistantSmokeTicks = 0
+ObjectReference DistantPlume      ; a long plume farther off (2026-11-11)
+int DistantPlumeTicks = 0
+
+; Fallout4.esm explosions for the bursts over a distant battle, weighted.
+int Function BurstForm()
+    float r = Utility.RandomFloat()
+    if r < 0.35
+        return 0x0001F8C5  ; ExplosionGrenadeShell
+    elseif r < 0.6
+        return 0x000FD3AA  ; ExplosionMissileShell
+    elseif r < 0.85
+        return 0x000E574F  ; fragGrenadeExplosion
+    endif
+    return 0x000AE812      ; MinArtilleryExplosion (the big one, now rarer)
+EndFunction
+
+; Fallout4.esm smoke on the ground over a distant battle.
+int Function SmokeForm()
+    float r = Utility.RandomFloat()
+    if r < 0.35
+        return 0x001DA026  ; FXFireMedSmokey01: fire and smoke
+    elseif r < 0.65
+        return 0x000D5E82  ; FXSmokeLargeClose01: thick smoke
+    elseif r < 0.9
+        return 0x00246746  ; FXFirePrydwenSmokey: a burning wreck
+    endif
+    return 0x001DA028      ; FXFireBigWallFlames
+EndFunction
 ObjectReference DistantVertibird
 int DistantVertibirdTicks = 0
 float DistantVertibirdStartX = 0.0
@@ -4380,26 +4408,39 @@ Function CheckDistantBattle()
         DPLC:Plugin.NoteDiagnostic("Distant battle effects: battle " + (dist as int) + " away, shown " + (show as int) + " out")
     endif
     ; Shell bursts in the sky over there: seen and heard, harmless at this height.
+    ; Owner 2026-11-11: the big artillery burst alone looked like a mini nuke; now a mix.
     if Utility.RandomFloat() < 0.5
         float[] at = TowardBattle(player, battle[0], battle[1], show + Utility.RandomFloat(0.0, 800.0), Utility.RandomFloat(-1200.0, 1200.0))
         DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ() + Utility.RandomFloat(700.0, 1300.0))
-        Form burst = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
-        if Utility.RandomFloat() < 0.3
-            burst = Game.GetFormFromFile(0x000E574F, "Fallout4.esm")  ; fragGrenadeExplosion
-        endif
+        Form burst = Game.GetFormFromFile(BurstForm(), "Fallout4.esm")
         if burst
             DistantCursor.PlaceAtMe(burst)
         endif
     endif
-    ; One smoke column on the ground over there.
+    ; A smoke column on the ground over there (fire, thick smoke or a burning wreck)...
     if !DistantSmoke
         float[] at = TowardBattle(player, battle[0], battle[1], show + 600.0, Utility.RandomFloat(-800.0, 800.0))
         DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ())
         DistantCursor.MoveToNearestNavmeshLocation()
-        Form smoke = Game.GetFormFromFile(0x001DA026, "Fallout4.esm")  ; FXFireMedSmokey01
+        Form smoke = Game.GetFormFromFile(SmokeForm(), "Fallout4.esm")
         if smoke
             DistantSmoke = DistantCursor.PlaceAtMe(smoke, 1, false, false, true)
             DistantSmokeTicks = SMOKE_TICKS
+        endif
+    endif
+    ; ...and farther off, sometimes, one long plume rising high.
+    if !DistantPlume && Utility.RandomFloat() < 0.3
+        float[] far = TowardBattle(player, battle[0], battle[1], show + 1600.0, Utility.RandomFloat(-1500.0, 1500.0))
+        DistantCursor.SetPosition(far[0], far[1], player.GetPositionZ())
+        DistantCursor.MoveToNearestNavmeshLocation()
+        int plumeID = 0x0021113D  ; SmokeSaugusFoundry
+        if Utility.RandomFloat() < 0.5
+            plumeID = 0x00212E6F  ; SmokeDiamondCityReactor
+        endif
+        Form plume = Game.GetFormFromFile(plumeID, "Fallout4.esm")
+        if plume
+            DistantPlume = DistantCursor.PlaceAtMe(plume, 1, false, false, true)
+            DistantPlumeTicks = SMOKE_TICKS * 2
         endif
     endif
     ; Now and then vertibirds fly that way, passing well clear of the player.
@@ -4437,6 +4478,13 @@ EndFunction
 
 ; Ages the effects; anything that came too close (the player walked toward it) goes.
 Function TickDistantObjects(Actor akPlayer)
+    if DistantPlume
+        DistantPlumeTicks -= 1
+        if DistantPlumeTicks <= 0 || akPlayer.GetDistance(DistantPlume) < 2500.0
+            DistantPlume.Delete()
+            DistantPlume = None
+        endif
+    endif
     if DistantSmoke
         DistantSmokeTicks -= 1
         if DistantSmokeTicks <= 0 || akPlayer.GetDistance(DistantSmoke) < 2500.0
@@ -4461,6 +4509,10 @@ Function TickDistantObjects(Actor akPlayer)
 EndFunction
 
 Function ClearDistantBattle()
+    if DistantPlume
+        DistantPlume.Delete()
+        DistantPlume = None
+    endif
     if DistantSmoke
         DistantSmoke.Delete()
         DistantSmoke = None
