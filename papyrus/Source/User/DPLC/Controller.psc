@@ -2775,6 +2775,16 @@ Function HoloRun(int aiPage, int aiItem)
         id += 39
     elseif aiPage == 4
         id += 49
+    elseif aiPage == 5
+        HoloOrderPage(aiItem)  ; CK part J: the one-page order (owner's decision 2026-11-11)
+        return
+    elseif aiPage == 6
+        HoloBattlePage(aiItem)
+        return
+    endif
+    if aiPage == 0 && aiItem == 6
+        HoloGarrisons()
+        return
     endif
     ; 4 checkpoint here; 10-12 kind; 13 next target; 14 next plan; 15-19 troops;
     ; 20 send; 21 clear marker; 22 kind enemy post; 23 kind feint; 30 next battle;
@@ -2819,7 +2829,8 @@ Function HoloRun(int aiPage, int aiItem)
     elseif id == 33
         HoloRetreat()
     elseif id >= 34 && id <= 36
-        DPLC:Terminal.SetCommander(id - 34)
+        CommanderNow = id - 34
+        DPLC:Terminal.SetCommander(CommanderNow)
         Debug.MessageBox("C.H.A.S.E.: field commander set.")
     elseif id == 40
         DPLC:Terminal.ShowSectors()
@@ -2840,6 +2851,268 @@ Function HoloRun(int aiPage, int aiItem)
     elseif id == 52
         HoloToggleAutoCheckpoints()
     endif
+EndFunction
+
+; ---------------------------------------------------------------- one-page orders (CK part J)
+; Owner's decision 2026-11-11 (testers found the holotape confusing): one Order page
+; and one Battle page where every button shows the whole page again, with back and
+; forward on targets, plans and battles, the field commander on the page, troops by
+; 5, and a garrison menu that sets any number. Page 5 = Order, page 6 = Battle,
+; main menu item 6 = Garrisons.
+int CommanderNow = 0  ; 0 none, 1 Preston Garvey, 2 Ronnie Shaw (DPLC:Plugin.SetFieldCommander)
+
+Function HoloOrderPage(int aiItem)
+    if aiItem >= 1 && aiItem <= 3
+        HoloSetKind(aiItem - 1)
+        return
+    elseif aiItem == 4
+        HoloSetKind(ORDER_POST)
+        return
+    elseif aiItem == 5
+        HoloSetKind(ORDER_DIVERSION)
+        return
+    elseif aiItem == 6 || aiItem == 7
+        HoloStepTarget(aiItem * 2 - 13)  ; 6 -> -1, 7 -> +1
+        return
+    elseif aiItem == 8 || aiItem == 9
+        HoloStepPlan(aiItem * 2 - 17)  ; 8 -> -1, 9 -> +1
+        return
+    elseif aiItem == 10
+        HoloNextCommander()
+    elseif aiItem == 11
+        HoloStepTroops(-5)
+    elseif aiItem == 12
+        HoloStepTroops(5)
+    elseif aiItem == 13
+        OrderTroops = -2
+    elseif aiItem == 14
+        HoloSend()
+        return
+    elseif aiItem == 16
+        HoloClearMarker()
+        Debug.MessageBox("C.H.A.S.E.: target marker cleared.")
+        return
+    endif
+    ShowOrder()
+EndFunction
+
+Function HoloBattlePage(int aiItem)
+    if aiItem == 1 || aiItem == 2
+        HoloStepBattle(aiItem * 2 - 3)  ; 1 -> -1, 2 -> +1
+        return
+    endif
+    int battle = OrderBattle()
+    if battle <= 0
+        OrderBattleIndex = -1
+        ShowMarches()
+        return
+    endif
+    string note = ""
+    if aiItem == 3 || aiItem == 4
+        int[] anyPlan  ; None: every plan
+        OrderBattlePlan = StepInList(anyPlan, OrderBattlePlan, aiItem * 2 - 7, PLAN_COUNT)
+    elseif aiItem == 5
+        if DPLC:Plugin.OrderPlan(battle, OrderBattlePlan)
+            note = "New plan sent by radio: " + DPLC:Plugin.PlanName(OrderBattlePlan) + "."
+        endif
+    elseif aiItem == 6
+        float went = DPLC:Plugin.ReinforceBattle(battle, 5.0)
+        if went > 0.0
+            note = (went as int) + " more Minutemen join the battle."
+        else
+            note = "No reinforcements: the reserve is empty, or this battle takes none."
+        endif
+    elseif aiItem == 7
+        HoloNextCommander()
+    elseif aiItem == 8
+        if DPLC:Plugin.OrderRetreat(battle)
+            note = "Retreat ordered by radio."
+        endif
+    endif
+    ShowBattle(battle, note)
+EndFunction
+
+; Moves aiValue aiStep places in aiList (wrapping); an empty list means 0..aiCount-1.
+int Function StepInList(int[] aiList, int aiValue, int aiStep, int aiCount)
+    if !aiList || aiList.Length == 0
+        int v = (aiValue + aiStep) % aiCount
+        if v < 0
+            v += aiCount
+        endif
+        return v
+    endif
+    int i = aiList.Find(aiValue)
+    if i < 0
+        return aiList[0]
+    endif
+    i = (i + aiStep) % aiList.Length
+    if i < 0
+        i += aiList.Length
+    endif
+    return aiList[i]
+EndFunction
+
+; The target list is read again every time (a sector may have changed hands since);
+; the current target stays picked if it is still there.
+Function RefreshOrderTargets()
+    string keep = OrderTarget()
+    Actor player = Game.GetPlayer()
+    OrderTargetIds = DPLC:Plugin.OrderTargets(OrderKind, player.GetPositionX(), player.GetPositionY())
+    OrderIndex = 0
+    if keep != "" && OrderTargetIds
+        int i = OrderTargetIds.Find(keep)
+        if i >= 0
+            OrderIndex = i
+        endif
+    endif
+EndFunction
+
+Function HoloStepTarget(int aiStep)
+    RefreshOrderTargets()
+    if OrderTargetIds && OrderTargetIds.Length > 0
+        OrderIndex = (OrderIndex + aiStep) % OrderTargetIds.Length
+        if OrderIndex < 0
+            OrderIndex += OrderTargetIds.Length
+        endif
+    endif
+    MarkOrderTarget()
+    ShowOrder()
+EndFunction
+
+Function HoloStepPlan(int aiStep)
+    OrderPlan = StepInList(DPLC:Plugin.OrderPlans(OrderKind), OrderPlan, aiStep, PLAN_COUNT)
+    ShowOrder()
+EndFunction
+
+Function HoloStepTroops(int aiDelta)
+    float pool = DPLC:Plugin.Manpower()
+    int n = (OrderTroopCount() as int) + aiDelta
+    if n < 0
+        n = 0
+    elseif n > (pool as int)
+        n = pool as int
+    endif
+    OrderTroops = n
+EndFunction
+
+Function HoloNextCommander()
+    CommanderNow = (CommanderNow + 1) % 3
+    DPLC:Plugin.SetFieldCommander(CommanderNow)
+EndFunction
+
+string Function CommanderName()
+    if CommanderNow == 1
+        return "Preston Garvey"
+    elseif CommanderNow == 2
+        return "Ronnie Shaw"
+    endif
+    return "none"
+EndFunction
+
+Function HoloStepBattle(int aiStep)
+    int[] ids = DPLC:Plugin.BattleIds()
+    if ids.Length == 0
+        OrderBattleIndex = -1
+        ShowMarches()
+        return
+    endif
+    if OrderBattleIndex < 0 || OrderBattleIndex >= ids.Length
+        OrderBattleIndex = 0
+    else
+        OrderBattleIndex = (OrderBattleIndex + aiStep) % ids.Length
+        if OrderBattleIndex < 0
+            OrderBattleIndex += ids.Length
+        endif
+    endif
+    int battle = ids[OrderBattleIndex]
+    float[] info = DPLC:Plugin.BattlePlanInfo(battle)
+    if info.Length >= 1
+        OrderBattlePlan = info[0] as int  ; start from the plan it uses now
+    endif
+    MarkBattle(battle)
+    ShowBattle(battle, "")
+EndFunction
+
+Function MarkBattle(int aiBattle)
+    string place = DPLC:Plugin.BattlePlace(aiBattle)
+    Location loc = NodeLocation(place)
+    if !loc
+        loc = ZoneNameLocation(DPLC:Plugin.BattleZone(aiBattle))
+    endif
+    ObjectReference ref = NodeRef(place)
+    if !ref
+        ref = PlaceOrderMarker(DPLC:Plugin.BattlePosition(aiBattle))
+    endif
+    ShowMarker(ref, loc)
+    RefreshOrderObjective()
+EndFunction
+
+; Garrisons: one message box that stays open (CK part J, DPLC_GarrisonMenu): the
+; place, how many stand there and the reserve; -10 / -1 / +1 / +10 / All / None move
+; soldiers at once, Next place, Done.
+Message Property DPLC_GarrisonMenu Auto
+int GarrisonIndex = 0
+
+Function HoloGarrisons()
+    if !DPLC_GarrisonMenu
+        Debug.MessageBox("C.H.A.S.E.: the garrison menu needs CK part J (docs/CK_SETUP.md).")
+        return
+    endif
+    bool done = false
+    while !done
+        string[] places = DPLC:Plugin.GarrisonPlaces()
+        if places.Length == 0
+            Debug.MessageBox("C.H.A.S.E.: no sector or settlement of ours can hold soldiers.")
+            return
+        endif
+        if GarrisonIndex >= places.Length
+            GarrisonIndex = 0
+        endif
+        string id = places[GarrisonIndex]
+        bool sector = GarrisonIndex < DPLC:Plugin.GarrisonSectorCount()
+        int zone = -1
+        Location loc = None
+        float stationed = 0.0
+        if sector
+            zone = DPLC:Plugin.FindZone(id)
+            loc = ZoneNameLocation(zone)
+            stationed = DPLC:Plugin.ZoneGarrison(zone)
+        else
+            loc = NodeLocation(id)
+            stationed = DPLC:Plugin.SettlementGarrison(id)
+        endif
+        LocationAlias where = GetAlias(ORDER_LOCATION_ALIAS) as LocationAlias
+        if where && loc
+            where.ForceLocationTo(loc)
+        endif
+        DPLC:Plugin.SetAliasText(self, ORDER_LOCATION_ALIAS, loc)
+        int pick = DPLC_GarrisonMenu.Show(stationed, DPLC:Plugin.Manpower())
+        float move = 0.0
+        if pick == 0
+            move = -10.0
+        elseif pick == 1
+            move = -1.0
+        elseif pick == 2
+            move = 1.0
+        elseif pick == 3
+            move = 10.0
+        elseif pick == 4
+            move = Math.Floor(DPLC:Plugin.Manpower())
+        elseif pick == 5
+            move = -stationed
+        elseif pick == 6
+            GarrisonIndex = (GarrisonIndex + 1) % places.Length
+        else
+            done = true
+        endif
+        if move != 0.0
+            if sector
+                DPLC:Plugin.AssignGarrison(zone, move)
+            else
+                DPLC:Plugin.AssignSettlementGarrison(id, move)
+            endif
+        endif
+    endwhile
 EndFunction
 
 ; ---------------------------------------------------------------- chosen and automatic checkpoints
@@ -3628,6 +3901,7 @@ float Function OrderTroopCount()
 EndFunction
 
 Function ShowOrder()
+    RefreshOrderTargets()  ; a sector may have changed hands since the list was made
     string target = OrderTarget()
     string text = "ORDER: " + OrderKindName(OrderKind) + "\n"
     if target == ""
@@ -3653,7 +3927,8 @@ Function ShowOrder()
             text += "(So it is fought as " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ")\n"
         endif
     endif
-    text += "Troops: " + (OrderTroopCount() as int) + " Minutemen (pool " + (DPLC:Plugin.Manpower() as int) + ")\n"
+    text += "Commander: " + CommanderName() + "\n"
+    text += "Troops: " + (OrderTroopCount() as int) + " Minutemen (reserve " + (DPLC:Plugin.Manpower() as int) + ")\n"
     if target != ""
         string problem = DPLC:Plugin.OrderProblem(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
         float chance = DPLC:Plugin.ForecastOrder(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
@@ -3908,7 +4183,14 @@ Function ShowBattle(int aiBattle, string asNote)
         text += DPLC:Plugin.ZoneName(DPLC:Plugin.BattleZone(aiBattle)) + "\n"
     endif
     text += DPLC:Plugin.BattleLine(aiBattle) + "\n"
-    text += "New plan: " + DPLC:Plugin.PlanName(OrderBattlePlan)
+    string last = DPLC:Plugin.BattleNote(aiBattle)
+    if last != ""
+        text += "Last hour: " + last + "\n"
+    endif
+    text += "New plan: " + DPLC:Plugin.PlanName(OrderBattlePlan) + "\n"
+    text += DPLC:Plugin.PlanBlurb(OrderBattlePlan) + "\n"
+    text += "Commander: " + CommanderName() + "\n"
+    text += "Reserve: " + (DPLC:Plugin.Manpower() as int) + " Minutemen"
     if asNote != ""
         text += "\n" + asNote
     endif

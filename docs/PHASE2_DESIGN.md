@@ -769,15 +769,39 @@ Proposed, the owner liked them; to be written up with numbers for the team:
   docs/art/WAR_MAP_ART_BRIEF.md (the mod draws provinces; artist gives the base
   map, textures, icons).
 
+### Built 2026-11-11 (owner: "do it all at once"; installed? see Status), not yet seen in game
+- The 2026-11-08 bugs: our own markers only (no `LocationMarker`), Battles page
+  marks the target and says where the army is, quest text refreshed on send /
+  battle pick, the marching column joins the 3D battle, the living stay after a
+  fight until out of sight (`Linger`), Mass Bay = Gunners, USS Riptide = its own
+  raider sector, Charles River mirelurks moved upriver.
+- 3D plans: Flank (second group from a side after 30 s), Encircle (ring, no
+  rout), Ambush (hidden, springs after 20 s or when they notice), Hit and Run
+  (pulls out after 60 s or a third of them dead; won if they lost more), Feigned
+  Retreat (fall back after 20 s, second line turns on them when they chase),
+  Night Raid (at night only: they have not seen us), Siege (ring 30-36 m out,
+  breakout attempts every minute). A READY enemy (familiarity roll, or a trick
+  that backfires) answers: flank guard, ambush read, no chase, alert camp.
+  Barrage is still fought as Frontal in 3D (waits for the shells work).
+- Battle notes: every round carries one line of what happened (`battleNote`,
+  direction from our nearest settlement), shown with the reports and on the
+  Battle page; `reinforceBattle` (+5 from the reserve, our attacks and sector
+  defenses only, not in 3D).
+- Held sectors: garrison (up to 6) and a small camp (flag, sandbags) appear near
+  the lair when the player comes within 40 m; a respawned lair with a garrison
+  is swept instead of being a counterattack (`lairFoundRespawned`).
+- DPLC.log keeps the last 3 runs (DPLC-1..3.log) with the start time.
+- Holotape option 1 (needs CK part J): Order page and Battle page where every
+  button shows the whole page, back/forward on targets, plans and battles,
+  commander on the page, troops by 5, the target list re-read each time; the
+  Garrison box (-10/-1/+1/+10/All/None/Next place/Done). After part J:
+  QUEST_VERSION 6.
+- Placeholder War Map images by code (`tools/art/placeholders.py` ->
+  art/placeholder/, owner's OK), same names as the art brief.
+- Gunners Plaza still listed with SS2 Chapter 2/3 (seen 2026-11-10): the log
+  showed no gate line; diagnostics added (DPLC.log "Mod gates: n"), cause not found.
+
 ## Open questions for the owner
-- (2026-11-08) 3D plans round 1 (Flank, Encircle, Night Raid, Siege, Hit and Run)
-  with enemy familiarity shown in 3D and battle reports that tell what happened:
-  start?
-- (2026-11-08) Keep the last 3 DPLC.log files instead of overwriting on launch?
-- (2026-11-08) Taken lairs change in 3D (Minutemen garrison present, flag and camp
-  like a checkpoint set, vanilla enemies kept from respawning while we hold it)?
-- (2026-11-08) Placeholder icons drawn by code until the artist's arrive (bends
-  the "art is human" rule), or plain colour boxes?
 - (2026-11-08) Which Gunner overhaul / rename mods to check for compatibility
   (send names; a mod that moves the Gunner base can use a `skipWith` gate).
 - The Institute counts as hostile whenever its faction is the player's enemy,

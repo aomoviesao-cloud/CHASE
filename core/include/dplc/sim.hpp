@@ -416,6 +416,11 @@ public:
     // the player is there).
     bool orderPlan(std::uint32_t battle, BattlePlan plan);
     bool orderRetreat(std::uint32_t battle);
+    // Send Minutemen from the pool into a battle under way (owner's decision
+    // 2026-11-11, holotape Battle page): only our attacks and sector defenses (their
+    // survivors return to the pool or garrison), not one fought in 3D. They join at
+    // once, morale + Balance::reinforceMorale. Returns how many went.
+    double reinforceBattle(std::uint32_t battle, double minutemen);
     bool setPlayerPresent(std::uint32_t battle, bool present);
     const std::vector<Battle>& battles() const { return battles_; }
     const Battle* battle(std::uint32_t id) const;

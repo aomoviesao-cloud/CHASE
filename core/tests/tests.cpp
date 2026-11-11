@@ -2745,6 +2745,31 @@ TEST(battle_rounds_tell_what_happened) {
     CHECK(noted);
 }
 
+// Owner's decision 2026-11-11 (holotape Battle page): reinforce a battle under way.
+TEST(reinforce_a_battle_under_way) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 61);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(30.0);
+    const auto id = sim.orderAssault(0, 10.0, 0.0, BattlePlan::Siege);
+    CHECK(id.has_value());
+    const double before = sim.battle(*id)->minutemen;
+    const double morale = sim.battle(*id)->morale;
+    CHECK_NEAR(sim.reinforceBattle(*id, 5.0), 5.0, 1e-9);
+    CHECK_NEAR(sim.battle(*id)->minutemen, before + 5.0, 1e-9);
+    CHECK_NEAR(sim.battle(*id)->morale, std::min(100.0, morale + b.reinforceMorale), 1e-9);
+    CHECK_NEAR(sim.manpower(), 15.0, 1e-9);
+    CHECK_NEAR(sim.reinforceBattle(*id, 50.0), 15.0, 1e-9);  // only what the pool has
+    CHECK_NEAR(sim.reinforceBattle(*id, 5.0), 0.0, 1e-9);
+    CHECK_NEAR(sim.reinforceBattle(999, 5.0), 0.0, 1e-9);
+    sim.returnTroops(5.0);
+    CHECK(sim.takeBattle3D(*id));
+    CHECK_NEAR(sim.reinforceBattle(*id, 5.0), 0.0, 1e-9);  // fought in 3D: not by radio
+}
+
 int main() {
     int failedTests = 0;
     for (const auto& t : dplc_test::registry()) {

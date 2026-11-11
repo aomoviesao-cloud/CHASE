@@ -588,3 +588,88 @@ Same, at the end (after `Automatic checkpoints: on/off`):
 
 ### I3. Save
 **OK** on both terminals, **File → Save**, close the CK and tell Claude.
+
+## J. One-page Order and Battle menus, and the Garrison box
+
+Testers found the holotape confusing (owner, 2026-11-11). Two new menus replace
+the old Orders and Battles menus: every button shows the whole page again, with
+back and forward buttons, the field commander on the page and troops by 5. A
+message box sets the garrison of any place by number. The old menus stay in the
+esp (unused), so nothing breaks while you work. Open the CK as in **B0**.
+Until this is done, the console runs the same: `cgf "DPLC:HoloMenu.Run" 5 7`
+(page 5, item 7 = next target), `cgf "DPLC:HoloMenu.Run" 0 6` (garrisons).
+
+### J1. Garrison box (Message)
+1. **Miscellaneous → Message** → right-click → **New**
+2. **ID:** `DPLC_GarrisonMenu`, tick **Message Box**, **Owner Quest:** `DPLC_Controller`
+3. **Message Text** (2 lines):
+   ```
+   Garrison: <Alias=OrderLocation>
+   Stationed: %.0f   Reserve: %.0f
+   ```
+4. **Menu Buttons**, 8 in this order: `-10`, `-1`, `+1`, `+10`,
+   `All of the reserve`, `None`, `Next place`, `Done`
+5. **OK**
+
+### J2. Order menu (Terminal record) — page 5
+Object Window → **WorldObjects → Terminal** → right-click → **New**, set up like C4
+(ID, Name and Header Text, Body Text, items ◉ **Force Redraw**, a fragment each,
+**Compile**, **OK** once):
+- **ID** `DPLC_HolotapeOrderPage`, **Name** `C.H.A.S.E. Order`, **Header Text** `C.H.A.S.E.`
+- **Body Text:** `Orders. Every button shows the whole order.`
+- Items in exactly this order:
+
+| # | Item Text | Papyrus Fragment |
+|---|---|---|
+| 1 | `Assault an enemy sector` | `DPLC:HoloMenu.Run(5, 1)` |
+| 2 | `Raid an enemy sector` | `DPLC:HoloMenu.Run(5, 2)` |
+| 3 | `Liberate a settlement` | `DPLC:HoloMenu.Run(5, 3)` |
+| 4 | `Take an enemy post` | `DPLC:HoloMenu.Run(5, 4)` |
+| 5 | `Feint at an enemy sector` | `DPLC:HoloMenu.Run(5, 5)` |
+| 6 | `< Previous target` | `DPLC:HoloMenu.Run(5, 6)` |
+| 7 | `Next target >` | `DPLC:HoloMenu.Run(5, 7)` |
+| 8 | `< Previous plan` | `DPLC:HoloMenu.Run(5, 8)` |
+| 9 | `Next plan >` | `DPLC:HoloMenu.Run(5, 9)` |
+| 10 | `Change field commander` | `DPLC:HoloMenu.Run(5, 10)` |
+| 11 | `Troops -5` | `DPLC:HoloMenu.Run(5, 11)` |
+| 12 | `Troops +5` | `DPLC:HoloMenu.Run(5, 12)` |
+| 13 | `Troops: all of the reserve` | `DPLC:HoloMenu.Run(5, 13)` |
+| 14 | `SEND THE ORDER` | `DPLC:HoloMenu.Run(5, 14)` |
+| 15 | `Show the order` | `DPLC:HoloMenu.Run(5, 15)` |
+| 16 | `Clear target marker` | `DPLC:HoloMenu.Run(5, 16)` |
+
+### J3. Battle menu (Terminal record) — page 6
+Same way:
+- **ID** `DPLC_HolotapeBattlePage`, **Name** `C.H.A.S.E. Battle`, **Header Text** `C.H.A.S.E.`
+- **Body Text:** `Battles under way. Every button shows the whole battle.`
+- Items in exactly this order:
+
+| # | Item Text | Papyrus Fragment |
+|---|---|---|
+| 1 | `< Previous battle` | `DPLC:HoloMenu.Run(6, 1)` |
+| 2 | `Next battle >` | `DPLC:HoloMenu.Run(6, 2)` |
+| 3 | `< Previous plan` | `DPLC:HoloMenu.Run(6, 3)` |
+| 4 | `Next plan >` | `DPLC:HoloMenu.Run(6, 4)` |
+| 5 | `Send the new plan` | `DPLC:HoloMenu.Run(6, 5)` |
+| 6 | `Reinforce +5` | `DPLC:HoloMenu.Run(6, 6)` |
+| 7 | `Change field commander` | `DPLC:HoloMenu.Run(6, 7)` |
+| 8 | `Retreat` | `DPLC:HoloMenu.Run(6, 8)` |
+| 9 | `Show the battle` | `DPLC:HoloMenu.Run(6, 9)` |
+
+### J4. Main menu `DPLC_HolotapeMain`
+1. Open it → **Menu Items**
+2. Item 1 `Orders`: keep the text, change ◉ **Submenu** to `DPLC_HolotapeOrderPage`
+3. Item 2 `Battles under way`: change ◉ **Submenu** to `DPLC_HolotapeBattlePage`
+4. Right-click → **New** at the **end** of the list: **Item Text** `Garrisons`,
+   ◉ **Force Redraw**, fragment `DPLC:HoloMenu.Run(0, 6)`, **Compile**. It must be
+   item **6**, below `Checkpoints`.
+5. **OK**
+
+### J5. Link to the quest script
+1. Quest **DPLC_Controller** → tab **Scripts** → `DPLC:Controller` → **Properties**
+2. **Auto-Fill All** (`DPLC_GarrisonMenu` must have a value) → **OK** → **OK**
+
+### J6. Save
+**File → Save**, close the CK and tell Claude (Claude backs up `DPLC.esp` and the new
+fragment scripts, and raises QUEST_VERSION to 6 so a running game picks up the
+new property).

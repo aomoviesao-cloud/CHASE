@@ -2244,6 +2244,27 @@ bool LogisticsSim::orderPlan(std::uint32_t id, BattlePlan plan) {
     return false;
 }
 
+double LogisticsSim::reinforceBattle(std::uint32_t id, double minutemen) {
+    if (minutemen <= 0.0) return 0.0;
+    for (auto& b : battles_) {
+        if (b.id != id || b.outcome != BattleOutcome::Ongoing || b.in3D) continue;
+        // Only battles whose survivors go back to the pool or the garrison.
+        const bool ours = b.kind == BattleKind::Assault || b.kind == BattleKind::Raid ||
+                          b.kind == BattleKind::Liberation || b.kind == BattleKind::PostAssault ||
+                          b.kind == BattleKind::Diversion || b.kind == BattleKind::Spoiling ||
+                          b.kind == BattleKind::ZoneDefense;
+        if (!ours) return 0.0;
+        const double n = std::min(minutemen, std::floor(manpower_));
+        if (n <= 0.0) return 0.0;
+        manpower_ -= n;
+        b.minutemen += n;
+        b.startMinutemen += n;
+        b.morale = std::min(100.0, b.morale + balance_.reinforceMorale);
+        return n;
+    }
+    return 0.0;
+}
+
 bool LogisticsSim::orderRetreat(std::uint32_t id) {
     for (auto& b : battles_) {
         if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;

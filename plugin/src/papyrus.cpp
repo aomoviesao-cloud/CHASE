@@ -1293,6 +1293,50 @@ std::int32_t HeldZoneNear(std::monostate, float a_x, float a_y, float a_range) {
     return best;
 }
 
+// Holotape Battle page: Minutemen from the pool into a battle; how many went.
+float ReinforceBattle(std::monostate, std::int32_t a_battle, float a_minutemen) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().reinforceBattle(static_cast<std::uint32_t>(a_battle), a_minutemen))
+                       : 0.0f;
+}
+
+// Holotape garrison menu: the places that can hold soldiers: first the sectors we
+// hold (zone ids, GarrisonSectorCount of them), then our settlements that are not
+// occupied (node ids).
+std::vector<RE::BSFixedString> GarrisonPlaces(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& z : rt.Sim().threat().zones())
+        if (z.playerHeld && !z.skipped) out.emplace_back(z.id.c_str());
+    for (const NodeIndex n : rt.Sim().ownedSettlements()) {
+        if (n >= rt.Graph().nodeCount()) continue;
+        const std::string& id = rt.Graph().node(n).id;
+        const SettlementState* s = rt.Sim().settlement(id);
+        if (!s || !s->occupied) out.emplace_back(id.c_str());
+    }
+    return out;
+}
+
+std::int32_t GarrisonSectorCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::int32_t n = 0;
+    if (rt.Loaded())
+        for (const auto& z : rt.Sim().threat().zones()) n += z.playerHeld && !z.skipped ? 1 : 0;
+    return n;
+}
+
+// Soldiers stationed in one of our settlements.
+float SettlementGarrison(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const SettlementState* s = rt.Loaded() ? rt.Sim().settlement(a_node.c_str()) : nullptr;
+    return s ? static_cast<float>(s->garrison) : 0.0f;
+}
+
 // Soldiers stationed in a sector we hold (0 if not ours).
 float ZoneGarrison(std::monostate, std::int32_t a_zone) {
     auto& rt = Runtime::Get();
@@ -2369,6 +2413,10 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MarchTarget);
     BIND(MarchKind);
     BIND(LairFoundRespawned);
+    BIND(ReinforceBattle);
+    BIND(GarrisonPlaces);
+    BIND(GarrisonSectorCount);
+    BIND(SettlementGarrison);
     BIND(HeldZoneNear);
     BIND(ZoneGarrison);
     BIND(EventNote);

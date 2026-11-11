@@ -316,6 +316,8 @@ struct Balance {
     };
     // 3D morale: one enemy who got away adds this much (x its sector's strength) back.
     double fledStrength = 0.04;
+    // Reinforcements sent into a battle under way lift its morale by this much.
+    double reinforceMorale = 5.0;
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

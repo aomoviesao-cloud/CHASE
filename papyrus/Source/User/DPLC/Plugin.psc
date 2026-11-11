@@ -122,6 +122,10 @@ string Function ConvoyDestination(int aiConvoy) global native  ; node id, "" if 
 string Function MarchTarget(int aiConvoy) global native  ; the order's target id (sector or node), "" if none
 int Function MarchKind(int aiConvoy) global native      ; the order's kind (ORDER_*), -1 if none
 int Function LairFoundRespawned(string asLair) global native  ; 1 garrison sweeps it, 2 retaken by attack, 0 nothing
+float Function ReinforceBattle(int aiBattle, float afMinutemen) global native  ; how many went
+string[] Function GarrisonPlaces() global native  ; held sector ids first, then our settlement node ids
+int Function GarrisonSectorCount() global native  ; how many of GarrisonPlaces are sectors
+float Function SettlementGarrison(string asNode) global native
 int Function HeldZoneNear(float afX, float afY, float afRange) global native  ; a held, garrisoned sector, -1 none
 float Function ZoneGarrison(int aiZone) global native   ; soldiers stationed (0 if not ours)
 string Function EventNote(int aiIndex) global native     ; a battle round: what happened ("" none)
