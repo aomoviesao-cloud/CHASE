@@ -782,6 +782,7 @@ Function CheckHeldSectors()
 EndFunction
 
 Function ShowHeld(int aiZone)
+    DPLC:Plugin.NoteDiagnostic("Held sector placing: " + DPLC:Plugin.ZoneName(aiZone))
     float[] at = ZoneTargetPoint(aiZone)
     HeldAnchor = SetMarker(HeldAnchor)
     if at.Length < 3 || !HeldAnchor
@@ -2912,6 +2913,9 @@ int Function KillAll(Actor[] targets)
         endif
         k += 1
     endwhile
+    if killed > 0  ; 2026-11-11: a crash came right after a sweep; tells whether Kill() finished
+        DPLC:Plugin.NoteDiagnostic("Sweep killed " + killed)
+    endif
     return killed
 EndFunction
 
@@ -3530,6 +3534,7 @@ Function CheckRearCamps()
 EndFunction
 
 Function ShowCamp(string asNode, float[] afAt, bool abEnemy)
+    DPLC:Plugin.NoteDiagnostic("Rear camp placing at " + asNode)
     CampAnchor = SetMarker(CampAnchor)
     if !CampAnchor
         return

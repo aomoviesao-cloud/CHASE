@@ -157,6 +157,7 @@ Function Fronts(int aiFronts = 4, float afMinutemen = 40.0, int aiPlan = 8) glob
     Actor player = Game.GetPlayer()
     DPLC:Plugin.AddTroops(afMinutemen * aiFronts, 0.0)
     string[] targets = DPLC:Plugin.OrderTargets(0, player.GetPositionX(), player.GetPositionY())
+    DPLC:Plugin.NoteDiagnostic("Fronts: " + targets.Length + " targets, pool " + (DPLC:Plugin.Manpower() as int))
     string text = "Fronts opened:\n"
     int n = 0
     int i = 0
