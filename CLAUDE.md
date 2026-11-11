@@ -26,8 +26,8 @@ in-game text are in English.
 - `docs/` — DESIGN.md (architecture, phases), TESTING.md (4 test levels),
   CHASE_TERMINAL.md (holotape text).
 
-**Start here:** `docs/PHASE1_STATUS.md` has the full Phase 1 checklist and the
-suggested order. The crate is done (2026-10-30: destination name in the menu,
+**Start here:** `docs/PHASE2_DESIGN.md` ("Status", "Open questions") has the current
+state (the old Phase 1 checklist was removed 2026-11-11; it is in git history). The crate is done (2026-10-30: destination name in the menu,
 cycling, cargo seen in the workbench). Mod detection is logged. **Phase 2** is
 agreed with the owner: `docs/PHASE2_DESIGN.md` (territory/frontline war, faction
 doctrine, Minutemen manpower, escorts by faction, player-led assaults; Brahmin
