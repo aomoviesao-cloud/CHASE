@@ -73,7 +73,7 @@
   "supplyRunKeep": 0.5,
   // Fighters per side in a 3D battle (losses are scaled to the real numbers). 12 is
   // safe; strong PCs can go up to 25 (Fallout 4's combat AI is heavy).
-  "battle3DMax": 12,
+  "battle3DMax": 25,  // TEASER (revert): was 12
   // Escorts: power per soldier / synth / settler, + per player level, Minutemen
   // progress bonus, gear (weapon damage + armor rating) counted up to escortGearCap
   // per person.
