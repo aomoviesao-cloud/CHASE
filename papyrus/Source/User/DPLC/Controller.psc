@@ -4350,77 +4350,13 @@ bool Function OurVertibirds()
     return bos == 1 || bos == 4  ; friendly, or destroyed (Preston's vertibirds)
 EndFunction
 
-; TEASER (revert): every other battle in range (up to 3) also gets bursts and its own
-; smoke column, even while the player fights, so several fronts burn at once.
-ObjectReference[] FrontSmokes
-int[] FrontSmokeTicks
-
-Function CheckOtherFronts(Actor akPlayer, float[] afMain)
-    if !FrontSmokes || FrontSmokes.Length != 3
-        FrontSmokes = new ObjectReference[3]
-        FrontSmokeTicks = new int[3]
-    endif
-    int j = 0
-    while j < 3  ; smoke columns age and go
-        if FrontSmokes[j]
-            FrontSmokeTicks[j] = FrontSmokeTicks[j] - 1
-            if FrontSmokeTicks[j] <= 0 || akPlayer.GetDistance(FrontSmokes[j]) < 2000.0
-                FrontSmokes[j].Delete()
-                FrontSmokes[j] = None
-            endif
-        endif
-        j += 1
-    endwhile
-    float[] spots = DPLC:Plugin.BattleSpots()
-    int slot = 0
-    int i = 0
-    while i + 3 < spots.Length && slot < 3
-        float d = FlatDistance(akPlayer, spots[i], spots[i + 1])
-        bool main = afMain.Length >= 2 && spots[i] == afMain[0] && spots[i + 1] == afMain[1]
-        if d >= DISTANT_MIN && d <= DISTANT_MAX && !main
-            float show = DISTANT_SHOW
-            if d * 0.7 < show
-                show = d * 0.7
-            endif
-            DistantCursor = SetMarker(DistantCursor)
-            if DistantCursor
-                if Utility.RandomFloat() < 0.6
-                    float[] at = TowardBattle(akPlayer, spots[i], spots[i + 1], show + Utility.RandomFloat(0.0, 800.0), Utility.RandomFloat(-1200.0, 1200.0))
-                    DistantCursor.SetPosition(at[0], at[1], akPlayer.GetPositionZ() + Utility.RandomFloat(700.0, 1300.0))
-                    Form burst = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
-                    if burst
-                        DistantCursor.PlaceAtMe(burst)
-                    endif
-                endif
-                if !FrontSmokes[slot]
-                    float[] ground = TowardBattle(akPlayer, spots[i], spots[i + 1], show + 600.0, Utility.RandomFloat(-800.0, 800.0))
-                    DistantCursor.SetPosition(ground[0], ground[1], akPlayer.GetPositionZ())
-                    DistantCursor.MoveToNearestNavmeshLocation()
-                    Form smoke = Game.GetFormFromFile(0x001DA026, "Fallout4.esm")  ; FXFireMedSmokey01
-                    if smoke
-                        FrontSmokes[slot] = DistantCursor.PlaceAtMe(smoke, 1, false, false, true)
-                        FrontSmokeTicks[slot] = SMOKE_TICKS
-                    endif
-                endif
-            endif
-            slot += 1
-        endif
-        i += 4
-    endwhile
-EndFunction
-
 Function CheckDistantBattle()
     Actor player = Game.GetPlayer()
     WorldSpace ws = player.GetWorldSpace()
     TickDistantObjects(player)
-    if !ws || ws.GetFormID() != 0x3C
+    if !ws || ws.GetFormID() != 0x3C || player.IsInCombat() || Battle3DId != 0
         return
     endif
-    if player.IsInCombat() || Battle3DId != 0
-        CheckOtherFronts(player, new float[0])  ; TEASER (revert)
-        return
-    endif
-    CheckOtherFronts(player, NearestDistantBattle(player))  ; TEASER (revert)
     float[] battle = NearestDistantBattle(player)
     if battle.Length < 3
         DistantQuietTicks += 1
