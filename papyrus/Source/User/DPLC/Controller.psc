@@ -1189,10 +1189,29 @@ Actor[] Function SpawnOurs(int aiCount, float afSide, float afSpread, float afMi
         if !man
             return out
         endif
-        float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
-        float dist = Utility.RandomFloat(afMin, afMax)
-        man.MoveTo(Battle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-        man.MoveToNearestNavmeshLocation()
+        ; Seen in game 2026-11-11 (encircle at the USS Riptide, a wreck in the water):
+        ; the nearest navmesh to a spot over water was either far off or on the enemy's
+        ; deck. A spot that lands too close or too far is tried again elsewhere; then on
+        ; the player's side (he came over land); then next to the player.
+        int tries = 0
+        bool good = false
+        while !good && tries < 4
+            float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
+            if tries == 3
+                angle = Battle3DOurSide + Utility.RandomFloat(-25.0, 25.0)
+            endif
+            float dist = Utility.RandomFloat(afMin, afMax)
+            man.MoveTo(Battle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+            man.MoveToNearestNavmeshLocation()
+            float d = FlatDistance(man, Battle3DMarker.GetPositionX(), Battle3DMarker.GetPositionY())
+            good = d >= afMin * 0.6 && d <= afMax * 1.4
+            tries += 1
+        endwhile
+        if !good
+            Actor player = Game.GetPlayer()
+            man.MoveTo(player, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
+            man.MoveToNearestNavmeshLocation()
+        endif
         out.Add(man)
         k += 1
     endwhile
