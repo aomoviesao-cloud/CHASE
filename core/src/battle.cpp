@@ -67,6 +67,55 @@ double planEffect(BattlePlan p, double familiarity, bool& backfire) {
     return 1.0 - 0.5 * f;
 }
 
+const char* compassWord(double heading) {
+    static const char* words[] = {"north", "north-east", "east", "south-east",
+                                  "south", "south-west", "west", "north-west"};
+    double h = std::fmod(heading, 360.0);
+    if (h < 0.0) h += 360.0;
+    return words[static_cast<int>((h + 22.5) / 45.0) % 8];
+}
+
+std::string battleNote(const Battle& before, const Battle& after, double ourSide) {
+    const std::string from = ourSide >= 0.0 ? std::string(" from the ") + compassWord(ourSide) : std::string();
+    const std::string side = ourSide >= 0.0 ? std::string(" from the ") + compassWord(ourSide + 90.0) : std::string();
+    switch (after.outcome) {
+        case BattleOutcome::Won:
+            return after.enemyRouted ? "They break and run. The field is ours." : "The last of them fall. The field is ours.";
+        case BattleOutcome::Lost: return "Our line is overrun.";
+        case BattleOutcome::Routed: return "Our men break and run.";
+        case BattleOutcome::Withdrew: return "We fall back in order.";
+        default: break;
+    }
+    const double ourLoss = before.ours() - after.ours();
+    const double enemyLoss = before.enemy - after.enemy;
+    const bool changed = before.round > 0 && before.plan != after.plan;
+    if (after.round == 1 || changed) {
+        switch (after.plan) {
+            case BattlePlan::Frontal: return "Our line goes straight at them" + from + ".";
+            case BattlePlan::Flank: return "The flank group hits them" + side + ".";
+            case BattlePlan::Encircle: return "We close the ring around them. None will escape.";
+            case BattlePlan::Ambush:
+                return after.backfire ? "They saw the ambush coming." : "The ambush springs. They walk into our fire.";
+            case BattlePlan::HitAndRun: return "We strike fast" + from + ", ready to pull out.";
+            case BattlePlan::FeignedRetreat:
+                return after.backfire ? "We fall back. They do not take the bait." : "We fall back. They give chase.";
+            case BattlePlan::NightRaid: return "We go in under cover of night.";
+            case BattlePlan::Barrage:
+                return after.artillery > 0.0 ? "Shells fall on their positions." : "No guns in range. We go in on foot.";
+            case BattlePlan::Siege: return "We cut their roads and dig in.";
+            default: break;
+        }
+    }
+    if (after.plan == BattlePlan::FeignedRetreat && after.round == 2 && !after.backfire)
+        return "We turn on them as they chase.";
+    if (after.plan == BattlePlan::Siege && enemyLoss <= ourLoss) return "They grow hungry behind their walls.";
+    if (after.enemyMorale < 30.0 && before.enemyMorale >= 30.0) return "They are wavering.";
+    if (after.hasPeople() && after.morale < 30.0 && before.morale >= 30.0) return "Our men are wavering.";
+    if (enemyLoss > 1.5 * ourLoss) return "We are winning the exchange.";
+    if (ourLoss > 1.5 * enemyLoss) return "They are bleeding us.";
+    return "Hard fighting. No ground given.";
+}
+
 BattleOutcome fightRound(Battle& b, const Balance& bal) {
     if (b.outcome != BattleOutcome::Ongoing) return b.outcome;
     const PlanSpec& spec = planSpec(b.plan);

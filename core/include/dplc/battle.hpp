@@ -100,6 +100,7 @@ struct Battle {
     bool in3D = false;           // the player fights it in 3D: no rounds meanwhile (v16)
     double startMinutemen = 0.0, startSynths = 0.0, startEnemy = 0.0;
     BattleOutcome outcome = BattleOutcome::Ongoing;
+    std::string note;            // what happened in the last round (battleNote), not saved
 
     bool hasPeople() const { return minutemen > 0.0; }
     double ours() const { return minutemen + synths; }
@@ -111,5 +112,14 @@ BattleOutcome fightRound(Battle& b, const Balance& bal);
 // How much of a plan still works against an enemy that has seen it (familiarity
 // 0..1): 1 - 0.5 x familiarity; a trick seen often (> 0.5) backfires (x0.5).
 double planEffect(BattlePlan p, double familiarity, bool& backfire);
+
+// Owner's decision 2026-11-11: the round report tells what happened, not only
+// numbers. One plain system line (<= 60 chars, ASCII) for the round just fought:
+// `before` is the battle before fightRound, `after` after it. `ourSide` is the compass
+// heading (degrees, 0 = north) from the battle to where our men came from, < 0 if
+// unknown. A flank comes in from the side (ourSide + 90).
+std::string battleNote(const Battle& before, const Battle& after, double ourSide);
+// "north", "north-east", ... for a heading in degrees.
+const char* compassWord(double heading);
 
 }  // namespace dplc

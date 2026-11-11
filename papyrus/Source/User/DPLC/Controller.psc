@@ -196,8 +196,18 @@ Function Boot()
     endif
     ClearCheckpointSet()  ; a set left from before the save; the next tick places it again
     ClearDistantBattle()
-    EndBattle3D()  ; a 3D battle ends with the load (the simulation fights on)
+    EndBattle3D(true)  ; a 3D battle ends with the load (the simulation fights on)
+    ClearFallBackGoals()
+    HideHeld()
     HideMarchers()
+    int h = 0
+    while HandOver && h < HandOver.Length
+        if HandOver[h]
+            HandOver[h].Delete()
+        endif
+        h += 1
+    endwhile
+    HandOver = new Actor[0]
     ClearDead3D(Game.GetPlayer())
     UpdateRecruitment()  ; owned settlements are not saved: known before any holotape order
     TicksToRecruit = RECRUIT_EVERY_TICKS
@@ -268,6 +278,7 @@ Event OnTimer(int aiTimerID)
     CheckAutoCheckpoint()
     CheckCheckpointSet()
     CheckMarchers()
+    CheckHeldSectors()
     CheckBattle3D()
     CheckDistantBattle()
     StartTimer(TickSeconds, TickTimer)
@@ -349,6 +360,13 @@ Function ProcessEvents()
                 Debug.Notification("Army #" + convoy + " reached " + place + ": nothing left to fight. The men go home.")
             endif
             HoloClearMarker()
+            if convoy == VisibleMarch
+                ; Seen in game 2026-11-08 (Kendall): the column vanished on arrival, in
+                ; the middle of a fight. It now joins the 3D battle (StartBattle3D).
+                HandOver = Marchers
+                Marchers = new Actor[0]
+                VisibleMarch = 0
+            endif
         endif
         i += 1
     endwhile
@@ -605,6 +623,7 @@ float MARCH_HIDE = 8000.0 Const
 int MARCH_MAX = 8 Const
 int VisibleMarch = 0
 Actor[] Marchers
+Actor[] HandOver   ; the column that just arrived, waiting to join the 3D battle
 ObjectReference MarchGoal
 float MarchGoalX = 0.0
 float MarchGoalY = 0.0
@@ -704,6 +723,105 @@ Function HideMarchers()
     VisibleMarch = 0
 EndFunction
 
+; ---------------------------------------------------------------- held sectors in 3D
+; Owner's decision 2026-11-11: a sector we hold looks held. When the player comes
+; within HELD_SHOW of its lair (else its centre) and it has a garrison, up to HELD_MAX
+; of those Minutemen stand there around a small camp (a flag, two sandbag walls; the
+; checkpoint pieces). All deleted when he is HELD_HIDE away, or on load.
+float HELD_SHOW = 4000.0 Const
+float HELD_HIDE = 6000.0 Const
+int HELD_MAX = 6 Const
+int HeldShown = -1
+Actor[] HeldMen
+ObjectReference[] HeldCamp
+ObjectReference HeldAnchor
+
+Function CheckHeldSectors()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    bool outdoors = ws && ws.GetFormID() == 0x3C
+    if HeldShown >= 0
+        if !outdoors || DPLC:Plugin.ZoneGarrison(HeldShown) < 1.0 || !HeldAnchor || player.GetDistance(HeldAnchor) > HELD_HIDE
+            HideHeld()
+        endif
+        return
+    endif
+    if !outdoors || Battle3DId != 0
+        return
+    endif
+    int zone = DPLC:Plugin.HeldZoneNear(player.GetPositionX(), player.GetPositionY(), HELD_SHOW)
+    if zone >= 0
+        ShowHeld(zone)
+    endif
+EndFunction
+
+Function ShowHeld(int aiZone)
+    float[] at = ZoneTargetPoint(aiZone)
+    HeldAnchor = SetMarker(HeldAnchor)
+    if at.Length < 3 || !HeldAnchor
+        return
+    endif
+    HeldAnchor.SetPosition(at[0], at[1], at[2])
+    HeldAnchor.MoveToNearestNavmeshLocation()
+    HeldShown = aiZone
+    HeldCamp = new ObjectReference[0]
+    PlaceCampPiece(0x0016BD74, 0.0, 260.0, 0.0)     ; the flag (checkpoint "Small post")
+    PlaceCampPiece(0x00072A0C, 220.0, 0.0, 90.0)    ; sandbag walls
+    PlaceCampPiece(0x00072A0C, -220.0, 0.0, 90.0)
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    int men = Math.Ceiling(DPLC:Plugin.ZoneGarrison(aiZone))
+    if men > HELD_MAX
+        men = HELD_MAX
+    endif
+    HeldMen = new Actor[0]
+    int k = 0
+    while soldier && k < men
+        Actor man = HeldAnchor.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(HeldAnchor, Utility.RandomFloat(-500.0, 500.0), Utility.RandomFloat(-500.0, 500.0), 0.0)
+            man.MoveToNearestNavmeshLocation()
+            HeldMen.Add(man)
+        endif
+        k += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Held sector shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + HeldMen.Length + " men")
+EndFunction
+
+Function PlaceCampPiece(int aiForm, float afX, float afY, float afRot)
+    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !base || !HeldAnchor
+        return
+    endif
+    ObjectReference piece = HeldAnchor.PlaceAtMe(base)
+    if piece
+        piece.MoveTo(HeldAnchor, afX, afY, 0.0)
+        piece.SetAngle(0.0, 0.0, afRot)
+        HeldCamp.Add(piece)
+    endif
+EndFunction
+
+Function HideHeld()
+    int k = 0
+    while HeldMen && k < HeldMen.Length
+        if HeldMen[k]
+            HeldMen[k].Disable()
+            HeldMen[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while HeldCamp && k < HeldCamp.Length
+        if HeldCamp[k]
+            HeldCamp[k].Disable()
+            HeldCamp[k].Delete()
+        endif
+        k += 1
+    endwhile
+    HeldMen = new Actor[0]
+    HeldCamp = new ObjectReference[0]
+    HeldShown = -1
+EndFunction
+
 ; ---------------------------------------------------------------- battles in 3D
 ; Owner's decision 2026-11-06: an army that arrived fights in 3D when the player is
 ; there. While he is near (BATTLE3D_TAKE) an assault, raid, attack on a post or feint
@@ -726,6 +844,31 @@ bool Enemy3DBroken = false
 float Battle3DOurSide = 0.0  ; heading from the target to where our men came in
 ObjectReference Battle3DMarker
 
+; Plans in 3D (owner's decision 2026-11-11). Each plan places the men its own way and
+; runs in timed phases (real seconds since the battle was taken). An enemy that has
+; seen the plan often (BattlePlanInfo familiarity, or a trick that backfires) is
+; READY: it answers the plan (a flank guard, an alert camp, no chase).
+int PLAN_FRONTAL = 0 Const
+int PLAN_FLANK = 1 Const
+int PLAN_ENCIRCLE = 2 Const
+int PLAN_AMBUSH = 3 Const
+int PLAN_HITRUN = 4 Const
+int PLAN_FEINT = 5 Const
+int PLAN_NIGHT = 6 Const
+int PLAN_SIEGE = 8 Const
+float FLANK_DELAY = 30.0 Const
+float AMBUSH_SPRING = 20.0 Const
+float HITRUN_TIME = 60.0 Const
+float FEINT_BACK = 20.0 Const
+float FEINT_TURN = 25.0 Const
+float SIEGE_SALLY = 60.0 Const
+int Battle3DPlan = 0
+bool Battle3DReady = false
+int Battle3DPhase = 0
+float Battle3DStartTime = 0.0
+float Battle3DLastSally = 0.0
+Actor[] Reserve3D   ; held back: the flank group, the feint's second line
+
 bool Function KindIn3D(int aiKind)
     return aiKind == 1 || aiKind == 2 || aiKind == BATTLE_POST_ASSAULT || aiKind == BATTLE_DIVERSION
 EndFunction
@@ -734,21 +877,28 @@ Function CheckBattle3D()
     Actor player = Game.GetPlayer()
     WorldSpace ws = player.GetWorldSpace()
     bool outdoors = ws && ws.GetFormID() == 0x3C
+    CheckLingering(player)
     if Battle3DId == 0
         ClearDead3D(player)
-        if !outdoors
-            return
+        if outdoors
+            int[] ids = DPLC:Plugin.BattleIds()
+            int i = 0
+            while i < ids.Length
+                float[] s = DPLC:Plugin.BattleState(ids[i])
+                if s.Length >= 6 && KindIn3D(s[2] as int) && FlatDistance(player, s[0], s[1]) <= BATTLE3D_TAKE
+                    StartBattle3D(ids[i], s, player)
+                    return
+                endif
+                i += 1
+            endwhile
         endif
-        int[] ids = DPLC:Plugin.BattleIds()
-        int i = 0
-        while i < ids.Length
-            float[] s = DPLC:Plugin.BattleState(ids[i])
-            if s.Length >= 6 && KindIn3D(s[2] as int) && FlatDistance(player, s[0], s[1]) <= BATTLE3D_TAKE
-                StartBattle3D(ids[i], s, player)
-                return
-            endif
-            i += 1
+        ; A column that arrived with no 3D battle to join stays until it is out of sight.
+        int h = 0
+        while HandOver && h < HandOver.Length
+            Linger(HandOver[h])
+            h += 1
         endwhile
+        HandOver = new Actor[0]
         return
     endif
     float[] now3D = DPLC:Plugin.BattleState(Battle3DId)
@@ -756,8 +906,12 @@ Function CheckBattle3D()
         EndBattle3D()  ; settled meanwhile (a retreat order, the sim)
         return
     endif
-    ; Morale on both sides.
-    if !Enemy3DBroken && GroupShouldBreak(Enemy3D, Battle3DFaction, Battle3DFaction == "gunners")
+    if RunPlan3D(player)
+        return  ; the plan settled it (hit and run pulled out)
+    endif
+    ; Morale on both sides. Encircled, they cannot run (unless they saw it coming).
+    bool trapped = Battle3DPlan == PLAN_ENCIRCLE && !Battle3DReady
+    if !Enemy3DBroken && !trapped && GroupShouldBreak(Enemy3D, Battle3DFaction, Battle3DFaction == "gunners")
         Enemy3DBroken = true
         BreakGroup(Enemy3D, FLEE_ENEMY3D, Battle3DMarker, SideOfHome(Battle3DMarker, Battle3DFaction))
         AnnounceBreak(Battle3DFaction, Battle3DFaction == "gunners" && Enemy3D[0] && Enemy3D[0].IsDead())
@@ -776,7 +930,7 @@ Function CheckBattle3D()
         enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
     endif
     int theirs = StillFighting(Enemy3D, Battle3DMarker, Enemy3DBroken, FLEE_ENEMY3D)
-    int ours = StillFighting(Our3D, Battle3DMarker, Our3DBroken, FLEE_OURS3D)
+    int ours = StillFighting(Our3D, Battle3DMarker, Our3DBroken, FLEE_OURS3D) + (Reserve3D.Length - DeadIn(Reserve3D))
     if theirs == 0
         if Enemy3DBroken
             CountEscapees(Enemy3D, Battle3DMarker, Battle3DFaction)
@@ -820,48 +974,365 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     elseif theirCount < 3
         theirCount = 3
     endif
-    ; Theirs at the target; ours come in from the player's side.
-    Enemy3D = SpawnGroup(Battle3DMarker, Battle3DFaction, theirCount, 360.0, 300.0, 1200.0, None)
+    ; The plan, and whether this enemy has learned to meet it.
+    float[] info = DPLC:Plugin.BattlePlanInfo(aiBattle)
+    Battle3DPlan = PLAN_FRONTAL
+    Battle3DReady = false
+    if info.Length >= 5
+        Battle3DPlan = info[0] as int
+        Battle3DReady = info[2] > 0.5 || Utility.RandomFloat(0.0, 1.0) < info[4]
+    endif
+    if Battle3DPlan == PLAN_NIGHT && !IsNight()
+        Battle3DPlan = PLAN_FRONTAL  ; no dark to hide in
+    endif
+    Battle3DPhase = 0
+    Battle3DStartTime = Utility.GetCurrentRealTime()
+    Battle3DLastSally = Battle3DStartTime
+    Reserve3D = new Actor[0]
+    ClearFallBackGoals()
     float fromPlayer = HeadingOf(akPlayer.GetPositionX() - afState[0], akPlayer.GetPositionY() - afState[1])
     Battle3DOurSide = fromPlayer
+    float flankSide = fromPlayer + 90.0
+    if Utility.RandomInt(0, 1) == 1
+        flankSide = fromPlayer - 90.0
+    endif
+
+    ; Theirs at the target; a ready enemy facing a flank keeps a guard on that side.
+    if Battle3DPlan == PLAN_FLANK && Battle3DReady && theirCount >= 3
+        int guard = theirCount / 3
+        Enemy3D = SpawnGroup(Battle3DMarker, Battle3DFaction, theirCount - guard, 360.0, 300.0, 1200.0, None)
+        Actor[] side = SpawnGroup(Battle3DMarker, Battle3DFaction, guard, flankSide, 1200.0, 1800.0, None, theirCount - guard)
+        int g = 0
+        while g < side.Length
+            Enemy3D.Add(side[g])
+            g += 1
+        endwhile
+    else
+        Enemy3D = SpawnGroup(Battle3DMarker, Battle3DFaction, theirCount, 360.0, 300.0, 1200.0, None)
+    endif
+
+    ; Ours: the column the player saw marching in joins the main group first (no swap
+    ; in front of him); the rest are placed by the plan.
     Our3D = new Actor[0]
-    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     int k = 0
-    while soldier && k < ourCount
-        Actor man = Battle3DMarker.PlaceActorAtMe(soldier)
-        if man
-            float angle = fromPlayer + Utility.RandomFloat(-25.0, 25.0)
-            float dist = Utility.RandomFloat(1800.0, 2500.0)
-            man.MoveTo(Battle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-            man.MoveToNearestNavmeshLocation()
-            Our3D.Add(man)
+    while HandOver && k < HandOver.Length
+        Actor walker = HandOver[k]
+        if walker && !walker.IsDead() && Our3D.Length < ourCount
+            Our3D.Add(walker)
+        elseif walker
+            Linger(walker)
         endif
         k += 1
     endwhile
-    ; Each side goes for the other.
-    k = 0
-    while k < Our3D.Length && Enemy3D.Length > 0
-        Our3D[k].StartCombat(Enemy3D[k % Enemy3D.Length])
-        k += 1
-    endwhile
-    k = 0
-    while k < Enemy3D.Length && Our3D.Length > 0
-        Enemy3D[k].StartCombat(Our3D[k % Our3D.Length])
-        k += 1
-    endwhile
-    Debug.Notification("Battle #" + aiBattle + ": you are here. Lead them!")
+    HandOver = new Actor[0]
+    int held = 0
+    if Battle3DPlan == PLAN_FLANK || Battle3DPlan == PLAN_FEINT
+        held = ourCount / 2
+    endif
+    int front = ourCount - held - Our3D.Length
+    if Battle3DPlan == PLAN_ENCIRCLE
+        AddAll(Our3D, SpawnOurs(front, 0.0, 180.0, 1800.0, 2400.0))
+    elseif Battle3DPlan == PLAN_SIEGE
+        AddAll(Our3D, SpawnOurs(front, 0.0, 180.0, 3000.0, 3600.0))
+    elseif Battle3DPlan == PLAN_AMBUSH
+        AddAll(Our3D, SpawnOurs(front, fromPlayer, 40.0, 900.0, 1400.0))
+    elseif Battle3DPlan == PLAN_NIGHT
+        AddAll(Our3D, SpawnOurs(front, fromPlayer, 30.0, 1200.0, 1600.0))
+    else
+        AddAll(Our3D, SpawnOurs(front, fromPlayer, 25.0, 1800.0, 2500.0))
+    endif
+    if Battle3DPlan == PLAN_FLANK
+        Reserve3D = SpawnOurs(held, flankSide, 20.0, 2200.0, 2800.0)
+    elseif Battle3DPlan == PLAN_FEINT
+        Reserve3D = SpawnOurs(held, fromPlayer, 20.0, 2800.0, 3300.0)
+    endif
+
+    ; Who opens fire.
+    bool enemyAware = true
+    bool oursAttack = true
+    if Battle3DPlan == PLAN_AMBUSH
+        enemyAware = Battle3DReady  ; read: they go for our hidden men at once
+        oursAttack = Battle3DReady
+    elseif Battle3DPlan == PLAN_NIGHT
+        enemyAware = Battle3DReady  ; an alert camp
+    elseif Battle3DPlan == PLAN_SIEGE
+        enemyAware = false
+        oursAttack = false
+    endif
+    if oursAttack
+        StartFighting(Our3D, Enemy3D)
+    endif
+    if enemyAware
+        StartFighting(Enemy3D, Our3D)
+    endif
+    Debug.Notification("Battle #" + aiBattle + ": " + PlanOpening(Battle3DPlan, Battle3DReady, flankSide))
 EndFunction
 
-; The fight is over (or handed back): the living go, the dead stay until he leaves.
-Function EndBattle3D()
+; One line when the player joins, by plan (system text).
+string Function PlanOpening(int aiPlan, bool abReady, float afFlankSide)
+    if aiPlan == PLAN_FLANK
+        if abReady
+            return "they guard their flank. The flank group goes in anyway."
+        endif
+        return "hold their eyes. The flank group comes in from the " + CompassWord(afFlankSide) + "."
+    elseif aiPlan == PLAN_ENCIRCLE
+        return "the ring is closed. None of them leaves."
+    elseif aiPlan == PLAN_AMBUSH
+        if abReady
+            return "they saw the ambush. They come for our men!"
+        endif
+        return "our men lie in wait. Hold fire until they spring it."
+    elseif aiPlan == PLAN_HITRUN
+        return "strike hard. We pull out in a minute."
+    elseif aiPlan == PLAN_FEINT
+        return "the first line falls back soon. Draw them in."
+    elseif aiPlan == PLAN_NIGHT
+        if abReady
+            return "their camp is awake. No surprise tonight."
+        endif
+        return "they have not seen us. First shot is ours."
+    elseif aiPlan == PLAN_SIEGE
+        return "our lines hold around them. Watch for a breakout."
+    endif
+    return "you are here. Lead them!"
+EndFunction
+
+string Function CompassWord(float afHeading)
+    string[] words = new string[8]
+    words[0] = "north"
+    words[1] = "north-east"
+    words[2] = "east"
+    words[3] = "south-east"
+    words[4] = "south"
+    words[5] = "south-west"
+    words[6] = "west"
+    words[7] = "north-west"
+    float h = afHeading
+    while h < 0.0
+        h += 360.0
+    endwhile
+    while h >= 360.0
+        h -= 360.0
+    endwhile
+    return words[(((h + 22.5) / 45.0) as int) % 8]
+EndFunction
+
+bool Function IsNight()
+    float day = Utility.GetCurrentGameTime()
+    float hour = (day - Math.Floor(day)) * 24.0
+    return hour >= 20.0 || hour < 6.0
+EndFunction
+
+; aiCount of our Minutemen around Battle3DMarker, within afSpread of afSide (180 = all
+; round), afMin to afMax away. Not yet told to fight.
+Actor[] Function SpawnOurs(int aiCount, float afSide, float afSpread, float afMin, float afMax)
+    Actor[] out = new Actor[0]
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     int k = 0
+    while soldier && k < aiCount
+        Actor man = Battle3DMarker.PlaceActorAtMe(soldier)
+        if !man
+            return out
+        endif
+        float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
+        float dist = Utility.RandomFloat(afMin, afMax)
+        man.MoveTo(Battle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+        man.MoveToNearestNavmeshLocation()
+        out.Add(man)
+        k += 1
+    endwhile
+    return out
+EndFunction
+
+Function AddAll(Actor[] akInto, Actor[] akFrom)
+    int k = 0
+    while k < akFrom.Length
+        akInto.Add(akFrom[k])
+        k += 1
+    endwhile
+EndFunction
+
+Function StartFighting(Actor[] akWho, Actor[] akAgainst)
+    if akAgainst.Length == 0
+        return
+    endif
+    ActorValue temper = Game.GetAggressionAV()
+    int k = 0
+    while k < akWho.Length
+        Actor a = akWho[k]
+        if a && !a.IsDead()
+            if a.GetValue(temper) < 1.0
+                a.SetValue(temper, 1.0)  ; back from a feigned or ordered fall-back
+            endif
+            Actor foe = akAgainst[k % akAgainst.Length]
+            if foe && !foe.IsDead()
+                a.StartCombat(foe)
+            endif
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+; The plan's timed phases, each tick of the 3D battle. True if it settled the battle.
+bool Function RunPlan3D(Actor akPlayer)
+    float since = Utility.GetCurrentRealTime() - Battle3DStartTime
+    if since < 0.0
+        since = 1000.0
+    endif
+    if Battle3DPlan == PLAN_FLANK && Battle3DPhase == 0 && since > FLANK_DELAY
+        Battle3DPhase = 1
+        StartFighting(Reserve3D, Enemy3D)
+        AddAll(Our3D, Reserve3D)
+        Reserve3D = new Actor[0]
+        Debug.Notification("The flank group hits them!")
+    elseif Battle3DPlan == PLAN_AMBUSH && Battle3DPhase == 0
+        bool sprung = since > AMBUSH_SPRING || Battle3DReady
+        int k = 0
+        while !sprung && k < Enemy3D.Length
+            sprung = Enemy3D[k] && (Enemy3D[k].IsInCombat() || Enemy3D[k].IsDead())
+            k += 1
+        endwhile
+        if sprung
+            Battle3DPhase = 1
+            StartFighting(Our3D, Enemy3D)
+            StartFighting(Enemy3D, Our3D)
+            if !Battle3DReady
+                Debug.Notification("The ambush springs!")
+            endif
+        endif
+    elseif Battle3DPlan == PLAN_HITRUN && Battle3DPhase == 0 && (since > HITRUN_TIME || DeadIn(Enemy3D) * 3 >= Enemy3D.Length)
+        ; Seen in game 2026-11-08: Hit and Run fought to the last man. Now it pulls out.
+        Battle3DPhase = 1
+        float oursLost = Battle3DOurs * (DeadIn(Our3D) as float / Our3D.Length as float)
+        float enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
+        FallBack(Our3D, Battle3DOurSide, 4500.0)
+        int result = 0  ; the rounds finish it
+        if enemyLost > oursLost
+            result = 1  ; the raid did its job
+        endif
+        Debug.Notification("Hit and run: our men pull out.")
+        DPLC:Plugin.ResolveBattle3D(Battle3DId, oursLost, enemyLost, result)
+        EndBattle3D()
+        return true
+    elseif Battle3DPlan == PLAN_FEINT && Battle3DPhase == 0 && since > FEINT_BACK
+        Battle3DPhase = 1
+        FallBack(Our3D, Battle3DOurSide, 2600.0)
+        if Battle3DReady
+            StopFighting(Enemy3D)
+            Debug.Notification("We fall back. They do not take the bait.")
+        else
+            Debug.Notification("We fall back. They give chase!")
+        endif
+    elseif Battle3DPlan == PLAN_FEINT && Battle3DPhase == 1
+        bool turn = since > FEINT_BACK + FEINT_TURN
+        if !turn && !Battle3DReady && Reserve3D.Length > 0 && Reserve3D[0]
+            int k = 0
+            while !turn && k < Enemy3D.Length
+                turn = Enemy3D[k] && !Enemy3D[k].IsDead() && Enemy3D[k].GetDistance(Reserve3D[0]) < 1500.0
+                k += 1
+            endwhile
+        endif
+        if turn
+            Battle3DPhase = 2
+            AddAll(Our3D, Reserve3D)
+            Reserve3D = new Actor[0]
+            StartFighting(Our3D, Enemy3D)
+            StartFighting(Enemy3D, Our3D)
+            Debug.Notification("Now! We turn on them!")
+        endif
+    elseif Battle3DPlan == PLAN_SIEGE && Utility.GetCurrentRealTime() - Battle3DLastSally > SIEGE_SALLY
+        ; A breakout: a third of the living try our lines.
+        Battle3DLastSally = Utility.GetCurrentRealTime()
+        Actor[] sally = new Actor[0]
+        int k = 0
+        while k < Enemy3D.Length && sally.Length * 3 < Enemy3D.Length
+            if Enemy3D[k] && !Enemy3D[k].IsDead() && !Enemy3D[k].IsInCombat()
+                sally.Add(Enemy3D[k])
+            endif
+            k += 1
+        endwhile
+        if sally.Length > 0
+            StartFighting(sally, Our3D)
+            StartFighting(Our3D, sally)
+            Debug.Notification("They try to break out!")
+        endif
+    endif
+    return false
+EndFunction
+
+; An ordered fall-back (not a rout): they stop fighting and walk afDistance toward
+; afSide. Their nerve holds; StartFighting sends them back in.
+Function FallBack(Actor[] akGroup, float afSide, float afDistance)
+    ObjectReference goal = SetMarker(None)
+    if goal && Battle3DMarker
+        goal.SetPosition(Battle3DMarker.GetPositionX() + afDistance * Math.Sin(afSide), Battle3DMarker.GetPositionY() + afDistance * Math.Cos(afSide), Battle3DMarker.GetPositionZ())
+        goal.MoveToNearestNavmeshLocation()
+    endif
+    ActorValue temper = Game.GetAggressionAV()
+    Var[] args = new Var[2]
+    args[0] = goal
+    args[1] = 1.0
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !a.IsDead()
+            a.SetValue(temper, 0.0)
+            a.StopCombat()
+            if goal
+                a.CallFunctionNoWait("PathToReference", args)
+            endif
+        endif
+        k += 1
+    endwhile
+    if goal
+        if !FallBackGoals
+            FallBackGoals = new ObjectReference[0]
+        endif
+        FallBackGoals.Add(goal)
+    endif
+EndFunction
+
+Function StopFighting(Actor[] akGroup)
+    int k = 0
+    while k < akGroup.Length
+        if akGroup[k] && !akGroup[k].IsDead()
+            akGroup[k].StopCombat()
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+ObjectReference[] FallBackGoals  ; markers placed by FallBack, deleted at the next battle or load
+
+Function ClearFallBackGoals()
+    int k = 0
+    while FallBackGoals && k < FallBackGoals.Length
+        if FallBackGoals[k]
+            FallBackGoals[k].Delete()
+        endif
+        k += 1
+    endwhile
+    FallBackGoals = new ObjectReference[0]
+EndFunction
+
+; The fight is over (or handed back): the dead stay until he leaves; the living stay
+; too and go once he cannot see them (seen in game 2026-11-08: they vanished in front
+; of him). abNow (a load): the living go at once.
+Function EndBattle3D(bool abNow = false)
+    int k = 0
+    while Reserve3D && k < Reserve3D.Length
+        KeepOrDelete(Reserve3D[k], abNow)
+        k += 1
+    endwhile
+    Reserve3D = new Actor[0]
+    k = 0
     while k < Our3D.Length
-        KeepOrDelete(Our3D[k])
+        KeepOrDelete(Our3D[k], abNow)
         k += 1
     endwhile
     k = 0
     while k < Enemy3D.Length
-        KeepOrDelete(Enemy3D[k])
+        KeepOrDelete(Enemy3D[k], abNow)
         k += 1
     endwhile
     Our3D = new Actor[0]
@@ -869,7 +1340,7 @@ Function EndBattle3D()
     Battle3DId = 0
 EndFunction
 
-Function KeepOrDelete(Actor akWho)
+Function KeepOrDelete(Actor akWho, bool abNow = false)
     if !akWho
         return
     endif
@@ -878,10 +1349,71 @@ Function KeepOrDelete(Actor akWho)
             Dead3D = new Actor[0]
         endif
         Dead3D.Add(akWho)
-    else
+    elseif abNow
         akWho.Disable()
         akWho.Delete()
+    else
+        Linger(akWho)
     endif
+EndFunction
+
+; Spawned actors whose part is over: they stop fighting and stay where they are; each
+; goes (deleted, no save bloat) once the player is LINGER_FAR away, or cannot see it
+; after LINGER_SEEN real seconds, or after LINGER_MAX in any case.
+float LINGER_FAR = 4000.0 Const
+float LINGER_SEEN = 30.0 Const
+float LINGER_MAX = 300.0 Const
+Actor[] Lingering
+float[] LingerSince
+
+Function Linger(Actor akWho)
+    if !akWho
+        return
+    endif
+    if !Lingering
+        Lingering = new Actor[0]
+        LingerSince = new float[0]
+    endif
+    if akWho.IsDead()
+        KeepOrDelete(akWho)
+        return
+    endif
+    if Lingering.Length >= 120  ; never grows without end
+        akWho.Disable()
+        akWho.Delete()
+        return
+    endif
+    akWho.StopCombat()  ; no EvaluatePackage: it would cancel a fall-back walk
+    Lingering.Add(akWho)
+    LingerSince.Add(Utility.GetCurrentRealTime())
+EndFunction
+
+Function CheckLingering(Actor akPlayer)
+    if !Lingering || Lingering.Length == 0
+        return
+    endif
+    float now = Utility.GetCurrentRealTime()
+    int k = Lingering.Length - 1
+    while k >= 0
+        Actor a = Lingering[k]
+        float since = now - LingerSince[k]
+        bool go = !a || since < 0.0 || since > LINGER_MAX || akPlayer.GetDistance(a) > LINGER_FAR
+        if !go && since > LINGER_SEEN && !akPlayer.HasDetectionLOS(a)
+            go = true
+        endif
+        if a && a.IsDead()
+            KeepOrDelete(a)
+            go = true
+        elseif go && a
+            a.Disable()
+            a.Delete()
+        endif
+        if go
+            Lingering.Remove(k)
+            LingerSince.Remove(k)
+        endif
+        k -= 1
+    endwhile
 EndFunction
 
 Function ClearDead3D(Actor akPlayer)
@@ -1345,7 +1877,11 @@ Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLo
     if akNewLoc && !akNewLoc.IsCleared()
         string lair = LairAtLocation(akNewLoc)
         if lair != "" && DPLC:Plugin.LairHeld(lair)
-            DPLC:Plugin.LairRespawned(lair)  ; ZoneAttacked event reports it
+            ; Owner's decision 2026-11-11: our garrison keeps it clear (the respawned
+            ; generic enemies are swept); an empty lair is retaken (ZoneAttacked event).
+            if DPLC:Plugin.LairFoundRespawned(lair) == 1
+                Debug.Notification("Our garrison at " + DPLC:Plugin.NodeName(lair) + " cleared out stragglers.")
+            endif
         endif
     endif
 EndEvent
@@ -1426,8 +1962,12 @@ Function OnBattleEvent(int i, int aiType, string asSector)
         Debug.Notification("Battle #" + battle + " begins at " + asSector + ".")
     elseif aiType == EVENT_BATTLE_REPORT && n.Length >= 3
         int r = DPLC:Plugin.EventRound(i)
-        if DPLC:Plugin.EventOutcome(i) == 0 && (r % ReportEveryRounds == 0 || n[2] < 40.0)
-            Debug.Notification("#" + battle + " hour " + r + ": " + (n[0] as int) + " of ours, about " + (n[1] as int) + " of theirs. Morale " + (n[2] as int) + ".")
+        string note = DPLC:Plugin.EventNote(i)
+        if DPLC:Plugin.EventOutcome(i) == 0 && (r == 1 || r % ReportEveryRounds == 0 || n[2] < 40.0)
+            if note != ""
+                Debug.Notification("#" + battle + " hour " + r + ": " + note)
+            endif
+            Debug.Notification("#" + battle + ": " + (n[0] as int) + " of ours, about " + (n[1] as int) + " of theirs. Morale " + (n[2] as int) + ".")
         endif
     elseif aiType == EVENT_BATTLE_ENDED
         int outcome = DPLC:Plugin.EventOutcome(i)
@@ -3171,7 +3711,10 @@ Function HoloSend()
     if id == 0
         Debug.MessageBox("C.H.A.S.E.: order refused.")
         return
-    elseif id > 0
+    endif
+    MarkOrderTarget()
+    RefreshOrderObjective()
+    if id > 0
         float hours = DPLC:Plugin.MarchHoursLeft(id)
         Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + ": army #" + id + " (" + (troops as int) + " Minutemen) is marching.\nArrives in about " + (Math.Ceiling(hours) as int) + " h. Be there to lead it.")
         return
@@ -3193,18 +3736,29 @@ Function MarkOrderTarget()
     elseif OrderKind == ORDER_POST  ; the crossroads itself
         ref = PlaceOrderMarker(DPLC:Plugin.NodePosition(target))
     endif
-    Location own = loc
-    if !OrderOnNode()
-        own = ZoneLocation(DPLC:Plugin.FindZone(target))
-    endif
-    if !ref && own
-        ref = DPLC:Plugin.LocationMarker(own)
-    endif
     if !ref && !OrderOnNode()
-        ; A sector without a lair Location (Lexington, Concord): our own marker at its centre.
-        ref = PlaceOrderMarker(DPLC:Plugin.ZonePosition(DPLC:Plugin.FindZone(target)))
+        ; Seen in game 2026-11-08: the game's own Location map marker (native
+        ; LocationMarker) crashed the game or pointed elsewhere on 1.11.240. Our own
+        ; marker goes on the sector's lair, else its centre (owner: still dynamic).
+        ref = PlaceOrderMarker(ZoneTargetPoint(DPLC:Plugin.FindZone(target)))
     endif
     ShowMarker(ref, loc)
+EndFunction
+
+; Where a sector is fought over: its lair node, else its centre.
+float[] Function ZoneTargetPoint(int aiZone)
+    string lair = DPLC:Plugin.ZoneLair(aiZone)
+    if lair != ""
+        float[] at = DPLC:Plugin.NodePosition(lair)
+        if at.Length >= 3
+            return at
+        endif
+    endif
+    float[] centre = DPLC:Plugin.ZonePosition(aiZone)
+    if centre.Length >= 3
+        centre[2] = Game.GetPlayer().GetPositionZ()  ; no height known: keep the compass sane
+    endif
+    return centre
 EndFunction
 
 ; The holotape's own marker (placed once, then moved), like the SOS marker: SetPosition
@@ -3254,6 +3808,17 @@ Function ShowMarker(ObjectReference akRef, Location akLoc)
     endif
 EndFunction
 
+; Seen in game 2026-11-08: the Pip-Boy quest list kept "C.H.A.S.E. target: Sanctuary
+; Hills" (an earlier checkpoint) while the map said Kendall Hospital: the quest list
+; keeps the text from when the objective was shown. Shown again once an order is sent
+; or a battle is picked (not on every target cycle: no popup storm).
+Function RefreshOrderObjective()
+    if IsObjectiveDisplayed(ORDER_OBJECTIVE)
+        SetObjectiveDisplayed(ORDER_OBJECTIVE, false)
+        SetObjectiveDisplayed(ORDER_OBJECTIVE, true, true)
+    endif
+EndFunction
+
 Function HoloClearMarker()
     ReferenceAlias target = GetAlias(ORDER_TARGET_ALIAS) as ReferenceAlias
     if target
@@ -3290,13 +3855,11 @@ Function HoloNextBattle()
         loc = ZoneLocation(DPLC:Plugin.BattleZone(battle))  ; a sector with no lair node
     endif
     ObjectReference ref = NodeRef(place)
-    if !ref && loc
-        ref = DPLC:Plugin.LocationMarker(loc)
-    endif
     if !ref
-        ref = PlaceOrderMarker(DPLC:Plugin.BattlePosition(battle))
+        ref = PlaceOrderMarker(DPLC:Plugin.BattlePosition(battle))  ; never the game's Location marker
     endif
     ShowMarker(ref, loc)
+    RefreshOrderObjective()
     ShowBattle(battle, "")
 EndFunction
 
@@ -3313,20 +3876,25 @@ Function ShowMarches()
         text += DPLC:Plugin.MarchLine(marches[i]) + "\n"
         i += 1
     endwhile
-    ; Seen in game 2026-11-06: the marker was named after the crossroads the army walks
-    ; to (Swan's Pond for Mass Bay Medical Center). Now it names the order's target.
+    ; Seen in game 2026-11-08: a marker on the army, named after the target, read as
+    ; "the target is here". The marker now goes on the target; the text says where the
+    ; army is.
     float[] at = DPLC:Plugin.ConvoyPosition(marches[0])
     if at.Length >= 3
-        string goal = DPLC:Plugin.MarchTarget(marches[0])
-        int kind = DPLC:Plugin.MarchKind(marches[0])
-        Location name = None
-        if kind == ORDER_LIBERATE || kind == ORDER_POST
-            name = NodeLocation(goal)
-        else
-            name = ZoneNameLocation(DPLC:Plugin.FindZone(goal))
+        string near = DPLC:Plugin.NearestNodeId(at[0], at[1], 40000.0)
+        if near != ""
+            text += "Army #" + marches[0] + " is near " + DPLC:Plugin.NodeName(near) + ".\n"
         endif
-        ShowMarker(PlaceOrderMarker(at), name)
-        text += "The marker shows army #" + marches[0] + " on the road."
+    endif
+    string goal = DPLC:Plugin.MarchTarget(marches[0])
+    int kind = DPLC:Plugin.MarchKind(marches[0])
+    if kind == ORDER_LIBERATE
+        ShowMarker(NodeRef(goal), NodeLocation(goal))
+    elseif kind == ORDER_POST
+        ShowMarker(PlaceOrderMarker(DPLC:Plugin.NodePosition(goal)), NodeLocation(goal))
+    elseif goal != ""
+        int zone = DPLC:Plugin.FindZone(goal)
+        ShowMarker(PlaceOrderMarker(ZoneTargetPoint(zone)), ZoneNameLocation(zone))
     endif
     Debug.MessageBox(text)
 EndFunction

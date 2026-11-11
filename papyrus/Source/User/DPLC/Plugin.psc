@@ -121,6 +121,12 @@ string Function MarchLine(int aiConvoy) global native      ; "Army #n to X: men,
 string Function ConvoyDestination(int aiConvoy) global native  ; node id, "" if gone
 string Function MarchTarget(int aiConvoy) global native  ; the order's target id (sector or node), "" if none
 int Function MarchKind(int aiConvoy) global native      ; the order's kind (ORDER_*), -1 if none
+int Function LairFoundRespawned(string asLair) global native  ; 1 garrison sweeps it, 2 retaken by attack, 0 nothing
+int Function HeldZoneNear(float afX, float afY, float afRange) global native  ; a held, garrisoned sector, -1 none
+float Function ZoneGarrison(int aiZone) global native   ; soldiers stationed (0 if not ours)
+string Function EventNote(int aiIndex) global native     ; a battle round: what happened ("" none)
+float[] Function BattlePlanInfo(int aiBattle) global native  ; [plan, planFactor, backfire, artillery, familiarity]
+string Function BattleNote(int aiBattle) global native   ; the last round's note
 ; Sectors left out when another mod owns the place (zones.json "skipWith").
 int Function ModGateCount() global native
 string Function ModGateFile(int aiIndex) global native
@@ -151,7 +157,7 @@ float[] Function ZonePosition(int aiZone) global native      ; [x, y, 0], empty 
 string Function ZoneLocationFile(int aiZone) global native   ; zones.json "location" (sectors with no lair node)
 int Function ZoneLocationID(int aiZone) global native
 float[] Function BattlePosition(int aiBattle) global native  ; [x, y, 0], empty if none
-ObjectReference Function LocationMarker(Location akLoc) global native  ; its world map marker
+ObjectReference Function LocationMarker(Location akLoc) global native  ; DO NOT USE: crashes on 1.11.240 (2026-11-08)
 int Function NearestZone(float afX, float afY, bool abEnemyOnly) global native
 Function AddTroops(float afMinutemen, float afSynths) global native  ; console tests only
 Function NoteDiagnostic(string asLine) global native  ; writes "Diag: ..." to DPLC.log

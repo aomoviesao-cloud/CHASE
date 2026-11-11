@@ -1,6 +1,7 @@
 #include "runtime.hpp"
 
 #include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -47,11 +48,25 @@ void LogReport(const char* file, const ConfigReport& rep) {
 
 }  // namespace
 
+// Owner's decision 2026-11-11: the last runs are kept (DPLC-1.log is the run before
+// this one, then DPLC-2.log, DPLC-3.log), so a log is not lost when the game is
+// started again before anyone read it.
 void Log(const std::string& msg) {
     static std::ofstream file = [] {
         std::ofstream f;
         if (auto dir = LogDirectory()) {
+            std::error_code ec;
+            const auto old = [&](int n) { return *dir / ("DPLC-" + std::to_string(n) + ".log"); };
+            std::filesystem::remove(old(3), ec);
+            std::filesystem::rename(old(2), old(3), ec);
+            std::filesystem::rename(old(1), old(2), ec);
+            std::filesystem::rename(*dir / "DPLC.log", old(1), ec);
             f.open(*dir / "DPLC.log", std::ios::trunc);
+            const std::time_t now = std::time(nullptr);
+            char stamp[32] = {};
+            std::tm local{};
+            if (localtime_s(&local, &now) == 0) std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M", &local);
+            f << "DPLC log, game started " << stamp << '\n';
         }
         return f;
     }();

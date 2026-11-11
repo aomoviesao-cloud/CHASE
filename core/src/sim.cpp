@@ -1029,6 +1029,18 @@ bool LogisticsSim::lairRespawned(const std::string& lairId) {
     return true;
 }
 
+int LogisticsSim::lairFoundRespawned(const std::string& lairId) {
+    const int zi = zoneOfLair(graph_.find(lairId));
+    if (zi < 0) return 0;
+    auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
+    if (!z.playerHeld || z.underAttack || z.sweepPending) return 0;
+    if (z.garrison >= 1.0) {
+        z.sweepPending = true;
+        return 1;
+    }
+    return lairRespawned(lairId) ? 2 : 0;
+}
+
 bool LogisticsSim::isFrontline(int zone) const {
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
@@ -2039,8 +2051,26 @@ double LogisticsSim::fogOfWarAt(Vec2 p) const {
     return intel ? balance_.fogOfWar * 0.25 : balance_.fogOfWar;
 }
 
+// Heading (degrees, 0 north) from p to our nearest settlement: where our men come
+// from. -1 if we own none.
+double LogisticsSim::ourSideOf(Vec2 p) const {
+    double best = -1.0, bestDist = 0.0;
+    for (const NodeIndex n : ownedSettlements_) {
+        if (n >= graph_.nodeCount()) continue;
+        const Vec2 q = graph_.node(n).pos;
+        const double d = distance(p, q);
+        if (best < 0.0 || d < bestDist) {
+            bestDist = d;
+            best = std::atan2(q.x - p.x, q.y - p.y) * 180.0 / 3.14159265358979323846;
+            if (best < 0.0) best += 360.0;
+        }
+    }
+    return best;
+}
+
 void LogisticsSim::emitBattle(EventType type, const Battle& b) {
     SimEvent e;
+    e.note = b.note;
     e.type = type;
     e.time = now_;
     e.pos = b.pos;
@@ -2762,7 +2792,9 @@ void LogisticsSim::stepBattles() {
                 if (b.hasPeople()) b.morale = std::max(0.0, b.morale - 3.0);  // new orders: a moment of confusion
             }
             if (b.retreatAt >= 0.0 && b.retreatAt <= b.nextRound) b.retreatOrdered = true;
+            const Battle before = b;
             fightRound(b, balance_);
+            b.note = battleNote(before, b, ourSideOf(b.pos));
             b.nextRound += 1.0;
             if (rebels) rebels->occupiers = std::max(0.0, b.enemy);  // the 3D fight spawns what is left
             emitBattle(EventType::BattleReport, b);

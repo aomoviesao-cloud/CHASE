@@ -309,6 +309,22 @@ TEST(cleared_lair_is_held_until_retaken) {
         battleLost |= e.type == EventType::BattleEnded && e.outcome == BattleOutcome::Lost;
     }
     CHECK(lost && battleLost);
+
+    // Owner's decision 2026-11-11: with a garrison in it, a respawn is stragglers the
+    // garrison cleans out: swept again, no counterattack.
+    LogisticsSim held(g, b);
+    held.threat().zones().push_back(raiderZone());
+    held.threat().rebuild();
+    CHECK(held.lairCleared("lair"));
+    held.returnTroops(10.0);
+    CHECK_NEAR(held.assignGarrison(0, 4.0), 4.0, 1e-9);
+    held.drainEvents();
+    CHECK(held.lairFoundRespawned("lair") == 1);
+    CHECK(held.threat().zones()[0].sweepPending && !held.threat().zones()[0].underAttack);
+    for (const auto& e : held.drainEvents()) CHECK(e.type != EventType::ZoneAttacked);
+    CHECK(held.lairSwept("lair") && held.threat().zones()[0].playerHeld);
+    CHECK_NEAR(held.assignGarrison(0, -4.0), -4.0, 1e-9);
+    CHECK(held.lairFoundRespawned("lair") == 2 && held.threat().zones()[0].underAttack);  // empty: retaken
 }
 
 TEST(lair_zone_from_roads_json_wins) {
@@ -2669,6 +2685,64 @@ TEST(sector_left_out_when_another_mod_owns_the_place) {
     // The mod removed: back on the next load.
     sim.setModPresent("SS2_XPAC_Chapter2.esm", false);
     CHECK(!sim.threat().zones()[1].skipped && hasPlaza(targets()));
+}
+
+// Owner's decision 2026-11-11: round reports tell what happened (system text).
+TEST(battle_rounds_tell_what_happened) {
+    CHECK(std::string(compassWord(0.0)) == "north" && std::string(compassWord(90.0)) == "east");
+    CHECK(std::string(compassWord(-45.0)) == "north-west" && std::string(compassWord(200.0)) == "south");
+    Battle before;
+    before.kind = BattleKind::Assault;
+    before.minutemen = 20.0;
+    before.enemy = 10.0;
+    before.enemyMorale = 60.0;
+    for (int p = 0; p < static_cast<int>(kBattlePlanCount); ++p) {
+        Battle after = before;
+        after.round = 1;
+        after.plan = static_cast<BattlePlan>(p);
+        after.minutemen = 18.0;
+        after.enemy = 7.0;
+        const std::string note = battleNote(before, after, 90.0);
+        CHECK(!note.empty() && note.size() <= 60);
+        for (char c : note) CHECK(static_cast<unsigned char>(c) < 128);
+    }
+    Battle flank = before;
+    flank.round = 1;
+    flank.plan = BattlePlan::Flank;
+    CHECK(battleNote(before, flank, 0.0).find("from the east") != std::string::npos);  // the side, not the front
+    Battle front = flank;
+    front.plan = BattlePlan::Frontal;
+    CHECK(battleNote(before, front, 0.0).find("from the north") != std::string::npos);
+    Battle read = flank;
+    read.plan = BattlePlan::Ambush;
+    read.backfire = true;
+    CHECK(battleNote(before, read, 0.0).find("saw the ambush") != std::string::npos);
+    Battle won = flank;
+    won.round = 3;
+    won.outcome = BattleOutcome::Won;
+    won.enemyRouted = true;
+    CHECK(battleNote(before, won, 0.0).find("break and run") != std::string::npos);
+    Battle hurt = before;
+    hurt.round = 4;
+    before.round = 3;
+    hurt.minutemen = 12.0;  // we lost 8, they lost 0
+    CHECK(battleNote(before, hurt, -1.0) == "They are bleeding us.");
+
+    // In the simulation: every round's report carries its note.
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 51);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(30.0);
+    CHECK(sim.orderAssault(0, 20.0, 0.0, BattlePlan::Flank));
+    sim.advance(3.0);
+    bool noted = false;
+    for (const auto& e : sim.drainEvents())
+        if (e.type == EventType::BattleReport && e.round == 1) noted = e.note.find("flank group") != std::string::npos;
+    CHECK(noted);
 }
 
 int main() {

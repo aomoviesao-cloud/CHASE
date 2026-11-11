@@ -932,6 +932,26 @@ std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
             static_cast<float>(b->ours()), static_cast<float>(b->enemy), static_cast<float>(b->hasPeople() ? b->morale : 100.0)};
 }
 
+// For the 3D battle (owner's decision 2026-11-11): [plan, planFactor, backfire 0/1,
+// artillery power, enemy familiarity 0..1]. Empty if the battle is gone.
+std::vector<float> BattlePlanInfo(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b) return {};
+    const double familiarity = b->backfire ? 1.0 : std::clamp(2.0 * (1.0 - b->planFactor), 0.0, 1.0);
+    return {static_cast<float>(static_cast<int>(b->plan)), static_cast<float>(b->planFactor),
+            b->backfire ? 1.0f : 0.0f, static_cast<float>(b->artillery), static_cast<float>(familiarity)};
+}
+
+// The last round's note for the Battles page, "" if none yet.
+RE::BSFixedString BattleNote(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    return b ? b->note.c_str() : "";
+}
+
 RE::BSFixedString BattleFactionOf(std::monostate, std::int32_t a_battle) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1230,12 +1250,57 @@ bool LairRespawned(std::monostate, RE::BSFixedString a_lair) {
     return rt.Loaded() && rt.Sim().lairRespawned(a_lair.c_str());
 }
 
+// The player walked into a held lair the game respawned: 1 = the garrison sweeps it,
+// 2 = retaken by attack (no garrison), 0 = nothing (LogisticsSim::lairFoundRespawned).
+std::int32_t LairFoundRespawned(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const int r = rt.Sim().lairFoundRespawned(a_lair.c_str());
+    if (r == 1) Log(std::string("Held lair respawned, the garrison sweeps it: ") + a_lair.c_str());
+    return r;
+}
+
 bool LairHeld(std::monostate, RE::BSFixedString a_lair) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return false;
     const int z = rt.Sim().zoneOfLair(rt.Graph().find(a_lair.c_str()));
     return z >= 0 && rt.Sim().threat().zones()[static_cast<std::size_t>(z)].playerHeld;
+}
+
+// Owner's decision 2026-11-11: a sector we hold shows its garrison in 3D. The nearest
+// held, garrisoned sector whose lair (else centre) is within a_range, -1 if none.
+std::int32_t HeldZoneNear(std::monostate, float a_x, float a_y, float a_range) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    const auto& zones = rt.Sim().threat().zones();
+    std::int32_t best = -1;
+    double bestDist = 0.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (!z.playerHeld || z.skipped || z.garrison < 1.0 || z.underAttack) continue;
+        Vec2 at = z.center;
+        for (NodeIndex n = 0; n < rt.Graph().nodeCount(); ++n)
+            if (rt.Sim().zoneOfLair(n) == static_cast<int>(i)) at = rt.Graph().node(n).pos;
+        const double d = distance(at, {a_x, a_y});
+        if (d <= a_range && (best < 0 || d < bestDist)) {
+            best = static_cast<std::int32_t>(i);
+            bestDist = d;
+        }
+    }
+    return best;
+}
+
+// Soldiers stationed in a sector we hold (0 if not ours).
+float ZoneGarrison(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return 0.0f;
+    const auto& z = zones[static_cast<std::size_t>(a_zone)];
+    return z.playerHeld ? static_cast<float>(z.garrison) : 0.0f;
 }
 
 std::int32_t ZoneCount(std::monostate) {
@@ -1861,6 +1926,13 @@ std::int32_t EventRound(std::monostate, std::int32_t i) {
     return e ? e->round : 0;
 }
 
+// What happened in the round (battleNote), "" if none.
+RE::BSFixedString EventNote(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e ? e->note.c_str() : "";
+}
+
 // [our troops, enemy estimate (fog of war), morale]
 std::vector<float> EventBattleNumbers(std::monostate, std::int32_t i) {
     std::scoped_lock lock(Runtime::Get().Mutex());
@@ -2296,6 +2368,12 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ConvoyDestination);
     BIND(MarchTarget);
     BIND(MarchKind);
+    BIND(LairFoundRespawned);
+    BIND(HeldZoneNear);
+    BIND(ZoneGarrison);
+    BIND(EventNote);
+    BIND(BattlePlanInfo);
+    BIND(BattleNote);
     BIND(ModGateCount);
     BIND(ModGateFile);
     BIND(ModGateID);

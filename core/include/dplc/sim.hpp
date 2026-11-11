@@ -185,6 +185,7 @@ struct SimEvent {
     double enemyEstimate = 0.0; // fog of war
     double morale = 0.0;
     bool march = false;         // the convoy in a caravan event is an army on the march
+    std::string note;           // BattleReport / BattleEnded: what happened (battleNote)
 };
 
 enum class FieldCommander : std::uint8_t { None, Preston, Ronnie };
@@ -355,6 +356,11 @@ public:
     bool lairCleared(const std::string& lairId, bool decisive = false);
     // The game respawned a lair the player holds: its faction attacks at once.
     bool lairRespawned(const std::string& lairId);
+    // The player walks into a lair we hold that the game respawned (owner's decision
+    // 2026-11-11): with a garrison (>= 1) it is stragglers the garrison cleans out
+    // (swept again, returns 1); an empty lair is retaken by attack (lairRespawned, 2);
+    // 0 if neither applies.
+    int lairFoundRespawned(const std::string& lairId);
     // A player sector with an enemy sector within Balance::frontlineGap.
     bool isFrontline(int zone) const;
     // Answers to a ZoneAttacked event. Withdraw: the sector and its checkpoints are
@@ -592,6 +598,7 @@ private:
     std::uint32_t startBattle(Battle b);
     void finishBattle(Battle& b);
     void emitBattle(EventType type, const Battle& b);
+    double ourSideOf(Vec2 p) const;
     void usePlan(Battle& b, BattlePlan plan);
     // The battle an order would start (troops clamped to the pools), or nothing.
     std::optional<Battle> assaultBattle(int zone, double minutemen, double synths, BattlePlan plan) const;
