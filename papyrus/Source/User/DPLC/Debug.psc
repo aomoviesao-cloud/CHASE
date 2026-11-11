@@ -151,6 +151,27 @@ Function Assault(string asZone, float afMinutemen = 10.0, int aiPlan = 1) global
     Debug.MessageBox("Assault: battle #" + id + "\n\n" + DPLC:Plugin.BattleReport())
 EndFunction
 
+; TEASER (revert): several fronts at once. Assaults on the aiFronts enemy sectors
+; nearest to the player, afMinutemen each, siege (long battles, smoke on every front).
+Function Fronts(int aiFronts = 4, float afMinutemen = 40.0, int aiPlan = 8) global
+    Actor player = Game.GetPlayer()
+    DPLC:Plugin.AddTroops(afMinutemen * aiFronts, 0.0)
+    string[] targets = DPLC:Plugin.OrderTargets(0, player.GetPositionX(), player.GetPositionY())
+    string text = "Fronts opened:\n"
+    int n = 0
+    int i = 0
+    while i < targets.Length && n < aiFronts
+        int zone = DPLC:Plugin.FindZone(targets[i])
+        int id = DPLC:Plugin.OrderAssault(zone, afMinutemen, 0.0, aiPlan)
+        if id > 0
+            text += "#" + id + " " + DPLC:Plugin.ZoneName(zone) + "\n"
+            n += 1
+        endif
+        i += 1
+    endwhile
+    Debug.MessageBox(text)
+EndFunction
+
 ; Why an operation was refused: unknown sector, ours already, or no soldiers.
 string Function Refused(int aiZone) global
     if aiZone < 0

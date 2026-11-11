@@ -424,8 +424,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "reinforceMorale", out.reinforceMorale, report);
     if (j.contains("battle3DMax") && j["battle3DMax"].is_number_integer()) {
         const int v = j["battle3DMax"].get<int>();
-        out.battle3DMax = std::clamp(v, 4, 25);
-        if (v != out.battle3DMax) report.warnings.push_back("balance.json: battle3DMax kept to 4..25");
+        out.battle3DMax = std::clamp(v, 4, 40);  // TEASER (revert): was 4..25
+        if (v != out.battle3DMax) report.warnings.push_back("balance.json: battle3DMax kept to 4..40");
     }
     readNumber(j, "glowingAttack", out.glowingAttack, report);
     readNumber(j, "glowingMorale", out.glowingMorale, report);
