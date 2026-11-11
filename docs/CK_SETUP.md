@@ -607,8 +607,18 @@ Until this is done, the console runs the same: `cgf "DPLC:HoloMenu.Run" 5 7`
    Garrison: <Alias=OrderLocation>
    Stationed: %.0f   Reserve: %.0f
    ```
-4. **Menu Buttons**, 8 in this order: `-10`, `-1`, `+1`, `+10`,
-   `All of the reserve`, `None`, `Next place`, `Done`
+4. **Menu Buttons**, exactly 8 (index 0-7), one row each:
+
+   | Index | Button Text |
+   |---|---|
+   | 0 | `-10` |
+   | 1 | `-1` |
+   | 2 | `+1` |
+   | 3 | `+10` |
+   | 4 | `All of the reserve` |
+   | 5 | `None` |
+   | 6 | `Next place` (one button, two words) |
+   | 7 | `Done` |
 5. **OK**
 
 ### J2. Order menu (Terminal record) — page 5
@@ -737,7 +747,49 @@ and K. It changes the quest, so after saving Claude raises QUEST_VERSION.
 ### L3. Save
 **File → Save**, close the CK and tell Claude.
 
-Later CK parts (not now): an armband for our disguised agents (a new ARMO/ARMA using
-a vanilla armband mesh, the artist's texture) with a marker alias; and an AI package
-that keeps settlers behind their barricade (a quest alias with a hold-position
-package). The code already does both roughly without them.
+## M. Settlers hold their barricade (AI package)
+
+Owner's decision 2026-11-11: in an uprising the settlers stay behind their barricade
+and shoot from it until they see we are winning, then charge out. Today the script
+only walks them back now and then; this package holds them there, also in combat.
+Open the CK as in **B0**. It changes the quest (Claude raises QUEST_VERSION after).
+Nothing here has been tried yet: send a screenshot after each step.
+
+### M1. Two slots in the quest (in this order)
+1. Quest **DPLC_Controller** → tab **Quest Aliases** → right-click → **New Reference Alias**
+   - **Alias Name:** `BarricadeSpot`
+   - Tick **Optional** and **Allow Disabled**
+   - ◉ **Specific Reference**, left empty → **OK**
+2. Right-click → **New Ref Collection Alias**
+   - **Alias Name:** `Barricaders`, tick **Optional**, fill left empty → **OK**
+3. The table now has 22 rows: ..., `ArmyMarker3` (19), `BarricadeSpot` (20),
+   `Barricaders` (21) → screenshot
+
+### M2. The package
+1. Object Window → **Character → Package** → right-click → **New**
+2. **ID:** `DPLC_HoldBarricade`
+3. **Package Template:** `HoldPosition` (if the list has no `HoldPosition`, pick
+   `Guard` and send a screenshot before going on)
+4. Tab **Public Package Data** (or the template's data list): set **Location** (or
+   **Hold Location** / **Guard Area**) to **Near Reference Alias** → quest
+   `DPLC_Controller`, alias `BarricadeSpot`, **Radius** `300`
+5. Tick **Weapon Drawn** if it is there
+6. **OK** → screenshot
+
+### M3. A list for combat
+1. Object Window → **Miscellaneous → FormList** → right-click → **New**
+2. **ID:** `DPLC_HoldBarricadeList`
+3. Drag `DPLC_HoldBarricade` from the Object Window into the list → **OK**
+
+### M4. Give the package to the collection
+1. Quest **DPLC_Controller** → **Quest Aliases** → double-click `Barricaders`
+2. **Alias Package Data** (bottom right): right-click → **Add** → `DPLC_HoldBarricade`
+3. Below it, **Combat Override Package List** → `DPLC_HoldBarricadeList` (so they keep
+   the spot when the shooting starts)
+4. **OK** → **OK**
+
+### M5. Save
+**File → Save**, close the CK and tell Claude.
+
+Later (not now): a quest alias that puts a marker on our disguised agent. His sign is
+already a vanilla Minuteman hat (owner and artist 2026-11-11, no CK needed).

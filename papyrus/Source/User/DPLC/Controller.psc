@@ -62,7 +62,7 @@ int DEST_CHOSEN_ALIAS = 10 Const
 ; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
 ; quest never picks those up, so an older save restarts the quest once on load
 ; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
-int Property QUEST_VERSION = 5 AutoReadOnly  ; 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
+int Property QUEST_VERSION = 6 AutoReadOnly  ; 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
 int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
 
 int EVENT_AMBUSH = 1 Const
@@ -3599,8 +3599,9 @@ EndFunction
 ; ---------------------------------------------------------------- disguised agent (3D)
 ; Owner's decision 2026-11-11: our agent wears their colours. While a mission runs in
 ; an enemy sector and the player comes near its lair, one of them stands there who
-; is ours: their model, never hostile to the player (aggression 0). A sign on him
-; (armband, marker) needs CK part K; until then a notice names him.
+; is ours: their model, never hostile to the player (aggression 0), wearing a vanilla
+; Minuteman hat as the sign. A marker on him would need a quest alias (later).
+int AGENT_SIGN = 0x000E517D Const  ; ClothesMinutemanHat (Fallout4.esm)
 string AgentZone = ""
 Actor AgentActor
 
@@ -3628,8 +3629,15 @@ Function CheckDisguisedAgent()
                 if one.Length > 0
                     AgentActor = one[0]
                     AgentActor.SetValue(Game.GetAggressionAV(), 0.0)
+                    ; Owner and artist 2026-11-11: the sign is a vanilla item, the
+                    ; Minuteman hat, on top of their uniform (kept on, not dropped).
+                    Armor sign = Game.GetFormFromFile(AGENT_SIGN, "Fallout4.esm") as Armor
+                    if sign
+                        AgentActor.AddItem(sign, 1, true)
+                        AgentActor.EquipItem(sign, true, true)
+                    endif
                     AgentZone = zones[i]
-                    Debug.Notification("Our agent is there, in their colours. Do not shoot the quiet one.")
+                    Debug.Notification("Our agent is there, in their colours and a Minuteman hat.")
                 endif
             endif
             return
@@ -3642,8 +3650,11 @@ EndFunction
 ; Owner's decision 2026-11-11: in an uprising the settlers throw up a barricade
 ; facing the occupiers' side, stay behind it and fire from it, and charge out when
 ; they see we are winning (three quarters of the occupiers down). Pieces from the
-; game (barricades, sandbags); deleted when the fight ends. Holding them in place
-; for good needs the CK package (part K); until then they are walked back to it.
+; game (barricades, sandbags); deleted when the fight ends. With CK part M the
+; settlers go into the Barricaders collection, whose package (also in combat) keeps
+; them at BarricadeSpot; before it they are walked back to it.
+int BARRICADE_SPOT_ALIAS = 20 Const  ; reference alias (CK part M)
+int BARRICADERS_ALIAS = 21 Const     ; ref collection alias (CK part M)
 ObjectReference BarricadeAnchor
 ObjectReference[] BarricadePieces
 bool SettlersCharged = false
@@ -3682,7 +3693,28 @@ Function RaiseBarricade(ObjectReference akBench, string asEnemy)
         endif
         k += 1
     endwhile
+    ReferenceAlias spot = GetAlias(BARRICADE_SPOT_ALIAS) as ReferenceAlias
+    if spot
+        spot.ForceRefTo(BarricadeAnchor)
+    endif
     Debug.Notification("The settlers throw up a barricade!")
+EndFunction
+
+; Lets the settlers go: out of the collection, back to their own AI.
+Function ReleaseBarricaders()
+    RefCollectionAlias holders = GetAlias(BARRICADERS_ALIAS) as RefCollectionAlias
+    if !holders
+        return
+    endif
+    int k = holders.GetCount()
+    while k > 0
+        k -= 1
+        Actor a = holders.GetAt(k) as Actor
+        holders.RemoveRef(holders.GetAt(k))
+        if a
+            a.EvaluatePackage()
+        endif
+    endwhile
 EndFunction
 
 ; Each tick of the occupier fight: settlers behind the barricade until we are winning.
@@ -3692,11 +3724,25 @@ Function HoldBarricade(Actor[] akSettlers, Actor[] akOccupiers)
     endif
     if !SettlersCharged && akOccupiers.Length > 0 && DeadIn(akOccupiers) * 4 >= akOccupiers.Length * 3
         SettlersCharged = true
+        ReleaseBarricaders()
         StartFighting(akSettlers, akOccupiers)
         Debug.Notification("The settlers charge out from the barricade!")
         return
     endif
     if SettlersCharged
+        return
+    endif
+    RefCollectionAlias holders = GetAlias(BARRICADERS_ALIAS) as RefCollectionAlias
+    if holders  ; CK part M: the package holds them there
+        int h = 0
+        while h < akSettlers.Length
+            Actor held = akSettlers[h]
+            if held && !held.IsDead() && holders.Find(held) < 0
+                holders.AddRef(held)
+                held.EvaluatePackage()
+            endif
+            h += 1
+        endwhile
         return
     endif
     Var[] args = new Var[2]
@@ -3713,6 +3759,11 @@ Function HoldBarricade(Actor[] akSettlers, Actor[] akOccupiers)
 EndFunction
 
 Function LowerBarricade()
+    ReleaseBarricaders()
+    ReferenceAlias spot = GetAlias(BARRICADE_SPOT_ALIAS) as ReferenceAlias
+    if spot
+        spot.Clear()
+    endif
     int k = 0
     while BarricadePieces && k < BarricadePieces.Length
         if BarricadePieces[k]
