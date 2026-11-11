@@ -221,6 +221,7 @@ Function CheckModGates()
         if file != "" && Game.IsPluginInstalled(file)
             present = id == 0 || Game.GetFormFromFile(id, file) != None
         endif
+        DPLC:Plugin.NoteDiagnostic("Mod gate " + i + ": " + file + " installed " + Game.IsPluginInstalled(file) + ", present " + present)
         DPLC:Plugin.SetModGate(i, present)
         i += 1
     endwhile

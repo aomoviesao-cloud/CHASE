@@ -2068,7 +2068,10 @@ std::vector<std::string> ModGates(const LogisticsSim& sim) {
 std::int32_t ModGateCount(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? static_cast<std::int32_t>(ModGates(rt.Sim()).size()) : 0;
+    const auto n = rt.Loaded() ? static_cast<std::int32_t>(ModGates(rt.Sim()).size()) : 0;
+    Log("Mod gates: " + std::to_string(n) + " (zones " +
+        std::to_string(rt.Loaded() ? rt.Sim().threat().zones().size() : 0) + ")");
+    return n;
 }
 
 RE::BSFixedString ModGateFile(std::monostate, std::int32_t a_index) {
