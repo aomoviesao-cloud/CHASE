@@ -791,5 +791,20 @@ Nothing here has been tried yet: send a screenshot after each step.
 ### M5. Save
 **File → Save**, close the CK and tell Claude.
 
+## N. Fixes from play (2026-11-11)
+
+1. **Item texts starting with `<` show as `[` in game** (the holotape reads `<` as
+   the start of a tag). Rename, keeping the order and fragments:
+   - `DPLC_HolotapeOrderPage` item 6 → `Previous target`, item 8 → `Previous plan`
+   - `DPLC_HolotapeBattlePage` item 1 → `Previous battle`, item 3 → `Previous plan`
+   - (optional, to match) the `Next ... >` items → `Next target`, `Next plan`,
+     `Next battle`
+2. **Army markers: straight-line pathing** (a crash came as an army arrived; the
+   game finds a navmesh path to every quest target, and these move):
+   quest `DPLC_Controller` → **Quest Objectives** → `50` → click each of
+   `ArmyMarker1`, `ArmyMarker2`, `ArmyMarker3` in **Target Ref** → tick
+   **Use Straight Line Pathing** → **OK**
+3. **File → Save**, close the CK and tell Claude (no QUEST_VERSION change needed).
+
 Later (not now): a quest alias that puts a marker on our disguised agent. His sign is
 already a vanilla Minuteman hat (owner and artist 2026-11-11, no CK needed).

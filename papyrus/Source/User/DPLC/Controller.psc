@@ -4757,12 +4757,19 @@ Function UpdateArmyMarkers()
             at = DPLC:Plugin.ConvoyPosition(marches[k])
         endif
         if slot && anchor && at.Length >= 3
-            if !ArmyMarkers[k]
+            ; Seen in game 2026-11-11: a crash as an army arrived, the marker having been
+            ; moved every tick. It now moves only when the column has gone 2000 units,
+            ; and never in the tick the army arrives (the slot is cleared first).
+            bool place = !ArmyMarkers[k]
+            if place
                 ArmyMarkers[k] = anchor.PlaceAtMe(XMarkerHeading, 1, true)
-            else
-                ArmyMarkers[k].MoveTo(anchor)  ; SetPosition alone never changes cells
             endif
-            ArmyMarkers[k].SetPosition(at[0], at[1], at[2])
+            float dx = ArmyMarkers[k].GetPositionX() - at[0]
+            float dy = ArmyMarkers[k].GetPositionY() - at[1]
+            if place || dx * dx + dy * dy > 4000000.0
+                ArmyMarkers[k].MoveTo(anchor)  ; SetPosition alone never changes cells
+                ArmyMarkers[k].SetPosition(at[0], at[1], at[2])
+            endif
             if slot.GetReference() != ArmyMarkers[k]
                 slot.ForceRefTo(ArmyMarkers[k])
             endif
