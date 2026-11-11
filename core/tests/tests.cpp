@@ -3039,6 +3039,44 @@ TEST(relief_armies_feints_and_the_quartermaster) {
     CHECK(back.quartermaster() && back.nextSupplyRunAt() == qm.nextSupplyRunAt());
 }
 
+// Seen in game 2026-11-11: deathclaws occupied Abernathy Farm. Creatures never attack
+// or occupy a settlement, and do not hide the army next to them.
+TEST(creatures_never_take_settlements) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    Doctrine claws;
+    claws.faction = "deathclaws";
+    claws.infestation = 1.0;
+    claws.attackPerDay = 0.0;
+    b.doctrines.push_back(claws);
+    InfluenceZone nest;
+    nest.id = "claws";
+    nest.faction = "deathclaws";
+    nest.center = {3000, 0};
+    nest.radius = 9000;
+    nest.strength = 5.0;
+    {   // only creatures near: no attack at all
+        LogisticsSim sim(g, b, 101);
+        sim.threat().zones().push_back(nest);
+        sim.threat().rebuild();
+        sim.setOwnedSettlements({"sanctuary"});
+        CHECK(!sim.attackSettlement("sanctuary"));
+    }
+    {   // creatures and a weaker raider gang: the raiders attack
+        LogisticsSim sim(g, b, 102);
+        sim.threat().zones().push_back(nest);
+        InfluenceZone gang = raiderZone();
+        gang.center = {9000, 0};
+        gang.strength = 2.0;
+        sim.threat().zones().push_back(gang);
+        sim.threat().rebuild();
+        sim.setOwnedSettlements({"sanctuary"});
+        CHECK(sim.attackSettlement("sanctuary"));
+        CHECK(sim.settlement("sanctuary")->attacker == "raiders");
+    }
+}
+
 int main() {
     int failedTests = 0;
     for (const auto& t : dplc_test::registry()) {

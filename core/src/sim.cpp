@@ -1378,6 +1378,9 @@ int LogisticsSim::settlementFront(NodeIndex n) const {
     for (std::size_t i = 0; i < zones.size(); ++i) {
         const auto& z = zones[i];
         if (z.playerHeld || z.activity <= 0.0 || distance(z.center, p) - z.radius > balance_.frontlineGap) continue;
+        // Seen in game 2026-11-11: deathclaws occupied Abernathy Farm. Creatures never
+        // attack or hold a settlement (and must not hide the army next to them).
+        if (balance_.doctrine(z.faction).infestation > 0.0) continue;
         if (best < 0 || z.strength * z.modifier > zones[best].strength * zones[best].modifier)
             best = static_cast<int>(i);
     }
@@ -1470,6 +1473,7 @@ bool LogisticsSim::attackSettlement(const std::string& nodeId) {
         double bestDist = 0.0;
         for (std::size_t i = 0; i < zones.size(); ++i) {
             if (zones[i].playerHeld || zones[i].activity <= 0.0) continue;
+            if (balance_.doctrine(zones[i].faction).infestation > 0.0) continue;  // creatures hold no settlements
             const double d = distance(zones[i].center, graph_.node(s->node).pos);
             if (zone < 0 || d < bestDist) {
                 zone = static_cast<int>(i);

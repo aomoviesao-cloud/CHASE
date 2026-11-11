@@ -822,6 +822,7 @@ Function PlaceCampPiece(int aiForm, float afX, float afY, float afRot)
     ObjectReference piece = HeldAnchor.PlaceAtMe(base)
     if piece
         piece.MoveTo(HeldAnchor, afX, afY, 0.0)
+        piece.MoveToNearestNavmeshLocation()  ; seen 2026-11-11: sandbags floating on the water at the Riptide
         piece.SetAngle(0.0, 0.0, afRot)
         HeldCamp.Add(piece)
     endif
@@ -936,6 +937,18 @@ Function CheckBattle3D()
     endif
     if RunPlan3D(player)
         return  ; the plan settled it (hit and run pulled out)
+    endif
+    ; Seen in game 2026-11-11 (encircle at the USS Riptide): men set down on the far
+    ; side stood still, their enemy out of sight across the water. Every few ticks
+    ; those not fighting walk in on the target (not while a plan holds them back).
+    CloseInTicks += 1
+    if CloseInTicks >= 3
+        CloseInTicks = 0
+        bool closing = Battle3DPlan == PLAN_ENCIRCLE || Battle3DPlan == PLAN_FRONTAL
+        closing = closing || ((Battle3DPlan == PLAN_FLANK || Battle3DPlan == PLAN_BARRAGE) && Battle3DPhase >= 1)
+        if closing && !Our3DBroken
+            CloseIn(Our3D)
+        endif
     endif
     ; Morale on both sides. Encircled, they cannot run (unless they saw it coming).
     bool trapped = Battle3DPlan == PLAN_ENCIRCLE && !Battle3DReady
@@ -1190,6 +1203,26 @@ Function AddAll(Actor[] akInto, Actor[] akFrom)
     int k = 0
     while k < akFrom.Length
         akInto.Add(akFrom[k])
+        k += 1
+    endwhile
+EndFunction
+
+int CloseInTicks = 0
+
+; Those of akGroup alive, out of combat and away from the target walk to it.
+Function CloseIn(Actor[] akGroup)
+    if !Battle3DMarker
+        return
+    endif
+    Var[] args = new Var[2]
+    args[0] = Battle3DMarker
+    args[1] = 1.0
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !a.IsDead() && !a.IsInCombat() && a.GetDistance(Battle3DMarker) > 1000.0
+            a.CallFunctionNoWait("PathToReference", args)
+        endif
         k += 1
     endwhile
 EndFunction
@@ -2542,6 +2575,7 @@ Actor[] CaptiveSettlers
 Actor[] TurretsOff     ; unconscious
 Actor[] TurretsHidden  ; disabled (SetUnconscious refused)
 bool BreakoutRolled = false
+bool BarricadeTried = false  ; the barricade went up (or was tried) in this fight
 float BREAKOUT_BASE = 0.3 Const
 float BREAKOUT_MINUTEMEN = 0.25 Const
 float ALLY_RADIUS = 4000.0 Const
@@ -2573,6 +2607,17 @@ Function CheckOccupied()
             EndOccupierFight()  ; DamageOccupiers(1.0): SettlementLiberated follows
         elseif !BreakoutRolled && (OccupierActors.Length - alive) * 2 >= OccupierActors.Length
             RollBreakout()
+        endif
+        ; Seen in game 2026-11-11: an uprising that began while the player was already
+        ; there (the console, or the off-screen roll) never raised the barricade: it was
+        ; only raised when he arrived during one. Now it goes up as soon as they rise.
+        if bench && !BarricadeTried && (!BarricadePieces || BarricadePieces.Length == 0) && DPLC:Plugin.SettlementUprisingUnderWay(OccupiedNode)
+            BarricadeTried = true
+            BreakoutRolled = true
+            FreeCaptives()
+            Barricaders = SettlersOf(bench)
+            RaiseBarricade(bench, enemy)
+            Debug.Notification("The settlers of " + DPLC:Plugin.NodeName(OccupiedNode) + " rise!")
         endif
         if Barricaders && Barricaders.Length > 0
             HoldBarricade(Barricaders, OccupierActors)
@@ -2628,6 +2673,7 @@ Function StartOccupierFight(string asNode)
     if uprising
         Debug.Notification("The settlers of " + DPLC:Plugin.NodeName(asNode) + " are fighting. Help them!")
         Barricaders = SettlersOf(workbench)
+        BarricadeTried = true
         RaiseBarricade(workbench, enemy)
     else
         Debug.Notification("The " + enemy + " hold " + DPLC:Plugin.NodeName(asNode) + ".")
@@ -2635,6 +2681,7 @@ Function StartOccupierFight(string asNode)
 EndFunction
 
 Function EndOccupierFight()
+    BarricadeTried = false
     LowerBarricade()
     Barricaders = new Actor[0]
     int dead = 0
@@ -3578,6 +3625,7 @@ Function PlaceCampAt(int aiForm, float afX, float afY, float afRot)
     ObjectReference piece = CampAnchor.PlaceAtMe(base)
     if piece
         piece.MoveTo(CampAnchor, afX, afY, 0.0)
+        piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
         piece.SetAngle(0.0, 0.0, afRot)
         CampPieces.Add(piece)
     endif
@@ -3693,6 +3741,7 @@ Function RaiseBarricade(ObjectReference akBench, string asEnemy)
             if piece
                 float across = (k - 2) * 170.0  ; a line across the occupiers' way, with gaps
                 piece.MoveTo(BarricadeAnchor, across * Math.Cos(side), -across * Math.Sin(side), 0.0)
+                piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
                 piece.SetAngle(0.0, 0.0, side)
                 BarricadePieces.Add(piece)
             endif
