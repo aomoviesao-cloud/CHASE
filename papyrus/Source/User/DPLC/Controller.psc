@@ -646,7 +646,7 @@ EndFunction
 ; fight has its own) and when it arrives (the battle has its own).
 float MARCH_SHOW = 5000.0 Const
 float MARCH_HIDE = 8000.0 Const
-int MARCH_MAX = 20 Const  ; TEASER (revert): was 8
+int MARCH_MAX = 8 Const
 int VisibleMarch = 0
 Actor[] Marchers
 Actor[] HandOver   ; the column that just arrived, waiting to join the 3D battle
@@ -1107,9 +1107,9 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
         ; The guns first (the sim only keeps Barrage when guns are in range): our men
         ; wait while the shells fall, then go in (RunPlan3D).
         oursAttack = false
-        Battle3DShells = 6 + (info[3] as int)  ; TEASER (revert): was 2 +, max 6
-        if Battle3DShells > 12
-            Battle3DShells = 12
+        Battle3DShells = 2 + (info[3] as int)
+        if Battle3DShells > 6
+            Battle3DShells = 6
         endif
     endif
     if oursAttack
