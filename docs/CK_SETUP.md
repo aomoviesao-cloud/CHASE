@@ -673,3 +673,39 @@ Same way:
 **File → Save**, close the CK and tell Claude (Claude backs up `DPLC.esp` and the new
 fragment scripts, and raises QUEST_VERSION to 6 so a running game picks up the
 new property).
+
+## K. Command menu: spies, front commander, morning report
+
+One new menu (owner's decisions 2026-11-11). You can do it together with J (same
+CK session). No quest change. Until it is done the console runs the same:
+`cgf "DPLC:HoloMenu.Run" 7 1` (morning report) ... `7 8` (send the agent).
+
+### K1. Command menu (Terminal record) — page 7
+Like J2:
+- **ID** `DPLC_HolotapeCommand`, **Name** `C.H.A.S.E. Command`, **Header Text** `C.H.A.S.E.`
+- **Body Text:** `Command. Reports, the front commander and our agents.`
+- Items in exactly this order:
+
+| # | Item Text | Papyrus Fragment |
+|---|---|---|
+| 1 | `Morning report` | `DPLC:HoloMenu.Run(7, 1)` |
+| 2 | `Named soldiers` | `DPLC:HoloMenu.Run(7, 2)` |
+| 3 | `Army and arsenal` | `DPLC:HoloMenu.Run(7, 3)` |
+| 4 | `Front commander: change orders` | `DPLC:HoloMenu.Run(7, 4)` |
+| 5 | `Automatic garrisons: on/off` | `DPLC:HoloMenu.Run(7, 5)` |
+| 6 | `Spy mission: next kind` | `DPLC:HoloMenu.Run(7, 6)` |
+| 7 | `Spy target: next` | `DPLC:HoloMenu.Run(7, 7)` |
+| 8 | `Send the agent` | `DPLC:HoloMenu.Run(7, 8)` |
+
+### K2. Link it from the main menu
+1. Open **`DPLC_HolotapeMain`** → **Menu Items** → right-click → **New** at the end
+2. **Item Text** `Command`, ◉ **Submenu** → `DPLC_HolotapeCommand` (no fragment). It must
+   be item **7**, below `Garrisons`. → **OK**
+
+### K3. Save
+**File → Save**, close the CK and tell Claude.
+
+Later CK parts (not now): an armband for our disguised agents (a new ARMO/ARMA using
+a vanilla armband mesh, the artist's texture) with a marker alias; and an AI package
+that keeps settlers behind their barricade (a quest alias with a hold-position
+package). The code already does both roughly without them.

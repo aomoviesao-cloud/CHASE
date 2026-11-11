@@ -124,6 +124,21 @@ int Function MarchKind(int aiConvoy) global native      ; the order's kind (ORDE
 int Function LairFoundRespawned(string asLair) global native  ; 1 garrison sweeps it, 2 retaken by attack, 0 nothing
 float Function ReinforceBattle(int aiBattle, float afMinutemen) global native  ; how many went
 int Function Battle3DMax() global native  ; fighters per side in a 3D battle (balance.json)
+; War layer 2 (2026-11-11)
+string Function DailyReportText() global native
+string Function RosterReportText() global native
+float[] Function ArmyNumbers() global native  ; [army, reserve, reserve limit, kits, supplies, armed share]
+float[] Function LastSalvage() global native  ; [weapons, supplies, recruits, zone]
+int Function SendSpy(int aiMission, string asTarget) global native  ; 0 recon .. 5 counter-intel; agent id, 0 refused
+float Function SpyChanceNow(int aiMission) global native  ; -1 if no agent is free
+string Function SpyMissionName(int aiMission) global native
+string[] Function SpyZonesNow() global native
+Function SetFrontStance(int aiStance) global native  ; 0 off, 1 attack, 2 hold, 3 fall back
+int Function FrontStanceNow() global native
+Function SetAutoGarrison(bool abOn) global native
+bool Function AutoGarrisonOn() global native
+string[] Function SoldiersInBattle(int aiBattle) global native
+string[] Function RearCampSites() global native  ; our camp nodes, "|", enemy camp nodes
 string[] Function GarrisonPlaces() global native  ; held sector ids first, then our settlement node ids
 int Function GarrisonSectorCount() global native  ; how many of GarrisonPlaces are sectors
 float Function SettlementGarrison(string asNode) global native

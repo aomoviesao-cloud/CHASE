@@ -801,6 +801,54 @@ Proposed, the owner liked them; to be written up with numbers for the team:
 - Gunners Plaza still listed with SS2 Chapter 2/3 (seen 2026-11-10): the log
   showed no gate line; diagnostics added (DPLC.log "Mod gates: n"), cause not found.
 
+### Built 2026-11-11, second batch (owner: "do every one of them at once"), installed, not yet seen in game
+- **Gunners Plaza with SS2 fixed for real:** loading any save rebuilt the zones
+  without `skipWith`; kept now (test).
+- **Distant battle effects** now trigger from 2500 out (the player walking up
+  hears and sees it), land inside loaded cells, artillery bursts lower;
+  DPLC.log "Distant battle effects". **Barrage in 3D**: 2-6 real shells on their
+  positions, then our men go in. **battle3DMax** (balance.json, 12, 4..25).
+- **Army cap**: 40 per recruiting settlement, never below 200; **the enemy grows
+  with us** (x 1 + 0.5 per 200 above 200, at most x3).
+- **Arsenal** (save v17): weapon kits (start 60; soldiers without kits fight at
+  40%; the fallen lose 60% of theirs) and supplies (start 300; 0.05 per soldier
+  per battle hour; none left = outOfSupply), fed by cargo delivered to The
+  Castle (a weapon = a kit, 20 rounds = 1 supply, an aid item = 2). **Salvage**
+  when a sector is taken (doctrine: weapons, supplies, freed captives join).
+- **Enemy plans** when they attack us (assault, flank, swarm, siege,
+  infiltration; doctrine `plans` weights; their spies favour infiltration);
+  picked when announced, **known in advance** with a manned checkpoint within
+  8000 or recon (a "Scouts: ..." notice); each plan's edge against our defense
+  plan; the first round's note names it.
+- **Named soldiers** (save v18): one per 10 of our army (5..60), random names
+  from data/DPLC/names.json; up to 3 go with each real battle (their ranks
+  steady the men), xp for surviving, winning, being outnumbered; Pvt. -> Capt.;
+  the fallen are announced. (No names over heads in 3D: CommonLibF4 has no safe
+  rename.)
+- **Spies**: recon (intel 3 days), sabotage (their strength cut for a while),
+  agitation (an occupied settlement rises 3x more), disinformation (their
+  reading of our plans fooled), assassination (their sector x0.75), counter-
+  intelligence (their spies down). Success by mission and rank; failed agents
+  may be caught. **Their spies** (rising slowly) sometimes knew we were coming.
+  A **disguised agent** (their model, never hostile to the player) stands at
+  the target while a mission runs and the player is near; armband and marker
+  wait for a later CK part.
+- **Delegation**: front commander stance (off / attack: sends armies on its own
+  every 12 h with 40% of the reserve at the weakest sector next to our ground /
+  hold / fall back: pulls out garrisons that cannot hold), automatic garrisons
+  (8 on the front, 2 in the rear), **morning report** at 07:00 (a message box).
+- **Provinces**: a 32x32 grid (provinceSide) over the map; owners creep with the
+  front (a cell changes next to one already held by the new owner). The War Map
+  screen itself (Scaleform) is not built.
+- **Rear camps**: near a crossroads in a frontline sector we hold, a camp
+  (tents, flag, sandbags, 2 Minutemen); near one in a Gunner sector next to our
+  ground, their camp with 2 guards. **Settlers' barricade** in an uprising or a
+  break-out: settlers walked back behind it, they charge out when 3/4 of the
+  occupiers are down (a CK package would hold them better: later part).
+- Holotape: CK part K (Command menu: morning report, named soldiers, army and
+  arsenal, front commander, automatic garrisons, spy mission/target/send);
+  console `cgf "DPLC:HoloMenu.Run" 7 <n>` until then.
+
 ## Open questions for the owner
 - (2026-11-08) Which Gunner overhaul / rename mods to check for compatibility
   (send names; a mod that moves the Gunner base can use a `skipWith` gate).

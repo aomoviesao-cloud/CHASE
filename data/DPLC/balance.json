@@ -282,10 +282,15 @@
   // after a decisive defeat; attackPerDay: frontline counterattacks per day;
   // postsCalm / postsTight: checkpoints of its own while quiet / when the war is
   // tight for it; postScuttle: chance it blows a post up as it loses it.
+  // salvageWeapons / salvageSupplies / captives: what taking its sector gives (x
+  // strength / 3); plans: weights of its plans when it attacks us: [assault, flank,
+  // swarm, siege, infiltration] (owner's decisions 2026-11-11).
   "doctrine": {
-    "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8},
+    "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8,
+                     "salvageWeapons": 8, "salvageSupplies": 40, "captives": 2, "plans": [0.4, 0.1, 0.4, 0, 0.1]},
     "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2,
-                     "postsCalm": 2, "postsTight": 4, "postScuttle": 0.5},
+                     "postsCalm": 2, "postsTight": 4, "postScuttle": 0.5,
+                     "salvageWeapons": 15, "salvageSupplies": 60, "captives": 3, "plans": [0.3, 0.35, 0.1, 0.15, 0.1]},
     // Creatures (owner's decisions 2026-10-31): infestation 1 = no counterattacks or
     // posts, cargo stays on the road, a taken sector creeps back at driftPerDay unless
     // a post of ours stands in it; nightMult: ambushes at night; growthPerDay: nests
@@ -297,8 +302,10 @@
     "deathclaws":   {"residual": 0, "routResidual": 0, "attackPerDay": 0, "attackMult": 2.0, "learning": 0,
                      "infestation": 1, "nightMult": 1.5, "roaming": 1},
     "forged":       {"residual": 0.3, "routResidual": 0.3, "attackPerDay": 0.15, "attackMult": 1.3, "learning": 0.3,
-                     "burnShare": 0.5},
-    "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5}
+                     "burnShare": 0.5, "salvageWeapons": 8, "salvageSupplies": 30, "captives": 2,
+                     "plans": [0.5, 0.1, 0.3, 0, 0.1]},
+    "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5,
+                     "salvageWeapons": 6, "salvageSupplies": 20, "captives": 2, "plans": [0.6, 0, 0.4, 0, 0]}
   },
   "maxStepHours": 0.25,
 

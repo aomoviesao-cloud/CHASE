@@ -106,6 +106,13 @@ int EVENT_CHECKPOINT_SCUTTLED = 30 Const
 int EVENT_DIVERSION_DRAWN = 31 Const
 int EVENT_ZONE_REINFESTED = 32 Const
 int EVENT_MARCH_ARRIVED = 33 Const
+int EVENT_SOLDIER_PROMOTED = 34 Const  ; war layer 2 (2026-11-11)
+int EVENT_SOLDIER_FELL = 35 Const
+int EVENT_SPY_REPORT = 36 Const
+int EVENT_SPY_CAUGHT = 37 Const
+int EVENT_ENEMY_SPY_CAUGHT = 38 Const
+int EVENT_DAILY_REPORT = 39 Const
+int EVENT_FRONT_ORDER = 40 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
@@ -199,6 +206,13 @@ Function Boot()
     EndBattle3D(true)  ; a 3D battle ends with the load (the simulation fights on)
     ClearFallBackGoals()
     HideHeld()
+    HideCamp()
+    if AgentActor
+        AgentActor.Delete()
+        AgentActor = None
+        AgentZone = ""
+    endif
+    LowerBarricade()
     HideMarchers()
     int h = 0
     while HandOver && h < HandOver.Length
@@ -279,6 +293,8 @@ Event OnTimer(int aiTimerID)
     CheckCheckpointSet()
     CheckMarchers()
     CheckHeldSectors()
+    CheckRearCamps()
+    CheckDisguisedAgent()
     CheckBattle3D()
     CheckDistantBattle()
     StartTimer(TickSeconds, TickTimer)
@@ -352,6 +368,8 @@ Function ProcessEvents()
             OnPostEvent(i, type)
         elseif type == EVENT_ZONE_REINFESTED
             Debug.Notification(DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i)) + ": the " + DPLC:Plugin.EventFaction(i) + " are back.")
+        elseif type >= EVENT_SOLDIER_PROMOTED && type <= EVENT_FRONT_ORDER
+            OnWar2Event(i, type)
         elseif type == EVENT_MARCH_ARRIVED
             string place = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
             if DPLC:Plugin.EventBattle(i) > 0
@@ -1933,9 +1951,42 @@ Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLo
     endif
 EndEvent
 
+; War layer 2 events (owner's decisions 2026-11-11). System text; the writer may
+; replace it later.
+Function OnWar2Event(int i, int aiType)
+    string note = DPLC:Plugin.EventNote(i)
+    if aiType == EVENT_SOLDIER_PROMOTED
+        Debug.Notification("Promoted: " + note + ".")
+    elseif aiType == EVENT_SOLDIER_FELL
+        Debug.Notification(note + " has fallen.")
+    elseif aiType == EVENT_SPY_REPORT
+        Debug.Notification(note)
+    elseif aiType == EVENT_SPY_CAUGHT
+        Debug.Notification("Our agent " + note + " was caught.")
+    elseif aiType == EVENT_ENEMY_SPY_CAUGHT
+        Debug.Notification(note)
+    elseif aiType == EVENT_DAILY_REPORT
+        if !Game.GetPlayer().IsInCombat()
+            Debug.MessageBox(DPLC:Plugin.DailyReportText())
+        endif
+    elseif aiType == EVENT_FRONT_ORDER
+        Debug.Notification(note)
+    endif
+EndFunction
+
 Function OnWarEvent(int i, int aiType)
     int zone = DPLC:Plugin.EventZone(i)
     string name = DPLC:Plugin.ZoneName(zone)
+    string scouts = DPLC:Plugin.EventNote(i)
+    if scouts != "" && aiType == EVENT_ZONE_ATTACKED
+        Debug.Notification(scouts)  ; the enemy's plan, seen coming
+    endif
+    if aiType == EVENT_ZONE_TAKEN
+        float[] salvage = DPLC:Plugin.LastSalvage()
+        if salvage.Length >= 4 && (salvage[3] as int) == zone && (salvage[0] >= 1.0 || salvage[2] >= 1.0)
+            Debug.Notification("Salvage: " + (salvage[0] as int) + " weapons, " + (salvage[1] as int) + " supplies, " + (salvage[2] as int) + " freed captives join.")
+        endif
+    endif
     if aiType == EVENT_ZONE_TAKEN
         string enemy = DPLC:Plugin.EventFaction(i)
         if DPLC:Plugin.EventFlag(i)
@@ -2411,6 +2462,10 @@ Function OnSettlementAttacked(int i, string asNode, string asName)
         return  ; already settled (withdrawn, or fought while waiting): its own event reports it
     endif
     DefendRescan = true  ; the player may already be standing in it
+    string scouts = DPLC:Plugin.EventNote(i)
+    if scouts != ""
+        Debug.Notification(scouts)  ; the enemy's plan, seen coming
+    endif
     float hours = DPLC:Plugin.EventHoldHours(i)
     if !DPLC_ZoneAttackMenu
         Debug.Notification("Attack on " + asName + " in " + (hours as int) + " h.")
@@ -2478,6 +2533,9 @@ Function CheckOccupied()
         elseif !BreakoutRolled && (OccupierActors.Length - alive) * 2 >= OccupierActors.Length
             RollBreakout()
         endif
+        if Barricaders && Barricaders.Length > 0
+            HoldBarricade(Barricaders, OccupierActors)
+        endif
         return
     endif
     if !here
@@ -2528,12 +2586,16 @@ Function StartOccupierFight(string asNode)
     endwhile
     if uprising
         Debug.Notification("The settlers of " + DPLC:Plugin.NodeName(asNode) + " are fighting. Help them!")
+        Barricaders = SettlersOf(workbench)
+        RaiseBarricade(workbench, enemy)
     else
         Debug.Notification("The " + enemy + " hold " + DPLC:Plugin.NodeName(asNode) + ".")
     endif
 EndFunction
 
 Function EndOccupierFight()
+    LowerBarricade()
+    Barricaders = new Actor[0]
     int dead = 0
     int k = 0
     while k < OccupierActors.Length
@@ -2608,6 +2670,27 @@ Function ReleaseSettlement()
     TurretsHidden = new Actor[0]
 EndFunction
 
+Actor[] Barricaders  ; settlers fighting from the barricade (uprising or break-out)
+
+; The settlers (WorkshopNPCScript) linked to a workbench, alive and there.
+Actor[] Function SettlersOf(ObjectReference akWorkbench)
+    Actor[] out = new Actor[0]
+    WorkshopScript ws = akWorkbench as WorkshopScript
+    if !ws || !ws.WorkshopParent
+        return out
+    endif
+    ObjectReference[] linked = akWorkbench.GetRefsLinkedToMe(ws.WorkshopParent.WorkshopItemKeyword)
+    int k = 0
+    while k < linked.Length && out.Length < 64
+        Actor a = linked[k] as Actor
+        if a && (a as WorkshopNPCScript) && !a.IsDead() && !a.IsDisabled() && !a.IsPlayerTeammate()
+            out.Add(a)
+        endif
+        k += 1
+    endwhile
+    return out
+EndFunction
+
 Function FreeCaptives()
     int k = 0
     while CaptiveSettlers && k < CaptiveSettlers.Length
@@ -2645,8 +2728,11 @@ Function RollBreakout()
     bool out = Utility.RandomFloat(0.0, 1.0) < chance
     DPLC:Plugin.NoteDiagnostic("Breakout at " + OccupiedNode + ": happiness " + happiness + ", Minutemen " + allies + " (faction found " + (minutemen != None) + "), chance " + chance + ", " + out)
     if out
+        Barricaders = new Actor[0]
+        AddAll(Barricaders, CaptiveSettlers)
         FreeCaptives()
         Debug.Notification("The settlers broke out and joined the fight!")
+        RaiseBarricade(NodeRef(OccupiedNode), DPLC:Plugin.SettlementEnemy(OccupiedNode))
     endif
 EndFunction
 
@@ -2827,6 +2913,9 @@ Function HoloRun(int aiPage, int aiItem)
         return
     elseif aiPage == 6
         HoloBattlePage(aiItem)
+        return
+    elseif aiPage == 7
+        HoloCommandPage(aiItem)  ; CK part K: spies, front commander, reports
         return
     endif
     if aiPage == 0 && aiItem == 6
@@ -3160,6 +3249,349 @@ Function HoloGarrisons()
             endif
         endif
     endwhile
+EndFunction
+
+; ---------------------------------------------------------------- Command page (CK part K)
+; Owner's decisions 2026-11-11: the General delegates and runs spies. Page 7:
+; 1 morning report, 2 named soldiers, 3 army and arsenal, 4 front commander stance,
+; 5 automatic garrisons on/off, 6 spy mission (next kind), 7 spy target (next),
+; 8 send the agent.
+int SpyMissionNow = 0
+string[] SpyTargets
+int SpyTargetIndex = 0
+
+Function HoloCommandPage(int aiItem)
+    if aiItem == 1
+        Debug.MessageBox(DPLC:Plugin.DailyReportText())
+    elseif aiItem == 2
+        Debug.MessageBox(DPLC:Plugin.RosterReportText())
+    elseif aiItem == 3
+        float[] n = DPLC:Plugin.ArmyNumbers()
+        if n.Length >= 6
+            Debug.MessageBox("ARMY AND ARSENAL\nArmy: " + (n[0] as int) + " Minutemen\nReserve: " + (n[1] as int) + " of " + (n[2] as int) + "\nWeapon kits: " + (n[3] as int) + " (" + ((n[5] * 100.0) as int) + "% armed)\nSupplies: " + (n[4] as int) + "\nBring weapons, ammo and aid to The Castle by convoy.")
+        endif
+    elseif aiItem == 4
+        int stance = (DPLC:Plugin.FrontStanceNow() + 1) % 4
+        DPLC:Plugin.SetFrontStance(stance)
+        string[] names = new string[4]
+        names[0] = "off: you give every order"
+        names[1] = "ATTACK: armies go out on their own"
+        names[2] = "HOLD: keep what we have"
+        names[3] = "FALL BACK: save garrisons that cannot hold"
+        Debug.MessageBox("Front commander: " + names[stance])
+    elseif aiItem == 5
+        DPLC:Plugin.SetAutoGarrison(!DPLC:Plugin.AutoGarrisonOn())
+        if DPLC:Plugin.AutoGarrisonOn()
+            Debug.MessageBox("Automatic garrisons: ON. The front gets men, the rear keeps few.")
+        else
+            Debug.MessageBox("Automatic garrisons: OFF. Use the Garrisons box.")
+        endif
+    elseif aiItem == 6
+        SpyMissionNow = (SpyMissionNow + 1) % 6
+        RefreshSpyTargets()
+        ShowSpyOrder("")
+    elseif aiItem == 7
+        RefreshSpyTargets()
+        if SpyTargets && SpyTargets.Length > 0
+            SpyTargetIndex = (SpyTargetIndex + 1) % SpyTargets.Length
+        endif
+        ShowSpyOrder("")
+    elseif aiItem == 8
+        string target = SpyTarget()
+        if SpyMissionNow != 5 && target == ""
+            ShowSpyOrder("No target for this mission.")
+            return
+        endif
+        int agent = DPLC:Plugin.SendSpy(SpyMissionNow, target)
+        if agent > 0
+            ShowSpyOrder("The agent is on the way. Report in about a day.")
+        else
+            ShowSpyOrder("Refused: no free agent, or not a valid target.")
+        endif
+    endif
+EndFunction
+
+Function RefreshSpyTargets()
+    Actor player = Game.GetPlayer()
+    if SpyMissionNow == 2  ; agitation: occupied settlements
+        SpyTargets = DPLC:Plugin.OrderTargets(ORDER_LIBERATE, player.GetPositionX(), player.GetPositionY())
+    elseif SpyMissionNow == 5
+        SpyTargets = new string[0]
+    else
+        SpyTargets = DPLC:Plugin.OrderTargets(ORDER_ASSAULT, player.GetPositionX(), player.GetPositionY())
+    endif
+    if !SpyTargets || SpyTargetIndex >= SpyTargets.Length
+        SpyTargetIndex = 0
+    endif
+EndFunction
+
+string Function SpyTarget()
+    if SpyMissionNow == 5 || !SpyTargets || SpyTargetIndex >= SpyTargets.Length
+        return ""
+    endif
+    return SpyTargets[SpyTargetIndex]
+EndFunction
+
+Function ShowSpyOrder(string asNote)
+    string target = SpyTarget()
+    string text = "SPY MISSION: " + DPLC:Plugin.SpyMissionName(SpyMissionNow) + "\n"
+    if SpyMissionNow == 5
+        text += "Target: their spies among our settlers\n"
+    elseif target == ""
+        text += "Target: none\n"
+    elseif SpyMissionNow == 2
+        text += "Target: " + DPLC:Plugin.NodeName(target) + "\n"
+    else
+        text += "Target: " + DPLC:Plugin.ZoneName(DPLC:Plugin.FindZone(target)) + "\n"
+    endif
+    float chance = DPLC:Plugin.SpyChanceNow(SpyMissionNow)
+    if chance < 0.0
+        text += "No agent free."
+    else
+        text += "Chance: about " + ((chance * 100.0) as int) + " percent. Caught if it fails: maybe."
+    endif
+    if asNote != ""
+        text += "\n" + asNote
+    endif
+    Debug.MessageBox(text)
+EndFunction
+
+; ---------------------------------------------------------------- rear camps (3D)
+; Owner's decision 2026-11-11: a big front has a real rear. Near a crossroads in a
+; frontline sector we hold, a camp (tents, flag, sandbags, two Minutemen); near one
+; in an organized enemy sector next to our ground (Gunners), their camp with guards
+; (a target). Up to one camp at a time, near the player; deleted when he is far.
+float CAMP_SHOW = 3500.0 Const
+float CAMP_HIDE = 6000.0 Const
+string CampNode = ""
+ObjectReference CampAnchor
+ObjectReference[] CampPieces
+Actor[] CampMen
+
+Function CheckRearCamps()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    bool outdoors = ws && ws.GetFormID() == 0x3C
+    if CampNode != ""
+        if !outdoors || !CampAnchor || player.GetDistance(CampAnchor) > CAMP_HIDE
+            HideCamp()
+        endif
+        return
+    endif
+    if !outdoors || Battle3DId != 0
+        return
+    endif
+    string[] sites = DPLC:Plugin.RearCampSites()
+    bool enemy = false
+    int i = 0
+    while i < sites.Length
+        if sites[i] == "|"
+            enemy = true
+        else
+            float[] at = DPLC:Plugin.NodePosition(sites[i])
+            if at.Length >= 3 && FlatDistance(player, at[0], at[1]) <= CAMP_SHOW
+                ShowCamp(sites[i], at, enemy)
+                return
+            endif
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ShowCamp(string asNode, float[] afAt, bool abEnemy)
+    CampAnchor = SetMarker(CampAnchor)
+    if !CampAnchor
+        return
+    endif
+    ; a little off the crossroads, to the side of the road
+    CampAnchor.SetPosition(afAt[0] + 700.0, afAt[1] + 300.0, afAt[2])
+    CampAnchor.MoveToNearestNavmeshLocation()
+    CampNode = asNode
+    CampPieces = new ObjectReference[0]
+    CampMen = new Actor[0]
+    PlaceCampAt(0x00064130, 0.0, 0.0, 90.0)       ; tent (checkpoint "Bunker")
+    PlaceCampAt(0x00064130, 450.0, 0.0, 90.0)
+    PlaceCampAt(0x00072A0C, 0.0, -350.0, 0.0)     ; sandbags
+    PlaceCampAt(0x00072A0C, 450.0, -350.0, 0.0)
+    if abEnemy
+        PlaceCampAt(0x00001E02, 220.0, 380.0, 0.0)  ; a barricade, no Minutemen flag
+        Actor[] guards = SpawnGroup(CampAnchor, "gunners", 2, 360.0, 150.0, 500.0, None, 2)
+        AddAll(CampMen, guards)
+    else
+        PlaceCampAt(0x0016BD74, 220.0, 380.0, 0.0)  ; our flag
+        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+        int k = 0
+        while soldier && k < 2
+            Actor man = CampAnchor.PlaceActorAtMe(soldier)
+            if man
+                man.MoveTo(CampAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
+                man.MoveToNearestNavmeshLocation()
+                CampMen.Add(man)
+            endif
+            k += 1
+        endwhile
+    endif
+    DPLC:Plugin.NoteDiagnostic("Rear camp shown at " + asNode + ", enemy " + abEnemy)
+EndFunction
+
+Function PlaceCampAt(int aiForm, float afX, float afY, float afRot)
+    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !base || !CampAnchor
+        return
+    endif
+    ObjectReference piece = CampAnchor.PlaceAtMe(base)
+    if piece
+        piece.MoveTo(CampAnchor, afX, afY, 0.0)
+        piece.SetAngle(0.0, 0.0, afRot)
+        CampPieces.Add(piece)
+    endif
+EndFunction
+
+Function HideCamp()
+    int k = 0
+    while CampPieces && k < CampPieces.Length
+        if CampPieces[k]
+            CampPieces[k].Disable()
+            CampPieces[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while CampMen && k < CampMen.Length
+        KeepOrDelete(CampMen[k], true)
+        k += 1
+    endwhile
+    CampPieces = new ObjectReference[0]
+    CampMen = new Actor[0]
+    CampNode = ""
+EndFunction
+
+; ---------------------------------------------------------------- disguised agent (3D)
+; Owner's decision 2026-11-11: our agent wears their colours. While a mission runs in
+; an enemy sector and the player comes near its lair, one of them stands there who
+; is ours: their model, never hostile to the player (aggression 0). A sign on him
+; (armband, marker) needs CK part K; until then a notice names him.
+string AgentZone = ""
+Actor AgentActor
+
+Function CheckDisguisedAgent()
+    Actor player = Game.GetPlayer()
+    if AgentActor
+        if AgentActor.IsDead() || player.GetDistance(AgentActor) > CAMP_HIDE || DPLC:Plugin.SpyZonesNow().Find(AgentZone) < 0
+            KeepOrDelete(AgentActor, true)
+            AgentActor = None
+            AgentZone = ""
+        endif
+        return
+    endif
+    string[] zones = DPLC:Plugin.SpyZonesNow()
+    int i = 0
+    while i < zones.Length
+        int zone = DPLC:Plugin.FindZone(zones[i])
+        float[] at = ZoneTargetPoint(zone)
+        if at.Length >= 3 && FlatDistance(player, at[0], at[1]) <= CAMP_SHOW
+            DistantCursor = SetMarker(DistantCursor)
+            if DistantCursor
+                DistantCursor.SetPosition(at[0], at[1], at[2])
+                DistantCursor.MoveToNearestNavmeshLocation()
+                Actor[] one = SpawnGroup(DistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 200.0, 600.0, None, 3)
+                if one.Length > 0
+                    AgentActor = one[0]
+                    AgentActor.SetValue(Game.GetAggressionAV(), 0.0)
+                    AgentZone = zones[i]
+                    Debug.Notification("Our agent is there, in their colours. Do not shoot the quiet one.")
+                endif
+            endif
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+; ---------------------------------------------------------------- settlers' barricade (3D)
+; Owner's decision 2026-11-11: in an uprising the settlers throw up a barricade
+; facing the occupiers' side, stay behind it and fire from it, and charge out when
+; they see we are winning (three quarters of the occupiers down). Pieces from the
+; game (barricades, sandbags); deleted when the fight ends. Holding them in place
+; for good needs the CK package (part K); until then they are walked back to it.
+ObjectReference BarricadeAnchor
+ObjectReference[] BarricadePieces
+bool SettlersCharged = false
+
+Function RaiseBarricade(ObjectReference akBench, string asEnemy)
+    if !akBench
+        return
+    endif
+    BarricadeAnchor = SetMarker(BarricadeAnchor)
+    if !BarricadeAnchor
+        return
+    endif
+    float side = SideOfHome(akBench, asEnemy)
+    BarricadeAnchor.SetPosition(akBench.GetPositionX() + 500.0 * Math.Sin(side), akBench.GetPositionY() + 500.0 * Math.Cos(side), akBench.GetPositionZ())
+    BarricadeAnchor.MoveToNearestNavmeshLocation()
+    BarricadeAnchor.SetAngle(0.0, 0.0, side)
+    BarricadePieces = new ObjectReference[0]
+    SettlersCharged = false
+    int[] forms = new int[5]
+    forms[0] = 0x00001E02
+    forms[1] = 0x00072A0C
+    forms[2] = 0x00001E03
+    forms[3] = 0x00072A0C
+    forms[4] = 0x00001E07
+    int k = 0
+    while k < forms.Length
+        Form base = Game.GetFormFromFile(forms[k], "Fallout4.esm")
+        if base
+            ObjectReference piece = BarricadeAnchor.PlaceAtMe(base)
+            if piece
+                float across = (k - 2) * 170.0  ; a line across the occupiers' way, with gaps
+                piece.MoveTo(BarricadeAnchor, across * Math.Cos(side), -across * Math.Sin(side), 0.0)
+                piece.SetAngle(0.0, 0.0, side)
+                BarricadePieces.Add(piece)
+            endif
+        endif
+        k += 1
+    endwhile
+    Debug.Notification("The settlers throw up a barricade!")
+EndFunction
+
+; Each tick of the occupier fight: settlers behind the barricade until we are winning.
+Function HoldBarricade(Actor[] akSettlers, Actor[] akOccupiers)
+    if !BarricadeAnchor || BarricadePieces.Length == 0
+        return
+    endif
+    if !SettlersCharged && akOccupiers.Length > 0 && DeadIn(akOccupiers) * 4 >= akOccupiers.Length * 3
+        SettlersCharged = true
+        StartFighting(akSettlers, akOccupiers)
+        Debug.Notification("The settlers charge out from the barricade!")
+        return
+    endif
+    if SettlersCharged
+        return
+    endif
+    Var[] args = new Var[2]
+    args[0] = BarricadeAnchor
+    args[1] = 1.0
+    int k = 0
+    while k < akSettlers.Length
+        Actor s = akSettlers[k]
+        if s && !s.IsDead() && s.GetDistance(BarricadeAnchor) > 700.0
+            s.CallFunctionNoWait("PathToReference", args)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function LowerBarricade()
+    int k = 0
+    while BarricadePieces && k < BarricadePieces.Length
+        if BarricadePieces[k]
+            BarricadePieces[k].Disable()
+            BarricadePieces[k].Delete()
+        endif
+        k += 1
+    endwhile
+    BarricadePieces = new ObjectReference[0]
 EndFunction
 
 ; ---------------------------------------------------------------- chosen and automatic checkpoints

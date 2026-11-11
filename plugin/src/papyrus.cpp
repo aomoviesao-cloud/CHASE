@@ -1293,6 +1293,155 @@ std::int32_t HeldZoneNear(std::monostate, float a_x, float a_y, float a_range) {
     return best;
 }
 
+// ---- war layer 2 (owner's decisions 2026-11-11; core war2.cpp)
+RE::BSFixedString DailyReportText(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? dailyReport(rt.Sim()).c_str() : "";
+}
+
+RE::BSFixedString RosterReportText(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rosterReport(rt.Sim()).c_str() : "";
+}
+
+// [army, reserve, reserve limit, kits, supplies, armed share]
+std::vector<float> ArmyNumbers(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& s = rt.Sim();
+    return {static_cast<float>(s.armySize()), static_cast<float>(s.manpower()), static_cast<float>(s.manpowerLimit()),
+            static_cast<float>(s.weapons()), static_cast<float>(s.supplies()), static_cast<float>(s.armedShare())};
+}
+
+// [weapons, supplies, recruits, zone] of the last taken sector.
+std::vector<float> LastSalvage(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& v = rt.Sim().lastSalvage();
+    return {static_cast<float>(v.weapons), static_cast<float>(v.supplies), static_cast<float>(v.recruits),
+            static_cast<float>(v.zone)};
+}
+
+// Spies: mission 0 recon, 1 sabotage, 2 agitation, 3 disinformation, 4 assassination,
+// 5 counter-intelligence; a_target = sector id (an occupied settlement node id for
+// agitation, "" for counter-intelligence). The agent id, 0 if refused.
+std::int32_t SendSpy(std::monostate, std::int32_t a_mission, RE::BSFixedString a_target) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return 0;
+    const auto m = static_cast<SpyMission>(a_mission);
+    const std::string target = a_target.c_str();
+    const int zone = m == SpyMission::Agitate || m == SpyMission::CounterIntel ? -1 : rt.Sim().findZone(target);
+    const auto id = rt.Sim().sendSpy(m, zone, m == SpyMission::Agitate ? target : std::string());
+    if (id) Log("Spy sent: " + std::string(spyMissionName(m)) + " at '" + target + "', agent " + std::to_string(id));
+    return static_cast<std::int32_t>(id);
+}
+
+// The chance the best free agent would have (0..1), -1 if none is free.
+float SpyChanceNow(std::monostate, std::int32_t a_mission) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return -1.0f;
+    const Soldier* best = nullptr;
+    for (const auto& s : rt.Sim().roster())
+        if (s.status == 0 && s.posting == 0 && (!best || s.role > best->role || (s.role == best->role && s.rank > best->rank)))
+            best = &s;
+    return best ? static_cast<float>(rt.Sim().spyChance(static_cast<SpyMission>(a_mission), best->id)) : -1.0f;
+}
+
+RE::BSFixedString SpyMissionName(std::monostate, std::int32_t a_mission) {
+    return a_mission >= 0 && a_mission < static_cast<int>(SpyMission::Count) ? spyMissionName(static_cast<SpyMission>(a_mission))
+                                                                             : "";
+}
+
+// Sectors (ids) with one of our agents working there now (for the disguised agent in 3D).
+std::vector<RE::BSFixedString> SpyZonesNow(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& zones = rt.Sim().threat().zones();
+    for (const auto& j : rt.Sim().spyJobs())
+        if (j.zone >= 0 && static_cast<std::size_t>(j.zone) < zones.size()) out.emplace_back(zones[j.zone].id.c_str());
+    return out;
+}
+
+// 0 off, 1 attack, 2 hold, 3 fall back.
+void SetFrontStance(std::monostate, std::int32_t a_stance) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setFrontStance(static_cast<FrontStance>(std::clamp(a_stance, 0, 3)));
+}
+
+std::int32_t FrontStanceNow(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<std::int32_t>(rt.Sim().frontStance()) : 0;
+}
+
+void SetAutoGarrison(std::monostate, bool a_on) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setAutoGarrison(a_on);
+}
+
+bool AutoGarrisonOn(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().autoGarrison();
+}
+
+// "Sgt. Walter Brennan" lines of the named soldiers in a battle.
+std::vector<RE::BSFixedString> SoldiersInBattle(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto id : rt.Sim().soldiersIn(static_cast<std::uint32_t>(a_battle)))
+        if (const Soldier* s = rt.Sim().soldier(id)) out.emplace_back((std::string(rankName(s->rank)) + " " + s->name).c_str());
+    return out;
+}
+
+// Owner's decision 2026-11-11: rear camps behind a big front. Node ids of crossroads
+// in sectors we hold that are on the frontline (our rear camps), then "|", then
+// crossroads in organized enemy sectors next to our ground (their camps).
+std::vector<RE::BSFixedString> RearCampSites(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    const auto& zones = sim.threat().zones();
+    auto campIn = [&](bool ours) {
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            const auto& z = zones[i];
+            if (z.skipped) continue;
+            if (ours && !(z.playerHeld && sim.isFrontline(static_cast<int>(i)))) continue;
+            if (!ours && (z.playerHeld || z.activity <= 0.0 || sim.balance().doctrine(z.faction).retreatShare <= 0.0)) continue;
+            NodeIndex best = kInvalidNode;
+            double bestDist = 0.0;
+            for (NodeIndex n = 0; n < rt.Graph().nodeCount(); ++n) {
+                const auto& node = rt.Graph().node(n);
+                if (node.kind != NodeKind::Junction) continue;
+                const double d = distance(node.pos, z.center);
+                if (d <= z.radius && (best == kInvalidNode || d < bestDist)) {
+                    best = n;
+                    bestDist = d;
+                }
+            }
+            if (best != kInvalidNode) out.emplace_back(rt.Graph().node(best).id.c_str());
+        }
+    };
+    campIn(true);
+    out.emplace_back("|");
+    campIn(false);
+    return out;
+}
+
 // Fighters per side in a 3D battle (balance.json battle3DMax).
 std::int32_t Battle3DMax(std::monostate) {
     auto& rt = Runtime::Get();
@@ -2422,6 +2571,20 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(LairFoundRespawned);
     BIND(ReinforceBattle);
     BIND(Battle3DMax);
+    BIND(DailyReportText);
+    BIND(RosterReportText);
+    BIND(ArmyNumbers);
+    BIND(LastSalvage);
+    BIND(SendSpy);
+    BIND(SpyChanceNow);
+    BIND(SpyMissionName);
+    BIND(SpyZonesNow);
+    BIND(SetFrontStance);
+    BIND(FrontStanceNow);
+    BIND(SetAutoGarrison);
+    BIND(AutoGarrisonOn);
+    BIND(SoldiersInBattle);
+    BIND(RearCampSites);
     BIND(GarrisonPlaces);
     BIND(GarrisonSectorCount);
     BIND(SettlementGarrison);

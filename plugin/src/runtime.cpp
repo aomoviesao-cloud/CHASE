@@ -103,6 +103,13 @@ bool Runtime::LoadData() {
         loadBalance(text, balance, balanceRep);
         LogReport("balance.json", balanceRep);
     }
+    if (ReadFile(DataDir() / "names.json", text)) {
+        ConfigReport namesRep;
+        loadNames(text, balance, namesRep);
+        LogReport("names.json", namesRep);
+    } else {
+        Log("names.json missing: named soldiers are numbered");
+    }
 
     std::vector<std::uint32_t> roadPieces;
     if (ReadFile(DataDir() / "road_pieces.json", text)) {
