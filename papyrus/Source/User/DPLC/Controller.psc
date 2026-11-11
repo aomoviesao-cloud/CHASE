@@ -125,6 +125,9 @@ int ORDER_LOCATION_ALIAS = 16 Const   ; its name in "<Alias=OrderLocation>"
 int LIBERATE_OBJECTIVE = 20 Const
 int DEFEND_OBJECTIVE = 30 Const
 int ORDER_OBJECTIVE = 40 Const
+int ARMY_MARKER_FIRST_ALIAS = 17 Const  ; ArmyMarker1..3 (17-19, CK part L)
+int ARMY_MARKER_COUNT = 3 Const
+int ARMY_OBJECTIVE = 50 Const           ; "Our army on the march" (CK part L)
 int RECRUIT_EVERY_TICKS = 12 Const
 int TicksToRecruit = 0
 float LastTickGameTime = 0.0  ; game days at the last tick
@@ -295,6 +298,7 @@ Event OnTimer(int aiTimerID)
     CheckSupplyRuns()
     CheckCheckpointSet()
     CheckMarchers()
+    UpdateArmyMarkers()
     CheckHeldSectors()
     CheckRearCamps()
     CheckDisguisedAgent()
@@ -4674,6 +4678,55 @@ ObjectReference Function PlaceOrderMarker(float[] afPos)
     endif
     OrderMarker.SetPosition(afPos[0], afPos[1], afPos[2])
     return OrderMarker
+EndFunction
+
+; Owner's request 2026-11-11: show where our armies are, apart from the target marker
+; (one marker on the army named after the target was read as "the target is here").
+; Up to 3 armies on the march each get a marker of objective 50 "Our army on the
+; march" that follows the column every tick; it goes when the army arrives. Needs CK
+; part L (aliases 17-19, objective 50); does nothing before.
+ObjectReference[] ArmyMarkers
+
+Function UpdateArmyMarkers()
+    ReferenceAlias first = GetAlias(ARMY_MARKER_FIRST_ALIAS) as ReferenceAlias
+    if !first
+        return  ; CK part L not done yet
+    endif
+    int[] marches = DPLC:Plugin.MarchIds()
+    if !ArmyMarkers || ArmyMarkers.Length != ARMY_MARKER_COUNT
+        ArmyMarkers = new ObjectReference[3]
+    endif
+    ObjectReference anchor = Game.GetFormFromFile(WorldAnchorID, "Fallout4.esm") as ObjectReference
+    int shown = 0
+    int k = 0
+    while k < ARMY_MARKER_COUNT
+        ReferenceAlias slot = GetAlias(ARMY_MARKER_FIRST_ALIAS + k) as ReferenceAlias
+        float[] at = new float[0]
+        if k < marches.Length
+            at = DPLC:Plugin.ConvoyPosition(marches[k])
+        endif
+        if slot && anchor && at.Length >= 3
+            if !ArmyMarkers[k]
+                ArmyMarkers[k] = anchor.PlaceAtMe(XMarkerHeading, 1, true)
+            else
+                ArmyMarkers[k].MoveTo(anchor)  ; SetPosition alone never changes cells
+            endif
+            ArmyMarkers[k].SetPosition(at[0], at[1], at[2])
+            if slot.GetReference() != ArmyMarkers[k]
+                slot.ForceRefTo(ArmyMarkers[k])
+            endif
+            shown += 1
+        elseif slot
+            slot.Clear()
+        endif
+        k += 1
+    endwhile
+    if shown > 0 && !IsObjectiveDisplayed(ARMY_OBJECTIVE)
+        SetObjectiveCompleted(ARMY_OBJECTIVE, false)
+        SetObjectiveDisplayed(ARMY_OBJECTIVE, true, true)
+    elseif shown == 0 && IsObjectiveDisplayed(ARMY_OBJECTIVE)
+        SetObjectiveDisplayed(ARMY_OBJECTIVE, false)
+    endif
 EndFunction
 
 ; The objective's marker on akRef (none if akRef is None), its text naming akLoc.

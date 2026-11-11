@@ -710,6 +710,33 @@ items, just add item 9 at the end.
 ### K3. Save
 **File → Save**, close the CK and tell Claude.
 
+## L. Map markers on our armies
+
+Owner's request 2026-11-11: while an army marches, the Pip-Boy map and the compass
+show where it is, with its own marker ("Our army on the march"), apart from the
+target marker. Up to 3 armies at once. You can do it in the same CK session as J
+and K. It changes the quest, so after saving Claude raises QUEST_VERSION.
+
+### L1. Three slots in the quest
+1. Double-click quest **DPLC_Controller** → tab **Quest Aliases**
+2. Right-click → **New Reference Alias**, 3 times **in this order**:
+   `ArmyMarker1`, `ArmyMarker2`, `ArmyMarker3`
+   - Tick **Optional** and **Allow Disabled**
+   - **Fill Type:** **Specific Reference**, left empty (NONE) → **OK**
+3. The table now has 20 rows: ..., `OrderLocation` (16), `ArmyMarker1` (17),
+   `ArmyMarker2` (18), `ArmyMarker3` (19) → send a screenshot of the table
+
+### L2. Objective 50
+1. Tab **Quest Objectives** → right-click → **New**
+2. **Objective Index:** `50`
+3. **Display Text:** `Our army on the march` (placeholder; the writer can change it)
+4. **Quest Targets**: right-click → **New** → **Target Alias:** `ArmyMarker1`; again
+   **New** → `ArmyMarker2`; again **New** → `ArmyMarker3`
+5. **OK** → **OK**
+
+### L3. Save
+**File → Save**, close the CK and tell Claude.
+
 Later CK parts (not now): an armband for our disguised agents (a new ARMO/ARMA using
 a vanilla armband mesh, the artist's texture) with a marker alias; and an AI package
 that keeps settlers behind their barricade (a quest alias with a hold-position
