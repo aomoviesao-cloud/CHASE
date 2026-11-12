@@ -282,6 +282,8 @@ Event OnTimer(int aiTimerID)
     ; Recruiting is refreshed once a minute, and always before the simulation catches
     ; up on a jump in game time (waiting, sleeping, fast travel, the first tick after a
     ; load): otherwise those hours would be simulated with the old settlement count.
+    ; Each part is timed (DPLC.log "Perf": a slow tick at once, a summary each minute).
+    DPLC:Plugin.PerfStart()
     float gameTime = Utility.GetCurrentGameTime()
     TicksToRecruit -= 1
     if TicksToRecruit <= 0 || (gameTime - LastTickGameTime) * 24.0 > 0.5
@@ -289,32 +291,54 @@ Event OnTimer(int aiTimerID)
         CheckFactionPeace()
         CheckVacantLairs()
         TicksToRecruit = RECRUIT_EVERY_TICKS
+        DPLC:Plugin.PerfMark("minute")
     endif
     LastTickGameTime = gameTime
     DPLC:Plugin.Advance(gameTime)
+    DPLC:Plugin.PerfMark("Advance")
     ProcessEvents()
+    DPLC:Plugin.PerfMark("Events")
     UpdateActiveSOS()
+    DPLC:Plugin.PerfMark("SOS")
     CheckLairs()
+    DPLC:Plugin.PerfMark("Lairs")
     Actor tickPlayer = Game.GetPlayer()
     WorldSpace tickWorld = tickPlayer.GetWorldSpace()
     if tickWorld && tickWorld.GetFormID() == 0x3C && Battle3DId == 0
         CheckAreaClear(tickPlayer)
     endif
+    DPLC:Plugin.PerfMark("AreaClear")
     CheckRoadLoot()
+    DPLC:Plugin.PerfMark("RoadLoot")
     CheckSweep()
+    DPLC:Plugin.PerfMark("Sweep")
     CheckOccupied()
+    DPLC:Plugin.PerfMark("Occupied")
     CheckDefense()
+    DPLC:Plugin.PerfMark("Defense")
     CheckAutoCheckpoint()
+    DPLC:Plugin.PerfMark("AutoCheckpoint")
     CheckSupplyRuns()
+    DPLC:Plugin.PerfMark("SupplyRuns")
     CheckCheckpointSet()
+    DPLC:Plugin.PerfMark("CheckpointSet")
     CheckMarchers()
+    DPLC:Plugin.PerfMark("Marchers")
     UpdateArmyMarkers()
+    DPLC:Plugin.PerfMark("ArmyMarkers")
     CheckHeldSectors()
+    DPLC:Plugin.PerfMark("HeldSectors")
     CheckRearCamps()
+    DPLC:Plugin.PerfMark("RearCamps")
     CheckPlaces()
+    DPLC:Plugin.PerfMark("Places")
     CheckDisguisedAgent()
+    DPLC:Plugin.PerfMark("Agent")
     CheckBattle3D()
+    DPLC:Plugin.PerfMark("Battle3D")
     CheckDistantBattle()
+    DPLC:Plugin.PerfMark("DistantBattle")
+    DPLC:Plugin.PerfEnd()
     StartTimer(TickSeconds, TickTimer)
 EndEvent
 

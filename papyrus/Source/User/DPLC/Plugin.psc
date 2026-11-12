@@ -233,6 +233,10 @@ int Function ZoneClearMethod(int aiZone) global native
 bool Function ZoneVacant(int aiZone) global native
 int Function AreaZoneNear(float afX, float afY) global native  ; -1 none
 int[] Function VacantZones() global native
+; Tick timer: PerfStart, PerfMark(part just finished) after each part, PerfEnd.
+Function PerfStart() global native
+Function PerfMark(string asPart) global native
+Function PerfEnd() global native
 Function SetFactionPeaceful(string asFaction, bool abPeaceful) global native
 int Function ZoneCount() global native
 string Function ZoneId(int aiZone) global native

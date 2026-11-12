@@ -3,6 +3,8 @@
 // All access goes through Runtime::Get() under one mutex: Papyrus calls arrive on
 // VM threads, save/load callbacks on the main thread.
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -17,11 +19,45 @@
 
 namespace dplc::plugin {
 
+// The simulation's lock, timed: how long natives hold it (the DLL's own cost) is
+// reported by the tick timer (PerfTickEnd). Used through std::scoped_lock as before.
+class TimedMutex {
+public:
+    void lock() {
+        mutex_.lock();
+        since_ = std::chrono::steady_clock::now();
+    }
+    bool try_lock() {
+        if (!mutex_.try_lock()) return false;
+        since_ = std::chrono::steady_clock::now();
+        return true;
+    }
+    void unlock() {
+        heldNs_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                  std::chrono::steady_clock::now() - since_).count());
+        ++holds_;
+        mutex_.unlock();
+    }
+    // Time held and how many times since the last call (read under the lock).
+    void takeStats(std::uint64_t& a_ns, std::uint64_t& a_holds) {
+        a_ns = heldNs_;
+        a_holds = holds_;
+        heldNs_ = 0;
+        holds_ = 0;
+    }
+
+private:
+    std::mutex mutex_;
+    std::chrono::steady_clock::time_point since_{};
+    std::uint64_t heldNs_ = 0;
+    std::uint64_t holds_ = 0;
+};
+
 class Runtime {
 public:
     static Runtime& Get();
 
-    std::mutex& Mutex() { return mutex_; }
+    TimedMutex& Mutex() { return mutex_; }
 
     // Loads Data/DPLC/*.json. Safe to call more than once; keeps the old network if
     // the new files are broken.
@@ -56,7 +92,7 @@ public:
 private:
     Runtime() = default;
 
-    std::mutex mutex_;
+    TimedMutex mutex_;
     RoadGraph graph_;
     Balance balance_;
     std::vector<InfluenceZone> zones_;

@@ -5,6 +5,9 @@
 #include "papyrus.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <mutex>
+#include <unordered_map>
 #include <charconv>
 #include <cstdio>
 #include <optional>
@@ -2273,6 +2276,91 @@ void SetRecruitment(std::monostate, std::int32_t a_settlements, float a_bonus) {
     rt.Sim().setRecruitment(a_settlements, a_bonus);
 }
 
+// ---- tick timer: how long the Controller's tick takes, part by part (real time, so
+// it includes waiting for the script engine, which other mods share), and how long
+// the DLL held the simulation. A slow tick is logged at once; a summary every
+// kPerfWindow ticks.
+namespace perf {
+using Clock = std::chrono::steady_clock;
+constexpr int kPerfWindow = 12;      // one minute at the default 5 s tick
+constexpr double kSlowTickMs = 250.0;
+struct Stat {
+    double sum = 0.0;
+    double max = 0.0;
+};
+std::mutex g_mutex;
+Clock::time_point g_last{};
+std::vector<std::pair<std::string, double>> g_parts;  // this tick
+std::unordered_map<std::string, Stat> g_window;
+double g_tickSum = 0.0, g_tickMax = 0.0;
+int g_ticks = 0;
+std::uint64_t g_lockNs = 0, g_holds = 0;
+
+std::string Ms(double ms) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.1f", ms);
+    return buf;
+}
+}  // namespace perf
+
+void PerfStart(std::monostate) {
+    std::scoped_lock lock(perf::g_mutex);
+    perf::g_parts.clear();
+    perf::g_last = perf::Clock::now();
+}
+
+// The part that just finished (time since the last mark).
+void PerfMark(std::monostate, RE::BSFixedString a_part) {
+    std::scoped_lock lock(perf::g_mutex);
+    const auto now = perf::Clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(now - perf::g_last).count();
+    perf::g_last = now;
+    perf::g_parts.emplace_back(a_part.c_str(), ms);
+}
+
+void PerfEnd(std::monostate) {
+    std::uint64_t ns = 0, holds = 0;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock simLock(rt.Mutex());
+        rt.Mutex().takeStats(ns, holds);
+    }
+    std::scoped_lock lock(perf::g_mutex);
+    double total = 0.0;
+    for (const auto& p : perf::g_parts) total += p.second;
+    perf::g_lockNs += ns;
+    perf::g_holds += holds;
+    if (total >= perf::kSlowTickMs) {
+        auto parts = perf::g_parts;
+        std::sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        std::string line = "Perf: slow tick " + perf::Ms(total) + " ms:";
+        for (std::size_t i = 0; i < parts.size() && i < 4; ++i) line += " " + parts[i].first + " " + perf::Ms(parts[i].second);
+        Log(line);
+    }
+    for (const auto& p : perf::g_parts) {
+        auto& s = perf::g_window[p.first];
+        s.sum += p.second;
+        s.max = std::max(s.max, p.second);
+    }
+    perf::g_tickSum += total;
+    perf::g_tickMax = std::max(perf::g_tickMax, total);
+    if (++perf::g_ticks < perf::kPerfWindow) return;
+    std::vector<std::pair<std::string, perf::Stat>> parts(perf::g_window.begin(), perf::g_window.end());
+    std::sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.second.sum > b.second.sum; });
+    std::string line = "Perf (" + std::to_string(perf::g_ticks) + " ticks): tick avg " +
+                       perf::Ms(perf::g_tickSum / perf::g_ticks) + " ms, max " + perf::Ms(perf::g_tickMax) +
+                       " ms; DLL held the simulation " + perf::Ms(static_cast<double>(perf::g_lockNs) / 1e6) +
+                       " ms in " + std::to_string(perf::g_holds) + " calls; slowest:";
+    for (std::size_t i = 0; i < parts.size() && i < 4; ++i)
+        line += " " + parts[i].first + " " + perf::Ms(parts[i].second.sum / perf::g_ticks) + "/" +
+                perf::Ms(parts[i].second.max);
+    Log(line);
+    perf::g_window.clear();
+    perf::g_tickSum = perf::g_tickMax = 0.0;
+    perf::g_ticks = 0;
+    perf::g_lockNs = perf::g_holds = 0;
+}
+
 // Diagnostics for recruiting (DPLC:Debug.Recruit): one line per check, also logged.
 void NoteDiagnostic(std::monostate, RE::BSFixedString a_line) {
     Log(std::string("Diag: ") + a_line.c_str());
@@ -2992,6 +3080,9 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ZoneVacant);
     BIND(AreaZoneNear);
     BIND(VacantZones);
+    BIND(PerfStart);
+    BIND(PerfMark);
+    BIND(PerfEnd);
     BIND(SetFactionPeaceful);
     BIND(ZoneCount);
     BIND(ZoneId);
