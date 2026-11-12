@@ -56,6 +56,63 @@ void LogisticsSim::resetV20() {
         s.since = 0.0;
     }
     nextSiteStep_ = 0.0;
+    captives_.clear();
+}
+
+// ---------------------------------------------------------------- captives
+
+int LogisticsSim::addCaptives(Vec2 p, double n) {
+    if (n <= 0.0) return -1;
+    const auto& zones = threat_.zones();
+    int best = -1;
+    double bestDist = 0.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (!z.playerHeld) continue;
+        const double d = std::max(0.0, distance(z.center, p) - z.radius);
+        if (d > 15000.0) continue;
+        if (best < 0 || d < bestDist) {
+            best = static_cast<int>(i);
+            bestDist = d;
+        }
+    }
+    if (best < 0) return -1;
+    const std::string& id = zones[static_cast<std::size_t>(best)].id;
+    for (auto& c : captives_)
+        if (c.first == id) {
+            c.second += n;
+            return best;
+        }
+    captives_.emplace_back(id, n);
+    return best;
+}
+
+double LogisticsSim::captivesIn(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0.0;
+    for (const auto& c : captives_)
+        if (c.first == zones[static_cast<std::size_t>(zone)].id) return c.second;
+    return 0.0;
+}
+
+void LogisticsSim::saveV21(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(captives_.size()));
+    for (const auto& c : captives_) {
+        w.str(c.first);
+        w.f64(c.second);
+    }
+}
+
+bool LogisticsSim::loadV21(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 1000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id;
+        double count = 0.0;
+        if (!r.str(id, 128) || !r.f64(count)) return false;
+        if (count > 0.0) captives_.emplace_back(id, count);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------- roadside posts
@@ -244,9 +301,25 @@ double LogisticsSim::factionSiteBonus(const std::string& faction) const {
 }
 
 void LogisticsSim::stepSites(double dt) {
-    if (sites_.empty() || provinceSide_ <= 0 || dt <= 0.0) return;
+    if (dt <= 0.0) return;
     const double days = dt / 24.0;
+    // Captives slip away a little each day; a sector we no longer hold frees them.
+    for (auto& c : captives_) {
+        const int z = findZone(c.first);
+        if (z < 0 || !threat_.zones()[static_cast<std::size_t>(z)].playerHeld) c.second = 0.0;
+        c.second -= c.second * balance_.captiveLossPerDay * days;
+    }
+    captives_.erase(std::remove_if(captives_.begin(), captives_.end(), [](const auto& c) { return c.second < 0.5; }),
+                    captives_.end());
+    if (sites_.empty() || provinceSide_ <= 0) return;
     const double top = balance_.siteMaxStage;
+    auto labourAt = [&](Vec2 p) {  // captives of the held sector p lies in
+        double n = 0.0;
+        const auto& zones = threat_.zones();
+        for (std::size_t i = 0; i < zones.size(); ++i)
+            if (zones[i].playerHeld && distance(zones[i].center, p) <= zones[i].radius) n += captivesIn(static_cast<int>(i));
+        return std::min(2.0, 1.0 + balance_.captiveLabour * n);
+    };
     for (auto& s : sites_) {
         if (s.skipped || s.role == SiteRole::None) continue;
         const std::string owner = siteOwnerAt(s.pos);
@@ -279,7 +352,8 @@ void LogisticsSim::stepSites(double dt) {
             } else {
                 supplies_ = std::max(0.0, supplies_ - upkeep);
                 const double safety = fighting ? 0.0 : std::clamp(1.0 - threat_.samplePoint(s.pos).value / 3.0, 0.0, 1.0);
-                double next = std::min(top, s.stage + balance_.siteGrowthPerDay * safety * supplyAt(s.pos) * days);
+                double next = std::min(top, s.stage + balance_.siteGrowthPerDay * safety * supplyAt(s.pos) *
+                                                          labourAt(s.pos) * days);
                 if (std::floor(next) > std::floor(s.stage)) {  // each whole stage needs one of ours
                     if (manpower_ >= 1.0)
                         manpower_ -= 1.0;

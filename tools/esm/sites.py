@@ -26,6 +26,8 @@ def subs(buf):
         i += 6 + n
 
 markers = []
+loc_of_marker = {}  # map marker REFR -> the LCTN that names it (LCTN MNAM)
+cell_loc = {}       # exterior cell grid -> its LCTN (XLCN), for markers no LCTN names
 def walk(start, end, world):
     p = start
     while p < end:
@@ -36,6 +38,23 @@ def walk(start, end, world):
             p += size
             continue
         flags, fid = struct.unpack_from('<II', data, p+8)
+        if typ == b'LCTN':
+            b = data[p+24:p+24+size]
+            if flags & 0x40000:
+                b = zlib.decompress(b[4:])
+            for t, v in subs(b):
+                if t == b'MNAM' and len(v) >= 4:
+                    loc_of_marker[struct.unpack_from('<I', v)[0]] = fid
+        if typ == b'CELL' and world == 0x3C:
+            b = data[p+24:p+24+size]
+            if flags & 0x40000:
+                b = zlib.decompress(b[4:])
+            grid = loc = None
+            for t, v in subs(b):
+                if t == b'XCLC': grid = struct.unpack_from('<ii', v)
+                elif t == b'XLCN': loc = struct.unpack_from('<I', v)[0]
+            if grid and loc:
+                cell_loc[grid] = loc
         if typ == b'REFR' and world == 0x3C:
             b = data[p+24:p+24+size]
             if flags & 0x40000:
@@ -117,6 +136,9 @@ for name, fid, (x, y, z), kind in sorted(markers, key=lambda m: (m[0], m[1])):
     seen.add(sid)
     site = {'id': sid, 'name': name, 'pos': [round(x), round(y)], 'z': round(z), 'role': role,
             'marker': f'Fallout4.esm|0x{fid:06X}', 'kind': kind}
+    loc = loc_of_marker.get(fid) or cell_loc.get((int(x) // 4096, int(y) // 4096))
+    if loc:
+        site['location'] = f'Fallout4.esm|0x{loc:08X}'
     if name in SKIP_WITH:
         site['skipWith'] = SKIP_WITH[name]
     sites.append(site)

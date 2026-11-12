@@ -395,7 +395,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
              {"siteHospitalSave", &out.siteHospitalSave}, {"siteHospitalMax", &out.siteHospitalMax},
              {"siteHospitalRange", &out.siteHospitalRange}, {"siteWatchRange", &out.siteWatchRange},
              {"siteEnemyBonus", &out.siteEnemyBonus}, {"siteEnemyBonusMax", &out.siteEnemyBonusMax},
-             {"siteAttention", &out.siteAttention}, {"siteAttentionRange", &out.siteAttentionRange}})
+             {"siteAttention", &out.siteAttention}, {"siteAttentionRange", &out.siteAttentionRange},
+             {"captiveLabour", &out.captiveLabour}, {"captiveLossPerDay", &out.captiveLossPerDay}})
         readNumber(j, key, *ref, report);
     out.difficulty = std::clamp(out.difficulty, 0.25, 4.0);
     out.siteMaxStage = std::clamp(out.siteMaxStage, 1.0, 5.0);

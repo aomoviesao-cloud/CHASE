@@ -326,6 +326,8 @@ struct Balance {
     double siteEnemyBonusMax = 1.5;
     double siteAttention = 0.1;
     double siteAttentionRange = 15000.0;
+    double captiveLabour = 0.15;    // site growth per captive in the sector (at most x2)
+    double captiveLossPerDay = 0.05;
 
     // Escorts: power per person, + per player level, Minutemen progress bonus
     // (x (1 + progressBonus x escortProgressBonus)), gear counted up to escortGearCap

@@ -506,6 +506,12 @@ public:
     double factionSiteBonus(const std::string& faction) const;
     // Our soldiers working at our sites (they count in armySize).
     double siteStaff() const;
+    // Captives (owner 2026-11-12, save v21): enemies who gave up in a fight we won near
+    // p work at the held sector there; sites in it grow faster (x 1 + captiveLabour per
+    // captive, at most x2). They slip away at captiveLossPerDay; freed if it falls.
+    // Returns the sector they went to, -1 if no held sector is near.
+    int addCaptives(Vec2 p, double n);
+    double captivesIn(int zone) const;
 
     // ----- provinces (war2.cpp; the War Map's layer) -----
     // A grid of Balance::provinceSide x provinceSide cells over the map; each cell's
@@ -709,7 +715,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 20;  // 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 21;  // 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -776,6 +782,8 @@ private:
     bool loadRoadside(ByteReader& r);
     void saveV20(ByteWriter& w) const;
     bool loadV20(ByteReader& r);
+    void saveV21(ByteWriter& w) const;  // captives
+    bool loadV21(ByteReader& r);
     void resetV20();
     void stepSites(double dt);
     void battleStartedV20(Battle& b);      // a base nearby steadies the men
@@ -882,6 +890,7 @@ private:
     std::size_t baseNodes_ = 0, baseEdges_ = 0;  // the network from roads.json
     std::vector<Site> sites_;
     GameHours nextSiteStep_ = 0.0;               // not saved
+    std::vector<std::pair<std::string, double>> captives_;  // v21: zone id -> captives
     int recruitSettlements_ = 0;
     double recruitBonus_ = 0.0;
     double synths_ = 0.0;

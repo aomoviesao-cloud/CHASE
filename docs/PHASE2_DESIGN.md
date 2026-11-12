@@ -926,6 +926,29 @@ for the places he cares about (option C).
   - Notices: ours growing and places changing hands (two per tick, then a count); the
     morning report counts places.
 
+### Fixes from play 2026-11-12 (save v21), not yet seen in game
+- **Crashes after sweeps** (Lexington, Kendall: DPLC.log stopped right after "Sweep ...
+  to kill", never reached "Sweep killed"): feral ghouls (ActorTypeFeralGhoul), anyone in
+  furniture (ambush poses) and creature sectors are now taken away (disabled), never
+  killed; sweeps run every third tick and log only changes.
+- **Objective names**: a sector with no Location of its own takes the Location of a
+  place in it (sites.json "location", from the marker's LCTN or its cell) before the
+  nearest node's (Riptide and Kendall showed "Hangman's Alley").
+- **Captives** (owner): Gunners, raiders and the Forged give up instead of being shot:
+  those near the fight when their group breaks, all still alive near it when we win,
+  the game's own included (no vanilla enemies left to hunt). They leave their factions,
+  stand still, our men stop firing; the sector nearby gets them as captives (sites grow
+  x 1 + 0.15 per captive, at most x2; 5% slip away a day; freed if it falls; save v21);
+  the held camp shows up to four at work (vanilla hammer and broom furniture).
+- **Encircle** spreads our men evenly all round (Mass Bay had open sides).
+- **Plans in 3D** stop once every enemy is down (a feint fell back after the ghouls died).
+- **Raids and feints** are offered only against armies, not creatures (hit and run on
+  Wildwood did nothing: ghouls have no supply train); SS2-gated sectors are no longer
+  offered as targets.
+- **FPS**: fewer distant bursts, no wall flames, fewer plumes, sweeps every third tick.
+- **Logs**: build convoys (sent or refused, and why), checkpoints building/ready,
+  convoys raided/cancelled.
+
 ## Open questions for the owner
 - (2026-11-08) Which Gunner overhaul / rename mods to check for compatibility
   (send names; a mod that moves the Gunner base can use a `skipWith` gate).

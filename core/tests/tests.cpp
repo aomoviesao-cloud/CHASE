@@ -3211,6 +3211,49 @@ TEST(sites_develop_with_the_ground_they_stand_on) {
     CHECK(sim.site("camp")->stage < stage);
 }
 
+// Owner 2026-11-12: enemies who give up become captives who work at the sector we
+// took; raids and feints are for armies, not creatures.
+TEST(captives_work_and_raids_are_for_armies) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    Doctrine claws;
+    claws.faction = "ghouls";
+    claws.infestation = 1.0;
+    b.doctrines.push_back(claws);
+    b.siteGrowthPerDay = 0.5;
+    LogisticsSim sim(g, b, 131);
+    InfluenceZone ours = raiderZone();
+    ours.playerHeld = true;
+    ours.modifier = 0.0;
+    sim.threat().zones().push_back(ours);
+    InfluenceZone nest = raiderZone();
+    nest.id = "nest";
+    nest.faction = "ghouls";
+    nest.center = {80000, 15000};
+    sim.threat().zones().push_back(nest);
+    sim.threat().rebuild();
+    CHECK(sim.orderTargets(LogisticsSim::OrderKind::Raid, {0, 0}).empty());
+    CHECK(sim.orderTargets(LogisticsSim::OrderKind::Assault, {0, 0}).size() == 1);
+    CHECK(sim.addCaptives({40000, 0}, 4.0) == 0);
+    CHECK(sim.addCaptives({-90000, 0}, 4.0) == -1);  // no held sector near
+    CHECK_NEAR(sim.captivesIn(0), 4.0, 1e-9);
+    sim.advance(24.0);
+    CHECK(sim.captivesIn(0) < 4.0 && sim.captivesIn(0) > 3.0);  // some slip away
+    ByteWriter w;
+    sim.save(w);
+    RoadGraph g2 = makeGraph();
+    LogisticsSim back(g2, b, 132);
+    back.threat().zones() = sim.threat().zones();
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK_NEAR(back.captivesIn(0), sim.captivesIn(0), 1e-9);
+    // The sector falls: they are free.
+    sim.threat().zones()[0].playerHeld = false;
+    sim.advance(1.0);
+    CHECK(sim.captivesIn(0) == 0.0);
+}
+
 int main() {
     int failedTests = 0;
     for (const auto& t : dplc_test::registry()) {

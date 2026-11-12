@@ -2536,9 +2536,15 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
         for (const auto& p : threat_.enemyPosts())
             if (p.node < graph_.nodeCount()) found.emplace_back(distance(graph_.node(p.node).pos, from), nodeId(graph_, p.node));
     } else {
-        for (const auto& z : threat_.zones())  // roamers have no ground to take
-            if (!z.playerHeld && z.activity > 0.0 && balance_.doctrine(z.faction).roaming <= 0.0)
-                found.emplace_back(distance(z.center, from), z.id);
+        for (const auto& z : threat_.zones()) {  // roamers have no ground to take
+            if (z.playerHeld || z.skipped || z.activity <= 0.0 || balance_.doctrine(z.faction).roaming > 0.0) continue;
+            // Seen in play 2026-11-12 (hit and run at Wildwood): creatures have no supply
+            // train to raid and no army to draw away. Raids and feints are for armies.
+            if ((kind == OrderKind::Raid || kind == OrderKind::Diversion) &&
+                balance_.doctrine(z.faction).infestation > 0.0)
+                continue;
+            found.emplace_back(distance(z.center, from), z.id);
+        }
     }
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<std::string> out;
@@ -3383,6 +3389,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV18(w);
     saveV19(w);
     saveV20(w);
+    saveV21(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3812,6 +3819,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 18 && !loadV18(r)) return fail();
     if (version >= 19 && !loadV19(r)) return fail();
     if (version >= 20 && !loadV20(r)) return fail();
+    if (version >= 21 && !loadV21(r)) return fail();
 
     if (!r.ok()) return fail();
     return true;

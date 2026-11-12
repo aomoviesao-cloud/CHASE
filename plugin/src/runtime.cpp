@@ -169,6 +169,12 @@ void Runtime::AdvanceToGameDays(double gameDays) {
                 static_cast<std::size_t>(e.zone) < sim_->threat().zones().size())
                 Log(std::string(e.type == EventType::ZoneTaken ? "Sector taken: " : "Sector lost: ") +
                     sim_->threat().zones()[static_cast<std::size_t>(e.zone)].id);
+            if ((e.type == EventType::CheckpointBuilding || e.type == EventType::CheckpointBuilt) && e.node < graph_.nodeCount())
+                Log(std::string(e.type == EventType::CheckpointBuilding ? "Checkpoint building: " : "Checkpoint ready: ") +
+                    graph_.node(e.node).id);
+            if ((e.type == EventType::Raided || e.type == EventType::Cancelled) && e.caravan != 0)
+                Log(std::string(e.type == EventType::Raided ? "Convoy raided: #" : "Convoy cancelled: #") +
+                    std::to_string(e.caravan));
             pending_.push_back(std::move(e));
         }
     }

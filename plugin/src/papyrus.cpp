@@ -342,6 +342,46 @@ RE::BSFixedString SiteOwner(std::monostate, RE::BSFixedString a_id) {
     return s ? s->owner.c_str() : "";
 }
 
+// The Location (Fallout4.esm LCTN id) of the site nearest (x, y) within a_radius that
+// is not a settlement (a sector's name for the objective; seen 2026-11-12: Riptide and
+// Kendall borrowed Hangman's Alley's). 0 if none.
+std::int32_t SiteLocationNear(std::monostate, float a_x, float a_y, float a_radius) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto& g = rt.Graph();
+    for (const auto& id : rt.Sim().sitesNear({a_x, a_y}, a_radius)) {
+        const Site* s = rt.Sim().site(id);
+        if (!s || s->location.empty()) continue;
+        const NodeIndex n = g.nearestNode(s->pos, NodeKind::Settlement);
+        if (n != kInvalidNode && distance(g.node(n).pos, s->pos) <= 2000.0) continue;  // a settlement's own marker
+        const auto bar = s->location.find('|');
+        if (bar == std::string::npos) continue;
+        try {
+            return static_cast<std::int32_t>(std::stoul(s->location.substr(bar + 1), nullptr, 16));
+        } catch (...) {
+            continue;
+        }
+    }
+    return 0;
+}
+
+// Captives taken near (x, y) go to the held sector there: its index, -1 if none.
+std::int32_t AddCaptives(std::monostate, float a_x, float a_y, float a_count) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    const int zone = rt.Sim().addCaptives({a_x, a_y}, a_count);
+    Log("Captives: " + std::to_string(static_cast<int>(a_count)) + " to sector " + std::to_string(zone));
+    return zone;
+}
+
+float CaptivesIn(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().captivesIn(a_zone)) : 0.0f;
+}
+
 // The owner's own layout for a site: [form, x, y, rot] repeated; empty = automatic.
 std::vector<float> SitePieces(std::monostate, RE::BSFixedString a_id) {
     auto& rt = Runtime::Get();
@@ -638,6 +678,10 @@ std::int32_t DispatchBuild(std::monostate, RE::BSFixedString a_origin, RE::BSFix
     }
     const auto result = rt.Sim().dispatchBuild(order, a_site.c_str(), a_automatic, a_tier);  // a_tier < 0: recommended
     for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    // Seen 2026-11-12: a post ordered at a bridge never came; now the log says why.
+    Log("Build convoy " + std::string(a_origin.c_str()) + " -> " + a_site.c_str() + ", tier " + std::to_string(a_tier) +
+        (result ? ": convoy #" + std::to_string(result.id) + ", " + std::to_string(static_cast<int>(result.plannedHours)) + " h"
+                : ": refused (" + std::to_string(static_cast<int>(result.error)) + ")"));
     if (!result) return -static_cast<std::int32_t>(result.error);
     return static_cast<std::int32_t>(result.id);
 }
@@ -2041,10 +2085,15 @@ std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
         }
         out.push_back(a);
     }
-    if (inside > 0)  // only when something is there, not every tick
-        Log("Sweep " + std::string(RE::TESFullName::GetFullName(*a_lair)) + ": " + std::to_string(inside) +
-            " alive inside, " + std::to_string(out.size()) + " to kill, skipped " + std::to_string(named) +
-            " named/essential, " + std::to_string(quest) + " in quests, " + std::to_string(friendly) + " not hostile");
+    if (inside > 0) {  // only when something is there, and only when it changed (it ran every tick)
+        const std::string line = "Sweep " + std::string(RE::TESFullName::GetFullName(*a_lair)) + ": " +
+                                 std::to_string(inside) + " alive inside, " + std::to_string(out.size()) +
+                                 " to kill, skipped " + std::to_string(named) + " named/essential, " +
+                                 std::to_string(quest) + " in quests, " + std::to_string(friendly) + " not hostile";
+        static std::string last;
+        if (line != last) Log(line);
+        last = line;
+    }
     return out;
 }
 
@@ -2686,6 +2735,9 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SiteName);
     BIND(SiteOwner);
     BIND(SitePieces);
+    BIND(SiteLocationNear);
+    BIND(AddCaptives);
+    BIND(CaptivesIn);
     BIND(CheckpointBuildHours);
     BIND(DispatchBuild);
     BIND(BuildRefusal);

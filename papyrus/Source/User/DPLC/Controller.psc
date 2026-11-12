@@ -817,7 +817,43 @@ Function ShowHeld(int aiZone)
         endif
         k += 1
     endwhile
-    DPLC:Plugin.NoteDiagnostic("Held sector shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + HeldMen.Length + " men")
+    ; Captives at work (2026-11-12): up to four, at the game's own work furniture
+    ; (hammering, sweeping), harmless and out of their faction.
+    int working = DPLC:Plugin.CaptivesIn(aiZone) as int
+    if working > 4
+        working = 4
+    endif
+    ActorBase prisoner = EnemyBase(DPLC:Plugin.ZoneFaction(aiZone))
+    int[] tools = new int[4]
+    tools[0] = 0x000D96C7  ; NPCStandHammerHorizontal
+    tools[1] = 0x000366B6  ; NPCPushBroomSweep
+    tools[2] = 0x000D96C1  ; NPCKneelHammerVertical
+    tools[3] = 0x000D96C9  ; NPCStandHammerVertical
+    k = 0
+    while prisoner && k < working
+        Form tool = Game.GetFormFromFile(tools[k], "Fallout4.esm")
+        ObjectReference spot = None
+        if tool
+            spot = HeldAnchor.PlaceAtMe(tool)
+        endif
+        Actor worker = HeldAnchor.PlaceActorAtMe(prisoner)
+        if spot && worker
+            spot.MoveTo(HeldAnchor, -450.0 + k * 300.0, -550.0, 0.0)
+            spot.MoveToNearestNavmeshLocation()
+            HeldCamp.Add(spot)
+            worker.RemoveFromAllFactions()
+            worker.SetValue(Game.GetAggressionAV(), 0.0)
+            worker.SetValue(Game.GetConfidenceAV(), 0.0)
+            worker.StopCombat()
+            worker.MoveTo(spot)
+            worker.SnapIntoInteraction(spot)
+            HeldMen.Add(worker)
+        elseif worker
+            worker.Delete()
+        endif
+        k += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Held sector shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + HeldMen.Length + " men, " + working + " captives at work")
 EndFunction
 
 Function PlaceCampPiece(int aiForm, float afX, float afY, float afRot)
@@ -915,6 +951,7 @@ Function CheckBattle3D()
     CheckLingering(player)
     if Battle3DId == 0
         ClearDead3D(player)
+        CheckCaptives(player)
         if outdoors
             int[] ids = DPLC:Plugin.BattleIds()
             int i = 0
@@ -960,6 +997,7 @@ Function CheckBattle3D()
     bool trapped = Battle3DPlan == PLAN_ENCIRCLE && !Battle3DReady
     if !Enemy3DBroken && !trapped && GroupShouldBreak(Enemy3D, Battle3DFaction, Battle3DFaction == "gunners")
         Enemy3DBroken = true
+        TakeCaptives(false, false)  ; those close by give up, the rest run
         BreakGroup(Enemy3D, FLEE_ENEMY3D, Battle3DMarker, SideOfHome(Battle3DMarker, Battle3DFaction))
         AnnounceBreak(Battle3DFaction, Battle3DFaction == "gunners" && Enemy3D[0] && Enemy3D[0].IsDead())
     endif
@@ -979,6 +1017,7 @@ Function CheckBattle3D()
     int theirs = StillFighting(Enemy3D, Battle3DMarker, Enemy3DBroken, FLEE_ENEMY3D)
     int ours = StillFighting(Our3D, Battle3DMarker, Our3DBroken, FLEE_OURS3D) + (Reserve3D.Length - DeadIn(Reserve3D))
     if theirs == 0
+        TakeCaptives(true, true)  ; won: the living near it give up, the game's own too
         if Enemy3DBroken
             CountEscapees(Enemy3D, Battle3DMarker, Battle3DFaction)
         endif
@@ -1203,6 +1242,9 @@ Actor[] Function SpawnOurs(int aiCount, float afSide, float afSpread, float afMi
         bool good = false
         while !good && tries < 4
             float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
+            if afSpread >= 180.0 && tries == 0  ; all round (encircle): evenly spaced, seen 2026-11-12 at Mass Bay with gaps
+                angle = afSide + k * (360.0 / aiCount) + Utility.RandomFloat(-10.0, 10.0)
+            endif
             if tries == 3
                 angle = Battle3DOurSide + Utility.RandomFloat(-25.0, 25.0)
             endif
@@ -1275,6 +1317,9 @@ EndFunction
 
 ; The plan's timed phases, each tick of the 3D battle. True if it settled the battle.
 bool Function RunPlan3D(Actor akPlayer)
+    if Enemy3D.Length > 0 && AliveIn(Enemy3D) == 0
+        return false  ; seen 2026-11-12: a feint fell back after the ghouls were all dead
+    endif
     float since = Utility.GetCurrentRealTime() - Battle3DStartTime
     if since < 0.0
         since = 1000.0
@@ -1577,6 +1622,136 @@ float ESCORT_BREAK_MORALE = 40.0 Const
 
 bool Function FactionBreaks(string asFaction)
     return asFaction == "gunners" || asFaction == "raiders" || asFaction == "forged"
+EndFunction
+
+int Function AliveIn(Actor[] akGroup)
+    int alive = 0
+    int k = 0
+    while akGroup && k < akGroup.Length
+        if akGroup[k] && !akGroup[k].IsDead()
+            alive += 1
+        endif
+        k += 1
+    endwhile
+    return alive
+EndFunction
+
+; ---------------------------------------------------------------- captives (2026-11-12)
+; Owner's decision 2026-11-12: raiders kneeling in fear were shot by our men, even
+; after they stopped fighting. Now Gunners, raiders and the Forged give up instead:
+; when their group breaks, those near the fight; when we win, all still alive near
+; it, the game's own (vanilla) ones too, so nobody is left to hunt down. They stop,
+; leave their factions, stand still, and our men stop shooting. The simulation sends
+; them to work at the held sector nearby (sites grow faster); the held camp shows
+; some of them at work. Once the player is away they are led off: ours deleted, the
+; game's own disabled.
+float CAPTIVE_RANGE = 3500.0 Const
+Actor[] CaptivesOurs     ; spawned by the mod
+Actor[] CaptivesVanilla  ; the game's own
+ObjectReference CaptivesAt
+
+bool Function TakesCaptives(string asFaction)
+    return asFaction == "gunners" || asFaction == "raiders" || asFaction == "forged"
+EndFunction
+
+bool Function GiveUp(Actor akWho, bool abOurs)
+    if !akWho || akWho.IsDead()
+        return false
+    endif
+    akWho.StopCombat()
+    akWho.RemoveFromAllFactions()
+    akWho.SetValue(Game.GetAggressionAV(), 0.0)
+    akWho.SetValue(Game.GetConfidenceAV(), 0.0)
+    akWho.SetRestrained(true)
+    if abOurs
+        CaptivesOurs.Add(akWho)
+    else
+        CaptivesVanilla.Add(akWho)
+    endif
+    return true
+EndFunction
+
+; Those of Enemy3D near the fight (abAll: anywhere near) give up; with abVanilla, the
+; game's own of that faction around it too. Returns how many.
+int Function TakeCaptives(bool abAll, bool abVanilla)
+    if !TakesCaptives(Battle3DFaction) || !Battle3DMarker
+        return 0
+    endif
+    if !CaptivesOurs
+        CaptivesOurs = new Actor[0]
+        CaptivesVanilla = new Actor[0]
+    endif
+    float reach = 1500.0
+    if abAll
+        reach = CAPTIVE_RANGE + 2000.0
+    endif
+    int taken = 0
+    int k = 0
+    while k < Enemy3D.Length
+        Actor a = Enemy3D[k]
+        if a && !a.IsDead() && a.GetDistance(Battle3DMarker) < reach && GiveUp(a, true)
+            Enemy3D[k] = None  ; not deleted with the battle, not counted as fighting
+            taken += 1
+        endif
+        k += 1
+    endwhile
+    if abVanilla
+        Faction who = Game.GetFormFromFile(FactionFormOf(Battle3DFaction), "Fallout4.esm") as Faction
+        if who
+            Actor[] vanilla = DPLC:Plugin.SweepTargetsNear(Battle3DMarker.GetPositionX(), Battle3DMarker.GetPositionY(), CAPTIVE_RANGE, who)
+            k = 0
+            while k < vanilla.Length
+                if GiveUp(vanilla[k], false)
+                    taken += 1
+                endif
+                k += 1
+            endwhile
+        endif
+    endif
+    if taken > 0
+        k = 0
+        while k < Our3D.Length  ; stop shooting them
+            if Our3D[k] && !Our3D[k].IsDead()
+                Our3D[k].StopCombat()
+            endif
+            k += 1
+        endwhile
+        CaptivesAt = Battle3DMarker
+        int zone = DPLC:Plugin.AddCaptives(Battle3DMarker.GetPositionX(), Battle3DMarker.GetPositionY(), taken as float)
+        if zone >= 0
+            Debug.Notification(taken + " of them give up. They will work at " + DPLC:Plugin.ZoneName(zone) + ".")
+        else
+            Debug.Notification(taken + " of them give up.")
+        endif
+    endif
+    return taken
+EndFunction
+
+; Led off once the player is away.
+Function CheckCaptives(Actor akPlayer)
+    if !CaptivesOurs || (CaptivesOurs.Length == 0 && CaptivesVanilla.Length == 0)
+        return
+    endif
+    if CaptivesAt && akPlayer.GetDistance(CaptivesAt) < PLACE_HIDE
+        return
+    endif
+    int k = 0
+    while k < CaptivesOurs.Length
+        if CaptivesOurs[k]
+            CaptivesOurs[k].Disable()
+            CaptivesOurs[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while k < CaptivesVanilla.Length
+        if CaptivesVanilla[k] && !CaptivesVanilla[k].IsDead()
+            CaptivesVanilla[k].Disable()  ; the game's own: taken away for good
+        endif
+        k += 1
+    endwhile
+    CaptivesOurs = new Actor[0]
+    CaptivesVanilla = new Actor[0]
 EndFunction
 
 int Function DeadIn(Actor[] akGroup)
@@ -2875,7 +3050,14 @@ float SweepLastKillDay = 0.0
 float SWEEP_DONE_DAYS = 1.0 Const
 bool SweepDiagDone = false     ; one diagnostic line per load (reset in Boot)
 
+int SweepTicks = 0
+
 Function CheckSweep()
+    SweepTicks += 1  ; every third tick is enough (FPS, 2026-11-12)
+    if SweepTicks < 3
+        return
+    endif
+    SweepTicks = 0
     if DPLC:Plugin.SweepPendingCount() <= 0
         SweepActive = ""
         return
@@ -2948,7 +3130,7 @@ Function CheckZoneSweeps()
                 Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
                 targets = DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2], who)
             endif
-            int killed = KillAll(targets)
+            int killed = KillAll(targets, IsCreatureFaction(DPLC:Plugin.ZoneFaction(zone)))
             if killed > 0
                 if ZoneSweepLastKill[zone] <= 0.0
                     DPLC:Plugin.NoteDiagnostic("Sweep started: zone " + DPLC:Plugin.ZoneName(zone))
@@ -2984,12 +3166,22 @@ int Function FactionFormOf(string asFaction)
     return 0x0001CBED  ; RaiderFaction
 EndFunction
 
-int Function KillAll(Actor[] targets)
+int Function KillAll(Actor[] targets, bool abTakeAway = false)
+    Keyword feral = Game.GetFormFromFile(0x0006B4F2, "Fallout4.esm") as Keyword  ; ActorTypeFeralGhoul
     int killed = 0
     int k = 0
     while k < targets.Length
-        if targets[k] && !targets[k].IsDead()
-            targets[k].Kill()
+        Actor a = targets[k]
+        if a && !a.IsDead()
+            ; Seen 2026-11-11 and 2026-11-12: the game crashed while a sweep killed feral
+            ; ghouls at Lexington and Kendall (DPLC.log stopped before "Sweep killed"),
+            ; never with raiders. Ghouls there lie in ambush furniture; one using
+            ; furniture is taken away (disabled) instead of killed.
+            if abTakeAway || a.GetSitState() != 0 || a.HasKeyword(feral)  ; creatures: always taken away
+                a.Disable()
+            else
+                a.Kill()
+            endif
             killed += 1
         endif
         k += 1
@@ -2998,6 +3190,10 @@ int Function KillAll(Actor[] targets)
         DPLC:Plugin.NoteDiagnostic("Sweep killed " + killed)
     endif
     return killed
+EndFunction
+
+bool Function IsCreatureFaction(string asFaction)
+    return asFaction == "ghouls" || asFaction == "mirelurks" || asFaction == "deathclaws"
 EndFunction
 
 ; ---------------------------------------------------------------- holotape orders
@@ -4614,7 +4810,7 @@ int Function SmokeForm()
     elseif r < 0.9
         return 0x00246746  ; FXFirePrydwenSmokey: a burning wreck
     endif
-    return 0x001DA028      ; FXFireBigWallFlames
+    return 0x001DA026      ; (wall flames dropped 2026-11-12: heavy on FPS)
 EndFunction
 ObjectReference DistantVertibird
 int DistantVertibirdTicks = 0
@@ -4713,7 +4909,8 @@ Function CheckDistantBattle()
     endif
     ; Shell bursts in the sky over there: seen and heard, harmless at this height.
     ; Owner 2026-11-11: the big artillery burst alone looked like a mini nuke; now a mix.
-    if Utility.RandomFloat() < 0.5
+    ; Fewer since 2026-11-12 (FPS).
+    if Utility.RandomFloat() < 0.3
         float[] at = TowardBattle(player, battle[0], battle[1], show + Utility.RandomFloat(0.0, 800.0), Utility.RandomFloat(-1200.0, 1200.0))
         DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ() + Utility.RandomFloat(700.0, 1300.0))
         Form burst = Game.GetFormFromFile(BurstForm(), "Fallout4.esm")
@@ -4733,7 +4930,7 @@ Function CheckDistantBattle()
         endif
     endif
     ; ...and farther off, sometimes, one long plume rising high.
-    if !DistantPlume && Utility.RandomFloat() < 0.3
+    if !DistantPlume && Utility.RandomFloat() < 0.15
         float[] far = TowardBattle(player, battle[0], battle[1], show + 1600.0, Utility.RandomFloat(-1500.0, 1500.0))
         DistantCursor.SetPosition(far[0], far[1], player.GetPositionZ())
         DistantCursor.MoveToNearestNavmeshLocation()
@@ -4985,11 +5182,17 @@ EndFunction
 ; crossroads' or settlement's, so the objective never shows [...].
 Location Function ZoneNameLocation(int aiZone)
     Location loc = ZoneLocation(aiZone)
-    if !loc
-        float[] at = DPLC:Plugin.ZonePosition(aiZone)
-        if at.Length >= 2
-            loc = NodeLocation(DPLC:Plugin.NearestNodeId(at[0], at[1], 40000.0))
+    float[] at = DPLC:Plugin.ZonePosition(aiZone)
+    if !loc && at.Length >= 2
+        ; Seen 2026-11-12: the Riptide and Kendall showed "Hangman's Alley" (the nearest
+        ; node with a Location was a settlement). A place in the sector names it first.
+        int id = DPLC:Plugin.SiteLocationNear(at[0], at[1], 12000.0)
+        if id != 0
+            loc = Game.GetFormFromFile(id, "Fallout4.esm") as Location
         endif
+    endif
+    if !loc && at.Length >= 2
+        loc = NodeLocation(DPLC:Plugin.NearestNodeId(at[0], at[1], 40000.0))
     endif
     return loc
 EndFunction
