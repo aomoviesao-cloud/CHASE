@@ -18,7 +18,7 @@ record or only *refers* to a game record.
 
 If the screen does not match what is written, send a screenshot.
 
-Status (2026-11-11): A, B, B6, C, E-M done (QUEST_VERSION 7). D later.
+Status (2026-11-12): A, B, B6, C, E-O done (QUEST_VERSION 7). D later.
 
 ---
 
