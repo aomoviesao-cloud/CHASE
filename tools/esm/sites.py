@@ -63,6 +63,8 @@ BY_KIND = {
 # Lore first.
 BY_NAME = {
     'Saugus Ironworks': 'foundry',
+    # Gunner HQ: ours to hold unless SS2 Chapter 2 (or 3, which needs it) is loaded.
+    'Gunners Plaza': 'base',
     'Fort Strong': 'base', 'National Guard Training Yard': 'base', 'Navy Yard': 'base',
     'Camp Kendall': 'base', 'Cambridge Raider Base': 'base', 'Waypoint Echo': 'base',
     'S. Boston Military Checkpoint': 'base', 'Coast Guard Pier': 'base',
@@ -95,7 +97,7 @@ NO_ROLE = {
     'Liberitalia', 'Yangtze', 'Swan\'s Pond', 'Museum of Witchcraft', 'Pickman Gallery',
     'ArcJet Systems', 'Cambridge Police Station', 'Boston Public Library', 'Museum of Freedom',
     'Massachusetts State House', 'Faneuil Hall', 'Boston Common', 'Edge of the Glowing Sea',
-    'Combat Zone', 'Gunners Plaza', 'Diamond City', 'Goodneighbor', 'Hubris Comics',
+    'Combat Zone', 'Diamond City', 'Goodneighbor', 'Hubris Comics',
 }
 # Another mod owns the place (as zones.json skipWith).
 SKIP_WITH = {'Gunners Plaza': 'SS2_XPAC_Chapter2.esm'}

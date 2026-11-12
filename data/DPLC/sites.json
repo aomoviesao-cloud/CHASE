@@ -115,7 +115,7 @@
     {"id": "greater_mass_blood_clinic", "name": "Greater Mass Blood Clinic", "pos": [-87590, -12081], "z": 5760, "role": "hospital", "marker": "Fallout4.esm|0x02B859", "kind": 31},
     {"id": "greenetech_genetics", "name": "Greenetech Genetics", "pos": [-2667, 882], "z": 957, "role": "watch", "marker": "Fallout4.esm|0x07D6B6", "kind": 54},
     {"id": "greentop_nursery", "name": "Greentop Nursery", "pos": [29736, 67383], "z": 2142, "role": "none", "marker": "Fallout4.esm|0x09B1F0", "kind": 26},
-    {"id": "gunners_plaza", "name": "Gunners Plaza", "pos": [-14182, -78684], "z": 2927, "role": "none", "marker": "Fallout4.esm|0x02BB48", "kind": 42, "skipWith": "SS2_XPAC_Chapter2.esm"},
+    {"id": "gunners_plaza", "name": "Gunners Plaza", "pos": [-14182, -78684], "z": 2927, "role": "base", "marker": "Fallout4.esm|0x02BB48", "kind": 42, "skipWith": "SS2_XPAC_Chapter2.esm"},
     {"id": "gwinnett_brewery", "name": "Gwinnett Brewery", "pos": [31750, -41667], "z": 1315, "role": "factory", "marker": "Fallout4.esm|0x194FB4", "kind": 33},
     {"id": "hallucigen_inc", "name": "HalluciGen, Inc.", "pos": [6104, -13656], "z": 1072, "role": "depot", "marker": "Fallout4.esm|0x02C72E", "kind": 9},
     {"id": "hangman_s_alley", "name": "Hangman's Alley", "pos": [-20575, -17968], "z": 866, "role": "none", "marker": "Fallout4.esm|0x16CA1D", "kind": 11},
