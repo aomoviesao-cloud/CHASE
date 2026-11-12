@@ -26,7 +26,7 @@
 
   "lootExpiryDays": 14,
 
-  // War layer (docs/PHASE2_DESIGN.md). Clearing a lair (roads.json lair with
+  // War layer. Clearing a lair (roads.json lair with
   // "location" and "zone") takes its sector until the enemy retakes it.
   "frontlineGap": 8000,
   "rearAttackFactor": 0.2,
@@ -37,16 +37,17 @@
   "checkpointDefense": 15,
   "garrisonLossOnWin": 0.2,
   "garrisonSurviveOnLoss": 0.3,
+  "marchAttrition": 1.0,
   "manpowerPerSettlementDay": 0.5,
   // The reserve holds manpowerPerSettlementCap per recruiting settlement, never less
-  // than manpowerCap (owner's decision 2026-11-11: no engine limit on the simulated
+  // than manpowerCap (no engine limit on the simulated
   // army). Enemy forces grow with ours: x (1 + enemyGrowth x our army above
   // manpowerCap / manpowerCap), at most enemyGrowthMax.
   "manpowerCap": 200,
   "manpowerPerSettlementCap": 40,
   "enemyGrowth": 0.5,
   "enemyGrowthMax": 3.0,
-  // Enemy relief armies (owner's decision 2026-11-11): after reliefAfterRounds rounds
+  // Enemy relief armies: after reliefAfterRounds rounds
   // of our attack, another sector of theirs within reliefRange may send reliefShare of
   // its men (doctrine "relief": chance per hour), reliefSpeed units an hour, at most
   // reliefMax per battle. Their own sector is that much weaker while they are away.
@@ -71,7 +72,7 @@
   "supplyRunOrigins": 2,
   "supplyRunEscort": 4,
   "supplyRunKeep": 0.5,
-  // Difficulty (owner 2026-11-12): x enemy troops and x the upkeep of our sites.
+  // Difficulty: x enemy troops and x the upkeep of our sites.
   "difficulty": 1.0,
   // Posts anywhere on a road: within roadsideReach of a road; an existing crossroads
   // within roadsideGap is used instead. enemyRoadside: chance an enemy post goes on a
@@ -157,7 +158,7 @@
   "checkpointWarningHours": 2,
   "checkpointRaidPerDay": 0.05,
   "checkpointTroops": 2,
-  // Chosen and automatic checkpoints (docs/PHASE2_DESIGN.md "Automatic checkpoints").
+  // Chosen and automatic checkpoints.
   // C.H.A.S.E. builds at most autoCheckpointMax, one per autoCheckpointCooldownHours,
   // on chokepoints at index autoCheckpointMinThreat+, keeping autoCheckpointReserve
   // soldiers in the pool; quiet for autoCheckpointQuietDays = unmanned (mothballed).
@@ -192,7 +193,7 @@
   // stretched to the real one; a piece that would hit something is moved or left
   // out; the nest goes to the left shoulder if the right one is taken. Soldiers
   // stand at checkpointGuardSpots.
-  // Enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints"): a faction under its
+  // Enemy checkpoints: a faction under its
   // cap builds one at enemyPostPerDay; a post adds enemyPostThreat x strength to the
   // roads near it; convoys go round one if that costs at most enemyPostDetour x the
   // time; its defenders count x (1 + enemyPostFort x strength); cut off from its
@@ -336,7 +337,7 @@
   // tight for it; postScuttle: chance it blows a post up as it loses it.
   // salvageWeapons / salvageSupplies / captives: what taking its sector gives (x
   // strength / 3); plans: weights of its plans when it attacks us: [assault, flank,
-  // swarm, siege, infiltration] (owner's decisions 2026-11-11).
+  // swarm, siege, infiltration].
   "doctrine": {
     "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8,
                      "salvageWeapons": 8, "salvageSupplies": 40, "captives": 2, "plans": [0.4, 0.1, 0.4, 0, 0.1],
@@ -347,7 +348,7 @@
                      "relief": 0.25, "feint": 0.3},
     // Only when the Brotherhood is our enemy (quest factions); the rest is built in.
     "brotherhood":  {"relief": 0.3, "feint": 0.25},
-    // Creatures (owner's decisions 2026-10-31): infestation 1 = no counterattacks or
+    // Creatures: infestation 1 = no counterattacks or
     // posts, cargo stays on the road, a taken sector creeps back at driftPerDay unless
     // a post of ours stands in it; nightMult: ambushes at night; growthPerDay: nests
     // multiply; glowingChance: a Glowing One; burnShare: cargo burnt; roaming 1: no home.

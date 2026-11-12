@@ -40,7 +40,7 @@ within flare range (about 1 real minute).
   Lexington and Corvega) on foot.
 - About 4 game hours is needed to cross the network (Sanctuary to The Castle).
 
-## Decision (owner, 2026-10-26): dynamic hold
+## Decision: dynamic hold
 
 When an SOS starts, `DPLC:Controller` measures the player's distance to it and
 calls `DPLC:Plugin.SetSOSDistance`. The deadline becomes now + hold, with

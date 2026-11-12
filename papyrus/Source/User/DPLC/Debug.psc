@@ -104,7 +104,7 @@ Function CrateMenu(string asOrigin = "sanctuary") global
     Debug.MessageBox(text)
 EndFunction
 
-; War layer tests (docs/PHASE2_DESIGN.md). Events show up within a few seconds.
+; War layer tests. Events show up within a few seconds.
 ;     cgf "DPLC:Debug.ClearLair" "quincy_lair" 1   (1 = decisive: gunners rout)
 ;     cgf "DPLC:Debug.Attack" "quincy_lair"        (the lair respawned: counterattack)
 ;     cgf "DPLC:Debug.Garrison" "quincy" 5         (move 5 soldiers from the pool)
@@ -151,7 +151,7 @@ Function Assault(string asZone, float afMinutemen = 10.0, int aiPlan = 1) global
     Debug.MessageBox("Assault: battle #" + id + "\n\n" + DPLC:Plugin.BattleReport())
 EndFunction
 
-; Owner's layouts for sites (2026-11-12, option C): stand where a piece should go,
+; Hand-made layouts for sites (option C): stand where a piece should go,
 ; facing its way, and run cgf "DPLC:Debug.SitePiece" "0016BD74" (a Fallout4.esm form).
 ; DPLC.log gets the line to paste into the site's "pieces" in data/DPLC/sites.json.
 Function SitePiece(string asForm) global
@@ -375,7 +375,7 @@ Function Battles() global
     Debug.MessageBox(DPLC:Plugin.BattleReport())
 EndFunction
 
-; Settlements (owner's decision 2026-10-31): occupied in our system only; settlers stay.
+; Settlements: occupied in our system only; settlers stay.
 ;     cgf "DPLC:Debug.SettlementAttack" "sanctuary"     (attack coming now: the menu)
 ;     cgf "DPLC:Debug.Occupy" "sanctuary"               (falls at once, to test liberating)
 ;     cgf "DPLC:Debug.Liberate" "sanctuary" 10 1        (10 Minutemen, flank)

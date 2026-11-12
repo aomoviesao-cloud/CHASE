@@ -311,7 +311,7 @@ TEST(cleared_lair_is_held_until_retaken) {
     }
     CHECK(lost && battleLost);
 
-    // Owner's decision 2026-11-11: with a garrison in it, a respawn is stragglers the
+    // With a garrison in it, a respawn is stragglers the
     // garrison cleans out: swept again, no counterattack.
     LogisticsSim held(g, b);
     held.threat().zones().push_back(raiderZone());
@@ -1082,7 +1082,7 @@ TEST(construction_convoys_build_checkpoints_by_tier) {
     sim.setOwnedSettlements({"sanctuary", "depot"});
     sim.returnTroops(10.0);
 
-    // Tiers by danger (owner's table): 0-2 small post, 3-4 fortified, 5 bunker.
+    // Tiers by danger : 0-2 small post, 3-4 fortified, 5 bunker.
     CHECK(b.checkpointTier(0) == 0 && b.checkpointTier(2) == 0);
     CHECK(b.checkpointTier(3) == 1 && b.checkpointTier(4) == 1 && b.checkpointTier(5) == 2);
     CHECK(sim.siteTier("bridge") == 1);  // danger 4
@@ -1236,7 +1236,7 @@ TEST(battles_survive_save_load) {
 }
 
 // ------------------------------------------------------------------ settlements
-// Owner's decisions 2026-10-31: a fallen settlement is occupied in our system only
+// A fallen settlement is occupied in our system only
 // (settlers stay, the workshop keeps its owner); a lair taken by an ordered assault
 // is swept (generic enemies found dead) when the player first walks in.
 
@@ -1624,7 +1624,7 @@ TEST(holotape_order_targets_and_forecast) {
     CHECK(sim.forecastOrder(K::Liberation, "depot", 30, 0, BattlePlan::Flank) >= 0.0);
 }
 
-// Owner's decision 2026-11-01: the guns need shells, reload, and a spotter; plans
+// The guns need shells, reload, and a spotter; plans
 // must suit the order; the player is told all of it (gunsLine).
 TEST(artillery_needs_shells_reload_and_a_spotter) {
     RoadGraph g = makeGraph();
@@ -2497,6 +2497,32 @@ TEST(creatures_ghouls_mirelurks_deathclaws_forged) {
     CHECK(!forged.loot().empty() && forged.loot()[0].lair == fg.find("forge"));
 }
 
+TEST(armies_lose_men_on_the_march) {
+    RoadGraph g = makeGraph();
+    using K = LogisticsSim::OrderKind;
+    for (const double mult : {1.0, 0.0}) {
+        Balance b;
+        b.riskAversion = 0.0;
+        for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+        b.ambushPerHour = {0, 0, 0, 0, 0, 0};
+        b.attritionPerHour = {0.2, 0.2, 0.2, 0.2, 0.2, 0.2};
+        b.marchAttrition = mult;
+        LogisticsSim sim(g, b, 35);
+        sim.threat().zones().push_back(raiderZone());
+        sim.threat().rebuild();
+        sim.setOwnedSettlements({"sanctuary"});
+        sim.returnTroops(30.0);
+        const auto march = sim.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
+        CHECK(march && *march > 0);
+        sim.advance(0.5);
+        const Caravan* c = sim.caravan(*march);
+        CHECK(c != nullptr);
+        if (!c) continue;
+        if (mult > 0.0) CHECK(c->escortTroops < 20.0 - 1e-6 && c->escortTroops > 15.0);
+        else CHECK_NEAR(c->escortTroops, 20.0, 1e-9);
+    }
+}
+
 TEST(armies_march_and_battles_in_3d) {
     RoadGraph g = makeGraph();
     Balance b;
@@ -2642,7 +2668,7 @@ TEST(reports_fit_the_terminal) {
     CHECK(warReport(sim).find("UNDER ATTACK in") != std::string::npos);
 }
 
-// Owner's decision 2026-11-07: Gunners Plaza is the Gunners' main base, left out
+// Gunners Plaza is the Gunners' main base, left out
 // when Sim Settlements 2 Chapter 2+ is installed (zones.json "skipWith").
 TEST(sector_left_out_when_another_mod_owns_the_place) {
     std::vector<InfluenceZone> zones;
@@ -2701,7 +2727,7 @@ TEST(sector_left_out_when_another_mod_owns_the_place) {
     CHECK(loaded.threat().zones()[1].skipped);
 }
 
-// Owner's decision 2026-11-11: round reports tell what happened (system text).
+// Round reports tell what happened (system text).
 TEST(battle_rounds_tell_what_happened) {
     CHECK(std::string(compassWord(0.0)) == "north" && std::string(compassWord(90.0)) == "east");
     CHECK(std::string(compassWord(-45.0)) == "north-west" && std::string(compassWord(200.0)) == "south");
@@ -2759,7 +2785,7 @@ TEST(battle_rounds_tell_what_happened) {
     CHECK(noted);
 }
 
-// Owner's decision 2026-11-11 (holotape Battle page): reinforce a battle under way.
+// Reinforce a battle under way.
 TEST(reinforce_a_battle_under_way) {
     RoadGraph g = makeGraph();
     Balance b;
@@ -2784,7 +2810,7 @@ TEST(reinforce_a_battle_under_way) {
     CHECK_NEAR(sim.reinforceBattle(*id, 5.0), 0.0, 1e-9);  // fought in 3D: not by radio
 }
 
-// Owner's decision 2026-11-11: the army grows with our land; so does the enemy.
+// The army grows with our land; so does the enemy.
 TEST(army_cap_by_settlements_and_the_enemy_grows_too) {
     RoadGraph g = makeGraph();
     Balance b;
@@ -2805,7 +2831,7 @@ TEST(army_cap_by_settlements_and_the_enemy_grows_too) {
     CHECK_NEAR(small.enemyScale(), 1.0, 1e-9);
 }
 
-// Owner's decisions 2026-11-11: the arsenal, salvage, enemy plans, ranks, spies,
+// The arsenal, salvage, enemy plans, ranks, spies,
 // front commanders, provinces, the morning report, and all of it saved (v17/v18).
 TEST(war_costs_ranks_spies_fronts_and_provinces) {
     RoadGraph g = makeGraph();
@@ -2926,7 +2952,7 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     CHECK(back.provinces() == sim.provinces());
 }
 
-// Owner's decisions 2026-11-11: a sector of theirs relieves a battle we drag on (and
+// A sector of theirs relieves a battle we drag on (and
 // is weaker meanwhile); organized enemies feint, then strike elsewhere, and learn
 // whether we take the bait; a quartermaster runs supplies to the arsenal (v19).
 TEST(relief_armies_feints_and_the_quartermaster) {
@@ -3078,7 +3104,7 @@ TEST(creatures_never_take_settlements) {
     }
 }
 
-// Owner's decisions 2026-11-12: any post size may be chosen; posts anywhere on a road,
+// Any post size may be chosen; posts anywhere on a road,
 // for the enemy too; added road nodes survive a save and go on a fresh load.
 TEST(chosen_tier_and_posts_anywhere_on_a_road) {
     RoadGraph g = makeGraph();
@@ -3141,7 +3167,7 @@ TEST(chosen_tier_and_posts_anywhere_on_a_road) {
     CHECK(roadside);
 }
 
-// Owner's decisions 2026-11-12: every place has a role; held ground develops it
+// Every place has a role; held ground develops it
 // (dynamic, with upkeep); their sites strengthen them; ours draw them; lost ground
 // loses the site.
 TEST(sites_develop_with_the_ground_they_stand_on) {
@@ -3211,7 +3237,7 @@ TEST(sites_develop_with_the_ground_they_stand_on) {
     CHECK(sim.site("camp")->stage < stage);
 }
 
-// Owner 2026-11-12: enemies who give up become captives who work at the sector we
+// Enemies who give up become captives who work at the sector we
 // took; raids and feints are for armies, not creatures.
 TEST(captives_work_and_raids_are_for_armies) {
     RoadGraph g = makeGraph();

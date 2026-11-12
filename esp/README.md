@@ -1,6 +1,6 @@
 # DPLC.esp
 
-Backup of the plugin made in the Creation Kit (`docs/CK_SETUP.md`).
+Backup of the plugin made in the Creation Kit.
 
 While the CK work is in progress, the CK edits `Fallout 4\Data\DPLC.esp`
 directly (a loose file, not managed by Vortex). After each CK session, copy it

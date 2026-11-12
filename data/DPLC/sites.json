@@ -1,5 +1,5 @@
 {
-  // Written by tools/esm/sites.py from Fallout4.esm map markers (owner 2026-11-12).
+  // Written by tools/esm/sites.py from Fallout4.esm map markers.
   // role: town, base, hospital, factory, foundry, depot, watch, none. Edit freely;
   // "pieces": [["0xFORM", x, y, rot], ...] lays a site out by hand (else automatic).
   "sites": [

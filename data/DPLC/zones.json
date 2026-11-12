@@ -4,7 +4,7 @@
   // Fallout4.esm with tools/esm/map_markers.py).
   // "location" and "name" (optional): the LCTN and display name of a sector that has
   // no lair node (IDs from the in-game console, `help <name> 4`).
-  // Creatures (owner's list, 2026-11-01): feral ghouls and mirelurks are infestations
+  // Creatures: feral ghouls and mirelurks are infestations
   // (doctrine in balance.json), deathclaws roam (the centre moves), the Forged burn.
   "zones": [
     {"id": "corvega",   "faction": "raiders",      "center": [-34808, 32128], "radius": 18000, "strength": 4},
@@ -20,7 +20,7 @@
     {"id": "wildwood",        "faction": "ghouls", "center": [-11694, 67820],  "radius": 5000,  "strength": 2, "name": "Wildwood Cemetery", "location": "Fallout4.esm|0x0003757B"},
     {"id": "mass_pike",       "faction": "ghouls", "center": [-17500, -32850], "radius": 13000, "strength": 3, "name": "Mass Pike Tunnel", "location": "Fallout4.esm|0x0007D930"},
     {"id": "kendall",         "faction": "ghouls", "center": [-15165, 9908],   "radius": 5000,  "strength": 3, "name": "Kendall Hospital", "location": "Fallout4.esm|0x0019D3F8"},
-    {"id": "mass_bay",        "faction": "gunners", "center": [19286, -26527], "radius": 5000,  "strength": 3, "name": "Mass Bay Medical Center", "location": "Fallout4.esm|0x0019D3EB"},
+    {"id": "mass_bay",        "faction": "supermutants", "center": [19286, -26527], "radius": 5000,  "strength": 3, "name": "Mass Bay Medical Center", "location": "Fallout4.esm|0x0019D3EB"},
     {"id": "revere_ghouls",   "faction": "ghouls", "center": [57613, 29378],   "radius": 6000,  "strength": 2, "name": "Revere Beach Station", "location": "Fallout4.esm|0x00062507"},
     {"id": "national_guard",  "faction": "ghouls", "center": [39114, 39581],   "radius": 6000,  "strength": 3, "name": "National Guard Training Yard", "location": "Fallout4.esm|0x000533A8"},
     {"id": "croup_manor",     "faction": "ghouls", "center": [91189, 37248],   "radius": 5000,  "strength": 3, "name": "Croup Manor", "location": "Fallout4.esm|0x0003C0FE"},
@@ -41,6 +41,14 @@
     {"id": "deathclaws",      "faction": "deathclaws", "center": [-60286, 72978], "radius": 6000, "strength": 5, "name": "Deathclaw"},
 
     // The Forged (Saugus Ironworks): raiders with fire weapons.
-    {"id": "forged",          "faction": "forged", "center": [54454, 59023], "radius": 9000, "strength": 4}
+    {"id": "forged",          "faction": "forged", "center": [54454, 59023], "radius": 9000, "strength": 4},
+
+    // Super mutants (the game's own strongholds). New sectors go at the end: the
+    // Controller keeps per-sector arrays by index.
+    {"id": "trinity_tower",   "faction": "supermutants", "center": [3739, -24264],  "radius": 6000, "strength": 4, "name": "Trinity Tower", "location": "Fallout4.esm|0x0001DAF7"},
+    {"id": "fiddlers_green",  "faction": "supermutants", "center": [-76395, -295],  "radius": 5000, "strength": 3, "name": "Fiddler's Green Trailer Estates", "location": "Fallout4.esm|0x00211741"},
+    {"id": "weston_water",    "faction": "supermutants", "center": [-61251, -1831], "radius": 5000, "strength": 3, "name": "Weston Water Treatment Plant", "location": "Fallout4.esm|0x000482CB"},
+    {"id": "revere_satellite","faction": "supermutants", "center": [51642, 37536],  "radius": 5000, "strength": 3, "name": "Revere Satellite Array", "location": "Fallout4.esm|0x0005DEDE"},
+    {"id": "breakheart_banks","faction": "supermutants", "center": [36038, 77692],  "radius": 5000, "strength": 3, "name": "Breakheart Banks", "location": "Fallout4.esm|0x0002B97F"}
   ]
 }

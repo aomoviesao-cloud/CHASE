@@ -62,7 +62,7 @@ int DEST_CHOSEN_ALIAS = 10 Const
 ; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
 ; quest never picks those up, so an older save restarts the quest once on load
 ; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
-int Property QUEST_VERSION = 7 AutoReadOnly  ; 7: CK part M (BarricadeSpot 20, Barricaders 21 with DPLC_HoldBarricade); 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
+int Property QUEST_VERSION = 8 AutoReadOnly  ; 8: CK part P (DPLC_CheckpointMenu property); 7: CK part M (BarricadeSpot 20, Barricaders 21 with DPLC_HoldBarricade); 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
 int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
 
 int EVENT_AMBUSH = 1 Const
@@ -237,7 +237,7 @@ Function Boot()
     StartTimer(TickSeconds, TickTimer)
 EndFunction
 
-; Owner's decision 2026-11-07: Gunners Plaza is the Gunners' main base, unless Sim
+; Gunners Plaza is the Gunners' main base, unless Sim
 ; Settlements 2 Chapter 2 or later is installed (that mod uses the place). A sector
 ; with "skipWith": "Plugin.esm" (that plugin loaded) or "Plugin.esm|0xID" (that
 ; record loaded) in zones.json is left out; checked on every load, so adding or
@@ -756,7 +756,7 @@ Function HideMarchers()
 EndFunction
 
 ; ---------------------------------------------------------------- held sectors in 3D
-; Owner's decision 2026-11-11: a sector we hold looks held. When the player comes
+; A sector we hold looks held. When the player comes
 ; within HELD_SHOW of its lair (else its centre) and it has a garrison, up to HELD_MAX
 ; of those Minutemen stand there around a small camp (a flag, two sandbag walls; the
 ; checkpoint pieces). All deleted when he is HELD_HIDE away, or on load.
@@ -893,7 +893,7 @@ Function HideHeld()
 EndFunction
 
 ; ---------------------------------------------------------------- battles in 3D
-; Owner's decision 2026-11-06: an army that arrived fights in 3D when the player is
+; An army that arrived fights in 3D when the player is
 ; there. While he is near (BATTLE3D_TAKE) an assault, raid, attack on a post or feint
 ; is taken out of the rounds: our Minutemen come in from his side, the enemy stands at
 ; the target (up to BATTLE3D_MAX each, the losses scaled to the real numbers), both
@@ -914,7 +914,7 @@ bool Enemy3DBroken = false
 float Battle3DOurSide = 0.0  ; heading from the target to where our men came in
 ObjectReference Battle3DMarker
 
-; Plans in 3D (owner's decision 2026-11-11). Each plan places the men its own way and
+; Plans in 3D. Each plan places the men its own way and
 ; runs in timed phases (real seconds since the battle was taken). An enemy that has
 ; seen the plan often (BattlePlanInfo familiarity, or a trick that backfires) is
 ; READY: it answers the plan (a flank guard, an alert camp, no chase).
@@ -1050,7 +1050,7 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     Battle3DEnemy = afState[4]
     Our3DBroken = false
     Enemy3DBroken = false
-    int cap = DPLC:Plugin.Battle3DMax()  ; balance.json battle3DMax (owner: as big as the PC takes)
+    int cap = DPLC:Plugin.Battle3DMax()  ; balance.json battle3DMax (as big as the PC takes)
     if cap < 4
         cap = BATTLE3D_MAX
     endif
@@ -1305,6 +1305,9 @@ Function StartFighting(Actor[] akWho, Actor[] akAgainst)
         if a && !a.IsDead()
             if a.GetValue(temper) < 1.0
                 a.SetValue(temper, 1.0)  ; back from a feigned or ordered fall-back
+                if a.GetValue(Game.GetConfidenceAV()) < 1.0
+                    a.SetValue(Game.GetConfidenceAV(), 3.0)  ; brave again
+                endif
             endif
             Actor foe = akAgainst[k % akAgainst.Length]
             if foe && !foe.IsDead()
@@ -1401,6 +1404,7 @@ bool Function RunPlan3D(Actor akPlayer)
             Debug.Notification("We fall back. They give chase!")
         endif
     elseif Battle3DPlan == PLAN_FEINT && Battle3DPhase == 1
+        KeepFallingBack(Our3D)
         bool turn = since > FEINT_BACK + FEINT_TURN
         if !turn && !Battle3DReady && Reserve3D.Length > 0 && Reserve3D[0]
             int k = 0
@@ -1445,27 +1449,53 @@ Function FallBack(Actor[] akGroup, float afSide, float afDistance)
         goal.SetPosition(Battle3DMarker.GetPositionX() + afDistance * Math.Sin(afSide), Battle3DMarker.GetPositionY() + afDistance * Math.Cos(afSide), Battle3DMarker.GetPositionZ())
         goal.MoveToNearestNavmeshLocation()
     endif
-    ActorValue temper = Game.GetAggressionAV()
-    Var[] args = new Var[2]
-    args[0] = goal
-    args[1] = 1.0
-    int k = 0
-    while k < akGroup.Length
-        Actor a = akGroup[k]
-        if a && !a.IsDead()
-            a.SetValue(temper, 0.0)
-            a.StopCombat()
-            if goal
-                a.CallFunctionNoWait("PathToReference", args)
-            endif
-        endif
-        k += 1
-    endwhile
+    FallBackGoal = goal
+    WalkBack(akGroup)
     if goal
         if !FallBackGoals
             FallBackGoals = new ObjectReference[0]
         endif
         FallBackGoals.Add(goal)
+    endif
+EndFunction
+
+; Seen in game 2026-11-12: a feint went on fighting. Only unaggressive, the men were
+; shot at, fought back and never walked. Now they are cowardly too (they run from
+; fire instead of answering it) and the walk is given again every tick while the
+; fall-back lasts (KeepFallingBack); StartFighting makes them brave again.
+ObjectReference FallBackGoal
+Function WalkBack(Actor[] akGroup)
+    Var[] args = new Var[2]
+    args[0] = FallBackGoal
+    args[1] = 1.0
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !a.IsDead()
+            a.SetValue(Game.GetAggressionAV(), 0.0)
+            a.SetValue(Game.GetConfidenceAV(), 0.0)
+            a.StopCombat()
+            if FallBackGoal
+                a.CallFunctionNoWait("PathToReference", args)
+            endif
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+; Those of akGroup caught in a fight on the way back walk on.
+Function KeepFallingBack(Actor[] akGroup)
+    Actor[] caught = new Actor[0]
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !a.IsDead() && a.IsInCombat()
+            caught.Add(a)
+        endif
+        k += 1
+    endwhile
+    if caught.Length > 0
+        WalkBack(caught)
     endif
 EndFunction
 
@@ -1608,7 +1638,7 @@ Function ClearDead3D(Actor akPlayer)
 EndFunction
 
 ; ---------------------------------------------------------------- morale in 3D
-; docs/PHASE2_DESIGN.md "Smarter enemies in 3D": attackers come from out of sight on
+; Smarter enemies in 3D: attackers come from out of sight on
 ; their sector's side and are told to attack; Gunners come in a squad with a leader
 ; (LvlGunnerBoss), a marksman and riflemen, and the leader radios a second wave once
 ; half the first is down. A group breaks when half of it is dead, or (Gunners) its
@@ -1637,7 +1667,7 @@ int Function AliveIn(Actor[] akGroup)
 EndFunction
 
 ; ---------------------------------------------------------------- captives (2026-11-12)
-; Owner's decision 2026-11-12: raiders kneeling in fear were shot by our men, even
+; Raiders kneeling in fear were shot by our men, even
 ; after they stopped fighting. Now Gunners, raiders and the Forged give up instead:
 ; when their group breaks, those near the fight; when we win, all still alive near
 ; it, the game's own (vanilla) ones too, so nobody is left to hunt down. They stop,
@@ -1648,6 +1678,8 @@ EndFunction
 float CAPTIVE_RANGE = 5000.0 Const  ; the whole of a sector like Mass Bay (radius 5000)
 Actor[] CaptivesOurs     ; spawned by the mod
 Actor[] CaptivesVanilla  ; the game's own
+bool CaptivesReady = false
+Faction CaptivesFaction  ; the game's faction that the game's own captives leave
 ObjectReference CaptivesAt
 
 bool Function TakesCaptives(string asFaction)
@@ -1656,9 +1688,10 @@ EndFunction
 
 ; Seen 2026-11-12: the game crashed at Mass Bay right after 14 of the game's own
 ; Gunners were found to give up (as before with sweeps that killed the game's own
-; ghouls). The game's own are now only calmed (no faction or restraint changes) and
-; taken away (disabled) one at a time once out of the player's sight; each step is
-; written to DPLC.log first, so a crash names the actor.
+; ghouls). The game's own now give up one per tick in CheckCaptives (they leave only
+; the battle's faction, not all of them, and stand restrained), then are taken away
+; (disabled) once out of the player's sight; each step is written to DPLC.log first,
+; so a crash names the actor.
 bool Function GiveUp(Actor akWho, bool abOurs)
     if !akWho || akWho.IsDead()
         return false
@@ -1682,9 +1715,10 @@ int Function TakeCaptives(bool abAll, bool abVanilla)
     if !TakesCaptives(Battle3DFaction) || !Battle3DMarker
         return 0
     endif
-    if !CaptivesOurs
+    if !CaptivesReady  ; an empty array tests false, so a flag
         CaptivesOurs = new Actor[0]
         CaptivesVanilla = new Actor[0]
+        CaptivesReady = true
     endif
     float reach = 1500.0
     if abAll
@@ -1702,6 +1736,7 @@ int Function TakeCaptives(bool abAll, bool abVanilla)
     endwhile
     if abVanilla
         Faction who = Game.GetFormFromFile(FactionFormOf(Battle3DFaction), "Fallout4.esm") as Faction
+        CaptivesFaction = who
         if who
             Actor[] vanilla = DPLC:Plugin.SweepTargetsNear(Battle3DMarker.GetPositionX(), Battle3DMarker.GetPositionY(), CAPTIVE_RANGE, who)
             DPLC:Plugin.NoteDiagnostic("Captives found: " + vanilla.Length)  ; the list reached Papyrus
@@ -1735,7 +1770,7 @@ EndFunction
 
 ; Led off once the player is away.
 Function CheckCaptives(Actor akPlayer)
-    if !CaptivesOurs || (CaptivesOurs.Length == 0 && CaptivesVanilla.Length == 0)
+    if !CaptivesReady || (CaptivesOurs.Length == 0 && CaptivesVanilla.Length == 0)
         return
     endif
     ; The game's own: one per tick, calmed, then taken away once out of sight.
@@ -1745,11 +1780,16 @@ Function CheckCaptives(Actor akPlayer)
         Actor a = CaptivesVanilla[v]
         if a && !a.IsDisabled() && !a.IsDead()
             stepped = true
-            if a.GetValue(Game.GetAggressionAV()) > 0.0
+            if a.GetValue(Game.GetAggressionAV()) > 0.0  ; not yet given up
                 DPLC:Plugin.NoteDiagnostic("Captive calm: " + a.GetFormID())
                 a.SetValue(Game.GetAggressionAV(), 0.0)
                 a.SetValue(Game.GetConfidenceAV(), 0.0)
+                if CaptivesFaction
+                    a.RemoveFromFaction(CaptivesFaction)  ; only the battle's faction
+                endif
                 a.StopCombat()
+                a.SetRestrained(true)
+                StopFighting(Our3D)
             elseif !akPlayer.HasDetectionLOS(a) || akPlayer.GetDistance(a) > PLACE_SHOW
                 DPLC:Plugin.NoteDiagnostic("Captive away: " + a.GetFormID())
                 a.Disable()
@@ -2198,7 +2238,7 @@ Function ReturnSettlers(int aiConvoy, bool abRaided)
 EndFunction
 
 ; ---------------------------------------------------------------- war layer
-; docs/PHASE2_DESIGN.md. Leaving a lair the game marks as cleared takes its sector
+; Leaving a lair the game marks as cleared takes its sector
 ; for good; finding the lair respawned (no longer cleared) while we hold it is the
 ; enemy's counterattack.
 Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLoc)
@@ -2211,7 +2251,7 @@ Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLo
     if akNewLoc && !akNewLoc.IsCleared()
         string lair = LairAtLocation(akNewLoc)
         if lair != "" && DPLC:Plugin.LairHeld(lair)
-            ; Owner's decision 2026-11-11: our garrison keeps it clear (the respawned
+            ; Our garrison keeps it clear (the respawned
             ; generic enemies are swept); an empty lair is retaken (ZoneAttacked event).
             if DPLC:Plugin.LairFoundRespawned(lair) == 1
                 Debug.Notification("Our garrison at " + DPLC:Plugin.NodeName(lair) + " cleared out stragglers.")
@@ -2220,7 +2260,7 @@ Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLo
     endif
 EndEvent
 
-; War layer 2 events (owner's decisions 2026-11-11). System text; the writer may
+; War layer 2 events. System text; the writer may
 ; replace it later.
 Function OnWar2Event(int i, int aiType)
     string note = DPLC:Plugin.EventNote(i)
@@ -2415,7 +2455,7 @@ Function OnZoneAttacked(int i, int aiZone, string asName)
 EndFunction
 
 ; ---------------------------------------------------------------- settlements
-; Owner's decision 2026-10-31: a settlement that falls is occupied in our system only.
+; A settlement that falls is occupied in our system only.
 ; The workshop keeps its owner and its settlers; it gives no recruits, sends and takes
 ; no convoys and feeds no one until an assault (holotape) or the player frees it.
 ; Placeholder texts until the writer's.
@@ -2458,7 +2498,7 @@ Function OnSettlementEvent(int i, int aiType)
 EndFunction
 
 ; ---------------------------------------------------------------- guns
-; Owner's decision 2026-11-01: the guns need shells (SHELL_STEEL steel each, at the
+; The guns need shells (SHELL_STEEL steel each, at the
 ; artillery node's workbench), reload after each shot and want a spotter; the player
 ; is told every time they fire and why they cannot (holotape order screen, Sectors).
 ObjectReference Function GunsWorkbench()
@@ -2496,7 +2536,7 @@ Function OnArtilleryFired(int i)
     Debug.Notification("Castle guns fired near " + place + ". Shells left: " + left + ".")
 EndFunction
 
-; Owner's decision 2026-10-31: a crushed uprising is punished hard (uprisings are
+; A crushed uprising is punished hard (uprisings are
 ; battles in rounds the player may join in 3D; see StartOccupierFight). REPRISAL_MIN to
 ; REPRISAL_MAX generic settlers die (never unique, essential, companions or the
 ; player's followers); the workshop's own OnDeath handling removes them.
@@ -2797,7 +2837,7 @@ EndFunction
 ; Liberating in person: walking into an occupied settlement brings its occupiers out
 ; around the workbench (spawned, deleted afterwards). All dead = liberated; leaving
 ; early counts the dead as a share of the occupiers.
-; Package A (owner's decision 2026-10-31): during the fight the settlers are locked
+; Package A: during the fight the settlers are locked
 ; up (disabled) and the turrets are off (unconscious; disabled if that fails), until
 ; the fight ends either way. Once half the occupiers are dead the settlers may break
 ; out and join in: BREAKOUT_BASE + (Happiness - 50) / 100, + BREAKOUT_MINUTEMEN when
@@ -3061,7 +3101,7 @@ Function RollBreakout()
 EndFunction
 
 ; ---------------------------------------------------------------- lair sweep
-; Owner's decision 2026-10-31: a lair taken by an ordered assault while the player was
+; A lair taken by an ordered assault while the player was
 ; away is found with its generic enemies dead. Named, unique, essential and quest
 ; actors are left alone. While a lair waits for its sweep, every tick kills whichever
 ; of its generic enemies are loaded, exactly as DPLC:Debug.Sweep does (seen working).
@@ -3228,7 +3268,7 @@ bool Function IsCreatureFaction(string asFaction)
 EndFunction
 
 ; ---------------------------------------------------------------- holotape orders
-; Owner's decisions 2026-10-31 (docs/PHASE2_DESIGN.md "Holotape"): holotape only; the
+; Holotape only; the
 ; target starts at the nearest and "Next target" cycles, each choice moving a quest
 ; marker (objective 40) so the Pip-Boy map shows it; troops by presets; a confirm
 ; menu with C.H.A.S.E.'s win estimate before anything is sent. Plain system text:
@@ -3249,7 +3289,7 @@ int PLAN_COUNT = 9 Const
 bool HolotapeGiven = false
 
 ; The holotape's menu items (fragments call DPLC:HoloMenu.Run(page, item)). Pages:
-; 0 main, 1 orders, 2 battles, 3 reports; items are numbered as in docs/CK_SETUP.md C4.
+; 0 main, 1 orders, 2 battles, 3 reports; items are numbered as in the holotape.
 Function HoloRun(int aiPage, int aiItem)
     int id = aiItem
     if aiPage == 1
@@ -3261,7 +3301,7 @@ Function HoloRun(int aiPage, int aiItem)
     elseif aiPage == 4
         id += 49
     elseif aiPage == 5
-        HoloOrderPage(aiItem)  ; CK part J: the one-page order (owner's decision 2026-11-11)
+        HoloOrderPage(aiItem)  ; CK part J: the one-page order
         return
     elseif aiPage == 6
         HoloBattlePage(aiItem)
@@ -3344,7 +3384,7 @@ Function HoloRun(int aiPage, int aiItem)
 EndFunction
 
 ; ---------------------------------------------------------------- one-page orders (CK part J)
-; Owner's decision 2026-11-11 (testers found the holotape confusing): one Order page
+; One Order page
 ; and one Battle page where every button shows the whole page again, with back and
 ; forward on targets, plans and battles, the field commander on the page, troops by
 ; 5, and a garrison menu that sets any number. Page 5 = Order, page 6 = Battle,
@@ -3545,7 +3585,7 @@ int GarrisonIndex = 0
 
 Function HoloGarrisons()
     if !DPLC_GarrisonMenu
-        Debug.MessageBox("C.H.A.S.E.: the garrison menu needs CK part J (docs/CK_SETUP.md).")
+        Debug.MessageBox("C.H.A.S.E.: the garrison menu is missing from DPLC.esp.")
         return
     endif
     bool done = false
@@ -3606,7 +3646,7 @@ Function HoloGarrisons()
 EndFunction
 
 ; ---------------------------------------------------------------- Command page (CK part K)
-; Owner's decisions 2026-11-11: the General delegates and runs spies. Page 7:
+; The General delegates and runs spies. Page 7:
 ; 1 morning report, 2 named soldiers, 3 army and arsenal, 4 front commander stance,
 ; 5 automatic garrisons on/off, 6 spy mission (next kind), 7 spy target (next),
 ; 8 send the agent.
@@ -3682,7 +3722,7 @@ Function HoloCommandPage(int aiItem)
 EndFunction
 
 ; ---------------------------------------------------------------- quartermaster
-; Owner's decision 2026-11-11: the General does not haul crates. Every tick; the plugin
+; The General does not haul crates. Every tick; the plugin
 ; names the settlements whose run to the arsenal is due (about every two days). Each
 ; packs the food, water and aid in its workbench above the share kept at home and
 ; sends it with a small escort; the run can be ambushed like any convoy.
@@ -3802,7 +3842,7 @@ Function ShowSpyOrder(string asNote)
 EndFunction
 
 ; ---------------------------------------------------------------- rear camps (3D)
-; Owner's decision 2026-11-11: a big front has a real rear. Near a crossroads in a
+; A big front has a real rear. Near a crossroads in a
 ; frontline sector we hold, a camp (tents, flag, sandbags, two Minutemen); near one
 ; in an organized enemy sector next to our ground (Gunners), their camp with guards
 ; (a target). Up to one camp at a time, near the player; deleted when he is far.
@@ -3914,9 +3954,9 @@ Function HideCamp()
 EndFunction
 
 ; ---------------------------------------------------------------- sites in 3D (2026-11-12)
-; Owner's decisions 2026-11-12: every place has a role (data/DPLC/sites.json) and
+; Every place has a role (data/DPLC/sites.json) and
 ; develops while its ground is held. Near a developed site, outdoors, its look goes up:
-; the owner's own layout (sites.json "pieces") if there is one, else one by role and
+; the hand-made layout (sites.json "pieces") if there is one, else one by role and
 ; stage from vanilla pieces, with people (settlers, soldiers, or the enemy's guards).
 ; One site at a time near the player, all deleted when he leaves or the site changes.
 float PLACE_SHOW = 3500.0 Const
@@ -4135,7 +4175,7 @@ Function HidePlace()
 EndFunction
 
 ; ---------------------------------------------------------------- disguised agent (3D)
-; Owner's decision 2026-11-11: our agent wears their colours. While a mission runs in
+; Our agent wears their colours. While a mission runs in
 ; an enemy sector and the player comes near its lair, one of them stands there who
 ; is ours: their model, never hostile to the player (aggression 0), wearing a vanilla
 ; Minuteman hat as the sign. A marker on him would need a quest alias (later).
@@ -4167,7 +4207,7 @@ Function CheckDisguisedAgent()
                 if one.Length > 0
                     AgentActor = one[0]
                     AgentActor.SetValue(Game.GetAggressionAV(), 0.0)
-                    ; Owner and artist 2026-11-11: the sign is a vanilla item, the
+                    ; The sign is a vanilla item, the
                     ; Minuteman hat, on top of their uniform (kept on, not dropped).
                     Armor sign = Game.GetFormFromFile(AGENT_SIGN, "Fallout4.esm") as Armor
                     if sign
@@ -4185,7 +4225,7 @@ Function CheckDisguisedAgent()
 EndFunction
 
 ; ---------------------------------------------------------------- settlers' barricade (3D)
-; Owner's decision 2026-11-11: in an uprising the settlers throw up a barricade
+; In an uprising the settlers throw up a barricade
 ; facing the occupiers' side, stay behind it and fire from it, and charge out when
 ; they see we are winning (three quarters of the occupiers down). Pieces from the
 ; game (barricades, sandbags); deleted when the fight ends. With CK part M the
@@ -4315,7 +4355,7 @@ Function LowerBarricade()
 EndFunction
 
 ; ---------------------------------------------------------------- chosen and automatic checkpoints
-; Owner's decisions 2026-11-01 (docs/PHASE2_DESIGN.md "Automatic checkpoints"): the
+; The
 ; player picks a chokepoint on the holotape and orders it from anywhere, or C.H.A.S.E.
 ; builds by itself (switch, off on a new install). Either way one of the nearest owned
 ; settlements pays from its workbench (components inside junk count) and a
@@ -4342,7 +4382,7 @@ int Function PooledCount(string[] asSuppliers, Component akPart)
     return total
 EndFunction
 
-; The materials are pooled from the 5 nearest owned settlements (owner's choice): the
+; The materials are pooled from the 5 nearest owned settlements: the
 ; convoy leaves from the nearest one. Returns it, or "" if together they lack any.
 string Function CheckpointPayer(string asSite, int aiTier = -1)
     int tier = aiTier
@@ -4467,7 +4507,7 @@ Function CheckAutoCheckpoint()
     endif
 EndFunction
 
-; Owner's decision 2026-11-12: any size may be chosen (advice and a warning, no
+; Any size may be chosen (advice and a warning, no
 ; minimum). -1 = the size the danger advises. Checkpoints menu item 6 (CK part O).
 int ChosenTier = -1
 
@@ -4491,7 +4531,7 @@ Function HoloNextTier()
     endif
 EndFunction
 
-; Owner's decision 2026-11-12: "Establish checkpoint here" anywhere on a road. The spot
+; "Establish checkpoint here" anywhere on a road. The spot
 ; becomes the chosen site (a node is added on the road if none is near); then choose
 ; the size and build it from the Checkpoints menu, by convoy like any other.
 Function HoloCheckpointHere()
@@ -4514,7 +4554,7 @@ Function HoloCheckpointHere()
         Debug.Notification("Site marked. Checkpoints menu: Size, then Build.")
         return
     endif
-    ; Owner's request 2026-11-12: confirm and pick the size right here, no more menus.
+    ; Confirm and pick the size right here, no more menus.
     float[] at = DPLC:Plugin.NodePosition(node)
     Location loc = NodeLocation(node)
     if !loc && at.Length >= 2
@@ -4741,7 +4781,7 @@ Function SpawnCheckpointSet(string asNode)
     int i = 0
     while i < pieces
         int p = 7 + i * 6
-        int formId = plan[p + 4] as int  ; this slot's variant at this site, in the owner's look
+        int formId = plan[p + 4] as int  ; this slot's variant at this site, in the look
         Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
         if base && plan[p] > 0.5
             MoveCursor(plan[p + 1], plan[p + 2], z)
@@ -4836,7 +4876,7 @@ bool Function SetSoldiersDead()
 EndFunction
 
 ; ---------------------------------------------------------------- distant battles
-; Owner's decision 2026-11-01: battles under way off-screen are seen and heard. Toward
+; Battles under way off-screen are seen and heard. Toward
 ; the nearest one: shell bursts in the sky (high enough to hurt nobody), a smoke
 ; column on the ground, now and then vertibirds flying that way (static models kept
 ; far from the player and deleted before he can see their rotors stand still). Gunner
@@ -4982,7 +5022,7 @@ Function CheckDistantBattle()
         DPLC:Plugin.NoteDiagnostic("Distant battle effects: battle " + (dist as int) + " away, shown " + (show as int) + " out")
     endif
     ; Shell bursts in the sky over there: seen and heard, harmless at this height.
-    ; Owner 2026-11-11: the big artillery burst alone looked like a mini nuke; now a mix.
+    ; The big artillery burst alone looked like a mini nuke; now a mix.
     ; Fewer since 2026-11-12 (FPS).
     if Utility.RandomFloat() < 0.3
         float[] at = TowardBattle(player, battle[0], battle[1], show + Utility.RandomFloat(0.0, 800.0), Utility.RandomFloat(-1200.0, 1200.0))
@@ -5099,7 +5139,7 @@ Function ClearDistantBattle()
     endif
 EndFunction
 
-; Blowing up our own posts (owner's decision 2026-11-01): pick one (nearest first, the
+; Blowing up our own posts: pick one (nearest first, the
 ; marker follows), then blow it up. During a raid the defenders fall back in order.
 string[] OwnPostIds
 int OwnPostIndex = 0
@@ -5184,7 +5224,7 @@ Function HoloNextTarget()
     ShowOrder()
 EndFunction
 
-; Only the plans that suit the kind of order (owner's decision 2026-11-01).
+; Only the plans that suit the kind of order.
 Function HoloNextPlan()
     int[] plans = DPLC:Plugin.OrderPlans(OrderKind)
     if plans.Length == 0
@@ -5362,8 +5402,8 @@ Function HoloSend()
             return  ; Cancel
         endif
     endif
-    ; The army marches from the nearest settlement and fights on arrival (owner's
-    ; decision 2026-11-06); the target marker stays so the player can meet it there.
+    ; The army marches from the nearest settlement and fights on arrival;
+    ; the target marker stays so the player can meet it there.
     int id = DPLC:Plugin.StartMarch(OrderKind, target, troops, 0.0, OrderPlan)
     if id == 0
         Debug.MessageBox("C.H.A.S.E.: order refused.")
@@ -5396,7 +5436,7 @@ Function MarkOrderTarget()
     if !ref && !OrderOnNode()
         ; Seen in game 2026-11-08: the game's own Location map marker (native
         ; LocationMarker) crashed the game or pointed elsewhere on 1.11.240. Our own
-        ; marker goes on the sector's lair, else its centre (owner: still dynamic).
+        ; marker goes on the sector's lair, else its centre (still dynamic).
         ref = PlaceOrderMarker(ZoneTargetPoint(DPLC:Plugin.FindZone(target)))
     endif
     ShowMarker(ref, loc)
@@ -5438,7 +5478,7 @@ ObjectReference Function PlaceOrderMarker(float[] afPos)
     return OrderMarker
 EndFunction
 
-; Owner's request 2026-11-11: show where our armies are, apart from the target marker
+; Show where our armies are, apart from the target marker
 ; (one marker on the army named after the target was read as "the target is here").
 ; Up to 3 armies on the march each get a marker of objective 50 "Our army on the
 ; march" that follows the column every tick; it goes when the army arrives. Needs CK
@@ -5721,7 +5761,7 @@ Function UpdateRecruitment()
 EndFunction
 
 ; ---------------------------------------------------------------- quest factions
-; Read only, from quests and faction hostility (docs/PHASE2_DESIGN.md, round 4).
+; Read only, from quests and faction hostility.
 int STANDING_ABSENT = 0 Const
 int STANDING_FRIENDLY = 1 Const
 int STANDING_NEUTRAL = 2 Const

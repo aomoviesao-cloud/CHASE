@@ -9,8 +9,7 @@ In game the system is presented as C.H.A.S.E., a pre-war Army field manual on a
 holotape. Its text is written by a hired writer, not generated.
 
 **Status:** in development. Targets Fallout 4 Anniversary Edition 1.11.x with F4SE
-0.7.x (Address Library). Parts of it have been verified in game; the current state of
-each feature is kept in [`docs/PHASE2_DESIGN.md`](docs/PHASE2_DESIGN.md) ("Status").
+0.7.x (Address Library). Parts of it have been verified in game.
 
 ## Design
 
@@ -76,7 +75,7 @@ garrisons and a quartermaster let the player delegate.
 | `papyrus/` | Papyrus sources; the native interface is `DPLC:Plugin` |
 | `esp/` | Backup of `DPLC.esp` (made in the Creation Kit) and its compiled fragments |
 | `data/DPLC/` | `roads.json`, `zones.json`, `balance.json`, `names.json` and placement data |
-| `docs/` | Design documents, Creation Kit setup, test levels, holotape text |
+| `docs/` | Design documents, test levels, holotape text |
 | `tools/` | Scripts that read `Fallout4.esm` to extract map markers and placement data |
 
 ## Building
@@ -93,8 +92,7 @@ cmake --build core/build --config Release
 `dplc_cli` validates the data files and prints the terminal reports, so changes to
 roads or balance values can be checked without starting the game.
 
-The DLL and Papyrus scripts: see [`plugin/README.md`](plugin/README.md). Creation Kit
-steps: [`docs/CK_SETUP.md`](docs/CK_SETUP.md). Test procedure:
+The DLL and Papyrus scripts: see [`plugin/README.md`](plugin/README.md). Test procedure:
 [`docs/TESTING.md`](docs/TESTING.md).
 
 ## Compatibility
@@ -109,6 +107,5 @@ the save file.
 ## Documentation
 
 - [`docs/DESIGN.md`](docs/DESIGN.md): architecture and phases
-- [`docs/PHASE2_DESIGN.md`](docs/PHASE2_DESIGN.md): the war layer, decisions and status
 - [`docs/SOS_HOLD_TIME.md`](docs/SOS_HOLD_TIME.md): how long a convoy holds under attack
 - [`docs/CHASE_TERMINAL.md`](docs/CHASE_TERMINAL.md): holotape text

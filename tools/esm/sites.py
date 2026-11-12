@@ -1,6 +1,5 @@
-"""Writes data/DPLC/sites.json: every Commonwealth map marker with a role for the war
-(owner's decision 2026-11-12, docs/PHASE2_DESIGN.md "Sites"). The role comes from the
-marker's kind (its map icon) and, for places whose lore says otherwise, from the
+"""Writes data/DPLC/sites.json: every Commonwealth map marker with a role for the war.
+The role comes from the marker's kind (its map icon) and, for places whose lore says otherwise, from the
 table below. Workshop settlements, faction homes and quest places get no role: they
 stay as the game made them. Interiors are never touched (markers stand outside).
 usage: sites.py <Fallout4.esm> <Fallout4_en.STRINGS> > data/DPLC/sites.json"""
@@ -144,7 +143,7 @@ for name, fid, (x, y, z), kind in sorted(markers, key=lambda m: (m[0], m[1])):
     sites.append(site)
 
 print('{')
-print('  // Written by tools/esm/sites.py from Fallout4.esm map markers (owner 2026-11-12).')
+print('  // Written by tools/esm/sites.py from Fallout4.esm map markers.')
 print('  // role: town, base, hospital, factory, foundry, depot, watch, none. Edit freely;')
 print('  // "pieces": [["0xFORM", x, y, rot], ...] lays a site out by hand (else automatic).')
 print('  "sites": [')

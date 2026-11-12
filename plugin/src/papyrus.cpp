@@ -250,7 +250,7 @@ std::int32_t AddCheckpoint(std::monostate, RE::BSFixedString a_node, float a_str
 }
 
 // Checkpoints the player picks from the holotape or C.H.A.S.E. builds by itself
-// (docs/PHASE2_DESIGN.md "Automatic checkpoints"); the game layer pays the materials.
+//; the game layer pays the materials.
 // Tiers by the site's danger (balance.json "checkpointTiers"); materials are
 // Fallout4.esm form ids: the workbench component and the scrap the convoy carries.
 std::int32_t SiteTier(std::monostate, RE::BSFixedString a_node) {
@@ -382,7 +382,7 @@ float CaptivesIn(std::monostate, std::int32_t a_zone) {
     return rt.Loaded() ? static_cast<float>(rt.Sim().captivesIn(a_zone)) : 0.0f;
 }
 
-// The owner's own layout for a site: [form, x, y, rot] repeated; empty = automatic.
+// The hand-made layout for a site: [form, x, y, rot] repeated; empty = automatic.
 std::vector<float> SitePieces(std::monostate, RE::BSFixedString a_id) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -510,7 +510,7 @@ std::optional<Footprint> FootprintOf(RE::TESObjectREFR* a_ref) {
 // road piece nearest to the node gives the spot and the heading; everything else
 // that stands there (buildings, trees, other mods' objects) is kept clear of.
 // Flattened: [x, y, z, heading, mirrored, pieces, spots], then per layout piece
-// [placed, x, y, heading, form, z] (the slot's variant for this site, in the owner's
+// [placed, x, y, heading, form, z] (the slot's variant for this site, in the
 // look; z raises it), then per spot [x, y] (the guards, then the Brahmin).
 // Main thread (bound non-threadsafe): it walks the loaded cells.
 std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, std::int32_t a_tier, bool a_building) {
@@ -1044,7 +1044,7 @@ std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
             static_cast<float>(b->ours()), static_cast<float>(b->enemy), static_cast<float>(b->hasPeople() ? b->morale : 100.0)};
 }
 
-// For the 3D battle (owner's decision 2026-11-11): [plan, planFactor, backfire 0/1,
+// For the 3D battle: [plan, planFactor, backfire 0/1,
 // artillery power, enemy familiarity 0..1]. Empty if the battle is gone.
 std::vector<float> BattlePlanInfo(std::monostate, std::int32_t a_battle) {
     auto& rt = Runtime::Get();
@@ -1088,7 +1088,7 @@ bool ResolveBattle3D(std::monostate, std::int32_t a_battle, float a_oursLost, fl
     return ok;
 }
 
-// ---- enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints")
+// ---- enemy checkpoints
 // "" ours, else the faction holding the post at the node ("" too if none).
 RE::BSFixedString CheckpointFaction(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
@@ -1210,7 +1210,7 @@ float ForecastOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_tar
         rt.Sim().forecastOrder(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan)));
 }
 
-// ---- guns and plans, told to the player (owner's decision 2026-11-01)
+// ---- guns and plans, told to the player
 void SetArtilleryShells(std::monostate, std::int32_t a_shells) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1344,7 +1344,7 @@ bool SetZoneModifier(std::monostate, RE::BSFixedString a_zone, float a_modifier)
 }
 
 // ------------------------------------------------------------- war layer
-// docs/PHASE2_DESIGN.md. Zones are addressed by index (events carry it).
+// Zones are addressed by index (events carry it).
 
 // The player cleared a lair: its sector is taken (ZoneTaken event). False if it was
 // already the player's or the lair feeds no sector.
@@ -1381,7 +1381,7 @@ bool LairHeld(std::monostate, RE::BSFixedString a_lair) {
     return z >= 0 && rt.Sim().threat().zones()[static_cast<std::size_t>(z)].playerHeld;
 }
 
-// Owner's decision 2026-11-11: a sector we hold shows its garrison in 3D. The nearest
+// A sector we hold shows its garrison in 3D. The nearest
 // held, garrisoned sector whose lair (else centre) is within a_range, -1 if none.
 std::int32_t HeldZoneNear(std::monostate, float a_x, float a_y, float a_range) {
     auto& rt = Runtime::Get();
@@ -1405,7 +1405,7 @@ std::int32_t HeldZoneNear(std::monostate, float a_x, float a_y, float a_range) {
     return best;
 }
 
-// ---- war layer 2 (owner's decisions 2026-11-11; core war2.cpp)
+// ---- war layer 2
 RE::BSFixedString DailyReportText(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1566,7 +1566,7 @@ std::vector<RE::BSFixedString> SoldiersInBattle(std::monostate, std::int32_t a_b
     return out;
 }
 
-// Owner's decision 2026-11-11: rear camps behind a big front. Node ids of crossroads
+// Rear camps behind a big front. Node ids of crossroads
 // in sectors we hold that are on the frontline (our rear camps), then "|", then
 // crossroads in organized enemy sectors next to our ground (their camps).
 std::vector<RE::BSFixedString> RearCampSites(std::monostate) {
@@ -1727,7 +1727,7 @@ bool ResolveZoneBattle(std::monostate, std::int32_t a_zone, bool a_won, float a_
 }
 
 // ------------------------------------------------------------- settlements
-// Occupied only in the simulation (owner's decision 2026-10-31): the workshop keeps
+// Occupied only in the simulation: the workshop keeps
 // its owner and settlers. Settlements are addressed by roads.json node id.
 
 bool SettlementOccupied(std::monostate, RE::BSFixedString a_node) {
@@ -1854,8 +1854,8 @@ float SettlementAttackers(std::monostate, RE::BSFixedString a_node) {
     return rt.Loaded() ? static_cast<float>(rt.Sim().settlementAttackers(a_node.c_str())) : 0.0f;
 }
 
-// Pip-Boy map: an occupied settlement reads "<Name> - OCCUPIED" (owner's decision
-// 2026-10-31). Settlement markers show the Location's name (with its population and
+// Pip-Boy map: an occupied settlement reads "<Name> - OCCUPIED".
+// Settlement markers show the Location's name (with its population and
 // happiness), so both the Location and the marker's own map data are renamed.
 // Assigned directly, never with TESFullName::SetFullName: that flags the form as
 // changed and the game would save the name for good. Not saved, so the Controller
@@ -1956,7 +1956,7 @@ bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, RE::TESObjectREFR* a_m
 
 // ------------------------------------------------------------- lair sweep
 // A lair taken by an ordered assault while the player was away: when he walks in,
-// its generic enemies are found dead (owner's decision 2026-10-31).
+// its generic enemies are found dead.
 
 bool LairNeedsSweep(std::monostate, RE::BSFixedString a_lair) {
     auto& rt = Runtime::Get();

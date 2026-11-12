@@ -81,7 +81,7 @@ task("dplc-package")
             cprint("${yellow}no compiled scripts${clear} (run `xmake dplc-papyrus` first)")
         end
 
-        -- The owner's own install keeps the esp loose (the CK edits it in Data); a
+        -- A local install keeps the esp loose (the CK edits it in Data); a
         -- player needs it in the archive, with the CK-compiled terminal fragments.
         local name = "DPLC-" .. project.version()
         if option.get("full") then

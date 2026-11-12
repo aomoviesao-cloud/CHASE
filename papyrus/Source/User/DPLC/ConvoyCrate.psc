@@ -46,7 +46,7 @@ int BUTTON_ESCORT = 2 Const    ; 6-button menu
 int BUTTON_GEAR = 3 Const
 int BUTTON_OPEN6 = 4 Const
 
-; Rank rule (owner's decision): the player commands only the troops of a faction he
+; Rank rule: the player commands only the troops of a faction he
 ; leads. Minutemen once General (Taking Independence stage 1000, as the game checks), synths after Nuclear Family
 ; (Director). Brotherhood and Railroad ranks command nobody. Settlers: everyone.
 int MIN02_TAKING_INDEPENDENCE = 0x0003A457 Const  ; stage 1000: the player is General

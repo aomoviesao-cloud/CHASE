@@ -15,7 +15,7 @@ Function Advance(float afGameDaysPassed) global native
 ;  -100 plugin data not loaded
 int Function Dispatch(string asLabel, string asOrigin, string asDestination, int aiCarrier, int aiCarrierCount, float afEscortPower, Form[] akItems, int[] aiCounts, float afEscortTroops = 0.0, float afEscortSynths = 0.0, float afMorale = 50.0) global native
 ; Escorts: gear power = weapon damage + armor rating per piece; escort power and
-; morale per docs/PHASE2_DESIGN.md (balance.json escort*, morale*); RecruitBonus =
+; morale per balance.json ( escort*, morale*); RecruitBonus =
 ; Minutemen progress 0..1. Synths: a separate pool, produced while SetSynthProduction.
 float Function GearPower(Form[] akItems, int[] aiCounts) global native
 float Function EscortPower(float afMinutemen, float afSynths, float afSettlers, float afSettlerGear, int aiPlayerLevel, float afProgressBonus, float afGear) global native
@@ -36,7 +36,7 @@ bool Function ResolveByPlayer(int aiConvoy, bool abWon, float afCargoSurvival) g
 float Function SetSOSDistance(int aiConvoy, float afDistance, float afTimeScale) global native
 
 int Function AddCheckpoint(string asNode, float afStrength, float afTroops = 0.0) global native  ; troops from the pool
-; Chosen and automatic checkpoints (docs/PHASE2_DESIGN.md "Automatic checkpoints").
+; Chosen and automatic checkpoints.
 ; Sites: unheld chokepoints, most dangerous first. Suppliers: the 5 nearest owned,
 ; unoccupied settlements (they pay the materials together). NextAutoCheckpoints: the
 ; sites C.H.A.S.E. may build on now, most dangerous first. Tiers by the site's
@@ -70,7 +70,7 @@ float[] Function SetPieceOffsets(int aiTier, bool abBuilding) global native
 float[] Function PlanCheckpointSet(string asNode, int aiTier, bool abBuilding) global native
 float[] Function CheckpointSetRanges() global native  ; [spawn, despawn]
 int Function CheckpointSoldier(string asFaction) global native  ; Fallout4.esm NPC form id ("" ours)
-; Enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints"). CheckpointStage,
+; Enemy checkpoints. CheckpointStage,
 ; CheckpointTierAt and CheckpointTroopsAt answer for theirs too.
 string Function CheckpointFaction(string asNode) global native  ; "" ours (or none), else e.g. "gunners"
 bool Function PostClearedByPlayer(string asNode) global native  ; its soldiers died in 3D: ours now
@@ -126,7 +126,7 @@ int Function LatestBattle() global native
 ; (target = occupied settlement node id). Targets come nearest to (afX, afY) first.
 string[] Function OrderTargets(int aiKind, float afX, float afY) global native  ; kinds: 0 assault, 1 raid, 2 liberation, 3 enemy post, 4 diversion
 int Function SendOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; battle id, 0 refused
-; Armies march (owner's decision 2026-11-06): the convoy id (> 0), -(battle id) if the
+; Armies march: the convoy id (> 0), -(battle id) if the
 ; battle started at once (no settlement to march from), 0 refused.
 int Function StartMarch(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native
 float Function MarchHoursLeft(int aiConvoy) global native  ; -1 none
@@ -215,7 +215,7 @@ int Function EventRound(int i) global native
 float[] Function EventBattleNumbers(int i) global native  ; [ours, enemy estimate, morale]
 bool Function RemoveCheckpoint(int aiCheckpoint) global native
 bool Function SetZoneModifier(string asZone, float afModifier) global native
-; War layer (docs/PHASE2_DESIGN.md). Sectors = zones, addressed by index.
+; War layer. Sectors = zones, addressed by index.
 bool Function LairCleared(string asLair, bool abDecisive = false) global native  ; takes its sector
 bool Function LairRespawned(string asLair) global native  ; held sector: counterattack now
 bool Function LairHeld(string asLair) global native

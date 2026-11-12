@@ -1,6 +1,6 @@
 #pragma once
-// Places of the Commonwealth and what they become in our hands or theirs (owner's
-// decisions 2026-11-12, docs/PHASE2_DESIGN.md "Sites"). Every map marker outdoors has a
+// Places of the Commonwealth and what they become in our hands or theirs.
+// Every map marker outdoors has a
 // role from its kind and lore (data/DPLC/sites.json, tools/esm/sites.py). Who holds a
 // site follows the War Map's provinces; a held site develops over time, dynamically
 // (safety, supply, upkeep), and is lost when the ground changes hands.
@@ -27,7 +27,7 @@ enum class SiteRole : std::uint8_t {
 const char* siteRoleName(SiteRole r);           // "town", "base", ...
 SiteRole siteRoleFromName(const std::string& s); // None if unknown
 
-// A piece the owner placed for a site in game (option C: curated layouts), relative
+// A piece placed by hand for a site in game (option C: curated layouts), relative
 // to the site's position: Fallout4.esm form, offset, heading.
 struct SitePiece {
     std::uint32_t form = 0;

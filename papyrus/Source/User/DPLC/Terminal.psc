@@ -1,6 +1,6 @@
 Scriptname DPLC:Terminal extends ObjectReference
 {Functions for the C.H.A.S.E. holotape's menu fragments (holotape only, no terminal
- furniture: owner's decision 2026-10-31). The page texts (Gen. Chase's manual) are
+ furniture). The page texts (Gen. Chase's manual) are
  authored in the Creation Kit; live data is shown with message boxes because holotape
  text cannot hold dynamic strings. See docs/CHASE_TERMINAL.md.}
 

@@ -69,4 +69,7 @@ private:
 
 void Log(const std::string& msg);
 
+// Writes the faulting module/offset and a probable stack to DPLC.log on a crash.
+void InstallCrashNote();
+
 }  // namespace dplc::plugin

@@ -48,7 +48,7 @@ void LogReport(const char* file, const ConfigReport& rep) {
 
 }  // namespace
 
-// Owner's decision 2026-11-11: the last runs are kept (DPLC-1.log is the run before
+// The last runs are kept (DPLC-1.log is the run before
 // this one, then DPLC-2.log, DPLC-3.log), so a log is not lost when the game is
 // started again before anyone read it.
 void Log(const std::string& msg) {

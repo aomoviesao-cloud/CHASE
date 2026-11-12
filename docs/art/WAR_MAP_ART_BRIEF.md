@@ -4,7 +4,7 @@ Hello! Thank you for helping. This sheet lists every image we need for the **War
 Map**. Please make **one PNG per image**; we put them together in the mod
 ourselves, so you never need to draw the full screen.
 
-## Game icons first (owner's decision 2026-11-11)
+## Game icons first
 
 The War Map uses Fallout 4's own art wherever the game already has it: the Pip-Boy
 world map as the base, and the game's map-marker and Pip-Boy icons for settlements,

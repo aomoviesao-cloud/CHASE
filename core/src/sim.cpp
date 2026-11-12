@@ -391,7 +391,7 @@ std::vector<std::string> LogisticsSim::checkpointSites() const {
             r.level = std::max(r.level, threat_.edgeIndex(e));
             r.memory += routeMemory(e);
         }
-        if (r.level > 0) rows.push_back(r);  // a post on quiet roads guards nothing (owner)
+        if (r.level > 0) rows.push_back(r);  // a post on quiet roads guards nothing
     }
     std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
         if (a.level != b.level) return a.level > b.level;
@@ -507,7 +507,7 @@ std::optional<CheckpointId> LogisticsSim::addEnemyPost(const std::string& nodeId
 // nearest the sector's heart. Tight: forward too (within frontlineGap of its
 // sectors), on the roads our convoys were hit on and nearest our settlements.
 bool LogisticsSim::buildEnemyPost(const std::string& faction, bool tight) {
-    // Owner 2026-11-12: they too put posts on a road, not only at crossroads (war4.cpp).
+    // They too put posts on a road, not only at crossroads (war4.cpp).
     if (rng_.chance(balance_.enemyRoadside) && buildRoadsidePost(faction, tight)) return true;
     const auto& zones = threat_.zones();
     NodeIndex best = kInvalidNode;
@@ -869,7 +869,7 @@ std::vector<std::string> LogisticsSim::nextAutoCheckpoints() {
 }
 
 // Automatic checkpoints whose roads have had no threat (before their own cover) for
-// Balance::autoCheckpointQuietDays are mothballed (owner's choice 2026-11-01): the post
+// Balance::autoCheckpointQuietDays are mothballed: the post
 // stands, the soldiers come home and it no longer counts toward the cap. When danger
 // comes back it is manned again at once, with no new materials, if the pool has the
 // soldiers and the cap allows.
@@ -1031,7 +1031,7 @@ bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
 void LogisticsSim::paySalvage(int zone) {
     const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
     const Doctrine& d = balance_.doctrine(z.faction);
-    // Owner's decision 2026-11-11: the stronger the sector, the more it held.
+    // The stronger the sector, the more it held.
     const double size = std::max(0.5, z.strength / 3.0);
     lastSalvage_ = {d.salvageWeapons * size, d.salvageSupplies * size, std::floor(d.captives * size), zone};
     addToArsenal(lastSalvage_.weapons, lastSalvage_.supplies);
@@ -1842,6 +1842,10 @@ void LogisticsSim::stepCaravan(Caravan& c, double dt) {
 void LogisticsSim::applyAttrition(Caravan& c, double rate, double dt) {
     if (rate <= 0.0 || dt <= 0.0) return;
     const double fraction = 1.0 - std::pow(1.0 - std::min(rate, 1.0), dt);
+    if (c.march && c.escortTroops > 0.0) {  // men lost on the way are gone for good
+        const double share = 1.0 - std::pow(1.0 - std::min(rate * balance_.marchAttrition, 1.0), dt);
+        c.escortTroops *= 1.0 - share;
+    }
     for (auto& s : c.cargo.stacks()) {
         const std::uint32_t lost = std::min(s.count, rng_.stochasticRound(s.count * fraction));
         s.count -= lost;

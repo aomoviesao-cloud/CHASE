@@ -53,6 +53,7 @@ void OnMessage(F4SE::MessagingInterface::Message* a_msg) {
         auto& rt = dplc::plugin::Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
         rt.LoadData();
+        dplc::plugin::InstallCrashNote();  // late, after the game set its own filter
     }
 }
 

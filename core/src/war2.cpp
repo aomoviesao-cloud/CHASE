@@ -1,4 +1,4 @@
-// The war's second layer (owner's decisions 2026-11-11, docs/PHASE2_DESIGN.md):
+// The war's second layer:
 // notable soldiers who rise in rank, spies on both sides, the enemy's plans when it
 // attacks us, front commanders who act on their own, and the War Map's provinces.
 // Saved as version 18 (saveV18 / loadV18, appended after everything else).

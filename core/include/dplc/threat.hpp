@@ -26,7 +26,7 @@ struct InfluenceZone {
     double activity = 1.0;   // runtime, derived: quest factions are only active while
                              // hostile (1) or a remnant (fading); 0 otherwise
 
-    // War layer (runtime, saved). See docs/PHASE2_DESIGN.md.
+    // War layer (runtime, saved).
     bool playerHeld = false;     // taken by the player; `faction` wants it back
     double garrison = 0.0;       // player soldiers stationed here
     GameHours strayUntil = 0.0;  // routed: stragglers raise the threat until then

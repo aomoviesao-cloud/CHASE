@@ -90,7 +90,7 @@ public:
     // settlement but the origin). The crate's destination menu lists these.
     std::vector<NodeIndex> destinationsFrom(NodeIndex origin) const;
 
-    // Owner's decision 2026-11-12: posts anywhere on a road. The road nearest to p
+    // Posts anywhere on a road. The road nearest to p
     // within maxDist (its edge, and p projected onto it in *at), kInvalidEdge if none.
     EdgeIndex nearestEdge(Vec2 p, double maxDist, Vec2* at = nullptr) const;
     // Adds a node on that road at the projected point, joined to both ends of the

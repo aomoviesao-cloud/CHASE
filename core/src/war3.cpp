@@ -1,5 +1,5 @@
-// Owner's decisions 2026-11-11 (docs/PHASE2_DESIGN.md "Relief armies, feints,
-// quartermaster"): an enemy sends help to a battle we drag on, organized enemies feint
+// Relief armies, feints, quartermaster:
+// an enemy sends help to a battle we drag on, organized enemies feint
 // at one place and strike another, and a quartermaster runs supplies to the arsenal so
 // the General does not have to. Saved as version 19 (saveV19 / loadV19, appended).
 

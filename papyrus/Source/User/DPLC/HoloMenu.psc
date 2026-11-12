@@ -1,5 +1,5 @@
 Scriptname DPLC:HoloMenu Hidden
-{Called by the C.H.A.S.E. holotape's menu item fragments (docs/CK_SETUP.md part C):
+{Called by the C.H.A.S.E. holotape's menu item fragments:
    DPLC:HoloMenu.Run(<menu page>, <item number>)
  Uses only vanilla scripts, so the Creation Kit can compile the fragments; the work is
  done by DPLC:Controller.HoloRun, reached by name.}

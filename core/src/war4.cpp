@@ -1,5 +1,4 @@
-// Owner's decisions 2026-11-12 (docs/PHASE2_DESIGN.md "Sites, roadside posts"):
-// posts anywhere on a road, for us and the enemy; every outdoor place has a role from
+// Posts anywhere on a road, for us and the enemy; every outdoor place has a role from
 // its kind and lore and develops while its ground is held (the War Map's provinces),
 // with upkeep, enemy sites of the same kinds, attention from the enemy, and a
 // difficulty setting. Saved as version 20 (roadside nodes right after the header,

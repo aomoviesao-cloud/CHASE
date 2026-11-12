@@ -1,5 +1,5 @@
 #pragma once
-// Battles fought in rounds (docs/PHASE2_DESIGN.md, round 5). One round = one game
+// Battles fought in rounds. One round = one game
 // hour: both sides lose troops by the other's power, morale falls with losses, a
 // side that breaks routs. Plans change the numbers; enemies that have seen a plan
 // too often are ready for it, and a familiar trick backfires.
@@ -115,14 +115,14 @@ BattleOutcome fightRound(Battle& b, const Balance& bal);
 // 0..1): 1 - 0.5 x familiarity; a trick seen often (> 0.5) backfires (x0.5).
 double planEffect(BattlePlan p, double familiarity, bool& backfire);
 
-// The enemy's plan when it attacks us (owner's decision 2026-11-11), by doctrine.
+// The enemy's plan when it attacks us, by doctrine.
 enum class EnemyPlan : std::uint8_t { Assault, Flank, Swarm, Siege, Infiltrate, Count };
 const char* enemyPlanName(EnemyPlan p);
 // x the enemy's power this round, by its plan against our plan; known in advance
 // (intel) it is 15% weaker. Siege: weaker blows (x0.7) but our morale drains.
 double enemyPlanEdge(EnemyPlan p, BattlePlan ours, bool known);
 
-// Owner's decision 2026-11-11: the round report tells what happened, not only
+// The round report tells what happened, not only
 // numbers. One plain system line (<= 60 chars, ASCII) for the round just fought:
 // `before` is the battle before fightRound, `after` after it. `ourSide` is the compass
 // heading (degrees, 0 = north) from the battle to where our men came from, < 0 if

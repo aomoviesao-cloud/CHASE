@@ -22,7 +22,7 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
 std::string warReport(const LogisticsSim& sim, std::size_t maxLines = 12);
 // Battles under way: id, kind, sector, round, plan, men, morale.
 std::string battleReport(const LogisticsSim& sim, std::size_t maxLines = 12);
-// C.H.A.S.E.'s morning report (owner's decision 2026-11-11): the army, the arsenal,
+// C.H.A.S.E.'s morning report: the army, the arsenal,
 // the land, battles, spies and what needs the General. System text, 40-char lines.
 std::string dailyReport(const LogisticsSim& sim);
 // The named soldiers: rank, name, where they are.

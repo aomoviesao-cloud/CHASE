@@ -30,13 +30,13 @@ struct Doctrine {
     double attackPerDay = 0.15; // counterattacks per day on a frontline sector
     double attackMult = 1.0;    // x zone strength x attackPerStrength
     double learning = 0.5;      // how fast it learns our plans and roads (0..1)
-    // Checkpoints of its own (owner's decisions 2026-11-01): at most postsCalm while
+    // Checkpoints of its own: at most postsCalm while
     // quiet, postsTight when the war is tight for it; postScuttle = the chance it
     // blows a post up as it loses it. 0 posts = it builds none.
     double postsCalm = 0.0;
     double postsTight = 0.0;
     double postScuttle = 0.0;
-    // Creatures (owner's decisions 2026-10-31, "More enemy factions"). infestation (1):
+    // Creatures. infestation (1):
     // not an army: no counterattacks, settlement attacks or posts, the cargo of a
     // convoy it beats stays on the road; a sector we took creeps back at driftPerDay
     // (of strength) unless a post of ours stands in it. nightMult: ambushes at night.
@@ -50,23 +50,23 @@ struct Doctrine {
     double glowingChance = 0.0;
     double burnShare = 0.0;
     double roaming = 0.0;
-    // Taking its sector pays (owner's decision 2026-11-11): weapon kits and supplies
+    // Taking its sector pays: weapon kits and supplies
     // for the arsenal, and captives freed who join the reserve.
     double salvageWeapons = 0.0;
     double salvageSupplies = 0.0;
     double captives = 0.0;
-    // Its plans when it attacks us (owner's decision 2026-11-11), weights by
+    // Its plans when it attacks us, weights by
     // EnemyPlan: assault, flank, swarm, siege, infiltrate. All 0 = assault only.
     std::array<double, 5> planWeights{1.0, 0.0, 0.0, 0.0, 0.0};
-    // Owner's decisions 2026-11-11 (war3.cpp). relief: chance per hour that one of
+    // See war3.cpp. relief: chance per hour that one of
     // its other sectors sends help to a battle we drag on (0 = never). feint: share
     // of its attacks on us that are feints covering a real attack elsewhere.
     double relief = 0.0;
     double feint = 0.0;
 };
 
-// What a checkpoint costs and gives, by the danger of its site (owner's table
-// 2026-11-01). Materials are Fallout4.esm forms: the component taken from a workbench
+// What a checkpoint costs and gives, by the danger of its site.
+// Materials are Fallout4.esm forms: the component taken from a workbench
 // and the scrap item the construction convoy carries (raided convoys lose it).
 struct TierMaterial {
     std::uint32_t component = 0;  // CMPO
@@ -134,7 +134,7 @@ struct Balance {
     double checkpointRange = 8192.0;  // world units (about two cells)
     double checkpointCover = 2.0;     // threat points removed at full strength
 
-    // Automatic checkpoints (owner's decisions 2026-11-01): C.H.A.S.E. builds at most
+    // Automatic checkpoints: C.H.A.S.E. builds at most
     // autoCheckpointMax, one per autoCheckpointCooldownHours, on unheld chokepoints with
     // a road at autoCheckpointMinThreat or more, never leaving fewer than
     // autoCheckpointReserve soldiers in the pool; one whose roads have been quiet (no
@@ -205,7 +205,7 @@ struct Balance {
     // Loot ledger: raided cargo the lair still holds expires after this many days.
     double lootExpiryDays = 14.0;
 
-    // ----- Phase 2 war layer (docs/PHASE2_DESIGN.md) -----
+    // ----- Phase 2 war layer -----
     // A player sector is on the frontline when its edge is this close to an enemy one.
     double frontlineGap = 8000.0;
     double rearAttackFactor = 0.2;   // counterattack rate and power in the rear area
@@ -216,14 +216,17 @@ struct Balance {
     double checkpointDefense = 15.0; // defense of a full-strength checkpoint in the sector
     double garrisonLossOnWin = 0.2;  // share of the garrison lost holding an even fight
     double garrisonSurviveOnLoss = 0.3; // share that escapes when the sector falls
+    // An army on the march loses men to snipers and stragglers in hostile land:
+    // attritionPerHour (by threat) x marchAttrition, as a share of its soldiers.
+    double marchAttrition = 1.0;
     double manpowerPerSettlementDay = 0.5; // recruits per settlement per day (x bonus)
     double manpowerCap = 200.0;
-    // Owner's decision 2026-11-11 (no engine limit on the simulated army): the reserve
+    // The reserve
     // can hold manpowerPerSettlementCap per recruiting settlement, never less than
     // manpowerCap. The war grows on both sides: enemy forces are multiplied by
     // 1 + enemyGrowth x (our army above manpowerCap) / manpowerCap, at most enemyGrowthMax.
     double manpowerPerSettlementCap = 40.0;
-    // The arsenal (owner's decision 2026-11-11: the war costs things). Weapon kits:
+    // The arsenal (the war costs things). Weapon kits:
     // soldiers beyond the kits fight at unarmedPower; the fallen lose kitLoss of
     // theirs. Supplies (ammo, food, medicine): each soldier in a battle uses
     // supplyPerSoldierHour; without them the battle fights at outOfSupply. Fed by
@@ -236,7 +239,7 @@ struct Balance {
     double supplyPerSoldierHour = 0.05;
     double ammoPerSupply = 20.0;
     double aidSupply = 2.0;
-    // Notable soldiers (owner's decision 2026-11-11): one named soldier per
+    // Notable soldiers: one named soldier per
     // rosterPer of our army (rosterMin..rosterMax), names drawn from names.json;
     // xp to reach Corporal, Sergeant, Lieutenant, Captain.
     double rosterPer = 10.0;
@@ -286,7 +289,7 @@ struct Balance {
     int supplyRunOrigins = 2;
     double supplyRunEscort = 4.0;
     double supplyRunKeep = 0.5;
-    // Difficulty (owner 2026-11-12): x enemy troops and x the upkeep of our sites.
+    // Difficulty: x enemy troops and x the upkeep of our sites.
     double difficulty = 1.0;
     // Posts anywhere on a road: within roadsideReach of a road, and not within
     // roadsideGap of another node (then that node is used). Enemies put a post on a
@@ -350,7 +353,7 @@ struct Balance {
     double moraleMixedPenalty = 25.0;
     double routMorale = 35.0;
 
-    // Faction quests (docs/PHASE2_DESIGN.md, round 4). Destroyed factions leave a
+    // Faction quests. Destroyed factions leave a
     // remnant that fades by remnantDecayPerDay (1 = full strength).
     double remnantDecayPerDay = 1.0 / 45.0;
     double bosPatrolCover = 0.4;   // friendly Brotherhood: fewer ambushes on highways
@@ -393,7 +396,7 @@ struct Balance {
     double ronnieArtillery = 1.5;     // Ronnie leads: artillery x this
     double commanderWoundDays = 3.0;
 
-    // Settlements (owner's decision 2026-10-31): owned settlements within frontlineGap
+    // Settlements: owned settlements within frontlineGap
     // of an enemy sector are attacked at doctrine attackPerDay x settlementAttackRate;
     // defense = workshop Defense rating x defensePerRating + settlers x settlerMilitia
     // (as fighters) + garrison + checkpoints within homeRange.
@@ -408,7 +411,7 @@ struct Balance {
     double uprisingPerDay = 0.05;
     double uprisingRampDays = 3.0;
 
-    // Enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints"): a faction under
+    // Enemy checkpoints: a faction under
     // its cap builds one at enemyPostPerDay; a post adds enemyPostThreat x strength to
     // the roads within half checkpointRange; convoys detour around one if that costs
     // at most enemyPostDetour x the time. The war is tight for a faction for
@@ -441,7 +444,7 @@ struct Balance {
     double fledStrength = 0.04;
     // Reinforcements sent into a battle under way lift its morale by this much.
     double reinforceMorale = 5.0;
-    // Owner's decision 2026-11-11: how many fighters a 3D battle spawns per side (the
+    // How many fighters a 3D battle spawns per side (the
     // losses are scaled to the real numbers). Fallout 4's combat AI is heavy: 12 is
     // safe, up to 25 for strong PCs (clamped 4..25).
     int battle3DMax = 12;

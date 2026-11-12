@@ -86,7 +86,7 @@ struct DispatchOrder {
     std::uint32_t buildTier = 0;
 };
 
-// What the player sends along (docs/PHASE2_DESIGN.md, escorts). Soldiers are
+// What the player sends along. Soldiers are
 // Minutemen, or synths for Institute players; settlers are real unnamed settlers
 // whose own gear the game layer measures; gear = the crate's optional escort kit.
 struct EscortSpec {
@@ -182,7 +182,7 @@ enum class EventType : std::uint8_t {
     SiteLost,             // a developed site changed hands: note, flag = it was ours
 };
 
-// Ranks (owner's decision 2026-11-11): notable soldiers rise by surviving and winning.
+// Ranks: notable soldiers rise by surviving and winning.
 enum class Rank : std::uint8_t { Private, Corporal, Sergeant, Lieutenant, Captain, Count };
 const char* rankName(Rank r);       // "Pvt." ...
 struct Soldier {
@@ -195,7 +195,7 @@ struct Soldier {
     std::uint32_t posting = 0;      // battle id (line) or mission index + 1 (agent); 0 = free
 };
 
-// Spy missions (owner's decision 2026-11-11).
+// Spy missions.
 enum class SpyMission : std::uint8_t { Recon, Sabotage, Agitate, Disinform, Assassinate, CounterIntel, Count };
 const char* spyMissionName(SpyMission m);
 struct SpyJob {
@@ -206,7 +206,7 @@ struct SpyJob {
     GameHours due = 0.0;
 };
 
-// What a front commander does on his own (owner's decision 2026-11-11).
+// What a front commander does on his own.
 enum class FrontStance : std::uint8_t { Off, Attack, Hold, FallBack };
 
 struct SimEvent {
@@ -258,9 +258,9 @@ struct FactionState {
     double remnant = 0.0;  // 1 when destroyed, fades to 0
 };
 
-// A settlement's war state (docs/PHASE2_DESIGN.md, "Settlements"). Occupied only in
-// our system: the game's workshop keeps its owner and its settlers (owner's decision
-// 2026-10-31), but it gives no recruits, sends and takes no convoys and feeds no one
+// A settlement's war state. Occupied only in
+// our system: the game's workshop keeps its owner and its settlers,
+// but it gives no recruits, sends and takes no convoys and feeds no one
 // until it is liberated.
 struct SettlementState {
     NodeIndex node = kInvalidNode;
@@ -333,7 +333,7 @@ public:
                                               double troops = 0.0, bool automatic = false);
     bool removeCheckpoint(CheckpointId id);
 
-    // Checkpoints the player picks or C.H.A.S.E. builds (owner's decisions 2026-11-01).
+    // Checkpoints the player picks or C.H.A.S.E. builds.
     // Sites: chokepoints nobody holds with some danger, the most dangerous first (worst
     // Threat Index of the roads meeting there), then the ones convoys were hit at most,
     // bridges first.
@@ -344,7 +344,7 @@ public:
     // Sends the construction convoy: origin = the paying settlement, cargo = the tier's
     // scrap, escort = the tier's soldiers from the pool. Refused if the site is taken.
     // tier < 0: the one the site's danger recommends (siteTier); any tier may be chosen
-    // (owner 2026-11-12: advice and a warning, no minimum).
+    // (advice and a warning, no minimum).
     DispatchResult dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic, int tier = -1);
     // The 3D set: the checkpoint nearest to p within radius (nullptr if none), and the
     // way the road runs there (degrees clockwise from north, along the most dangerous
@@ -364,7 +364,7 @@ public:
     // returned starts the cooldown: one try a day.
     std::vector<std::string> nextAutoCheckpoints();
 
-    // ----- enemy checkpoints (docs/PHASE2_DESIGN.md "Enemy checkpoints") -----
+    // ----- enemy checkpoints -----
     // Ours or theirs at a node (nullptr if none); Checkpoint::faction tells which.
     const Checkpoint* postAt(const std::string& nodeId) const;
     // The war is tight for a faction: it lost a sector or fought within warTightDays.
@@ -394,7 +394,7 @@ public:
     // Display name of a sector: its lair's name (the game's location name), else the id.
     std::string zoneName(int zone) const;
 
-    // ----- war layer (docs/PHASE2_DESIGN.md) -----
+    // ----- war layer -----
     // The player cleared a lair: its sector is the player's until retaken. Organized
     // factions retreat (part of the strength regroups in their nearest sector);
     // `decisive` routs them instead. False if the lair feeds no sector or it is
@@ -402,8 +402,8 @@ public:
     bool lairCleared(const std::string& lairId, bool decisive = false);
     // The game respawned a lair the player holds: its faction attacks at once.
     bool lairRespawned(const std::string& lairId);
-    // The player walks into a lair we hold that the game respawned (owner's decision
-    // 2026-11-11): with a garrison (>= 1) it is stragglers the garrison cleans out
+    // The player walks into a lair we hold that the game respawned:
+    // with a garrison (>= 1) it is stragglers the garrison cleans out
     // (swept again, returns 1); an empty lair is retaken by attack (lairRespawned, 2);
     // 0 if neither applies.
     int lairFoundRespawned(const std::string& lairId);
@@ -420,14 +420,14 @@ public:
     void setRecruitment(int settlements, double bonus);
     double manpower() const { return manpower_; }
     // The reserve's ceiling: Balance::manpowerPerSettlementCap per recruiting
-    // settlement, never below Balance::manpowerCap (owner's decision 2026-11-11).
+    // settlement, never below Balance::manpowerCap.
     double manpowerLimit() const;
     // Every Minuteman we have: reserve, garrisons, battles, armies on the march.
     double armySize() const;
     // The war grows on both sides: enemy troops x this (Balance::enemyGrowth).
     double enemyScale() const;
 
-    // ----- the arsenal (owner's decision 2026-11-11: the war costs things) -----
+    // ----- the arsenal (the war costs things) -----
     double weapons() const { return weapons_; }
     double supplies() const { return supplies_; }
     void addToArsenal(double weapons, double supplies);
@@ -506,7 +506,7 @@ public:
     double factionSiteBonus(const std::string& faction) const;
     // Our soldiers working at our sites (they count in armySize).
     double siteStaff() const;
-    // Captives (owner 2026-11-12, save v21): enemies who gave up in a fight we won near
+    // Captives: enemies who gave up in a fight we won near
     // p work at the held sector there; sites in it grow faster (x 1 + captiveLabour per
     // captive, at most x2). They slip away at captiveLossPerDay; freed if it falls.
     // Returns the sector they went to, -1 if no held sector is near.
@@ -563,8 +563,8 @@ public:
     // the player is there).
     bool orderPlan(std::uint32_t battle, BattlePlan plan);
     bool orderRetreat(std::uint32_t battle);
-    // Send Minutemen from the pool into a battle under way (owner's decision
-    // 2026-11-11, holotape Battle page): only our attacks and sector defenses (their
+    // Send Minutemen from the pool into a battle under way
+    // (holotape Battle page): only our attacks and sector defenses (their
     // survivors return to the pool or garrison), not one fought in 3D. They join at
     // once, morale + Balance::reinforceMorale. Returns how many went.
     double reinforceBattle(std::uint32_t battle, double minutemen);
@@ -572,13 +572,13 @@ public:
     const std::vector<Battle>& battles() const { return battles_; }
     const Battle* battle(std::uint32_t id) const;
 
-    // Holotape orders (docs/PHASE2_DESIGN.md "Holotape"). Kinds of order: Post attacks
+    // Holotape orders. Kinds of order: Post attacks
     // an enemy checkpoint (node id), Diversion feints at an enemy sector.
     enum class OrderKind : std::uint8_t { Assault, Raid, Liberation, Post, Diversion };
     // Any kind of order: the battle id, or nothing if refused.
     std::optional<std::uint32_t> sendOrder(OrderKind kind, const std::string& target, double minutemen,
                                            double synths, BattlePlan plan);
-    // The order as an army on the march (owner's decision 2026-11-06): it leaves the
+    // The order as an army on the march: it leaves the
     // nearest owned settlement with a road to the target, walks there like a convoy
     // (it can be ambushed) and starts the battle on arrival. The march (caravan) id,
     // or nothing if refused; with no settlement to march from the battle starts at
@@ -588,7 +588,7 @@ public:
     // Where an order's army goes: the target's node (a sector: its lair, else the
     // crossroads nearest its centre).
     NodeIndex orderTargetNode(OrderKind kind, const std::string& target) const;
-    // A battle fought in 3D (owner's decision 2026-11-06): while the player fights it
+    // A battle fought in 3D: while the player fights it
     // the rounds wait; he reports the losses (our men, theirs) and the result: 0 he
     // left (the simulation goes on with what is left), 1 won, 2 lost, 3 our men ran.
     bool takeBattle3D(std::uint32_t id);
@@ -605,7 +605,7 @@ public:
     // The plan the battle would really use: a Barrage with no guns in range is fought
     // as a Frontal assault.
     BattlePlan effectiveOrderPlan(OrderKind kind, const std::string& target, BattlePlan plan) const;
-    // Plans that suit a kind of order (owner's decision 2026-11-01): assault: frontal,
+    // Plans that suit a kind of order: assault: frontal,
     // flank, encircle, night raid, siege, barrage, feigned retreat; raid: hit and run,
     // ambush, night raid; liberation: frontal, flank, night raid, siege, barrage.
     std::vector<BattlePlan> orderPlans(OrderKind kind) const;
@@ -640,7 +640,7 @@ public:
     double takeTroops(double troops);
     void returnTroops(double troops);
 
-    // ----- settlements (owner's decision 2026-10-31) -----
+    // ----- settlements -----
     // Owned settlements (setOwnedSettlements) near an enemy sector get attacked; one
     // that falls is occupied until an assault or the player in 3D frees it.
     const std::vector<SettlementState>& settlements() const { return settlements_; }
@@ -898,7 +898,7 @@ private:
     bool artillery_ = false;
     int artilleryShells_ = 0;          // set by the game layer, not saved
     GameHours artilleryReadyAt_ = 0.0; // saved (v10)
-    bool autoCheckpoints_ = false;     // off on a new install (owner); saved (v11)
+    bool autoCheckpoints_ = false;     // off on a new install; saved (v11)
     GameHours autoCheckpointTried_ = -1e9;  // saved (v11)
     std::vector<FactionState> factions_;
     std::set<std::string> modsPresent_;  // setModPresent; not saved

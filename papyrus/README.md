@@ -22,7 +22,6 @@
 
 ## Creation Kit checklist (Phase 1)
 
-Click-by-click walkthrough (Thai): `docs/CK_SETUP.md`.
 
 No holding cell is needed: at the first SOS `DPLC:Controller` places its own
 marker from the vanilla `XMarkerHeading` next to `SanctuaryWorkshopREF`
