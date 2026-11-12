@@ -317,7 +317,7 @@ float[] Function EventPosition(int i) global native   ; [x, y, z]
 string Function EventNodeId(int i) global native
 string Function EventFaction(int i) global native
 string Function EventMessage(int i) global native
-Form[] Function EventItems(int i) global native
+int[] Function EventItemIDs(int i) global native  ; form ids (Controller.FormsOf)
 int[] Function EventCounts(int i) global native
 
 ; ---------------------------------------------------------------- nodes & loot
@@ -340,8 +340,8 @@ bool Function SetAliasText(Quest akQuest, int aiAliasID, Form akForm) global nat
 string Function LairWithLootNear(float afX, float afY, float afRadius) global native
 ; Cargo creatures left on the road (they carry nothing off): where, then take it.
 float[] Function RoadLootNear(float afX, float afY, float afRadius) global native
-Form[] Function TakeRoadLoot(float afX, float afY, float afRadius) global native  ; counts: LastLootCounts
-Form[] Function TakeLootItems(string asLair) global native
+int[] Function TakeRoadLootIDs(float afX, float afY, float afRadius) global native  ; form ids; counts: LastLootCounts
+int[] Function TakeLootItemIDs(string asLair) global native  ; form ids
 int[] Function LastLootCounts() global native
 
 ; ---------------------------------------------------------------- terminal

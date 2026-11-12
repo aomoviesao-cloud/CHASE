@@ -148,6 +148,12 @@ void LogisticsSim::updateZoneActivity() {
                                           [&](const std::string& f) { return sameId(f, z.faction); });
         if (skip || z.vacant || peaceful) {
             a = 0.0;
+        } else if (sameId(z.faction, "synths")) {
+            // The Institute's synths in the field: hostile until the player sides with
+            // the Institute; once it is destroyed they fade like its remnant.
+            const FactionState* s = faction("institute");
+            const FactionStanding st = s ? s->standing : FactionStanding::Absent;
+            a = st == FactionStanding::Friendly ? 0.0 : st == FactionStanding::Destroyed ? s->remnant : 1.0;
         } else if (isQuestFaction(z.faction)) {
             const FactionState* s = faction(z.faction);
             const FactionStanding st = s ? s->standing : FactionStanding::Absent;

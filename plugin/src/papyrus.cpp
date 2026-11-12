@@ -2547,11 +2547,14 @@ RE::BSFixedString EventMessage(std::monostate, std::int32_t i) {
     return "";
 }
 
-std::vector<RE::TESForm*> EventItems(std::monostate, std::int32_t i) {
+// Seen 2026-11-12: the game crashed packing these items as Forms on a script thread
+// (EventItems, after a quartermaster run). Item lists now go to Papyrus as form ids;
+// Papyrus turns them into Forms with Game.GetForm (FormsOf in the Controller).
+std::vector<std::int32_t> EventItemIDs(std::monostate, std::int32_t i) {
     std::scoped_lock lock(Runtime::Get().Mutex());
-    std::vector<RE::TESForm*> out;
+    std::vector<std::int32_t> out;
     if (const auto* e = EventAt(i))
-        for (const auto& s : e->cargo.stacks()) out.push_back(RE::TESForm::GetFormByID(s.item));
+        for (const auto& s : e->cargo.stacks()) out.push_back(static_cast<std::int32_t>(s.item));
     return out;
 }
 
@@ -2832,16 +2835,16 @@ RE::BSFixedString LairWithLootNear(std::monostate, float a_x, float a_y, float a
     return best ? rt.Graph().node(best->lair).id.c_str() : "";
 }
 
-std::vector<RE::TESForm*> TakeLootItems(std::monostate, RE::BSFixedString a_lair) {
+std::vector<std::int32_t> TakeLootItemIDs(std::monostate, RE::BSFixedString a_lair) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     rt.LastLoot().clear();
-    std::vector<RE::TESForm*> out;
+    std::vector<std::int32_t> out;
     if (!rt.Loaded()) return out;
     const NodeIndex n = rt.Graph().find(a_lair.c_str());
     if (n == kInvalidNode) return out;
     rt.LastLoot() = rt.Sim().takeLoot(n);
-    for (const auto& s : rt.LastLoot().stacks()) out.push_back(RE::TESForm::GetFormByID(s.item));
+    for (const auto& s : rt.LastLoot().stacks()) out.push_back(static_cast<std::int32_t>(s.item));
     return out;
 }
 
@@ -2856,14 +2859,14 @@ std::vector<float> RoadLootNear(std::monostate, float a_x, float a_y, float a_ra
 }
 
 // Takes that heap from the ledger (counts: LastLootCounts) for the bag the game puts there.
-std::vector<RE::TESForm*> TakeRoadLoot(std::monostate, float a_x, float a_y, float a_radius) {
+std::vector<std::int32_t> TakeRoadLootIDs(std::monostate, float a_x, float a_y, float a_radius) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     rt.LastLoot().clear();
-    std::vector<RE::TESForm*> out;
+    std::vector<std::int32_t> out;
     if (!rt.Loaded()) return out;
     rt.LastLoot() = rt.Sim().takeRoadLoot({a_x, a_y}, a_radius);
-    for (const auto& s : rt.LastLoot().stacks()) out.push_back(RE::TESForm::GetFormByID(s.item));
+    for (const auto& s : rt.LastLoot().stacks()) out.push_back(static_cast<std::int32_t>(s.item));
     return out;
 }
 
@@ -3024,7 +3027,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EventNodeId);
     BIND(EventFaction);
     BIND(EventMessage);
-    BIND(EventItems);
+    BIND(EventItemIDs);
     BIND(EventCounts);
     BIND(NodeForm);
     BIND(NodeFormFile);
@@ -3155,8 +3158,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NoteMod);
     BIND(LairWithLootNear);
     BIND(RoadLootNear);
-    BIND(TakeRoadLoot);
-    BIND(TakeLootItems);
+    BIND(TakeRoadLootIDs);
+    BIND(TakeLootItemIDs);
     BIND(LastLootCounts);
     BIND(ThreatReport);
     BIND(ConvoyReport);

@@ -356,6 +356,17 @@ TEST(cleared_lair_is_no_mans_land) {
     CHECK(warReport(calm).find("Raiders") == std::string::npos);
     calm.setFactionPeaceful("raiders", false);
     CHECK_NEAR(calm.threat().edgeThreat(abEdge), before, 1e-9);
+
+    // Synths in the field follow the Institute: out while the player is one of them.
+    LogisticsSim synths(g, b);
+    synths.threat().zones().push_back(zone("hagen", "synths", {0, 0}, 3.0));
+    synths.threat().rebuild();
+    synths.setFactionStanding("institute", FactionStanding::Neutral);
+    CHECK(synths.threat().zones()[0].activity == 1.0);
+    synths.setFactionStanding("institute", FactionStanding::Friendly);
+    CHECK(synths.threat().zones()[0].activity == 0.0);
+    synths.setFactionStanding("institute", FactionStanding::Hostile);
+    CHECK(synths.threat().zones()[0].activity == 1.0);
 }
 
 TEST(cleared_lair_is_held_until_retaken) {

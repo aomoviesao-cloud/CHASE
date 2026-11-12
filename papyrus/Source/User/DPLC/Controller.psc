@@ -288,7 +288,6 @@ Event OnTimer(int aiTimerID)
     TicksToRecruit -= 1
     if TicksToRecruit <= 0 || (gameTime - LastTickGameTime) * 24.0 > 0.5
         UpdateRecruitment()
-        CheckFactionPeace()
         CheckVacantLairs()
         TicksToRecruit = RECRUIT_EVERY_TICKS
         DPLC:Plugin.PerfMark("minute")
@@ -389,11 +388,11 @@ Function ProcessEvents()
             endif
         elseif type == EVENT_DELIVERED
             ReturnSettlers(convoy, false)
-            GiveToNode(DPLC:Plugin.EventNodeId(i), DPLC:Plugin.EventItems(i), DPLC:Plugin.EventCounts(i))
+            GiveToNode(DPLC:Plugin.EventNodeId(i), FormsOf(DPLC:Plugin.EventItemIDs(i)), DPLC:Plugin.EventCounts(i))
             Debug.Notification("Convoy #" + convoy + " delivered to " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + ".")
         elseif type == EVENT_CANCELLED
             ReturnSettlers(convoy, false)
-            GiveToNode(DPLC:Plugin.EventNodeId(i), DPLC:Plugin.EventItems(i), DPLC:Plugin.EventCounts(i))
+            GiveToNode(DPLC:Plugin.EventNodeId(i), FormsOf(DPLC:Plugin.EventItemIDs(i)), DPLC:Plugin.EventCounts(i))
             Debug.Notification("Convoy #" + convoy + " returned its cargo.")
         elseif type >= EVENT_ZONE_TAKEN && type <= EVENT_COMMANDER_WOUNDED
             OnWarEvent(i, type)
@@ -2471,26 +2470,9 @@ int Function HostilesAround(int aiZone, float[] afArea)
     return n
 EndFunction
 
-; Factions the game does not set against the player (Faction.IsPlayerEnemy) have
-; their sectors left out. Only the factions hostile by faction relations are asked:
-; creatures are hostile by temperament, and the Children of Atom's faction also
-; holds the peaceful ones at the Crater of Atom.
-Function CheckFactionPeace()
-    string[] factions = new string[5]
-    factions[0] = "raiders"
-    factions[1] = "gunners"
-    factions[2] = "supermutants"
-    factions[3] = "forged"
-    factions[4] = "synths"  ; friendly once the player sides with the Institute
-    int i = 0
-    while i < factions.Length
-        Faction f = Game.GetFormFromFile(FactionFormOf(factions[i]), "Fallout4.esm") as Faction
-        if f
-            DPLC:Plugin.SetFactionPeaceful(factions[i], !f.IsPlayerEnemy())
-        endif
-        i += 1
-    endwhile
-EndFunction
+; Seen in game 2026-11-12: Faction.IsPlayerEnemy said False for raiders, Gunners,
+; super mutants, the Forged and synths alike, and every sector vanished. That check
+; is gone; synths follow the Institute's standing in the simulation instead.
 
 ; War layer 2 events. System text; the writer may
 ; replace it later.
@@ -6097,6 +6079,19 @@ string Function LairAtLocation(Location akLoc)
     return ""
 EndFunction
 
+
+; Item lists come from the DLL as form ids (packing Forms there crashed the game,
+; 2026-11-12); the game's own lookup turns them into Forms. A missing form stays None.
+Form[] Function FormsOf(int[] aiIDs)
+    Form[] out = new Form[0]
+    int k = 0
+    while k < aiIDs.Length
+        out.Add(Game.GetForm(aiIDs[k]))
+        k += 1
+    endwhile
+    return out
+EndFunction
+
 ; ---------------------------------------------------------------- cargo on the road
 ; Creatures carry nothing off: what a convoy beaten by ghouls, mirelurks or a
 ; deathclaw carried waits where it fell. When the player comes near, it is put in a
@@ -6121,7 +6116,7 @@ Function CheckRoadLoot()
     endif
     RoadLootCursor.SetPosition(at[0], at[1], player.GetPositionZ())
     RoadLootCursor.MoveToNearestNavmeshLocation()
-    Form[] items = DPLC:Plugin.TakeRoadLoot(at[0], at[1], 50.0)
+    Form[] items = FormsOf(DPLC:Plugin.TakeRoadLootIDs(at[0], at[1], 50.0))
     int[] counts = DPLC:Plugin.LastLootCounts()
     ObjectReference bag = RoadLootCursor.PlaceAtMe(bagForm, 1, false, false, true)
     int i = 0
@@ -6149,7 +6144,7 @@ Function CheckLairs()
         return  ; wait until the cell is actually loaded
     endif
 
-    Form[] items = DPLC:Plugin.TakeLootItems(lair)
+    Form[] items = FormsOf(DPLC:Plugin.TakeLootItemIDs(lair))
     int[] counts = DPLC:Plugin.LastLootCounts()
 
     ObjectReference[] found = chest.FindAllReferencesWithKeyword(ActorTypeHuman, 3000.0)
