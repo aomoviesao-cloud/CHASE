@@ -234,6 +234,7 @@ bool Function ZoneVacant(int aiZone) global native
 int Function AreaZoneNear(float afX, float afY) global native  ; -1 none
 int[] Function VacantZones() global native
 ; Tick timer: PerfStart, PerfMark(part just finished) after each part, PerfEnd.
+float[] Function PlayerSpot() global native  ; [x, y, z, 1 if in the Commonwealth outdoors]
 Function PerfStart() global native
 Function PerfMark(string asPart) global native
 Function PerfEnd() global native

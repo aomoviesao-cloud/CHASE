@@ -2319,6 +2319,18 @@ std::string Ms(double ms) {
 }
 }  // namespace perf
 
+// [x, y, z, outdoors (1: in the Commonwealth worldspace)] of the player, read once per
+// tick. Papyrus' GetPositionX / GetWorldSpace each wait for the game's main thread (a
+// frame each): a dozen of them per tick cost a quarter of a second.
+std::vector<float> PlayerSpot(std::monostate) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return {0.0f, 0.0f, 0.0f, 0.0f};
+    const auto* cell = player->GetParentCell();
+    const bool outdoors = cell && cell->IsExterior() && cell->worldSpace && cell->worldSpace->GetFormID() == 0x3C;
+    const auto& p = player->data.location;
+    return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f};
+}
+
 void PerfStart(std::monostate) {
     std::scoped_lock lock(perf::g_mutex);
     perf::g_parts.clear();
@@ -3099,6 +3111,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ZoneVacant);
     BIND(AreaZoneNear);
     BIND(VacantZones);
+    BIND(PlayerSpot);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);

@@ -158,7 +158,7 @@ Actor[] SpawnedConvoy
 
 Event OnQuestInit()
     RunningVersion = QUEST_VERSION
-    RegisterForRemoteEvent(Game.GetPlayer(), "OnPlayerLoadGame")
+    RegisterForRemoteEvent(Me(), "OnPlayerLoadGame")
     if ActiveSOS != 0 && SOSMarker
         ; Restarted by an update (RestartForUpdate): stopping cleared the alias and objective.
         SOSAlias.ForceRefTo(SOSMarker)
@@ -196,7 +196,7 @@ Function Boot()
         Debug.Trace("DPLC: C.H.A.S.E. failed to initialize. See F4SE/DPLC.log")
         return
     endif
-    RegisterForRemoteEvent(Game.GetPlayer(), "OnLocationChange")  ; lairs, see below
+    RegisterForRemoteEvent(Me(), "OnLocationChange")  ; lairs, see below
     NoteMods()
     CheckModGates()
     RefreshOccupied()  ; map marker names are not saved by the game
@@ -230,7 +230,7 @@ Function Boot()
         h += 1
     endwhile
     HandOver = new Actor[0]
-    ClearDead3D(Game.GetPlayer())
+    ClearDead3D(Me())
     UpdateRecruitment()  ; owned settlements are not saved: known before any holotape order
     TicksToRecruit = RECRUIT_EVERY_TICKS
     GiveHolotape()
@@ -287,6 +287,7 @@ Event OnTimer(int aiTimerID)
     ; load): otherwise those hours would be simulated with the old settlement count.
     ; Each part is timed (DPLC.log "Perf": a slow tick at once, a summary each minute).
     DPLC:Plugin.PerfStart()
+    ReadPlayerSpot()
     float gameTime = Utility.GetCurrentGameTime()
     TicksToRecruit -= 1
     if TicksToRecruit <= 0 || (gameTime - LastTickGameTime) * 24.0 > 0.5
@@ -304,9 +305,8 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.PerfMark("SOS")
     CheckLairs()
     DPLC:Plugin.PerfMark("Lairs")
-    Actor tickPlayer = Game.GetPlayer()
-    WorldSpace tickWorld = tickPlayer.GetWorldSpace()
-    if tickWorld && tickWorld.GetFormID() == 0x3C && Battle3DId == 0
+    Actor tickPlayer = Me()
+    if TickOutdoors && Battle3DId == 0
         CheckAreaClear(tickPlayer)
     endif
     DPLC:Plugin.PerfMark("AreaClear")
@@ -592,7 +592,7 @@ Function OnAmbush(int i, int aiConvoy)
 
     ; The caravan holds long enough for the player to run there (scaled by escort
     ; strength). Indoors the distance is unknown and the plugin uses a default.
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     float distance = -1.0
     if player.GetWorldSpace() == SOSMarker.GetWorldSpace()
         distance = player.GetDistance(SOSMarker)
@@ -605,7 +605,7 @@ Function OnAmbush(int i, int aiConvoy)
     DPLC:Plugin.SetSOSDistance(aiConvoy, distance, timescale)
 
     if RadioSOSSound
-        RadioSOSSound.Play(Game.GetPlayer())
+        RadioSOSSound.Play(Me())
     endif
     Debug.MessageBox(DPLC:Plugin.EventMessage(i))
 
@@ -614,7 +614,7 @@ EndFunction
 
 ; Flares are only fired where the player could actually see them.
 Function FireFlare(Explosion akFlare)
-    if akFlare && Game.GetPlayer().GetDistance(SOSMarker) < FlareVisibleDistance
+    if akFlare && Me().GetDistance(SOSMarker) < FlareVisibleDistance
         SOSMarker.PlaceAtMe(akFlare)
     endif
 EndFunction
@@ -624,13 +624,13 @@ Function UpdateActiveSOS()
     if ActiveSOS == 0
         return
     endif
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
 
     if !ActiveSOSEngaged
         ; Flat distance: the spot's height comes from the road node and may be off
         ; until the player is there (SpawnFight puts it on the ground).
-        float dx = player.GetPositionX() - SOSMarker.GetPositionX()
-        float dy = player.GetPositionY() - SOSMarker.GetPositionY()
+        float dx = TickX - SOSMarker.GetPositionX()
+        float dy = TickY - SOSMarker.GetPositionY()
         if player.GetWorldSpace() == SOSMarker.GetWorldSpace() && Math.Sqrt(dx * dx + dy * dy) <= EngageDistance && DPLC:Plugin.PlayerEngaged(ActiveSOS)
             ActiveSOSEngaged = true
             SpawnFight()
@@ -696,13 +696,12 @@ float MarchGoalX = 0.0
 float MarchGoalY = 0.0
 
 Function CheckMarchers()
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
-    bool outdoors = ws && ws.GetFormID() == 0x3C
+    Actor player = Me()
+    bool outdoors = TickOutdoors
     if VisibleMarch != 0
         float[] at = DPLC:Plugin.ConvoyPosition(VisibleMarch)
         bool gone = at.Length < 5 || !outdoors || (ActiveSOS == VisibleMarch && ActiveSOSEngaged)
-        if !gone && Marchers.Length > 0 && Marchers[0] && player.GetDistance(Marchers[0]) > MARCH_HIDE
+        if !gone && PlayerDist(at[0], at[1]) > MARCH_HIDE
             gone = true
         endif
         if gone
@@ -719,7 +718,7 @@ Function CheckMarchers()
     int i = 0
     while i < ids.Length
         float[] at = DPLC:Plugin.ConvoyPosition(ids[i])
-        if at.Length >= 5 && ids[i] != ActiveSOS && FlatDistance(player, at[0], at[1]) <= MARCH_SHOW
+        if at.Length >= 5 && ids[i] != ActiveSOS && PlayerDist(at[0], at[1]) <= MARCH_SHOW
             ShowMarchers(ids[i], at)
             return
         endif
@@ -805,13 +804,14 @@ int HeldShown = -1
 Actor[] HeldMen
 ObjectReference[] HeldCamp
 ObjectReference HeldAnchor
+float HeldX = 0.0
+float HeldY = 0.0
 
 Function CheckHeldSectors()
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
-    bool outdoors = ws && ws.GetFormID() == 0x3C
+    Actor player = Me()
+    bool outdoors = TickOutdoors
     if HeldShown >= 0
-        if !outdoors || DPLC:Plugin.ZoneGarrison(HeldShown) < 1.0 || !HeldAnchor || player.GetDistance(HeldAnchor) > HELD_HIDE
+        if !outdoors || DPLC:Plugin.ZoneGarrison(HeldShown) < 1.0 || !HeldAnchor || PlayerDist(HeldX, HeldY) > HELD_HIDE
             HideHeld()
         endif
         return
@@ -819,7 +819,7 @@ Function CheckHeldSectors()
     if !outdoors || Battle3DId != 0
         return
     endif
-    int zone = DPLC:Plugin.HeldZoneNear(player.GetPositionX(), player.GetPositionY(), HELD_SHOW)
+    int zone = DPLC:Plugin.HeldZoneNear(TickX, TickY, HELD_SHOW)
     if zone >= 0
         ShowHeld(zone)
     endif
@@ -832,6 +832,8 @@ Function ShowHeld(int aiZone)
     if at.Length < 3 || !HeldAnchor
         return
     endif
+    HeldX = at[0]
+    HeldY = at[1]
     HeldAnchor.SetPosition(at[0], at[1], at[2])
     HeldAnchor.MoveToNearestNavmeshLocation()
     HeldShown = aiZone
@@ -1033,9 +1035,8 @@ bool Function KindIn3D(int aiKind)
 EndFunction
 
 Function CheckBattle3D()
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
-    bool outdoors = ws && ws.GetFormID() == 0x3C
+    Actor player = Me()
+    bool outdoors = TickOutdoors
     CheckLingering(player)
     if Battle3DId == 0
         ClearDead3D(player)
@@ -1045,7 +1046,7 @@ Function CheckBattle3D()
             int i = 0
             while i < ids.Length
                 float[] s = DPLC:Plugin.BattleState(ids[i])
-                if s.Length >= 6 && KindIn3D(s[2] as int) && FlatDistance(player, s[0], s[1]) <= BATTLE3D_TAKE
+                if s.Length >= 6 && KindIn3D(s[2] as int) && PlayerDist(s[0], s[1]) <= BATTLE3D_TAKE
                     StartBattle3D(ids[i], s, player)
                     return
                 endif
@@ -1130,7 +1131,7 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     if !Battle3DMarker || !DPLC:Plugin.TakeBattle3D(aiBattle)
         return
     endif
-    Battle3DMarker.SetPosition(afState[0], afState[1], akPlayer.GetPositionZ())
+    Battle3DMarker.SetPosition(afState[0], afState[1], TickZ)
     Battle3DMarker.MoveToNearestNavmeshLocation()
     Battle3DId = aiBattle
     Battle3DFaction = DPLC:Plugin.BattleFactionOf(aiBattle)
@@ -1168,7 +1169,7 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     Battle3DLastSally = Battle3DStartTime
     Reserve3D = new Actor[0]
     ClearFallBackGoals()
-    float fromPlayer = HeadingOf(akPlayer.GetPositionX() - afState[0], akPlayer.GetPositionY() - afState[1])
+    float fromPlayer = HeadingOf(TickX - afState[0], TickY - afState[1])
     Battle3DOurSide = fromPlayer
     float flankSide = fromPlayer + 90.0
     if Utility.RandomInt(0, 1) == 1
@@ -1313,40 +1314,66 @@ EndFunction
 
 ; aiCount of our Minutemen around Battle3DMarker, within afSpread of afSide (180 = all
 ; round), afMin to afMax away. Not yet told to fight.
+; Measured 2026-11-12: starting a 3D battle took 7.7 s, each man costing up to 17
+; calls that wait a frame (4 tries of move, snap, read x, read y). Now the battle
+; marker's position is read once, at most SPAWN_CAREFUL men (each with up to 3 tries)
+; find their own spot, and the rest stand next to one of them (move, snap). Encircle
+; keeps a careful spot for every man (they are spread all round), with 2 tries.
+int SPAWN_CAREFUL = 3 Const
+
 Actor[] Function SpawnOurs(int aiCount, float afSide, float afSpread, float afMin, float afMax)
     Actor[] out = new Actor[0]
+    Actor[] anchors = new Actor[0]
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    float cx = Battle3DMarker.GetPositionX()
+    float cy = Battle3DMarker.GetPositionY()
+    bool allRound = afSpread >= 180.0
+    int maxTries = 3
+    if allRound
+        maxTries = 2
+    endif
     int k = 0
     while soldier && k < aiCount
         Actor man = Battle3DMarker.PlaceActorAtMe(soldier)
         if !man
             return out
         endif
-        ; Seen in game 2026-11-11 (encircle at the USS Riptide, a wreck in the water):
-        ; the nearest navmesh to a spot over water was either far off or on the enemy's
-        ; deck. A spot that lands too close or too far is tried again elsewhere; then on
-        ; the player's side (he came over land); then next to the player.
-        int tries = 0
-        bool good = false
-        while !good && tries < 4
-            float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
-            if afSpread >= 180.0 && tries == 0  ; all round (encircle): evenly spaced, seen 2026-11-12 at Mass Bay with gaps
-                angle = afSide + k * (360.0 / aiCount) + Utility.RandomFloat(-10.0, 10.0)
-            endif
-            if tries == 3
-                angle = Battle3DOurSide + Utility.RandomFloat(-25.0, 25.0)
-            endif
-            float dist = Utility.RandomFloat(afMin, afMax)
-            man.MoveTo(Battle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+        if !allRound && anchors.Length >= SPAWN_CAREFUL
+            ; next to one of the men already standing well
+            Actor beside = anchors[Utility.RandomInt(0, anchors.Length - 1)]
+            man.MoveTo(beside, Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
             man.MoveToNearestNavmeshLocation()
-            float d = FlatDistance(man, Battle3DMarker.GetPositionX(), Battle3DMarker.GetPositionY())
-            good = d >= afMin * 0.6 && d <= afMax * 1.4
-            tries += 1
-        endwhile
-        if !good
-            Actor player = Game.GetPlayer()
-            man.MoveTo(player, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
-            man.MoveToNearestNavmeshLocation()
+        else
+            ; Seen in game 2026-11-11 (encircle at the USS Riptide, a wreck in the water):
+            ; the nearest navmesh to a spot over water was either far off or on the
+            ; enemy's deck. A spot that lands too close or too far is tried again
+            ; elsewhere; the last try is on the player's side (he came over land).
+            int tries = 0
+            bool good = false
+            while !good && tries < maxTries
+                float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
+                if allRound && tries == 0  ; evenly spaced (seen 2026-11-12 at Mass Bay with gaps)
+                    angle = afSide + k * (360.0 / aiCount) + Utility.RandomFloat(-10.0, 10.0)
+                endif
+                if tries == maxTries - 1 && tries > 0
+                    angle = Battle3DOurSide + Utility.RandomFloat(-25.0, 25.0)
+                endif
+                float dist = Utility.RandomFloat(afMin, afMax)
+                man.MoveTo(Battle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+                man.MoveToNearestNavmeshLocation()
+                float d = FlatDistance(man, cx, cy)
+                good = d >= afMin * 0.6 && d <= afMax * 1.4
+                tries += 1
+            endwhile
+            if good
+                anchors.Add(man)
+            elseif anchors.Length > 0
+                man.MoveTo(anchors[0], Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
+                man.MoveToNearestNavmeshLocation()
+            else
+                man.MoveTo(Me(), Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
+                man.MoveToNearestNavmeshLocation()
+            endif
         endif
         out.Add(man)
         k += 1
@@ -1683,13 +1710,24 @@ Function Linger(Actor akWho)
     LingerSince.Add(Utility.GetCurrentRealTime())
 EndFunction
 
+; Measured 2026-11-12: after a battle, up to dozens of men lingered and each was
+; asked its distance, line of sight and death every tick (three frame waits each).
+; Now LINGER_PER_TICK of them per tick, taking turns from the end of the list.
+int LINGER_PER_TICK = 4 Const
+int LingerCursor = -1
+
 Function CheckLingering(Actor akPlayer)
     if !Lingering || Lingering.Length == 0
         return
     endif
     float now = Utility.GetCurrentRealTime()
-    int k = Lingering.Length - 1
-    while k >= 0
+    if LingerCursor < 0 || LingerCursor >= Lingering.Length
+        LingerCursor = Lingering.Length - 1
+    endif
+    int k = LingerCursor
+    int checked = 0
+    while k >= 0 && checked < LINGER_PER_TICK
+        checked += 1
         Actor a = Lingering[k]
         float since = now - LingerSince[k]
         bool go = !a || since < 0.0 || since > LINGER_MAX || akPlayer.GetDistance(a) > LINGER_FAR
@@ -1709,6 +1747,7 @@ Function CheckLingering(Actor akPlayer)
         endif
         k -= 1
     endwhile
+    LingerCursor = k  ; -1: the next tick starts again from the end
 EndFunction
 
 Function ClearDead3D(Actor akPlayer)
@@ -2005,7 +2044,7 @@ int Function StillFighting(Actor[] akGroup, ObjectReference akCenter, bool abBro
     if abBroken
         since = BrokenFor(aiSlot)
     endif
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     int n = 0
     int k = 0
     while k < akGroup.Length
@@ -2210,7 +2249,7 @@ int SOSWave2 = 0
 Function UpdateSOSMorale()
     if !SOSWaveCalled && SOSWave2 > 0 && SpawnedAttackers.Length > 0 && SpawnedAttackers[0] && !SpawnedAttackers[0].IsDead() && DeadIn(SpawnedAttackers) * 2 >= SpawnedAttackers.Length
         SOSWaveCalled = true
-        Actor[] more = SpawnGroup(SOSMarker, ActiveSOSFaction, SOSWave2, SideOfHome(SOSMarker, ActiveSOSFaction), 2500.0, 3200.0, Game.GetPlayer(), SpawnedAttackers.Length)
+        Actor[] more = SpawnGroup(SOSMarker, ActiveSOSFaction, SOSWave2, SideOfHome(SOSMarker, ActiveSOSFaction), 2500.0, 3200.0, Me(), SpawnedAttackers.Length)
         int k = 0
         while k < more.Length
             SpawnedAttackers.Add(more[k])
@@ -2410,8 +2449,8 @@ Function CheckAreaClear(Actor akPlayer)
     if !VacantAway || VacantAway.Length < 128
         VacantAway = new bool[128]
     endif
-    float px = akPlayer.GetPositionX()
-    float py = akPlayer.GetPositionY()
+    float px = TickX
+    float py = TickY
     ; Retaken: vacant area sectors.
     int[] zones = DPLC:Plugin.VacantZones()
     int i = 0
@@ -2507,7 +2546,7 @@ Function OnWar2Event(int i, int aiType)
     elseif aiType == EVENT_ENEMY_SPY_CAUGHT
         Debug.Notification(note)
     elseif aiType == EVENT_DAILY_REPORT
-        if !Game.GetPlayer().IsInCombat()
+        if !Me().IsInCombat()
             Debug.MessageBox(DPLC:Plugin.DailyReportText())
         endif
     elseif aiType == EVENT_FRONT_ORDER
@@ -2550,7 +2589,7 @@ Function SpawnRelief3D(int aiFromZone, float afMen)
     if from.Length >= 2
         side = HeadingOf(from[0] - Battle3DMarker.GetPositionX(), from[1] - Battle3DMarker.GetPositionY())
     endif
-    Actor[] relief = SpawnGroup(Battle3DMarker, Battle3DFaction, count, side, 2500.0, 3200.0, Game.GetPlayer(), Enemy3D.Length)
+    Actor[] relief = SpawnGroup(Battle3DMarker, Battle3DFaction, count, side, 2500.0, 3200.0, Me(), Enemy3D.Length)
     AddAll(Enemy3D, relief)
     Battle3DEnemy += afMen
     Debug.Notification("Enemy reinforcements coming in!")
@@ -2900,7 +2939,7 @@ Function CheckDefenseHere()
     if DefendEngaged
         return
     endif
-    Location here = Game.GetPlayer().GetCurrentLocation()
+    Location here = Me().GetCurrentLocation()
     if !here || (here == DefendScanAt && !DefendRescan)
         return
     endif
@@ -2931,7 +2970,7 @@ Function CheckDefense()
         EndDefense()
         return
     endif
-    bool here = DPLC:Plugin.LocationWithin(Game.GetPlayer().GetCurrentLocation(), NodeLocation(DefendNode))
+    bool here = DPLC:Plugin.LocationWithin(Me().GetCurrentLocation(), NodeLocation(DefendNode))
     if !DefendEngaged
         if here
             StartDefenseFight()
@@ -2988,7 +3027,7 @@ Function StartDefenseFight()
         n -= DefendWave2
     endif
     ; They come from outside, from their own sector's side.
-    DefendAttackers = SpawnGroup(workshop, enemy, n, SideOfHome(workshop, enemy), 2000.0, 3000.0, Game.GetPlayer())
+    DefendAttackers = SpawnGroup(workshop, enemy, n, SideOfHome(workshop, enemy), 2000.0, 3000.0, Me())
     Debug.Notification("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(DefendNode) + "!")
 EndFunction
 
@@ -3003,7 +3042,7 @@ Function UpdateDefenseMorale(ObjectReference akWorkshop, string asEnemy)
     bool leaderDown = asEnemy == "gunners" && DefendAttackers[0] && DefendAttackers[0].IsDead()
     if !DefendWaveCalled && DefendWave2 > 0 && !leaderDown && DeadIn(DefendAttackers) * 2 >= DefendAttackers.Length
         DefendWaveCalled = true
-        Actor[] more = SpawnGroup(akWorkshop, asEnemy, DefendWave2, SideOfHome(akWorkshop, asEnemy), 2500.0, 3200.0, Game.GetPlayer(), DefendAttackers.Length)
+        Actor[] more = SpawnGroup(akWorkshop, asEnemy, DefendWave2, SideOfHome(akWorkshop, asEnemy), 2500.0, 3200.0, Me(), DefendAttackers.Length)
         int k = 0
         while k < more.Length
             DefendAttackers.Add(more[k])
@@ -3095,7 +3134,7 @@ Function CheckOccupied()
     if OccupiedNode == "" && DPLC:Plugin.OccupiedCount() <= 0
         return
     endif
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     Location here = player.GetCurrentLocation()
     if OccupiedNode != ""
         if !DPLC:Plugin.LocationWithin(here, NodeLocation(OccupiedNode))
@@ -3225,7 +3264,7 @@ Function LockUpSettlement(ObjectReference akWorkbench, bool abSettlers)
         return
     endif
     ObjectReference[] linked = akWorkbench.GetRefsLinkedToMe(ws.WorkshopParent.WorkshopItemKeyword)
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     int k = 0
     while k < linked.Length
         Actor a = linked[k] as Actor
@@ -3314,7 +3353,7 @@ Function RollBreakout()
     endif
     float chance = BREAKOUT_BASE + (happiness - 50.0) / 100.0
     Faction minutemen = Game.GetFormFromFile(MINUTEMEN_FACTION, "Fallout4.esm") as Faction
-    int allies = DPLC:Plugin.AlliesNear(minutemen, Game.GetPlayer(), ALLY_RADIUS)
+    int allies = DPLC:Plugin.AlliesNear(minutemen, Me(), ALLY_RADIUS)
     if allies > 0
         chance += BREAKOUT_MINUTEMEN
     endif
@@ -3449,13 +3488,13 @@ Function CheckZoneSweeps()
     if !ZoneSweepLastKill || ZoneSweepLastKill.Length < 128
         ZoneSweepLastKill = new float[128]
     endif
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     float today = Utility.GetCurrentGameTime()
     int i = 0
     while i < zones.Length
         int zone = zones[i]
         float[] area = DPLC:Plugin.ZoneArea(zone)
-        if area.Length >= 3 && zone < 128 && FlatDistance(player, area[0], area[1]) <= area[2] * 1.2
+        if area.Length >= 3 && zone < 128 && PlayerDist(area[0], area[1]) <= area[2] * 1.2
             ; Its faction around the centre (seen 2026-11-12 at Back Street Apparel: by the
             ; Location alone the raiders outside it were never swept), plus whatever
             ; hostile stands in its Location (turrets).
@@ -3564,6 +3603,7 @@ bool HolotapeGiven = false
 ; The holotape's menu items (fragments call DPLC:HoloMenu.Run(page, item)). Pages:
 ; 0 main, 1 orders, 2 battles, 3 reports; items are numbered as in the holotape.
 Function HoloRun(int aiPage, int aiItem)
+    ReadPlayerSpot()  ; the menus use the player's position too
     int id = aiItem
     if aiPage == 1
         id += 9
@@ -3759,8 +3799,8 @@ EndFunction
 ; the current target stays picked if it is still there.
 Function RefreshOrderTargets()
     string keep = OrderTarget()
-    Actor player = Game.GetPlayer()
-    OrderTargetIds = DPLC:Plugin.OrderTargets(OrderKind, player.GetPositionX(), player.GetPositionY())
+    Actor player = Me()
+    OrderTargetIds = DPLC:Plugin.OrderTargets(OrderKind, TickX, TickY)
     OrderIndex = 0
     if keep != "" && OrderTargetIds
         int i = OrderTargetIds.Find(keep)
@@ -4024,6 +4064,9 @@ Function CheckSupplyRuns()
     endif
 EndFunction
 
+int SUPPLY_SCAN_MAX = 200 Const
+int SUPPLY_KINDS_MAX = 40 Const
+
 ; Packs and dispatches one run. The convoy id, or <= 0 (the items go back).
 int Function SendSupplyRun(string asOrigin, string asArsenal, float afEscort, float afKeep)
     ObjectReference bench = NodeRef(asOrigin)
@@ -4034,7 +4077,8 @@ int Function SendSupplyRun(string asOrigin, string asArsenal, float afEscort, fl
     Form[] items = new Form[0]
     int[] counts = new int[0]
     int i = 0
-    while i < stock.Length && items.Length < 120
+    ; Measured 2026-11-12: 2.9 s on a big SS2 workbench (two frame waits per item).
+    while i < stock.Length && i < SUPPLY_SCAN_MAX && items.Length < SUPPLY_KINDS_MAX
         Potion aid = stock[i] as Potion  ; food, drink and chems; never weapons, armor or ammo
         if aid
             int have = bench.GetItemCount(aid)
@@ -4055,7 +4099,7 @@ int Function SendSupplyRun(string asOrigin, string asArsenal, float afEscort, fl
         troops = Math.Floor(DPLC:Plugin.Manpower())
     endif
     float bonus = DPLC:Plugin.RecruitBonus()
-    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, Game.GetPlayer().GetLevel(), bonus, 0.0)
+    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, Me().GetLevel(), bonus, 0.0)
     float morale = DPLC:Plugin.EscortMorale(troops, 0.0, 0.0, 0.0, bonus, 0.0)
     int brahmin = 1
     int id = DPLC:Plugin.Dispatch("Supply run", asOrigin, asArsenal, 0, brahmin, power, items, counts, troops, 0.0, morale)
@@ -4070,13 +4114,13 @@ int Function SendSupplyRun(string asOrigin, string asArsenal, float afEscort, fl
 EndFunction
 
 Function RefreshSpyTargets()
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     if SpyMissionNow == 2  ; agitation: occupied settlements
-        SpyTargets = DPLC:Plugin.OrderTargets(ORDER_LIBERATE, player.GetPositionX(), player.GetPositionY())
+        SpyTargets = DPLC:Plugin.OrderTargets(ORDER_LIBERATE, TickX, TickY)
     elseif SpyMissionNow == 5
         SpyTargets = new string[0]
     else
-        SpyTargets = DPLC:Plugin.OrderTargets(ORDER_ASSAULT, player.GetPositionX(), player.GetPositionY())
+        SpyTargets = DPLC:Plugin.OrderTargets(ORDER_ASSAULT, TickX, TickY)
     endif
     if !SpyTargets || SpyTargetIndex >= SpyTargets.Length
         SpyTargetIndex = 0
@@ -4127,11 +4171,10 @@ ObjectReference[] CampPieces
 Actor[] CampMen
 
 Function CheckRearCamps()
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
-    bool outdoors = ws && ws.GetFormID() == 0x3C
+    Actor player = Me()
+    bool outdoors = TickOutdoors
     if CampNode != ""
-        if !outdoors || !CampAnchor || player.GetDistance(CampAnchor) > CAMP_HIDE
+        if !outdoors || !CampAnchor || PlayerDist(CampX, CampY) > CAMP_HIDE
             HideCamp()
         endif
         return
@@ -4147,7 +4190,7 @@ Function CheckRearCamps()
             enemy = true
         else
             float[] at = DPLC:Plugin.NodePosition(sites[i])
-            if at.Length >= 3 && FlatDistance(player, at[0], at[1]) <= CAMP_SHOW
+            if at.Length >= 3 && PlayerDist(at[0], at[1]) <= CAMP_SHOW
                 ShowCamp(sites[i], at, enemy)
                 return
             endif
@@ -4156,6 +4199,9 @@ Function CheckRearCamps()
     endwhile
 EndFunction
 
+float CampX = 0.0
+float CampY = 0.0
+
 Function ShowCamp(string asNode, float[] afAt, bool abEnemy)
     DPLC:Plugin.NoteDiagnostic("Rear camp placing at " + asNode)
     CampAnchor = SetMarker(CampAnchor)
@@ -4163,7 +4209,9 @@ Function ShowCamp(string asNode, float[] afAt, bool abEnemy)
         return
     endif
     ; a little off the crossroads, to the side of the road
-    CampAnchor.SetPosition(afAt[0] + 700.0, afAt[1] + 300.0, afAt[2])
+    CampX = afAt[0] + 700.0
+    CampY = afAt[1] + 300.0
+    CampAnchor.SetPosition(CampX, CampY, afAt[2])
     CampAnchor.MoveToNearestNavmeshLocation()
     CampNode = asNode
     CampPieces = new ObjectReference[0]
@@ -4250,12 +4298,11 @@ int ROLE_DEPOT = 6 Const
 int ROLE_WATCH = 7 Const
 
 Function CheckPlaces()
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
-    bool outdoors = ws && ws.GetFormID() == 0x3C
+    Actor player = Me()
+    bool outdoors = TickOutdoors
     if PlaceShown != ""
         float[] info = DPLC:Plugin.SiteInfo(PlaceShown)
-        bool gone = !outdoors || info.Length < 6 || FlatDistance(player, info[0], info[1]) > PLACE_HIDE
+        bool gone = !outdoors || info.Length < 6 || PlayerDist(info[0], info[1]) > PLACE_HIDE
         if gone || (info[4] as int) != PlaceStageShown || (info[5] as int) != PlaceOwnerShown
             HidePlace()
         endif
@@ -4264,7 +4311,7 @@ Function CheckPlaces()
     if !outdoors || Battle3DId != 0
         return
     endif
-    string[] near = DPLC:Plugin.SitesNear(player.GetPositionX(), player.GetPositionY(), PLACE_SHOW)
+    string[] near = DPLC:Plugin.SitesNear(TickX, TickY, PLACE_SHOW)
     int i = 0
     while i < near.Length
         float[] info = DPLC:Plugin.SiteInfo(near[i])
@@ -4457,7 +4504,7 @@ string AgentZone = ""
 Actor AgentActor
 
 Function CheckDisguisedAgent()
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     if AgentActor
         if AgentActor.IsDead() || player.GetDistance(AgentActor) > CAMP_HIDE || DPLC:Plugin.SpyZonesNow().Find(AgentZone) < 0
             KeepOrDelete(AgentActor, true)
@@ -4471,7 +4518,7 @@ Function CheckDisguisedAgent()
     while i < zones.Length
         int zone = DPLC:Plugin.FindZone(zones[i])
         float[] at = ZoneTargetPoint(zone)
-        if at.Length >= 3 && FlatDistance(player, at[0], at[1]) <= CAMP_SHOW
+        if at.Length >= 3 && PlayerDist(at[0], at[1]) <= CAMP_SHOW
             DistantCursor = SetMarker(DistantCursor)
             if DistantCursor
                 DistantCursor.SetPosition(at[0], at[1], at[2])
@@ -4743,7 +4790,7 @@ int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic, in
         k += 1
     endwhile
     float bonus = DPLC:Plugin.RecruitBonus()
-    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, Game.GetPlayer().GetLevel(), bonus, 0.0)
+    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, Me().GetLevel(), bonus, 0.0)
     float morale = DPLC:Plugin.EscortMorale(troops, 0.0, 0.0, 0.0, bonus, 0.0)
     int id = DPLC:Plugin.DispatchBuild(asPayer, asSite, power, morale, items, counts, abAutomatic, tier)
     if id <= 0
@@ -4808,11 +4855,11 @@ EndFunction
 ; becomes the chosen site (a node is added on the road if none is near); then choose
 ; the size and build it from the Checkpoints menu, by convoy like any other.
 Function HoloCheckpointHere()
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     WorldSpace ws = player.GetWorldSpace()
     string node = ""
     if ws && ws.GetFormID() == 0x3C
-        node = DPLC:Plugin.RoadsideSite(player.GetPositionX(), player.GetPositionY())
+        node = DPLC:Plugin.RoadsideSite(TickX, TickY)
     endif
     if node == "" || DPLC:Plugin.SiteTier(node) < 0
         DPLC:Terminal.EstablishCheckpointHere()  ; off the road: the old way (nearest crossroads)
@@ -4972,13 +5019,12 @@ ObjectReference SetAnchor  ; two persistent markers, placed once and moved
 ObjectReference SetCursor
 
 Function CheckCheckpointSet()
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
-    bool outdoors = ws && ws.GetFormID() == 0x3C
+    Actor player = Me()
+    bool outdoors = TickOutdoors
     float[] ranges = DPLC:Plugin.CheckpointSetRanges()
     if SetNode != ""
         float[] at = DPLC:Plugin.NodePosition(SetNode)
-        bool far = !outdoors || at.Length < 3 || FlatDistance(player, at[0], at[1]) > ranges[1]
+        bool far = !outdoors || at.Length < 3 || PlayerDist(at[0], at[1]) > ranges[1]
         if !far && SetFaction != "" && SetSoldiersDead() && DPLC:Plugin.PostClearedByPlayer(SetNode)
             ClearCheckpointSet(true)  ; ours now: our set goes up, their dead stay for now
             return
@@ -4989,11 +5035,44 @@ Function CheckCheckpointSet()
         ClearCheckpointSet(!far)
     endif
     if outdoors
-        string node = DPLC:Plugin.NearestCheckpoint(player.GetPositionX(), player.GetPositionY(), ranges[0])
+        string node = DPLC:Plugin.NearestCheckpoint(TickX, TickY, ranges[0])
         if node != ""
             SpawnCheckpointSet(node)
         endif
     endif
+EndFunction
+
+; The player's position and whether he is in the Commonwealth outdoors, read once at
+; the start of each tick and of each holotape action (DPLC:Plugin.PlayerSpot): asking
+; the game each time (GetPositionX, GetWorldSpace) waits a frame per call.
+float TickX = 0.0
+float TickY = 0.0
+float TickZ = 0.0
+bool TickOutdoors = false
+
+Actor ThePlayer  ; Me(), asked once
+
+Actor Function Me()
+    if !ThePlayer
+        ThePlayer = Game.GetPlayer()
+    endif
+    return ThePlayer
+EndFunction
+
+Function ReadPlayerSpot()
+    float[] spot = DPLC:Plugin.PlayerSpot()
+    if spot.Length >= 4
+        TickX = spot[0]
+        TickY = spot[1]
+        TickZ = spot[2]
+        TickOutdoors = spot[3] > 0.5
+    endif
+EndFunction
+
+float Function PlayerDist(float afX, float afY)
+    float dx = TickX - afX
+    float dy = TickY - afY
+    return Math.Sqrt(dx * dx + dy * dy)
 EndFunction
 
 float Function FlatDistance(ObjectReference akRef, float afX, float afY)
@@ -5231,7 +5310,7 @@ float[] Function NearestDistantBattle(Actor akPlayer)
     float bestDist = DISTANT_MAX as float
     int i = 0
     while i + 3 < spots.Length
-        float d = FlatDistance(akPlayer, spots[i], spots[i + 1])
+        float d = PlayerDist(spots[i], spots[i + 1])
         if d >= DISTANT_MIN && d <= bestDist
             bestDist = d
             best = new float[3]
@@ -5246,8 +5325,8 @@ EndFunction
 
 ; A point afDistance from the player toward (afX, afY), sideways by afSide.
 float[] Function TowardBattle(Actor akPlayer, float afX, float afY, float afDistance, float afSide)
-    float dx = afX - akPlayer.GetPositionX()
-    float dy = afY - akPlayer.GetPositionY()
+    float dx = afX - TickX
+    float dy = afY - TickY
     float len = Math.Sqrt(dx * dx + dy * dy)
     float[] p = new float[2]
     if len < 1.0
@@ -5255,8 +5334,8 @@ float[] Function TowardBattle(Actor akPlayer, float afX, float afY, float afDist
     endif
     dx /= len
     dy /= len
-    p[0] = akPlayer.GetPositionX() + dx * afDistance + dy * afSide
-    p[1] = akPlayer.GetPositionY() + dy * afDistance - dx * afSide
+    p[0] = TickX + dx * afDistance + dy * afSide
+    p[1] = TickY + dy * afDistance - dx * afSide
     return p
 EndFunction
 
@@ -5266,10 +5345,9 @@ bool Function OurVertibirds()
 EndFunction
 
 Function CheckDistantBattle()
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
+    Actor player = Me()
     TickDistantObjects(player)
-    if !ws || ws.GetFormID() != 0x3C || player.IsInCombat() || Battle3DId != 0
+    if !TickOutdoors || player.IsInCombat() || Battle3DId != 0
         return
     endif
     float[] battle = NearestDistantBattle(player)
@@ -5285,7 +5363,7 @@ Function CheckDistantBattle()
     if !DistantCursor
         return
     endif
-    float dist = FlatDistance(player, battle[0], battle[1])
+    float dist = PlayerDist(battle[0], battle[1])
     if (dist / 1000.0) as int != DistantLoggedAt
         DistantLoggedAt = (dist / 1000.0) as int
         DPLC:Plugin.NoteDiagnostic("Distant battle effects: battle " + (dist as int) + " away")
@@ -5321,7 +5399,7 @@ ObjectReference Function PlaceAtBattle(float[] afBattle, float afSpread, int aiF
     endif
     float wantX = afBattle[0] + Utility.RandomFloat(-afSpread, afSpread)
     float wantY = afBattle[1] + Utility.RandomFloat(-afSpread, afSpread)
-    DistantCursor.SetPosition(wantX, wantY, Game.GetPlayer().GetPositionZ())
+    DistantCursor.SetPosition(wantX, wantY, Me().GetPositionZ())
     DistantCursor.MoveToNearestNavmeshLocation()
     if FlatDistance(DistantCursor, wantX, wantY) > 1500.0
         return None  ; snapped somewhere else: the battle's ground is not loaded yet
@@ -5354,7 +5432,7 @@ Function StartGunfire(Actor akPlayer, float[] afBattle, float afDist)
     if !GunfireSpot
         return
     endif
-    GunfireSpot.SetPosition(at[0], at[1], akPlayer.GetPositionZ() + 100.0)
+    GunfireSpot.SetPosition(at[0], at[1], TickZ + 100.0)
     GunfireGunners = afBattle[2] == 1.0
     GunfireLeft = Utility.RandomInt(4, 10)
     StartTimer(Utility.RandomFloat(0.1, 1.5), GUNFIRE_TIMER)
@@ -5410,7 +5488,7 @@ Function StartVertibirdPass(Actor akPlayer, float[] afBattle)
     ; From behind the player, sideways, across to the battle's side of the sky.
     float[] from = TowardBattle(akPlayer, afBattle[0], afBattle[1], -3000.0, side)
     float[] to = TowardBattle(akPlayer, afBattle[0], afBattle[1], 9000.0, side)
-    float z = akPlayer.GetPositionZ() + 2200.0
+    float z = TickZ + 2200.0
     DistantCursor.SetPosition(from[0], from[1], z)
     DistantVertibird = DistantCursor.PlaceAtMe(bird, 1, false, false, true)
     if !DistantVertibird
@@ -5477,12 +5555,12 @@ string[] OwnPostIds
 int OwnPostIndex = 0
 
 Function HoloNextOwnPost()
-    Actor player = Game.GetPlayer()
+    Actor player = Me()
     string current = ""
     if OwnPostIds && OwnPostIndex < OwnPostIds.Length
         current = OwnPostIds[OwnPostIndex]
     endif
-    OwnPostIds = DPLC:Plugin.OwnCheckpoints(player.GetPositionX(), player.GetPositionY())
+    OwnPostIds = DPLC:Plugin.OwnCheckpoints(TickX, TickY)
     OwnPostIndex = 0
     if OwnPostIds.Length == 0
         HoloClearMarker()
@@ -5527,16 +5605,16 @@ EndFunction
 Function GiveHolotape()
     if DPLC_ChaseHolotape && !HolotapeGiven
         HolotapeGiven = true
-        if Game.GetPlayer().GetItemCount(DPLC_ChaseHolotape) == 0
-            Game.GetPlayer().AddItem(DPLC_ChaseHolotape)
+        if Me().GetItemCount(DPLC_ChaseHolotape) == 0
+            Me().AddItem(DPLC_ChaseHolotape)
         endif
     endif
 EndFunction
 
 Function HoloSetKind(int aiKind)
     OrderKind = aiKind
-    Actor player = Game.GetPlayer()
-    OrderTargetIds = DPLC:Plugin.OrderTargets(aiKind, player.GetPositionX(), player.GetPositionY())
+    Actor player = Me()
+    OrderTargetIds = DPLC:Plugin.OrderTargets(aiKind, TickX, TickY)
     OrderIndex = 0
     int[] plans = DPLC:Plugin.OrderPlans(aiKind)
     if plans.Length > 0 && plans.Find(OrderPlan) < 0
@@ -5789,7 +5867,7 @@ float[] Function ZoneTargetPoint(int aiZone)
     endif
     float[] centre = DPLC:Plugin.ZonePosition(aiZone)
     if centre.Length >= 3
-        centre[2] = Game.GetPlayer().GetPositionZ()  ; no height known: keep the compass sane
+        centre[2] = Me().GetPositionZ()  ; no height known: keep the compass sane
     endif
     return centre
 EndFunction
@@ -5821,25 +5899,45 @@ EndFunction
 ; part L (aliases 17-19, objective 50); does nothing before.
 ObjectReference[] ArmyMarkers
 
+; Measured 2026-11-12: about 100-130 ms every tick, even with no army on the march
+; (alias lookups, clearing empty slots, the markers' positions: each waits a frame).
+; Now nothing is asked of the game while no army marches and none is shown; marker
+; positions are remembered; a slot is cleared only if it held a marker.
+float[] ArmyMarkerX
+float[] ArmyMarkerY
+bool[] ArmySlotOn
+int ArmyShownLast = 0
+
 Function UpdateArmyMarkers()
+    if !ArmySlotOn || ArmySlotOn.Length != ARMY_MARKER_COUNT
+        ; First run (or a save from before): treat every slot as filled once, so what
+        ; an older version left on the map is cleared.
+        ArmySlotOn = new bool[3]
+        ArmyMarkerX = new float[3]
+        ArmyMarkerY = new float[3]
+        ArmySlotOn[0] = true
+        ArmySlotOn[1] = true
+        ArmySlotOn[2] = true
+        ArmyShownLast = 3
+    endif
+    int[] marches = DPLC:Plugin.MarchIds()
+    if marches.Length == 0 && ArmyShownLast == 0
+        return
+    endif
+    if !TickOutdoors
+        return  ; inside, or elsewhere: leave the markers as they are
+    endif
     ReferenceAlias first = GetAlias(ARMY_MARKER_FIRST_ALIAS) as ReferenceAlias
     if !first
         return  ; CK part L not done yet
     endif
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
-    if !ws || ws.GetFormID() != 0x3C
-        return  ; inside, or elsewhere: leave the markers as they are
-    endif
-    int[] marches = DPLC:Plugin.MarchIds()
     if !ArmyMarkers || ArmyMarkers.Length != ARMY_MARKER_COUNT
         ArmyMarkers = new ObjectReference[3]
     endif
-    ObjectReference anchor = Game.GetFormFromFile(WorldAnchorID, "Fallout4.esm") as ObjectReference
+    ObjectReference anchor = None
     int shown = 0
     int k = 0
     while k < ARMY_MARKER_COUNT
-        ReferenceAlias slot = GetAlias(ARMY_MARKER_FIRST_ALIAS + k) as ReferenceAlias
         float[] at = new float[0]
         if k < marches.Length
             at = DPLC:Plugin.ConvoyPosition(marches[k])
@@ -5847,38 +5945,54 @@ Function UpdateArmyMarkers()
         ; Seen in game 2026-11-11: fast travel to the settlement an army had just left
         ; crashed on arrival. Near the player (the loaded area) there is no marker: the
         ; column itself is seen on the road (CheckMarchers); markers only far away.
-        if at.Length >= 3 && FlatDistance(player, at[0], at[1]) <= ARMY_MARKER_NEAR
+        if at.Length >= 3 && PlayerDist(at[0], at[1]) <= ARMY_MARKER_NEAR
             at = new float[0]
         endif
-        if slot && anchor && at.Length >= 3
+        if at.Length >= 3
             ; Seen in game 2026-11-11: a crash as an army arrived, the marker having been
             ; moved every tick. It now moves only when the column has gone 2000 units,
             ; and never in the tick the army arrives (the slot is cleared first).
             bool place = !ArmyMarkers[k]
-            if place
-                ArmyMarkers[k] = anchor.PlaceAtMe(XMarkerHeading, 1, true)
+            float dx = ArmyMarkerX[k] - at[0]
+            float dy = ArmyMarkerY[k] - at[1]
+            if place || dx * dx + dy * dy > 4000000.0 || !ArmySlotOn[k]
+                if !anchor
+                    anchor = Game.GetFormFromFile(WorldAnchorID, "Fallout4.esm") as ObjectReference
+                endif
+                ReferenceAlias slot = GetAlias(ARMY_MARKER_FIRST_ALIAS + k) as ReferenceAlias
+                if anchor && slot
+                    if place
+                        ArmyMarkers[k] = anchor.PlaceAtMe(XMarkerHeading, 1, true)
+                    endif
+                    ArmyMarkers[k].MoveTo(anchor)  ; SetPosition alone never changes cells
+                    ArmyMarkers[k].SetPosition(at[0], at[1], at[2])
+                    ArmyMarkerX[k] = at[0]
+                    ArmyMarkerY[k] = at[1]
+                    if !ArmySlotOn[k]
+                        slot.ForceRefTo(ArmyMarkers[k])
+                        ArmySlotOn[k] = true
+                    endif
+                endif
             endif
-            float dx = ArmyMarkers[k].GetPositionX() - at[0]
-            float dy = ArmyMarkers[k].GetPositionY() - at[1]
-            if place || dx * dx + dy * dy > 4000000.0
-                ArmyMarkers[k].MoveTo(anchor)  ; SetPosition alone never changes cells
-                ArmyMarkers[k].SetPosition(at[0], at[1], at[2])
+            if ArmySlotOn[k]
+                shown += 1
             endif
-            if slot.GetReference() != ArmyMarkers[k]
-                slot.ForceRefTo(ArmyMarkers[k])
+        elseif ArmySlotOn[k]
+            ReferenceAlias slot = GetAlias(ARMY_MARKER_FIRST_ALIAS + k) as ReferenceAlias
+            if slot
+                slot.Clear()
             endif
-            shown += 1
-        elseif slot
-            slot.Clear()
+            ArmySlotOn[k] = false
         endif
         k += 1
     endwhile
-    if shown > 0 && !IsObjectiveDisplayed(ARMY_OBJECTIVE)
+    if shown > 0 && ArmyShownLast == 0
         SetObjectiveCompleted(ARMY_OBJECTIVE, false)
         SetObjectiveDisplayed(ARMY_OBJECTIVE, true, true)
-    elseif shown == 0 && IsObjectiveDisplayed(ARMY_OBJECTIVE)
+    elseif shown == 0 && ArmyShownLast > 0
         SetObjectiveDisplayed(ARMY_OBJECTIVE, false)
     endif
+    ArmyShownLast = shown
 EndFunction
 
 ; The objective's marker on akRef (none if akRef is None), its text naming akLoc.
@@ -6156,7 +6270,7 @@ int Function Standing(int aiFaction)
         return STANDING_ABSENT
     elseif f.IsPlayerEnemy()
         return STANDING_HOSTILE
-    elseif Game.GetPlayer().IsInFaction(f)
+    elseif Me().IsInFaction(f)
         return STANDING_FRIENDLY
     endif
     return STANDING_NEUTRAL
@@ -6212,12 +6326,11 @@ float RoadLootRadius = 2500.0 Const
 ObjectReference RoadLootCursor
 
 Function CheckRoadLoot()
-    Actor player = Game.GetPlayer()
-    WorldSpace ws = player.GetWorldSpace()
-    if !ws || ws.GetFormID() != 0x3C
+    Actor player = Me()
+    if !TickOutdoors
         return
     endif
-    float[] at = DPLC:Plugin.RoadLootNear(player.GetPositionX(), player.GetPositionY(), RoadLootRadius)
+    float[] at = DPLC:Plugin.RoadLootNear(TickX, TickY, RoadLootRadius)
     if at.Length < 2
         return
     endif
@@ -6226,7 +6339,7 @@ Function CheckRoadLoot()
     if !bagForm || !RoadLootCursor
         return
     endif
-    RoadLootCursor.SetPosition(at[0], at[1], player.GetPositionZ())
+    RoadLootCursor.SetPosition(at[0], at[1], TickZ)
     RoadLootCursor.MoveToNearestNavmeshLocation()
     Form[] items = FormsOf(DPLC:Plugin.TakeRoadLootIDs(at[0], at[1], 50.0))
     int[] counts = DPLC:Plugin.LastLootCounts()
@@ -6246,8 +6359,8 @@ EndFunction
 ; When the player approaches a lair holding stolen cargo, its residents pick up
 ; the actual weapons and armor. The rest goes into the lair's boss container.
 Function CheckLairs()
-    Actor player = Game.GetPlayer()
-    string lair = DPLC:Plugin.LairWithLootNear(player.GetPositionX(), player.GetPositionY(), LairScanRadius)
+    Actor player = Me()
+    string lair = DPLC:Plugin.LairWithLootNear(TickX, TickY, LairScanRadius)
     if lair == ""
         return
     endif
