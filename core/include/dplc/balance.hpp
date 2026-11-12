@@ -432,6 +432,7 @@ struct Balance {
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},
         {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2, 1.0, 2.0, 4.0, 0.5},
         {"supermutants", 0.3, 0.0, 0.3, 0.20, 1.5, 0.05},
+        {"cultists", 0.3, 0.0, 0.3, 0.05, 1.0, 0.2},  // Children of Atom: few, zealous
         {"brotherhood", 0.1, 0.5, 0.5, 0.20, 1.6, 1.0},
         {"institute", 0.2, 0.0, 0.2, 0.15, 1.4, 0.8},
         //  faction       resid retr rout  atk/d mult learn posts  infest drift night grow  glow  burn roam

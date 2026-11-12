@@ -407,6 +407,18 @@ public:
     // (swept again, returns 1); an empty lair is retaken by attack (lairRespawned, 2);
     // 0 if neither applies.
     int lairFoundRespawned(const std::string& lairId);
+    // No man's land. The player cleared a lair in game: its sector is held by nobody
+    // (no threat, no enemy moves) until an assault order occupies it without a fight
+    // (occupyVacant: the men stay as its garrison) or the game respawns the lair and
+    // the old owner is back (vacantRetaken). False if nothing changed.
+    bool lairEmptied(const std::string& lairId);
+    bool occupyVacant(int zone, double minutemen);
+    bool vacantRetaken(const std::string& lairId);
+    std::vector<std::string> vacantLairs() const;
+    // A faction the game does not set against the player (Faction.IsPlayerEnemy):
+    // its sectors are left out like another mod's place. Runtime only; the game layer
+    // sends it again after a load.
+    void setFactionPeaceful(const std::string& faction, bool peaceful);
     // A player sector with an enemy sector within Balance::frontlineGap.
     bool isFrontline(int zone) const;
     // Answers to a ZoneAttacked event. Withdraw: the sector and its checkpoints are
@@ -715,7 +727,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 21;  // 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 22;  // 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -784,6 +796,9 @@ private:
     bool loadV20(ByteReader& r);
     void saveV21(ByteWriter& w) const;  // captives
     bool loadV21(ByteReader& r);
+    void saveV22(ByteWriter& w) const;  // no man's land
+    bool loadV22(ByteReader& r);
+    std::vector<std::string> peaceful_;  // runtime: factions not set against the player
     void resetV20();
     void stepSites(double dt);
     void battleStartedV20(Battle& b);      // a base nearby steadies the men

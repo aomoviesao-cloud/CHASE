@@ -161,9 +161,10 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
     for (std::size_t i = 0; i < zones.size() && lines < maxLines; ++i) {
         const auto& z = zones[i];
         const int zi = static_cast<int>(i);
-        if ((z.activity <= 0.0 && !z.playerHeld) || z.skipped) continue;  // not at war with us, or another mod's place
-        out += fit((z.playerHeld ? std::string("OURS: ") : titleCase(z.faction) + ": ") + sim.zoneName(zi),
-                   kTerminalWidth) + "\n";
+        if ((z.activity <= 0.0 && !z.playerHeld && !z.vacant) || z.skipped) continue;  // not at war with us, or another mod's place
+        const std::string owner = z.playerHeld ? std::string("OURS: ") : z.vacant ? std::string("NO MAN'S LAND: ")
+                                                                                  : titleCase(z.faction) + ": ";
+        out += fit(owner + sim.zoneName(zi), kTerminalWidth) + "\n";
         ++lines;
         if (z.playerHeld && lines < maxLines) {
             out += fit("  garrison " + fmt("%.0f", z.garrison) + (sim.isFrontline(zi) ? ", frontline" : ", rear"),

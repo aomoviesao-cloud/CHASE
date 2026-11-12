@@ -219,6 +219,13 @@ bool Function SetZoneModifier(string asZone, float afModifier) global native
 bool Function LairCleared(string asLair, bool abDecisive = false) global native  ; takes its sector
 bool Function LairRespawned(string asLair) global native  ; held sector: counterattack now
 bool Function LairHeld(string asLair) global native
+; No man's land: a lair the player cleared himself is held by nobody until an assault
+; order walks in (no fight) or the game respawns it (the old owner is back).
+; SetFactionPeaceful: the faction is not set against the player (its sectors left out).
+bool Function LairEmptied(string asLair) global native
+bool Function VacantRetaken(string asLair) global native
+string[] Function VacantLairs() global native
+Function SetFactionPeaceful(string asFaction, bool abPeaceful) global native
 int Function ZoneCount() global native
 string Function ZoneId(int aiZone) global native
 string Function ZoneName(int aiZone) global native

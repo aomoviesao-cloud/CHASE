@@ -38,6 +38,9 @@ struct InfluenceZone {
     double suppression = 0.0;       // a raid on this enemy sector: strength x (1 - this)
     GameHours suppressedUntil = 0.0;
     bool sweepPending = false;      // taken by an ordered assault, the player not yet there
+    // No man's land (v22): the player cleared its lair himself; nobody holds it until
+    // our men walk in (no fight) or the game respawns the old owner there.
+    bool vacant = false;
     GameHours roamAt = 0.0;         // roaming factions (deathclaws): next move (v15, with the centre)
 };
 

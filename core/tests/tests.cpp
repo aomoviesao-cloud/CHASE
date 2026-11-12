@@ -269,6 +269,65 @@ InfluenceZone gunnerZone(const char* id, Vec2 center) {
 
 }  // namespace
 
+TEST(cleared_lair_is_no_mans_land) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(30.0);
+    const EdgeIndex abEdge = edgeBetween(g, "a", "bridge");
+    const double before = sim.threat().edgeThreat(abEdge);
+    CHECK(before > 0.0);
+
+    // The player cleared it himself: nobody holds it, the roads are quiet.
+    CHECK(sim.lairEmptied("lair"));
+    CHECK(!sim.lairEmptied("lair"));
+    CHECK(sim.threat().zones()[0].vacant && !sim.threat().zones()[0].playerHeld);
+    CHECK_NEAR(sim.threat().edgeThreat(abEdge), 0.0, 1e-12);
+    CHECK(sim.vacantLairs() == std::vector<std::string>{"lair"});
+    CHECK(warReport(sim).find("NO MAN'S LAND") != std::string::npos);
+
+    // Saved and loaded, it stays no man's land.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b);
+    back.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.threat().zones()[0].vacant);
+    CHECK_NEAR(back.threat().edgeThreat(abEdge), 0.0, 1e-12);
+
+    // Left alone, the game respawns the old owner.
+    CHECK(back.vacantRetaken("lair"));
+    CHECK(!back.threat().zones()[0].vacant && !back.threat().zones()[0].playerHeld);
+    CHECK_NEAR(back.threat().edgeThreat(abEdge), before, 1e-9);
+
+    // An assault order walks in without a battle; the men stay as the garrison.
+    using K = LogisticsSim::OrderKind;
+    const auto targets = sim.orderTargets(K::Assault, g.node(g.find("sanctuary")).pos);
+    CHECK(std::find(targets.begin(), targets.end(), "bridge_raiders") != targets.end());
+    sim.drainEvents();
+    const auto id = sim.sendOrder(K::Assault, "bridge_raiders", 10.0, 0.0, BattlePlan::Frontal);
+    CHECK(id && *id == 0 && sim.battles().empty());
+    const auto& z = sim.threat().zones()[0];
+    CHECK(z.playerHeld && !z.vacant && std::abs(z.garrison - 10.0) < 1e-9);
+    CHECK_NEAR(sim.manpower(), 20.0, 1e-9);
+    bool occupied = false;
+    for (const auto& e : sim.drainEvents()) occupied |= e.type == EventType::ZoneTaken && e.note == "occupied";
+    CHECK(occupied);
+
+    // A faction the game does not set against the player is left out.
+    LogisticsSim calm(g, b);
+    calm.threat().zones().push_back(raiderZone());
+    calm.threat().rebuild();
+    calm.setFactionPeaceful("raiders", true);
+    CHECK_NEAR(calm.threat().edgeThreat(abEdge), 0.0, 1e-12);
+    CHECK(warReport(calm).find("Raiders") == std::string::npos);
+    calm.setFactionPeaceful("raiders", false);
+    CHECK_NEAR(calm.threat().edgeThreat(abEdge), before, 1e-9);
+}
+
 TEST(cleared_lair_is_held_until_retaken) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();

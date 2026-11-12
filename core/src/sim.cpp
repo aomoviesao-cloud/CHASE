@@ -144,7 +144,9 @@ void LogisticsSim::updateZoneActivity() {
             z.skipped = skip;
             changed = true;
         }
-        if (skip) {
+        const bool peaceful = std::any_of(peaceful_.begin(), peaceful_.end(),
+                                          [&](const std::string& f) { return sameId(f, z.faction); });
+        if (skip || z.vacant || peaceful) {
             a = 0.0;
         } else if (isQuestFaction(z.faction)) {
             const FactionState* s = faction(z.faction);
@@ -762,7 +764,7 @@ int LogisticsSim::enemyFled(const std::string& faction, Vec2 p, int men) {
     auto& zones = threat_.zones();
     int best = -1;
     for (std::size_t i = 0; i < zones.size(); ++i) {
-        if (zones[i].playerHeld || zones[i].skipped || !sameId(zones[i].faction, faction)) continue;
+        if (zones[i].playerHeld || zones[i].skipped || zones[i].vacant || !sameId(zones[i].faction, faction)) continue;
         if (best < 0 || distance(zones[i].center, p) < distance(zones[best].center, p)) best = static_cast<int>(i);
     }
     if (best < 0) return -1;
@@ -1001,7 +1003,7 @@ bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
         double bestDist = 0.0;
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& o = zones[i];
-            if (static_cast<int>(i) == zi || o.playerHeld || !sameId(o.faction, z.faction)) continue;
+            if (static_cast<int>(i) == zi || o.playerHeld || o.vacant || !sameId(o.faction, z.faction)) continue;
             const double dist = distance(o.center, z.center);
             if (best < 0 || dist < bestDist) {
                 best = static_cast<int>(i);
@@ -1066,7 +1068,7 @@ bool LogisticsSim::isFrontline(int zone) const {
     const auto& z = zones[static_cast<std::size_t>(zone)];
     if (!z.playerHeld) return false;
     for (const auto& o : zones) {
-        if (o.playerHeld) continue;
+        if (o.playerHeld || o.vacant) continue;
         if (distance(o.center, z.center) - o.radius - z.radius <= balance_.frontlineGap) return true;
     }
     return false;
@@ -1994,8 +1996,13 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
         synths_ += c.escortSynths;
         const auto kind = static_cast<OrderKind>(std::min<std::uint8_t>(c.marchKind, 4));
         const auto plan = static_cast<BattlePlan>(std::min<std::uint8_t>(c.marchPlan, kBattlePlanCount - 1));
-        const auto id = sendOrder(kind, c.marchTarget, c.escortTroops, c.escortSynths, plan);
+        // No man's land: the men walk in and stay as its garrison.
+        const int vacantZone = kind == OrderKind::Assault ? findZone(c.marchTarget) : -1;
+        const bool occupied = vacantZone >= 0 && threat_.zones()[static_cast<std::size_t>(vacantZone)].vacant &&
+                              occupyVacant(vacantZone, c.escortTroops);
+        const auto id = occupied ? std::optional<std::uint32_t>{} : sendOrder(kind, c.marchTarget, c.escortTroops, c.escortSynths, plan);
         SimEvent e;
+        e.flag = occupied;
         e.type = EventType::MarchArrived;
         e.caravan = c.id;
         e.time = when;
@@ -2485,6 +2492,11 @@ std::optional<Battle> LogisticsSim::diversionBattle(int zone, double minutemen, 
 
 std::optional<std::uint32_t> LogisticsSim::sendOrder(OrderKind kind, const std::string& target, double minutemen,
                                                      double synths, BattlePlan plan) {
+    if (kind == OrderKind::Assault) {  // no man's land: taken at once, no battle (id 0)
+        const int zone = findZone(target);
+        if (zone >= 0 && threat_.zones()[static_cast<std::size_t>(zone)].vacant)
+            return occupyVacant(zone, std::min(minutemen, manpower_)) ? std::optional<std::uint32_t>{0u} : std::nullopt;
+    }
     auto b = orderBattle(kind, target, minutemen, synths, plan);
     if (!b) return std::nullopt;
     manpower_ -= b->minutemen;
@@ -2541,7 +2553,8 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
             if (p.node < graph_.nodeCount()) found.emplace_back(distance(graph_.node(p.node).pos, from), nodeId(graph_, p.node));
     } else {
         for (const auto& z : threat_.zones()) {  // roamers have no ground to take
-            if (z.playerHeld || z.skipped || z.activity <= 0.0 || balance_.doctrine(z.faction).roaming > 0.0) continue;
+            const bool vacantToTake = z.vacant && kind == OrderKind::Assault;  // no man's land: walk in
+            if (z.playerHeld || z.skipped || (z.activity <= 0.0 && !vacantToTake) || balance_.doctrine(z.faction).roaming > 0.0) continue;
             // Seen in play 2026-11-12 (hit and run at Wildwood): creatures have no supply
             // train to raid and no army to draw away. Raids and feints are for armies.
             if ((kind == OrderKind::Raid || kind == OrderKind::Diversion) &&
@@ -3394,6 +3407,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV19(w);
     saveV20(w);
     saveV21(w);
+    saveV22(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3824,6 +3838,8 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 19 && !loadV19(r)) return fail();
     if (version >= 20 && !loadV20(r)) return fail();
     if (version >= 21 && !loadV21(r)) return fail();
+    if (version >= 22 && !loadV22(r)) return fail();
+    updateZoneActivity();  // vacant sectors carry no threat
 
     if (!r.ok()) return fail();
     return true;

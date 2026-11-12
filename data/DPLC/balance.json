@@ -363,7 +363,10 @@
                      "plans": [0.5, 0.1, 0.3, 0, 0.1], "relief": 0.05},
     "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5,
                      "salvageWeapons": 6, "salvageSupplies": 20, "captives": 2, "plans": [0.6, 0, 0.4, 0, 0],
-                     "relief": 0.1}
+                     "relief": 0.1},
+    // Children of Atom (Kingsport Lighthouse): a handful of zealots, they never run.
+    "cultists":     {"residual": 0.3, "routResidual": 0.3, "attackPerDay": 0.05, "attackMult": 1.0, "learning": 0.2,
+                     "salvageWeapons": 2, "salvageSupplies": 10, "captives": 1}
   },
   "maxStepHours": 0.25,
 

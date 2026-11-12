@@ -286,6 +286,8 @@ Event OnTimer(int aiTimerID)
     TicksToRecruit -= 1
     if TicksToRecruit <= 0 || (gameTime - LastTickGameTime) * 24.0 > 0.5
         UpdateRecruitment()
+        CheckFactionPeace()
+        CheckVacantLairs()
         TicksToRecruit = RECRUIT_EVERY_TICKS
     endif
     LastTickGameTime = gameTime
@@ -388,6 +390,8 @@ Function ProcessEvents()
             string place = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
             if DPLC:Plugin.EventBattle(i) > 0
                 Debug.Notification("Army #" + convoy + " reached " + place + ". Battle #" + DPLC:Plugin.EventBattle(i) + " begins.")
+            elseif DPLC:Plugin.EventFlag(i)
+                Debug.Notification("Army #" + convoy + " reached " + place + ". Nobody there: the men hold it.")
             else
                 Debug.Notification("Army #" + convoy + " reached " + place + ": nothing left to fight. The men go home.")
             endif
@@ -758,11 +762,13 @@ EndFunction
 ; ---------------------------------------------------------------- held sectors in 3D
 ; A sector we hold looks held. When the player comes
 ; within HELD_SHOW of its lair (else its centre) and it has a garrison, up to HELD_MAX
-; of those Minutemen stand there around a small camp (a flag, two sandbag walls; the
-; checkpoint pieces). All deleted when he is HELD_HIDE away, or on load.
+; of those Minutemen stand there, at a camp with the flag and outposts across the
+; sector (sandbag walls; the checkpoint pieces). All deleted when he is HELD_HIDE away, or on load.
 float HELD_SHOW = 4000.0 Const
-float HELD_HIDE = 6000.0 Const
-int HELD_MAX = 6 Const
+float HELD_HIDE = 7500.0 Const  ; outposts stand up to 2500 from the centre
+int HELD_MAX = 10 Const
+int HELD_POSTS = 4 Const
+int HELD_PER_POST = 3 Const
 int HeldShown = -1
 Actor[] HeldMen
 ObjectReference[] HeldCamp
@@ -798,20 +804,57 @@ Function ShowHeld(int aiZone)
     HeldAnchor.MoveToNearestNavmeshLocation()
     HeldShown = aiZone
     HeldCamp = new ObjectReference[0]
-    PlaceCampPiece(0x0016BD74, 0.0, 260.0, 0.0)     ; the flag (checkpoint "Small post")
-    PlaceCampPiece(0x00072A0C, 220.0, 0.0, 90.0)    ; sandbag walls
-    PlaceCampPiece(0x00072A0C, -220.0, 0.0, 90.0)
+    ; Seen in game 2026-11-12 (Mass Bay): the whole garrison stood in one spot. Now the
+    ; main camp holds the flag and the men are shared among outposts spread across
+    ; the sector (one more post for every HELD_PER_POST men, up to HELD_POSTS).
+    float garrison = DPLC:Plugin.ZoneGarrison(aiZone)
+    int posts = 1 + (garrison as int) / HELD_PER_POST
+    if posts > HELD_POSTS
+        posts = HELD_POSTS
+    endif
+    ObjectReference[] spots = new ObjectReference[1]
+    spots[0] = HeldAnchor
+    float[] area = DPLC:Plugin.ZoneArea(aiZone)
+    if area.Length >= 3 && posts > 1
+        float reach = area[2] * 0.45
+        if reach > 2500.0
+            reach = 2500.0
+        elseif reach < 1200.0
+            reach = 1200.0
+        endif
+        float turn = Utility.RandomFloat(0.0, 360.0)
+        int p = 1
+        while p < posts
+            ObjectReference spot = SetMarker(None)
+            if spot
+                float angle = turn + p * 360.0 / (posts - 1)
+                spot.SetPosition(area[0] + reach * Math.Sin(angle), area[1] + reach * Math.Cos(angle), at[2])
+                spot.MoveToNearestNavmeshLocation()
+                HeldCamp.Add(spot)
+                spots.Add(spot)
+            endif
+            p += 1
+        endwhile
+    endif
+    PlaceCampPiece(HeldAnchor, 0x0016BD74, 0.0, 260.0, 0.0)     ; the flag (checkpoint "Small post")
+    int s = 0
+    while s < spots.Length
+        PlaceCampPiece(spots[s], 0x00072A0C, 220.0, 0.0, 90.0)    ; sandbag walls
+        PlaceCampPiece(spots[s], 0x00072A0C, -220.0, 0.0, 90.0)
+        s += 1
+    endwhile
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
-    int men = Math.Ceiling(DPLC:Plugin.ZoneGarrison(aiZone))
+    int men = Math.Ceiling(garrison)
     if men > HELD_MAX
         men = HELD_MAX
     endif
     HeldMen = new Actor[0]
     int k = 0
     while soldier && k < men
-        Actor man = HeldAnchor.PlaceActorAtMe(soldier)
+        ObjectReference post = spots[k % spots.Length]
+        Actor man = post.PlaceActorAtMe(soldier)
         if man
-            man.MoveTo(HeldAnchor, Utility.RandomFloat(-500.0, 500.0), Utility.RandomFloat(-500.0, 500.0), 0.0)
+            man.MoveTo(post, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
             man.MoveToNearestNavmeshLocation()
             HeldMen.Add(man)
         endif
@@ -856,14 +899,14 @@ Function ShowHeld(int aiZone)
     DPLC:Plugin.NoteDiagnostic("Held sector shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + HeldMen.Length + " men, " + working + " captives at work")
 EndFunction
 
-Function PlaceCampPiece(int aiForm, float afX, float afY, float afRot)
+Function PlaceCampPiece(ObjectReference akAt, int aiForm, float afX, float afY, float afRot)
     Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
-    if !base || !HeldAnchor
+    if !base || !akAt
         return
     endif
-    ObjectReference piece = HeldAnchor.PlaceAtMe(base)
+    ObjectReference piece = akAt.PlaceAtMe(base)
     if piece
-        piece.MoveTo(HeldAnchor, afX, afY, 0.0)
+        piece.MoveTo(akAt, afX, afY, 0.0)
         piece.MoveToNearestNavmeshLocation()  ; seen 2026-11-11: sandbags floating on the water at the Riptide
         piece.SetAngle(0.0, 0.0, afRot)
         HeldCamp.Add(piece)
@@ -2035,6 +2078,8 @@ ActorBase Function EnemyBase(string asFaction)
         id = 0x00239FB0  ; LvlDeathclaw_LevelGated
     elseif asFaction == "forged"
         id = 0x0002A664  ; LvlForgedAggro
+    elseif asFaction == "cultists"
+        id = 0x0002FB88  ; LvlChildrenofAtom
     endif
     ActorBase base = None
     if id != 0
@@ -2238,14 +2283,15 @@ Function ReturnSettlers(int aiConvoy, bool abRaided)
 EndFunction
 
 ; ---------------------------------------------------------------- war layer
-; Leaving a lair the game marks as cleared takes its sector
-; for good; finding the lair respawned (no longer cleared) while we hold it is the
-; enemy's counterattack.
+; Leaving a lair the player cleared himself (the game marks it cleared) makes its
+; sector no man's land: nobody holds it. An assault order takes it without a fight;
+; left alone, the game respawns the old owner there (CheckVacantLairs). Finding a lair
+; we hold respawned (no longer cleared) is the enemy's counterattack.
 Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLoc)
     if akOldLoc && akOldLoc.IsCleared()
         string lair = LairAtLocation(akOldLoc)
-        if lair != ""
-            DPLC:Plugin.LairCleared(lair)  ; ZoneTaken event reports it
+        if lair != "" && DPLC:Plugin.LairEmptied(lair)
+            Debug.Notification(DPLC:Plugin.NodeName(lair) + " is cleared: no man's land. Send men to hold it.")
         endif
     endif
     if akNewLoc && !akNewLoc.IsCleared()
@@ -2259,6 +2305,39 @@ Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLo
         endif
     endif
 EndEvent
+
+; No man's land the game respawned: the old owner is back (once a minute).
+Function CheckVacantLairs()
+    string[] lairs = DPLC:Plugin.VacantLairs()
+    int i = 0
+    while i < lairs.Length
+        Location loc = NodeLocation(lairs[i])
+        if loc && !loc.IsCleared() && DPLC:Plugin.VacantRetaken(lairs[i])
+            Debug.Notification("The enemy is back at " + DPLC:Plugin.NodeName(lairs[i]) + ".")
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+; Factions the game does not set against the player (Faction.IsPlayerEnemy) have
+; their sectors left out. Only the factions hostile by faction relations are asked:
+; creatures are hostile by temperament, and the Children of Atom's faction also
+; holds the peaceful ones at the Crater of Atom.
+Function CheckFactionPeace()
+    string[] factions = new string[4]
+    factions[0] = "raiders"
+    factions[1] = "gunners"
+    factions[2] = "supermutants"
+    factions[3] = "forged"
+    int i = 0
+    while i < factions.Length
+        Faction f = Game.GetFormFromFile(FactionFormOf(factions[i]), "Fallout4.esm") as Faction
+        if f
+            DPLC:Plugin.SetFactionPeaceful(factions[i], !f.IsPlayerEnemy())
+        endif
+        i += 1
+    endwhile
+EndFunction
 
 ; War layer 2 events. System text; the writer may
 ; replace it later.
@@ -2339,7 +2418,9 @@ Function OnWarEvent(int i, int aiType)
     endif
     if aiType == EVENT_ZONE_TAKEN
         string enemy = DPLC:Plugin.EventFaction(i)
-        if DPLC:Plugin.EventFlag(i)
+        if scouts == "occupied"
+            ; no man's land walked into: the march notice says so
+        elseif DPLC:Plugin.EventFlag(i)
             Debug.Notification(name + " taken. The " + enemy + " are routed!")
         elseif enemy == "gunners"
             Debug.Notification(name + " taken. The gunners fall back in order.")
@@ -3229,6 +3310,8 @@ int Function FactionFormOf(string asFaction)
         return 0x0001E722  ; DeathclawFaction
     elseif asFaction == "forged"
         return 0x0013101D  ; TheForgedFaction
+    elseif asFaction == "cultists"
+        return 0x0002FB84  ; ChildrenOfAtomFaction
     endif
     return 0x0001CBED  ; RaiderFaction
 EndFunction
@@ -5405,6 +5488,10 @@ Function HoloSend()
     ; The army marches from the nearest settlement and fights on arrival;
     ; the target marker stays so the player can meet it there.
     int id = DPLC:Plugin.StartMarch(OrderKind, target, troops, 0.0, OrderPlan)
+    if id == -999999  ; no man's land and nowhere to march from: held at once
+        Debug.MessageBox(OrderTargetName(target) + ": nobody holds it. " + (troops as int) + " Minutemen take it without a fight.")
+        return
+    endif
     if id == 0
         Debug.MessageBox("C.H.A.S.E.: order refused.")
         return

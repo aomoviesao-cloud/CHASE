@@ -904,6 +904,8 @@ std::int32_t SendOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_
 
 // The order as an army on the march: its convoy id (> 0); -(battle id) when there was
 // no settlement to march from and the battle started at once; 0 refused.
+constexpr std::int32_t kOccupiedAtOnce = -999999;  // StartMarch: taken without a march or a battle
+
 std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_minutemen, float a_synths,
                         std::int32_t a_plan) {
     auto& rt = Runtime::Get();
@@ -919,7 +921,10 @@ std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a
         Log("Army #" + std::to_string(*id) + " marching from " + rt.Graph().node(c->origin).id + " to " +
             rt.Graph().node(c->destination).id + " (" + a_target.c_str() + "), " +
             std::to_string(static_cast<int>(c->escortTroops)) + " men");
-    else
+    else if (battle == 0) {  // no man's land, nowhere to march from: held at once
+        Log(std::string("No man's land occupied at once: ") + a_target.c_str());
+        return kOccupiedAtOnce;
+    } else
         Log("No settlement to march from: battle #" + std::to_string(battle) + " at once");
     return *id > 0 ? static_cast<std::int32_t>(*id) : -static_cast<std::int32_t>(battle);
 }
@@ -1371,6 +1376,47 @@ std::int32_t LairFoundRespawned(std::monostate, RE::BSFixedString a_lair) {
     const int r = rt.Sim().lairFoundRespawned(a_lair.c_str());
     if (r == 1) Log(std::string("Held lair respawned, the garrison sweeps it: ") + a_lair.c_str());
     return r;
+}
+
+// No man's land (LogisticsSim::lairEmptied, vacantRetaken).
+bool LairEmptied(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().lairEmptied(a_lair.c_str())) return false;
+    Log(std::string("Lair cleared by the player, no man's land: ") + a_lair.c_str());
+    return true;
+}
+
+bool VacantRetaken(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().vacantRetaken(a_lair.c_str())) return false;
+    Log(std::string("No man's land respawned, the old owner is back: ") + a_lair.c_str());
+    return true;
+}
+
+std::vector<RE::BSFixedString> VacantLairs(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& id : rt.Sim().vacantLairs()) out.emplace_back(id.c_str());
+    return out;
+}
+
+// The game layer's answer to Faction.IsPlayerEnemy for a simulation faction.
+void SetFactionPeaceful(std::monostate, RE::BSFixedString a_faction, bool a_peaceful) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    static std::unordered_map<std::string, bool> last;  // log changes only
+    const std::string f = a_faction.c_str();
+    const auto it = last.find(f);
+    if (it == last.end() || it->second != a_peaceful) {
+        Log("Faction " + f + (a_peaceful ? ": not hostile to the player, its sectors left out" : ": hostile to the player"));
+        last[f] = a_peaceful;
+    }
+    rt.Sim().setFactionPeaceful(f, a_peaceful);
 }
 
 bool LairHeld(std::monostate, RE::BSFixedString a_lair) {
@@ -2876,6 +2922,10 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(LairCleared);
     BIND(LairRespawned);
     BIND(LairHeld);
+    BIND(LairEmptied);
+    BIND(VacantRetaken);
+    BIND(VacantLairs);
+    BIND(SetFactionPeaceful);
     BIND(ZoneCount);
     BIND(ZoneId);
     BIND(FindZone);

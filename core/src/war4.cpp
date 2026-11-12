@@ -114,6 +114,100 @@ bool LogisticsSim::loadV21(ByteReader& r) {
     return true;
 }
 
+// ---------------------------------------------------------------- no man's land
+
+bool LogisticsSim::lairEmptied(const std::string& lairId) {
+    const int zi = zoneOfLair(graph_.find(lairId));
+    if (zi < 0) return false;
+    auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
+    if (z.playerHeld || z.vacant || z.skipped || zoneInBattle(zi)) return false;
+    z.vacant = true;
+    z.underAttack = false;
+    z.playerDefending = false;
+    markTight(z.faction);
+    updateZoneActivity();
+    threat_.rebuild();
+    return true;
+}
+
+bool LogisticsSim::occupyVacant(int zone, double minutemen) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.vacant || z.playerHeld) return false;
+    const double men = std::clamp(minutemen, 0.0, manpower_);
+    manpower_ -= men;
+    z.vacant = false;
+    z.playerHeld = true;
+    z.garrison += men;
+    z.modifier = balance_.doctrine(z.faction).residual;  // stragglers, as after a fight
+    z.strayUntil = 0.0;
+    updateZoneActivity();
+    threat_.rebuild();
+    paySalvage(zone);
+    SimEvent e;
+    e.type = EventType::ZoneTaken;
+    e.time = now_;
+    e.zone = zone;
+    e.pos = z.center;
+    e.faction = z.faction;
+    e.note = "occupied";  // no fight: the game layer says so instead of "routed"
+    emit(std::move(e));
+    return true;
+}
+
+bool LogisticsSim::vacantRetaken(const std::string& lairId) {
+    const int zi = zoneOfLair(graph_.find(lairId));
+    if (zi < 0) return false;
+    auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
+    if (!z.vacant) return false;
+    z.vacant = false;
+    z.modifier = std::max(z.modifier, 1.0);  // the game brought them all back
+    updateZoneActivity();
+    threat_.rebuild();
+    return true;
+}
+
+std::vector<std::string> LogisticsSim::vacantLairs() const {
+    std::vector<std::string> out;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
+        const int zi = zoneOfLair(n);
+        if (zi >= 0 && threat_.zones()[static_cast<std::size_t>(zi)].vacant) out.push_back(graph_.node(n).id);
+    }
+    return out;
+}
+
+void LogisticsSim::setFactionPeaceful(const std::string& faction, bool peaceful) {
+    const auto it = std::find_if(peaceful_.begin(), peaceful_.end(), [&](const std::string& f) { return sameId(f, faction); });
+    if (peaceful == (it != peaceful_.end())) return;
+    if (peaceful)
+        peaceful_.push_back(faction);
+    else
+        peaceful_.erase(it);
+    updateZoneActivity();
+}
+
+void LogisticsSim::saveV22(ByteWriter& w) const {
+    std::uint32_t n = 0;
+    for (const auto& z : threat_.zones()) n += z.vacant ? 1u : 0u;
+    w.u32(n);
+    for (const auto& z : threat_.zones())
+        if (z.vacant) w.str(z.id);
+}
+
+bool LogisticsSim::loadV22(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 1000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id;
+        if (!r.str(id, 128)) return false;
+        const int zi = findZone(id);
+        if (zi >= 0 && !threat_.zones()[static_cast<std::size_t>(zi)].playerHeld)
+            threat_.zones()[static_cast<std::size_t>(zi)].vacant = true;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- roadside posts
 
 std::string LogisticsSim::roadsideSite(Vec2 p) {
