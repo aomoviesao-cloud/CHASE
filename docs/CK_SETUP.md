@@ -823,5 +823,42 @@ QUEST_VERSION change. Until it is done: `cgf "DPLC:HoloMenu.Run" 4 6`.
 "Establish checkpoint here" (main menu item 4) now works anywhere on a road: it marks
 the spot as the site; then open Checkpoints, pick the size and Build.
 
+## P. Build a checkpoint right where you stand (2026-11-12)
+
+Owner's request: "Establish checkpoint here" asks right away (size and confirm), no
+more going to the Checkpoints menu. One new message and one property. Afterwards
+Claude raises QUEST_VERSION (a new property on the quest script).
+
+### P1. The message
+1. Object Window → **Miscellaneous → Message** → right-click → **New**
+2. **ID** `DPLC_CheckpointMenu`, tick **Message Box**, **Owner Quest** `DPLC_Controller`
+3. **Message Text** (exactly, 5 lines; the game fills each `%.0f` with a number):
+   ```
+   Build a checkpoint at <Alias=OrderLocation>?
+   Size %.0f of %.0f (advised: %.0f)
+   1 Small post, 2 Fortified post, 3 Bunker
+   Soldiers: %.0f. Danger here: %.0f
+   Smaller than advised is likely overrun.
+   ```
+4. **Menu Buttons**, exactly 4 (index 0-3), one row each:
+
+   | Index | Button Text |
+   |---|---|
+   | 0 | `Smaller` |
+   | 1 | `Bigger` |
+   | 2 | `Build` |
+   | 3 | `Cancel` |
+5. **OK**
+
+### P2. Link it to the quest script
+1. Quest **DPLC_Controller** → tab **Scripts** → `DPLC:Controller` → **Properties**
+2. **Auto-Fill All** (`DPLC_CheckpointMenu` must get a value) → **OK** → **OK**
+
+### P3. Save
+**File → Save**, close the CK and tell Claude.
+
+Until it is done, "Establish checkpoint here" marks the spot and the Checkpoints menu
+builds it (Size, then Build).
+
 Later (not now): a quest alias that puts a marker on our disguised agent. His sign is
 already a vanilla Minuteman hat (owner and artist 2026-11-11, no CK needed).

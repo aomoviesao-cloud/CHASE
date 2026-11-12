@@ -4478,9 +4478,52 @@ Function HoloCheckpointHere()
     SiteIds[0] = node
     SiteIndex = 0
     ChosenTier = -1
-    ShowSite()
-    Debug.Notification("Site marked. Checkpoints menu: Size, then Build.")
+    if !DPLC_CheckpointMenu  ; CK part P not done yet: the Checkpoints menu builds it
+        ShowSite()
+        Debug.Notification("Site marked. Checkpoints menu: Size, then Build.")
+        return
+    endif
+    ; Owner's request 2026-11-12: confirm and pick the size right here, no more menus.
+    float[] at = DPLC:Plugin.NodePosition(node)
+    Location loc = NodeLocation(node)
+    if !loc && at.Length >= 2
+        int id = DPLC:Plugin.SiteLocationNear(at[0], at[1], 8000.0)
+        if id != 0
+            loc = Game.GetFormFromFile(id, "Fallout4.esm") as Location
+        endif
+    endif
+    ShowMarker(PlaceOrderMarker(at), loc)
+    int count = DPLC:Plugin.TierCount()
+    bool done = false
+    while !done
+        int tier = BuildTier(node)
+        int advised = DPLC:Plugin.SiteTier(node)
+        int pick = DPLC_CheckpointMenu.Show(tier + 1, count, advised + 1, DPLC:Plugin.TierTroops(tier), DPLC:Plugin.SiteDanger(node))
+        if pick == 0
+            ChosenTier = tier - 1
+            if ChosenTier < 0
+                ChosenTier = 0
+            endif
+        elseif pick == 1
+            ChosenTier = tier + 1
+            if ChosenTier >= count
+                ChosenTier = count - 1
+            endif
+        elseif pick == 2
+            done = true
+            if tier < advised
+                Debug.Notification("Smaller than advised: it may be overrun.")
+            endif
+            HoloBuildSite()  ; tells what was sent, or what is missing
+        else
+            done = true
+            HoloClearMarker()
+        endif
+    endwhile
 EndFunction
+
+; CK part P: "Build a checkpoint here?" with Smaller / Bigger / Build / Cancel.
+Message Property DPLC_CheckpointMenu Auto
 
 string Function CurrentSite()
     if !SiteIds || SiteIndex >= SiteIds.Length
