@@ -2163,33 +2163,54 @@ bool LocationWithin(std::monostate, RE::BGSLocation* a_loc, RE::BGSLocation* a_p
 // Loaded, living, generic (not unique, essential, protected or in a quest alias)
 // actors hostile to the player, standing in a_lair or a location inside it. The
 // caller kills them. Runs on the main thread (bound non-latent, not tasklet-safe).
-std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
-    std::vector<RE::Actor*> out;
+// Seen 2026-11-12 (Back Street Apparel): a sweep killed the turrets and left every
+// raider standing. It only looked at the actors in high process (close to the
+// player) and only at those the game counts as hostile right now (they have seen
+// him). Now every loaded actor list is read (high, middle high, middle low), only in
+// the player's own space (his worldspace outdoors, his cell indoors).
+template <class F>
+void ForLoadedActors(F&& a_fn) {
     auto* lists = RE::ProcessLists::GetSingleton();
     auto* player = RE::PlayerCharacter::GetSingleton();
-    if (!a_lair || !lists || !player) return out;
+    if (!lists || !player) return;
+    const RE::TESObjectCELL* here = player->GetParentCell();
+    if (!here) return;
+    for (const auto* arr : {&lists->highActorHandles, &lists->middleHighActorHandles, &lists->middleLowActorHandles}) {
+        for (const auto& handle : *arr) {
+            const auto ptr = handle.get();
+            RE::Actor* a = ptr.get();
+            if (!a || a == player || a->IsDead(false)) continue;
+            const RE::TESObjectCELL* cell = a->GetParentCell();
+            if (!cell) continue;
+            const bool same = here->IsExterior() ? (cell->IsExterior() && cell->worldSpace == here->worldSpace) : cell == here;
+            if (same) a_fn(a);
+        }
+    }
+}
+
+std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
+    std::vector<RE::Actor*> out;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!a_lair || !player) return out;
     int inside = 0, named = 0, quest = 0, friendly = 0;
-    for (const auto& handle : lists->highActorHandles) {
-        const auto ptr = handle.get();
-        RE::Actor* a = ptr.get();
-        if (!a || a == player || a->IsDead(false)) continue;
-        if (!Within(a->GetCurrentLocation(), a_lair)) continue;
+    ForLoadedActors([&](RE::Actor* a) {
+        if (!Within(a->GetCurrentLocation(), a_lair)) return;
         ++inside;
         const auto* npc = a->GetNPC();
         if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) {
             ++named;
-            continue;
+            return;
         }
         if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) {
             ++quest;
-            continue;
+            return;
         }
-        if (!a->GetHostileToActor(player)) {
+        if (!a->GetHostileToActor(player)) {  // no faction to go by here: settlers, our men
             ++friendly;
-            continue;
+            return;
         }
         out.push_back(a);
-    }
+    });
     if (inside > 0) {  // only when something is there, and only when it changed (it ran every tick)
         const std::string line = "Sweep " + std::string(RE::TESFullName::GetFullName(*a_lair)) + ": " +
                                  std::to_string(inside) + " alive inside, " + std::to_string(out.size()) +
@@ -2202,29 +2223,24 @@ std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
     return out;
 }
 
-// The same for a sector with no Location of its own: generic hostile actors of
-// a_faction (by their base's faction list) within a_radius of (x, y).
+// Generic actors of a_faction (by their base's faction list) within a_radius of
+// (x, y): the sector's own enemies, whether or not they have seen the player yet.
+// Captives (calmed) are left out by the caller (aggression 0).
 std::vector<RE::Actor*> SweepTargetsNear(std::monostate, float a_x, float a_y, float a_radius, RE::TESFaction* a_faction) {
     std::vector<RE::Actor*> out;
-    auto* lists = RE::ProcessLists::GetSingleton();
-    auto* player = RE::PlayerCharacter::GetSingleton();
-    if (!a_faction || !lists || !player) return out;
+    if (!a_faction) return out;
     const RE::NiPoint3 c{a_x, a_y, 0.0f};
     int inside = 0;
-    for (const auto& handle : lists->highActorHandles) {
-        const auto ptr = handle.get();
-        RE::Actor* a = ptr.get();
-        if (!a || a == player || a->IsDead(false)) continue;
+    ForLoadedActors([&](RE::Actor* a) {
         const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
-        if (dx * dx + dy * dy > a_radius * a_radius) continue;
+        if (dx * dx + dy * dy > a_radius * a_radius) return;
         auto* npc = a->GetNPC();
-        if (!npc || !npc->IsInFaction(a_faction)) continue;
+        if (!npc || !npc->IsInFaction(a_faction)) return;
         ++inside;
-        if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) continue;
-        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) continue;
-        if (!a->GetHostileToActor(player)) continue;
+        if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
+        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) return;
         out.push_back(a);
-    }
+    });
     if (inside > 0) {  // only when it changed: no man's land by area asks every tick
         const std::string line = "Sweep around " + std::to_string(static_cast<int>(a_x)) + ", " +
                                  std::to_string(static_cast<int>(a_y)) + ": " + std::to_string(inside) +

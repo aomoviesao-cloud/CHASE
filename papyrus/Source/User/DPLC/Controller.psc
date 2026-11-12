@@ -276,7 +276,10 @@ Function NoteMods()
 EndFunction
 
 Event OnTimer(int aiTimerID)
-    if aiTimerID != TickTimer
+    if aiTimerID == GUNFIRE_TIMER
+        FireDistantShot()
+        return
+    elseif aiTimerID != TickTimer
         return
     endif
     ; Recruiting is refreshed once a minute, and always before the simulation catches
@@ -797,6 +800,7 @@ float HELD_HIDE = 7500.0 Const  ; outposts stand up to 2500 from the centre
 int HELD_MAX = 10 Const
 int HELD_POSTS = 4 Const
 int HELD_PER_POST = 3 Const
+float HELD_SNAP_MAX = 400.0 Const  ; an outpost spot that snaps farther than this is over water
 int HeldShown = -1
 Actor[] HeldMen
 ObjectReference[] HeldCamp
@@ -850,16 +854,29 @@ Function ShowHeld(int aiZone)
         elseif reach < 1200.0
             reach = 1200.0
         endif
+        ; Seen 2026-11-12 (Back Street Apparel): outposts stood on the river bank. A spot
+        ; over water snaps to the far shore or the bank: one that moved more than
+        ; HELD_SNAP_MAX when snapped is tried at other angles, then left out.
         float turn = Utility.RandomFloat(0.0, 360.0)
         int p = 1
         while p < posts
             ObjectReference spot = SetMarker(None)
-            if spot
-                float angle = turn + p * 360.0 / (posts - 1)
-                spot.SetPosition(area[0] + reach * Math.Sin(angle), area[1] + reach * Math.Cos(angle), at[2])
+            bool good = false
+            int tries = 0
+            while spot && !good && tries < 4
+                float angle = turn + p * 360.0 / (posts - 1) + tries * 50.0
+                float wantX = area[0] + reach * Math.Sin(angle)
+                float wantY = area[1] + reach * Math.Cos(angle)
+                spot.SetPosition(wantX, wantY, at[2])
                 spot.MoveToNearestNavmeshLocation()
+                good = FlatDistance(spot, wantX, wantY) <= HELD_SNAP_MAX
+                tries += 1
+            endwhile
+            if spot && good
                 HeldCamp.Add(spot)
                 spots.Add(spot)
+            elseif spot
+                spot.Delete()
             endif
             p += 1
         endwhile
@@ -1813,7 +1830,8 @@ int Function TakeCaptives(bool abAll, bool abVanilla)
             DPLC:Plugin.NoteDiagnostic("Captives found: " + vanilla.Length)  ; the list reached Papyrus
             k = 0
             while k < vanilla.Length
-                if GiveUp(vanilla[k], false)
+                ; the list now holds the whole faction around it: skip those already calmed
+                if vanilla[k] && vanilla[k].GetValue(Game.GetAggressionAV()) > 0.0 && CaptivesVanilla.Find(vanilla[k]) < 0 && GiveUp(vanilla[k], false)
                     taken += 1
                 endif
                 k += 1
@@ -3358,7 +3376,7 @@ Function CheckSweep()
             endif
             int killed = 0
             if lairLoc
-                killed = SweepNow(lairLoc)
+                killed = SweepNow(lairLoc, lair)
             endif
             if killed > 0
                 if SweepActive != lair
@@ -3380,9 +3398,42 @@ Function CheckSweep()
     CheckZoneSweeps()
 EndFunction
 
-; Kills the generic enemies loaded in the lair; returns how many.
-int Function SweepNow(Location akLair)
-    return KillAll(DPLC:Plugin.SweepTargets(akLair))
+; Kills the generic enemies loaded in the lair, and those of its sector's faction
+; around it (they need not stand inside the Location, nor have seen the player);
+; returns how many.
+int Function SweepNow(Location akLair, string asLair = "")
+    Actor[] targets = DPLC:Plugin.SweepTargets(akLair)
+    int zone = ZoneOfLairNode(asLair)
+    if zone >= 0
+        float[] area = DPLC:Plugin.ZoneArea(zone)
+        Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
+        if area.Length >= 3 && who
+            float reach = area[2]
+            if reach > LAIR_SWEEP_REACH
+                reach = LAIR_SWEEP_REACH
+            endif
+            AddAll(targets, DPLC:Plugin.SweepTargetsNear(area[0], area[1], reach, who))
+        endif
+    endif
+    return KillAll(targets)
+EndFunction
+
+float LAIR_SWEEP_REACH = 4000.0 Const
+
+; The sector a lair node feeds, -1 if none.
+int Function ZoneOfLairNode(string asLair)
+    if asLair == ""
+        return -1
+    endif
+    int count = DPLC:Plugin.ZoneCount()
+    int i = 0
+    while i < count
+        if DPLC:Plugin.ZoneLair(i) == asLair
+            return i
+        endif
+        i += 1
+    endwhile
+    return -1
 EndFunction
 
 ; Sectors with no lair node (Lexington, the creature sectors): swept by their own
@@ -3405,13 +3456,14 @@ Function CheckZoneSweeps()
         int zone = zones[i]
         float[] area = DPLC:Plugin.ZoneArea(zone)
         if area.Length >= 3 && zone < 128 && FlatDistance(player, area[0], area[1]) <= area[2] * 1.2
+            ; Its faction around the centre (seen 2026-11-12 at Back Street Apparel: by the
+            ; Location alone the raiders outside it were never swept), plus whatever
+            ; hostile stands in its Location (turrets).
             Location loc = ZoneLocation(zone)
-            Actor[] targets
+            Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
+            Actor[] targets = DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2], who)
             if loc
-                targets = DPLC:Plugin.SweepTargets(loc)
-            else
-                Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
-                targets = DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2], who)
+                AddAll(targets, DPLC:Plugin.SweepTargets(loc))
             endif
             int killed = KillAll(targets, IsCreatureFaction(DPLC:Plugin.ZoneFaction(zone)))
             if killed > 0
@@ -3460,9 +3512,10 @@ int Function KillAll(Actor[] targets, bool abTakeAway = false)
     endif
     int killed = 0
     int k = 0
+    ActorValue temper = Game.GetAggressionAV()
     while k < targets.Length
         Actor a = targets[k]
-        if a && !a.IsDead()
+        if a && !a.IsDead() && !a.IsDisabled() && a.GetValue(temper) > 0.0  ; captives and workers stay
             ; Seen 2026-11-11 and 2026-11-12: the game crashed while a sweep killed feral
             ; ghouls at Lexington and Kendall (DPLC.log stopped before "Sweep killed"),
             ; never with raiders. Ghouls there lie in ambush furniture; one using
@@ -5233,54 +5286,115 @@ Function CheckDistantBattle()
         return
     endif
     float dist = FlatDistance(player, battle[0], battle[1])
-    float show = DISTANT_SHOW
-    if dist * 0.7 < show
-        show = dist * 0.7  ; a near battle: the effects over there, not behind it
-    endif
     if (dist / 1000.0) as int != DistantLoggedAt
         DistantLoggedAt = (dist / 1000.0) as int
-        DPLC:Plugin.NoteDiagnostic("Distant battle effects: battle " + (dist as int) + " away, shown " + (show as int) + " out")
+        DPLC:Plugin.NoteDiagnostic("Distant battle effects: battle " + (dist as int) + " away")
     endif
-    ; Shell bursts in the sky over there: seen and heard, harmless at this height.
-    ; The big artillery burst alone looked like a mini nuke; now a mix.
-    ; Fewer since 2026-11-12 (FPS).
-    if Utility.RandomFloat() < 0.3
-        float[] at = TowardBattle(player, battle[0], battle[1], show + Utility.RandomFloat(0.0, 800.0), Utility.RandomFloat(-1200.0, 1200.0))
-        DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ() + Utility.RandomFloat(700.0, 1300.0))
-        Form burst = Game.GetFormFromFile(BurstForm(), "Fallout4.esm")
-        if burst
-            DistantCursor.PlaceAtMe(burst)
+    ; Seen in game 2026-11-12: shell bursts in mid-air between the player and the
+    ; battle, a vertibird hanging still in the sky, and no gunfire at all, which did
+    ; not read as a battle. Now: smoke rises from the battle itself (seen from afar,
+    ; while the ground there is loaded), and gunfire is heard from its direction.
+    if dist <= DISTANT_SMOKE_MAX
+        if !DistantPlume
+            DistantPlume = PlaceAtBattle(battle, 500.0, PlumeForm())
+            DistantPlumeTicks = SMOKE_TICKS * 2
         endif
-    endif
-    ; A smoke column on the ground over there (fire, thick smoke or a burning wreck)...
-    if !DistantSmoke
-        float[] at = TowardBattle(player, battle[0], battle[1], show + 600.0, Utility.RandomFloat(-800.0, 800.0))
-        DistantCursor.SetPosition(at[0], at[1], player.GetPositionZ())
-        DistantCursor.MoveToNearestNavmeshLocation()
-        Form smoke = Game.GetFormFromFile(SmokeForm(), "Fallout4.esm")
-        if smoke
-            DistantSmoke = DistantCursor.PlaceAtMe(smoke, 1, false, false, true)
+        if !DistantSmoke
+            DistantSmoke = PlaceAtBattle(battle, 900.0, SmokeForm())
             DistantSmokeTicks = SMOKE_TICKS
         endif
     endif
-    ; ...and farther off, sometimes, one long plume rising high.
-    if !DistantPlume && Utility.RandomFloat() < 0.15
-        float[] far = TowardBattle(player, battle[0], battle[1], show + 1600.0, Utility.RandomFloat(-1500.0, 1500.0))
-        DistantCursor.SetPosition(far[0], far[1], player.GetPositionZ())
-        DistantCursor.MoveToNearestNavmeshLocation()
-        int plumeID = 0x0021113D  ; SmokeSaugusFoundry
-        if Utility.RandomFloat() < 0.5
-            plumeID = 0x00212E6F  ; SmokeDiamondCityReactor
-        endif
-        Form plume = Game.GetFormFromFile(plumeID, "Fallout4.esm")
-        if plume
-            DistantPlume = DistantCursor.PlaceAtMe(plume, 1, false, false, true)
-            DistantPlumeTicks = SMOKE_TICKS * 2
-        endif
+    if dist <= DISTANT_GUNFIRE_MAX && GunfireLeft <= 0 && Utility.RandomFloat() < 0.7
+        StartGunfire(player, battle, dist)
     endif
-    ; Now and then vertibirds fly that way, passing well clear of the player.
-    if !DistantVertibird && !VertibirdStuck && Utility.RandomFloat() < 0.05 && (battle[2] == 1.0 || OurVertibirds())
-        StartVertibirdPass(player, battle)
+EndFunction
+
+float DISTANT_SMOKE_MAX = 11000.0 Const    ; farther, the ground there is not loaded
+float DISTANT_GUNFIRE_MAX = 14000.0 Const
+
+; A smoke effect on the ground at the battle (a random spot within afSpread), None if
+; the ground there is not loaded (nothing to stand on).
+ObjectReference Function PlaceAtBattle(float[] afBattle, float afSpread, int aiForm)
+    Form fx = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !fx || !DistantCursor
+        return None
+    endif
+    float wantX = afBattle[0] + Utility.RandomFloat(-afSpread, afSpread)
+    float wantY = afBattle[1] + Utility.RandomFloat(-afSpread, afSpread)
+    DistantCursor.SetPosition(wantX, wantY, Game.GetPlayer().GetPositionZ())
+    DistantCursor.MoveToNearestNavmeshLocation()
+    if FlatDistance(DistantCursor, wantX, wantY) > 1500.0
+        return None  ; snapped somewhere else: the battle's ground is not loaded yet
+    endif
+    return DistantCursor.PlaceAtMe(fx, 1, false, false, true)
+EndFunction
+
+int Function PlumeForm()
+    if Utility.RandomFloat() < 0.5
+        return 0x00212E6F  ; SmokeDiamondCityReactor
+    endif
+    return 0x0021113D  ; SmokeSaugusFoundry
+EndFunction
+
+; Gunfire from the battle: bursts of the enemy's guns and ours, played at a point
+; toward it (a shot played at the battle itself would be out of earshot), the shots
+; spaced by a short timer so the tick is not held up.
+int GUNFIRE_TIMER = 2 Const
+int GunfireLeft = 0
+bool GunfireGunners = false
+ObjectReference GunfireSpot
+
+Function StartGunfire(Actor akPlayer, float[] afBattle, float afDist)
+    float out = afDist * 0.5
+    if out > 3500.0
+        out = 3500.0
+    endif
+    float[] at = TowardBattle(akPlayer, afBattle[0], afBattle[1], out, Utility.RandomFloat(-600.0, 600.0))
+    GunfireSpot = SetMarker(GunfireSpot)
+    if !GunfireSpot
+        return
+    endif
+    GunfireSpot.SetPosition(at[0], at[1], akPlayer.GetPositionZ() + 100.0)
+    GunfireGunners = afBattle[2] == 1.0
+    GunfireLeft = Utility.RandomInt(4, 10)
+    StartTimer(Utility.RandomFloat(0.1, 1.5), GUNFIRE_TIMER)
+EndFunction
+
+Function FireDistantShot()
+    if GunfireLeft <= 0 || !GunfireSpot
+        GunfireLeft = 0
+        return
+    endif
+    GunfireLeft -= 1
+    int id = 0x0001326E  ; WPNRifleLaserMusketFire (ours)
+    float roll = Utility.RandomFloat()
+    if roll < 0.55
+        if GunfireGunners
+            id = 0x00203277  ; WPNRifleAFireAuto (combat rifle)
+            if roll < 0.2
+                id = 0x002044AA  ; WPNRifleAFireSemi
+            endif
+        else
+            id = 0x0005F6F5  ; WPNRifleHandmadePipeAAutoFire
+            if roll < 0.2
+                id = 0x000195AE  ; WPNShotgunAFire
+            elseif roll < 0.35
+                id = 0x0001DC64  ; WPNRifleHandmadePipeAFire
+            endif
+        endif
+    elseif roll < 0.7
+        id = 0x0001DC64  ; a pipe rifle on our side
+    endif
+    Sound shot = Game.GetFormFromFile(id, "Fallout4.esm") as Sound
+    if shot
+        shot.Play(GunfireSpot)
+    endif
+    if GunfireLeft > 0
+        float gap = Utility.RandomFloat(0.08, 0.2)  ; a burst
+        if Utility.RandomFloat() < 0.3
+            gap = Utility.RandomFloat(0.6, 2.0)  ; a pause between bursts
+        endif
+        StartTimer(gap, GUNFIRE_TIMER)
     endif
 EndFunction
 
@@ -5311,52 +5425,50 @@ Function StartVertibirdPass(Actor akPlayer, float[] afBattle)
     DPLC:Plugin.NoteDiagnostic("Distant battle: vertibird pass from " + (from[0] as int) + ", " + (from[1] as int) + " heading " + (heading as int))
 EndFunction
 
-; Ages the effects; anything that came too close (the player walked toward it) goes.
+; Ages the effects; anything the player walked right up to goes. Seen in game
+; 2026-11-12: a vertibird hung still in the sky; Delete alone left it in view, so
+; everything here is disabled first. Vertibird passes are off; one left from an
+; older version goes at once.
 Function TickDistantObjects(Actor akPlayer)
     if DistantPlume
         DistantPlumeTicks -= 1
-        if DistantPlumeTicks <= 0 || akPlayer.GetDistance(DistantPlume) < 2500.0
-            DistantPlume.Delete()
+        if DistantPlumeTicks <= 0 || akPlayer.GetDistance(DistantPlume) < 1200.0
+            RemoveEffect(DistantPlume)
             DistantPlume = None
         endif
     endif
     if DistantSmoke
         DistantSmokeTicks -= 1
-        if DistantSmokeTicks <= 0 || akPlayer.GetDistance(DistantSmoke) < 2500.0
-            DistantSmoke.Delete()
+        if DistantSmokeTicks <= 0 || akPlayer.GetDistance(DistantSmoke) < 1200.0
+            RemoveEffect(DistantSmoke)
             DistantSmoke = None
         endif
     endif
     if DistantVertibird
-        DistantVertibirdTicks -= 1
-        if DistantVertibirdTicks == 9 && FlatDistance(DistantVertibird, DistantVertibirdStartX, DistantVertibirdStartY) < 50.0
-            ; It did not move (a static the engine will not translate): never again.
-            VertibirdStuck = true
-            DistantVertibirdTicks = 0
-            DPLC:Plugin.NoteDiagnostic("Distant battle: the vertibird model does not move; passes off")
-        endif
-        if DistantVertibirdTicks <= 0 || akPlayer.GetDistance(DistantVertibird) < VERTIBIRD_CLEAR
-            DistantVertibird.StopTranslation()
-            DistantVertibird.Delete()
-            DistantVertibird = None
-        endif
+        DistantVertibird.StopTranslation()
+        RemoveEffect(DistantVertibird)
+        DistantVertibird = None
+    endif
+EndFunction
+
+Function RemoveEffect(ObjectReference akRef)
+    if akRef
+        akRef.Disable()
+        akRef.Delete()
     endif
 EndFunction
 
 Function ClearDistantBattle()
-    if DistantPlume
-        DistantPlume.Delete()
-        DistantPlume = None
-    endif
-    if DistantSmoke
-        DistantSmoke.Delete()
-        DistantSmoke = None
-    endif
+    RemoveEffect(DistantPlume)
+    DistantPlume = None
+    RemoveEffect(DistantSmoke)
+    DistantSmoke = None
     if DistantVertibird
         DistantVertibird.StopTranslation()
-        DistantVertibird.Delete()
+        RemoveEffect(DistantVertibird)
         DistantVertibird = None
     endif
+    GunfireLeft = 0
 EndFunction
 
 ; Blowing up our own posts: pick one (nearest first, the
