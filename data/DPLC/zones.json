@@ -58,6 +58,40 @@
     {"id": "fiddlers_green",  "faction": "ghouls", "center": [-76395, -295],  "radius": 5000, "strength": 3, "name": "Fiddler's Green Trailer Estates", "location": "Fallout4.esm|0x00211741"},
     {"id": "weston_water",    "faction": "supermutants", "center": [-61251, -1831], "radius": 5000, "strength": 3, "name": "Weston Water Treatment Plant", "location": "Fallout4.esm|0x000482CB"},
     {"id": "revere_satellite","faction": "supermutants", "center": [51642, 37536],  "radius": 5000, "strength": 3, "name": "Revere Satellite Array", "location": "Fallout4.esm|0x0005DEDE"},
-    {"id": "breakheart_banks","faction": "supermutants", "center": [36038, 77692],  "radius": 5000, "strength": 3, "name": "Breakheart Banks", "location": "Fallout4.esm|0x0002B97F"}
+    {"id": "breakheart_banks","faction": "supermutants", "center": [36038, 77692],  "radius": 5000, "strength": 3, "name": "Breakheart Banks", "location": "Fallout4.esm|0x0002B97F"},
+
+    // Strongholds added 2026-11-12 (each checked on the Fallout wiki). Quest places
+    // (Fort Hagen, ArcJet: synths; Fort Strong) are never no man's land.
+    {"id": "fort_hagen", "faction": "synths", "center": [-87979, -5675], "radius": 5000, "strength": 4, "name": "Fort Hagen", "location": "Fallout4.esm|0x000BAACA", "clear": "none"},
+    {"id": "arcjet", "faction": "synths", "center": [-67592, 20064], "radius": 3000, "strength": 3, "name": "ArcJet Systems", "location": "Fallout4.esm|0x000807EA", "clear": "none"},
+    {"id": "fort_strong", "faction": "supermutants", "center": [76976, -17488], "radius": 5000, "strength": 4, "name": "Fort Strong", "location": "Fallout4.esm|0x00039D8F", "clear": "none"},
+    {"id": "boston_library", "faction": "supermutants", "center": [-3490, -22646], "radius": 3000, "strength": 3, "name": "Boston Public Library", "location": "Fallout4.esm|0x00090848"},
+    {"id": "faneuil_hall", "faction": "supermutants", "center": [26407, -5546], "radius": 3000, "strength": 3, "name": "Faneuil Hall", "location": "Fallout4.esm|0x0005885F"},
+    {"id": "west_everett", "faction": "supermutants", "center": [13591, 38601], "radius": 4000, "strength": 3, "name": "West Everett Estates", "location": "Fallout4.esm|0x0004A4D5"},
+    {"id": "big_johns", "faction": "supermutants", "center": [4970, -44640], "radius": 3000, "strength": 3, "name": "Big John's Salvage", "location": "Fallout4.esm|0x0005B75F"},
+    {"id": "medford_memorial", "faction": "supermutants", "center": [11072, 59584], "radius": 4000, "strength": 3, "name": "Medford Memorial Hospital", "location": "Fallout4.esm|0x0004AE47"},
+    {"id": "wilson_atomatoys", "faction": "supermutants", "center": [6406, -29624], "radius": 3000, "strength": 3, "name": "Wilson Atomatoys Corporate HQ", "location": "Fallout4.esm|0x000252EC"},
+    {"id": "west_roxbury", "faction": "supermutants", "center": [-7894, -63110], "radius": 3000, "strength": 2, "name": "West Roxbury Station", "location": "Fallout4.esm|0x0005A118"},
+    {"id": "hallucigen", "faction": "gunners", "center": [6104, -13656], "radius": 3000, "strength": 4, "name": "HalluciGen, Inc.", "location": "Fallout4.esm|0x000342E7"},
+    {"id": "greenetech", "faction": "gunners", "center": [-2667, 882], "radius": 3000, "strength": 3, "name": "Greenetech Genetics", "location": "Fallout4.esm|0x0007D6B8"},
+    {"id": "poseidon_energy", "faction": "raiders", "center": [41824, -90112], "radius": 5000, "strength": 3, "name": "Poseidon Energy", "location": "Fallout4.esm|0x0004B2C2"},
+    {"id": "nahant_wharf", "faction": "raiders", "center": [82154, 25431], "radius": 4000, "strength": 3, "name": "Nahant Wharf", "location": "Fallout4.esm|0x00198CDB"},
+    {"id": "dunwich_borers", "faction": "raiders", "center": [66905, 69940], "radius": 4000, "strength": 3, "name": "Dunwich Borers", "location": "Fallout4.esm|0x00049B78"},
+    {"id": "easy_city_downs", "faction": "raiders", "center": [54544, 12409], "radius": 4000, "strength": 3, "name": "Easy City Downs", "location": "Fallout4.esm|0x0005885C"},
+    {"id": "federal_ration", "faction": "raiders", "center": [-83879, 23204], "radius": 4000, "strength": 3, "name": "Federal Ration Stockpile", "location": "Fallout4.esm|0x00036010"},
+    {"id": "lynn_woods", "faction": "raiders", "center": [42548, 90806], "radius": 5000, "strength": 3, "name": "Lynn Woods", "location": "Fallout4.esm|0x00059F1B"},
+    {"id": "beantown_brewery", "faction": "raiders", "center": [-42143, 4746], "radius": 4000, "strength": 3, "name": "Beantown Brewery", "location": "Fallout4.esm|0x0003A508"},
+    {"id": "back_street", "faction": "raiders", "center": [-10737, -14488], "radius": 3000, "strength": 2, "name": "Back Street Apparel", "location": "Fallout4.esm|0x0004E4D7"},
+    {"id": "thicket", "faction": "raiders", "center": [-45165, 82241], "radius": 4000, "strength": 4, "name": "Thicket Excavations", "location": "Fallout4.esm|0x00024FAE"},
+    {"id": "andrew_station", "faction": "raiders", "center": [21952, -42976], "radius": 3000, "strength": 2, "name": "Andrew Station", "location": "Fallout4.esm|0x000475FB"},
+    {"id": "walden_pond", "faction": "raiders", "center": [-69326, 44243], "radius": 3000, "strength": 2, "name": "Walden Pond", "location": "Fallout4.esm|0x00024FAF"},
+    {"id": "monsignor_plaza", "faction": "raiders", "center": [4642, 8678], "radius": 3000, "strength": 2, "name": "Monsignor Plaza", "location": "Fallout4.esm|0x0019D3FA"},
+    {"id": "hyde_park", "faction": "raiders", "center": [7101, -75153], "radius": 3000, "strength": 2, "name": "Hyde Park", "location": "Fallout4.esm|0x00099E5C"},
+    {"id": "badtfl", "faction": "raiders", "center": [10518, 19759], "radius": 3000, "strength": 2, "name": "BADTFL Regional Office", "location": "Fallout4.esm|0x000317EA"},
+    {"id": "northern_star", "faction": "raiders", "center": [60963, -84373], "radius": 4000, "strength": 3, "name": "Wreck of the FMS Northern Star", "location": "Fallout4.esm|0x000585B7"},
+    {"id": "sunshine_tidings", "faction": "ghouls", "center": [-86686, 38379], "radius": 3000, "strength": 2, "name": "Sunshine Tidings Co-op", "location": "Fallout4.esm|0x00024FAD"},
+    {"id": "wicked_shipping", "faction": "ghouls", "center": [-84696, 64376], "radius": 3000, "strength": 2, "name": "Wicked Shipping Fleet Lockup", "location": "Fallout4.esm|0x00024FB0"},
+    {"id": "hubris_comics", "faction": "ghouls", "center": [7149, -19573], "radius": 3000, "strength": 2, "name": "Hubris Comics", "location": "Fallout4.esm|0x00045610"},
+    {"id": "gorski_cabin", "faction": "ghouls", "center": [-63735, 58183], "radius": 2500, "strength": 2, "name": "Gorski Cabin", "location": "Fallout4.esm|0x00024FA9"}
   ]
 }

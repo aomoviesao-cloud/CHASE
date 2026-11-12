@@ -2085,6 +2085,8 @@ ActorBase Function EnemyBase(string asFaction)
         id = 0x0002A664  ; LvlForgedAggro
     elseif asFaction == "cultists"
         id = 0x0002FB88  ; LvlChildrenofAtom
+    elseif asFaction == "synths"
+        id = 0x0007533A  ; LvlSynth
     endif
     ActorBase base = None
     if id != 0
@@ -2364,8 +2366,8 @@ bool AreaSeen = false
 bool[] VacantAway
 
 Function CheckAreaClear(Actor akPlayer)
-    if !VacantAway || VacantAway.Length < 64
-        VacantAway = new bool[64]
+    if !VacantAway || VacantAway.Length < 128
+        VacantAway = new bool[128]
     endif
     float px = akPlayer.GetPositionX()
     float py = akPlayer.GetPositionY()
@@ -2374,7 +2376,7 @@ Function CheckAreaClear(Actor akPlayer)
     int i = 0
     while i < zones.Length
         int z = zones[i]
-        if z < 64 && DPLC:Plugin.ZoneClearMethod(z) == 2
+        if z < 128 && DPLC:Plugin.ZoneClearMethod(z) == 2
             float[] area = DPLC:Plugin.ZoneArea(z)
             if area.Length >= 3
                 float d = Math.Sqrt((px - area[0]) * (px - area[0]) + (py - area[1]) * (py - area[1]))
@@ -2410,7 +2412,7 @@ Function CheckAreaClear(Actor akPlayer)
     if left > 0
         AreaSeen = true
     elseif AreaSeen && DPLC:Plugin.ZoneEmptied(AreaZone)
-        if AreaZone < 64
+        if AreaZone < 128
             VacantAway[AreaZone] = false
         endif
         Debug.Notification(DPLC:Plugin.ZoneName(AreaZone) + " is cleared: no man's land. Send men to hold it.")
@@ -2450,11 +2452,12 @@ EndFunction
 ; creatures are hostile by temperament, and the Children of Atom's faction also
 ; holds the peaceful ones at the Crater of Atom.
 Function CheckFactionPeace()
-    string[] factions = new string[4]
+    string[] factions = new string[5]
     factions[0] = "raiders"
     factions[1] = "gunners"
     factions[2] = "supermutants"
     factions[3] = "forged"
+    factions[4] = "synths"  ; friendly once the player sides with the Institute
     int i = 0
     while i < factions.Length
         Faction f = Game.GetFormFromFile(FactionFormOf(factions[i]), "Fallout4.esm") as Faction
@@ -3386,8 +3389,8 @@ Function CheckZoneSweeps()
     if zones.Length == 0
         return
     endif
-    if !ZoneSweepLastKill || ZoneSweepLastKill.Length < 64
-        ZoneSweepLastKill = new float[64]
+    if !ZoneSweepLastKill || ZoneSweepLastKill.Length < 128
+        ZoneSweepLastKill = new float[128]
     endif
     Actor player = Game.GetPlayer()
     float today = Utility.GetCurrentGameTime()
@@ -3395,7 +3398,7 @@ Function CheckZoneSweeps()
     while i < zones.Length
         int zone = zones[i]
         float[] area = DPLC:Plugin.ZoneArea(zone)
-        if area.Length >= 3 && zone < 64 && FlatDistance(player, area[0], area[1]) <= area[2] * 1.2
+        if area.Length >= 3 && zone < 128 && FlatDistance(player, area[0], area[1]) <= area[2] * 1.2
             Location loc = ZoneLocation(zone)
             Actor[] targets
             if loc
@@ -3438,6 +3441,8 @@ int Function FactionFormOf(string asFaction)
         return 0x0013101D  ; TheForgedFaction
     elseif asFaction == "cultists"
         return 0x0002FB84  ; ChildrenOfAtomFaction
+    elseif asFaction == "synths"
+        return 0x00083B31  ; SynthFaction
     endif
     return 0x0001CBED  ; RaiderFaction
 EndFunction

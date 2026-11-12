@@ -366,7 +366,10 @@
                      "relief": 0.1},
     // Children of Atom (Kingsport Lighthouse): a handful of zealots, they never run.
     "cultists":     {"residual": 0.3, "routResidual": 0.3, "attackPerDay": 0.05, "attackMult": 1.0, "learning": 0.2,
-                     "salvageWeapons": 2, "salvageSupplies": 10, "captives": 1}
+                     "salvageWeapons": 2, "salvageSupplies": 10, "captives": 1},
+    // The Institute's synths in the field (Fort Hagen, ArcJet): machines, they never run.
+    "synths":       {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0.05, "attackMult": 1.4, "learning": 0.8,
+                     "salvageWeapons": 6, "salvageSupplies": 15}
   },
   "maxStepHours": 0.25,
 
