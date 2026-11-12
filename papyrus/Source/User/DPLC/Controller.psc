@@ -1654,19 +1654,24 @@ bool Function TakesCaptives(string asFaction)
     return asFaction == "gunners" || asFaction == "raiders" || asFaction == "forged"
 EndFunction
 
+; Seen 2026-11-12: the game crashed at Mass Bay right after 14 of the game's own
+; Gunners were found to give up (as before with sweeps that killed the game's own
+; ghouls). The game's own are now only calmed (no faction or restraint changes) and
+; taken away (disabled) one at a time once out of the player's sight; each step is
+; written to DPLC.log first, so a crash names the actor.
 bool Function GiveUp(Actor akWho, bool abOurs)
     if !akWho || akWho.IsDead()
         return false
     endif
-    akWho.StopCombat()
-    akWho.RemoveFromAllFactions()
-    akWho.SetValue(Game.GetAggressionAV(), 0.0)
-    akWho.SetValue(Game.GetConfidenceAV(), 0.0)
-    akWho.SetRestrained(true)
     if abOurs
+        akWho.StopCombat()
+        akWho.RemoveFromAllFactions()
+        akWho.SetValue(Game.GetAggressionAV(), 0.0)
+        akWho.SetValue(Game.GetConfidenceAV(), 0.0)
+        akWho.SetRestrained(true)
         CaptivesOurs.Add(akWho)
     else
-        CaptivesVanilla.Add(akWho)
+        CaptivesVanilla.Add(akWho)  ; calmed and taken away in CheckCaptives
     endif
     return true
 EndFunction
@@ -1699,6 +1704,7 @@ int Function TakeCaptives(bool abAll, bool abVanilla)
         Faction who = Game.GetFormFromFile(FactionFormOf(Battle3DFaction), "Fallout4.esm") as Faction
         if who
             Actor[] vanilla = DPLC:Plugin.SweepTargetsNear(Battle3DMarker.GetPositionX(), Battle3DMarker.GetPositionY(), CAPTIVE_RANGE, who)
+            DPLC:Plugin.NoteDiagnostic("Captives found: " + vanilla.Length)  ; the list reached Papyrus
             k = 0
             while k < vanilla.Length
                 if GiveUp(vanilla[k], false)
@@ -1732,6 +1738,27 @@ Function CheckCaptives(Actor akPlayer)
     if !CaptivesOurs || (CaptivesOurs.Length == 0 && CaptivesVanilla.Length == 0)
         return
     endif
+    ; The game's own: one per tick, calmed, then taken away once out of sight.
+    int v = 0
+    bool stepped = false
+    while !stepped && v < CaptivesVanilla.Length
+        Actor a = CaptivesVanilla[v]
+        if a && !a.IsDisabled() && !a.IsDead()
+            stepped = true
+            if a.GetValue(Game.GetAggressionAV()) > 0.0
+                DPLC:Plugin.NoteDiagnostic("Captive calm: " + a.GetFormID())
+                a.SetValue(Game.GetAggressionAV(), 0.0)
+                a.SetValue(Game.GetConfidenceAV(), 0.0)
+                a.StopCombat()
+            elseif !akPlayer.HasDetectionLOS(a) || akPlayer.GetDistance(a) > PLACE_SHOW
+                DPLC:Plugin.NoteDiagnostic("Captive away: " + a.GetFormID())
+                a.Disable()
+            else
+                stepped = false  ; still in sight: the next one
+            endif
+        endif
+        v += 1
+    endwhile
     if CaptivesAt && akPlayer.GetDistance(CaptivesAt) < PLACE_HIDE
         return
     endif
@@ -3168,6 +3195,9 @@ EndFunction
 
 int Function KillAll(Actor[] targets, bool abTakeAway = false)
     Keyword feral = Game.GetFormFromFile(0x0006B4F2, "Fallout4.esm") as Keyword  ; ActorTypeFeralGhoul
+    if targets.Length > 0
+        DPLC:Plugin.NoteDiagnostic("Sweep got: " + targets.Length)  ; the list reached Papyrus
+    endif
     int killed = 0
     int k = 0
     while k < targets.Length
@@ -3177,6 +3207,7 @@ int Function KillAll(Actor[] targets, bool abTakeAway = false)
             ; ghouls at Lexington and Kendall (DPLC.log stopped before "Sweep killed"),
             ; never with raiders. Ghouls there lie in ambush furniture; one using
             ; furniture is taken away (disabled) instead of killed.
+            DPLC:Plugin.NoteDiagnostic("Sweep step: " + a.GetFormID())  ; a crash here names the actor
             if abTakeAway || a.GetSitState() != 0 || a.HasKeyword(feral)  ; creatures: always taken away
                 a.Disable()
             else
