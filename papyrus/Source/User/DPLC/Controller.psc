@@ -1645,7 +1645,7 @@ EndFunction
 ; them to work at the held sector nearby (sites grow faster); the held camp shows
 ; some of them at work. Once the player is away they are led off: ours deleted, the
 ; game's own disabled.
-float CAPTIVE_RANGE = 3500.0 Const
+float CAPTIVE_RANGE = 5000.0 Const  ; the whole of a sector like Mass Bay (radius 5000)
 Actor[] CaptivesOurs     ; spawned by the mod
 Actor[] CaptivesVanilla  ; the game's own
 ObjectReference CaptivesAt
