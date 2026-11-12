@@ -295,6 +295,11 @@ Event OnTimer(int aiTimerID)
     ProcessEvents()
     UpdateActiveSOS()
     CheckLairs()
+    Actor tickPlayer = Game.GetPlayer()
+    WorldSpace tickWorld = tickPlayer.GetWorldSpace()
+    if tickWorld && tickWorld.GetFormID() == 0x3C && Battle3DId == 0
+        CheckAreaClear(tickPlayer)
+    endif
     CheckRoadLoot()
     CheckSweep()
     CheckOccupied()
@@ -2292,6 +2297,11 @@ Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLo
         string lair = LairAtLocation(akOldLoc)
         if lair != "" && DPLC:Plugin.LairEmptied(lair)
             Debug.Notification(DPLC:Plugin.NodeName(lair) + " is cleared: no man's land. Send men to hold it.")
+        elseif lair == ""
+            int zone = ZoneAtLocation(akOldLoc)
+            if zone >= 0 && DPLC:Plugin.ZoneEmptied(zone)
+                Debug.Notification(DPLC:Plugin.ZoneName(zone) + " is cleared: no man's land. Send men to hold it.")
+            endif
         endif
     endif
     if akNewLoc && !akNewLoc.IsCleared()
@@ -2306,7 +2316,9 @@ Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLo
     endif
 EndEvent
 
-; No man's land the game respawned: the old owner is back (once a minute).
+; No man's land the game respawned: the old owner is back (once a minute). Lairs and
+; sectors with a Location ask the game's cleared flag; area sectors are seen in
+; CheckAreaClear.
 Function CheckVacantLairs()
     string[] lairs = DPLC:Plugin.VacantLairs()
     int i = 0
@@ -2317,6 +2329,120 @@ Function CheckVacantLairs()
         endif
         i += 1
     endwhile
+    int[] zones = DPLC:Plugin.VacantZones()
+    i = 0
+    while i < zones.Length
+        if DPLC:Plugin.ZoneClearMethod(zones[i]) == 1
+            Location loc = ZoneLocation(zones[i])
+            if loc && !loc.IsCleared() && DPLC:Plugin.ZoneRetaken(zones[i])
+                Debug.Notification("The enemy is back at " + DPLC:Plugin.ZoneName(zones[i]) + ".")
+            endif
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+; The sector (with no lair node) whose own Location this is, -1 if none.
+int Function ZoneAtLocation(Location akLoc)
+    int count = DPLC:Plugin.ZoneCount()
+    int i = 0
+    while i < count
+        if DPLC:Plugin.ZoneClearMethod(i) == 1 && ZoneLocation(i) == akLoc
+            return i
+        endif
+        i += 1
+    endwhile
+    return -1
+EndFunction
+
+; Big places the game never marks cleared ("clear": "area"): the player near the
+; centre, enemies of the sector's faction seen there, then none of them left among
+; the loaded actors (captives do not count) = no man's land. Once the player has been
+; away, finding at least two of them there again = the game respawned them.
+int AreaZone = -1
+bool AreaSeen = false
+bool[] VacantAway
+
+Function CheckAreaClear(Actor akPlayer)
+    if !VacantAway || VacantAway.Length < 64
+        VacantAway = new bool[64]
+    endif
+    float px = akPlayer.GetPositionX()
+    float py = akPlayer.GetPositionY()
+    ; Retaken: vacant area sectors.
+    int[] zones = DPLC:Plugin.VacantZones()
+    int i = 0
+    while i < zones.Length
+        int z = zones[i]
+        if z < 64 && DPLC:Plugin.ZoneClearMethod(z) == 2
+            float[] area = DPLC:Plugin.ZoneArea(z)
+            if area.Length >= 3
+                float d = Math.Sqrt((px - area[0]) * (px - area[0]) + (py - area[1]) * (py - area[1]))
+                if d > area[2] + 1500.0
+                    VacantAway[z] = true
+                elseif VacantAway[z] && d <= AreaReach(area[2]) && HostilesAround(z, area) >= 2 && DPLC:Plugin.ZoneRetaken(z)
+                    VacantAway[z] = false
+                    Debug.Notification("The enemy is back at " + DPLC:Plugin.ZoneName(z) + ".")
+                endif
+            endif
+        endif
+        i += 1
+    endwhile
+    ; Cleared: the sector the player stands in.
+    if AreaZone < 0
+        AreaZone = DPLC:Plugin.AreaZoneNear(px, py)
+        AreaSeen = false
+        if AreaZone < 0
+            return
+        endif
+    endif
+    float[] here = DPLC:Plugin.ZoneArea(AreaZone)
+    if here.Length < 3 || DPLC:Plugin.ZoneVacant(AreaZone) || DPLC:Plugin.ZoneClearMethod(AreaZone) != 2
+        AreaZone = -1
+        return
+    endif
+    float dist = Math.Sqrt((px - here[0]) * (px - here[0]) + (py - here[1]) * (py - here[1]))
+    if dist > AreaReach(here[2]) + 500.0
+        AreaZone = -1  ; he left before it was cleared
+        return
+    endif
+    int left = HostilesAround(AreaZone, here)
+    if left > 0
+        AreaSeen = true
+    elseif AreaSeen && DPLC:Plugin.ZoneEmptied(AreaZone)
+        if AreaZone < 64
+            VacantAway[AreaZone] = false
+        endif
+        Debug.Notification(DPLC:Plugin.ZoneName(AreaZone) + " is cleared: no man's land. Send men to hold it.")
+        AreaZone = -1
+    endif
+EndFunction
+
+float Function AreaReach(float afRadius)
+    float reach = afRadius * 0.5
+    if reach > 3000.0
+        reach = 3000.0
+    endif
+    return reach
+EndFunction
+
+; Living enemies of the sector's faction around its centre, captives left out (they
+; were calmed: aggression 0).
+int Function HostilesAround(int aiZone, float[] afArea)
+    Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(aiZone)), "Fallout4.esm") as Faction
+    if !who
+        return 0
+    endif
+    Actor[] found = DPLC:Plugin.SweepTargetsNear(afArea[0], afArea[1], afArea[2], who)
+    int n = 0
+    int k = 0
+    while k < found.Length
+        if found[k] && !found[k].IsDead() && found[k].GetValue(Game.GetAggressionAV()) > 0.0
+            n += 1
+        endif
+        k += 1
+    endwhile
+    return n
 EndFunction
 
 ; Factions the game does not set against the player (Faction.IsPlayerEnemy) have

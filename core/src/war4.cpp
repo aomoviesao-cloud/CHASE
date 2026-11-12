@@ -117,10 +117,44 @@ bool LogisticsSim::loadV21(ByteReader& r) {
 // ---------------------------------------------------------------- no man's land
 
 bool LogisticsSim::lairEmptied(const std::string& lairId) {
-    const int zi = zoneOfLair(graph_.find(lairId));
-    if (zi < 0) return false;
+    return zoneEmptied(zoneOfLair(graph_.find(lairId)));
+}
+
+int LogisticsSim::zoneClearMethod(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0;
+    const auto& z = zones[static_cast<std::size_t>(zone)];
+    if (z.clearNever || balance_.doctrine(z.faction).roaming > 0.0) return 0;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
+        if (zoneOfLair(n) == zone) return 3;
+    if (z.clearByArea) return 2;
+    return z.location.empty() ? 0 : 1;
+}
+
+std::vector<int> LogisticsSim::vacantZones() const {
+    std::vector<int> out;
+    const auto& zones = threat_.zones();
+    for (std::size_t i = 0; i < zones.size(); ++i)
+        if (zones[i].vacant) out.push_back(static_cast<int>(i));
+    return out;
+}
+
+bool LogisticsSim::zoneRetaken(int zone) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.vacant) return false;
+    z.vacant = false;
+    z.modifier = std::max(z.modifier, 1.0);  // the game brought them all back
+    updateZoneActivity();
+    threat_.rebuild();
+    return true;
+}
+
+bool LogisticsSim::zoneEmptied(int zi) {
+    if (zi < 0 || static_cast<std::size_t>(zi) >= threat_.zones().size() || zoneClearMethod(zi) == 0) return false;
     auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
-    if (z.playerHeld || z.vacant || z.skipped || zoneInBattle(zi)) return false;
+    if (z.playerHeld || z.vacant || z.skipped || z.activity <= 0.0 || zoneInBattle(zi)) return false;
     z.vacant = true;
     z.underAttack = false;
     z.playerDefending = false;
@@ -157,15 +191,7 @@ bool LogisticsSim::occupyVacant(int zone, double minutemen) {
 }
 
 bool LogisticsSim::vacantRetaken(const std::string& lairId) {
-    const int zi = zoneOfLair(graph_.find(lairId));
-    if (zi < 0) return false;
-    auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
-    if (!z.vacant) return false;
-    z.vacant = false;
-    z.modifier = std::max(z.modifier, 1.0);  // the game brought them all back
-    updateZoneActivity();
-    threat_.rebuild();
-    return true;
+    return zoneRetaken(zoneOfLair(graph_.find(lairId)));
 }
 
 std::vector<std::string> LogisticsSim::vacantLairs() const {

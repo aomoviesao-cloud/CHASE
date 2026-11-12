@@ -1395,6 +1395,62 @@ bool VacantRetaken(std::monostate, RE::BSFixedString a_lair) {
     return true;
 }
 
+// Sectors without a lair node (LogisticsSim::zoneEmptied, zoneRetaken, zoneClearMethod).
+bool ZoneEmptied(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().zoneEmptied(a_zone)) return false;
+    Log("Sector cleared by the player, no man's land: " + rt.Sim().zoneName(a_zone));
+    return true;
+}
+
+bool ZoneRetaken(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().zoneRetaken(a_zone)) return false;
+    Log("No man's land respawned, the old owner is back: " + rt.Sim().zoneName(a_zone));
+    return true;
+}
+
+std::int32_t ZoneClearMethod(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().zoneClearMethod(a_zone) : 0;
+}
+
+bool ZoneVacant(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& zones = rt.Sim().threat().zones();
+    return rt.Loaded() && a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size() &&
+           zones[static_cast<std::size_t>(a_zone)].vacant;
+}
+
+// An enemy sector the player could clear by area: its index, -1 if none near (x, y).
+std::int32_t AreaZoneNear(std::monostate, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    const auto& zones = rt.Sim().threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (z.playerHeld || z.vacant || z.skipped || z.activity <= 0.0) continue;
+        if (rt.Sim().zoneClearMethod(static_cast<int>(i)) != 2) continue;
+        const double reach = std::min(z.radius * 0.5, 3000.0);
+        if (distance(z.center, Vec2{a_x, a_y}) <= reach) return static_cast<std::int32_t>(i);
+    }
+    return -1;
+}
+
+std::vector<std::int32_t> VacantZones(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (const int z : rt.Sim().vacantZones()) out.push_back(z);
+    return out;
+}
+
 std::vector<RE::BSFixedString> VacantLairs(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2166,9 +2222,14 @@ std::vector<RE::Actor*> SweepTargetsNear(std::monostate, float a_x, float a_y, f
         if (!a->GetHostileToActor(player)) continue;
         out.push_back(a);
     }
-    if (inside > 0)
-        Log("Sweep around " + std::to_string(static_cast<int>(a_x)) + ", " + std::to_string(static_cast<int>(a_y)) + ": " +
-            std::to_string(inside) + " of the faction there, " + std::to_string(out.size()) + " to kill");
+    if (inside > 0) {  // only when it changed: no man's land by area asks every tick
+        const std::string line = "Sweep around " + std::to_string(static_cast<int>(a_x)) + ", " +
+                                 std::to_string(static_cast<int>(a_y)) + ": " + std::to_string(inside) +
+                                 " of the faction there, " + std::to_string(out.size()) + " to kill";
+        static std::string last;
+        if (line != last) Log(line);
+        last = line;
+    }
     return out;
 }
 
@@ -2925,6 +2986,12 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(LairEmptied);
     BIND(VacantRetaken);
     BIND(VacantLairs);
+    BIND(ZoneEmptied);
+    BIND(ZoneRetaken);
+    BIND(ZoneClearMethod);
+    BIND(ZoneVacant);
+    BIND(AreaZoneNear);
+    BIND(VacantZones);
     BIND(SetFactionPeaceful);
     BIND(ZoneCount);
     BIND(ZoneId);

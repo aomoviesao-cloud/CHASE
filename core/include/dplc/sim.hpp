@@ -415,6 +415,13 @@ public:
     bool occupyVacant(int zone, double minutemen);
     bool vacantRetaken(const std::string& lairId);
     std::vector<std::string> vacantLairs() const;
+    // The same by sector index, for sectors without a lair node (their Location
+    // cleared, or "clear": "area"). zoneClearMethod: 0 never (roaming, "none", no way to
+    // tell), 1 by its Location, 2 by area, 3 by its lair node.
+    bool zoneEmptied(int zone);
+    bool zoneRetaken(int zone);
+    std::vector<int> vacantZones() const;
+    int zoneClearMethod(int zone) const;
     // A faction the game does not set against the player (Faction.IsPlayerEnemy):
     // its sectors are left out like another mod's place. Runtime only; the game layer
     // sends it again after a load.

@@ -317,6 +317,36 @@ TEST(cleared_lair_is_no_mans_land) {
     for (const auto& e : sim.drainEvents()) occupied |= e.type == EventType::ZoneTaken && e.note == "occupied";
     CHECK(occupied);
 
+    // Sectors without a lair node: by their Location, by area, or never.
+    auto zone = [](const char* id, const char* faction, Vec2 c, double strength) {
+        InfluenceZone z2;
+        z2.id = id;
+        z2.faction = faction;
+        z2.center = c;
+        z2.radius = 5000;
+        z2.strength = strength;
+        return z2;
+    };
+    LogisticsSim places(g, b);
+    places.threat().zones().push_back(raiderZone());
+    InfluenceZone hospital = zone("hospital", "ghouls", {40000, 40000}, 3.0);
+    hospital.location = "Fallout4.esm|0x00012345";
+    InfluenceZone town = zone("town", "ghouls", {-40000, 40000}, 3.0);
+    town.location = "Fallout4.esm|0x00012346";
+    town.clearByArea = true;
+    InfluenceZone wild = zone("wild", "ghouls", {40000, -40000}, 3.0);  // no Location
+    InfluenceZone claws = zone("claws", "deathclaws", {-40000, -40000}, 5.0);
+    claws.location = "Fallout4.esm|0x00012347";
+    for (const auto& z2 : {hospital, town, wild, claws}) places.threat().zones().push_back(z2);
+    places.threat().rebuild();
+    CHECK(places.zoneClearMethod(0) == 3 && places.zoneClearMethod(1) == 1 && places.zoneClearMethod(2) == 2);
+    CHECK(places.zoneClearMethod(3) == 0 && places.zoneClearMethod(4) == 0);  // nothing to tell by; roamers
+    CHECK(!places.zoneEmptied(3) && !places.zoneEmptied(4));
+    CHECK(places.zoneEmptied(1) && places.zoneEmptied(2));
+    CHECK((places.vacantZones() == std::vector<int>{1, 2}));
+    CHECK(places.zoneRetaken(2) && !places.zoneRetaken(2));
+    CHECK(places.vacantZones() == std::vector<int>{1});
+
     // A faction the game does not set against the player is left out.
     LogisticsSim calm(g, b);
     calm.threat().zones().push_back(raiderZone());

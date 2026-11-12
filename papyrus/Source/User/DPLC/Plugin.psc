@@ -225,6 +225,14 @@ bool Function LairHeld(string asLair) global native
 bool Function LairEmptied(string asLair) global native
 bool Function VacantRetaken(string asLair) global native
 string[] Function VacantLairs() global native
+; The same for sectors without a lair node. ZoneClearMethod: 0 never, 1 its Location's
+; cleared flag, 2 by area (no hostile of its faction left around the centre), 3 lair.
+bool Function ZoneEmptied(int aiZone) global native
+bool Function ZoneRetaken(int aiZone) global native
+int Function ZoneClearMethod(int aiZone) global native
+bool Function ZoneVacant(int aiZone) global native
+int Function AreaZoneNear(float afX, float afY) global native  ; -1 none
+int[] Function VacantZones() global native
 Function SetFactionPeaceful(string asFaction, bool abPeaceful) global native
 int Function ZoneCount() global native
 string Function ZoneId(int aiZone) global native

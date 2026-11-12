@@ -3070,6 +3070,8 @@ void LogisticsSim::reset() {
         // left out here, so after any load Gunners Plaza ignored SS2 Chapter 2.)
         InfluenceZone fresh{z.id, z.faction, z.center, z.radius, z.strength, z.location, z.name};
         fresh.skipWith = z.skipWith;
+        fresh.clearByArea = z.clearByArea;
+        fresh.clearNever = z.clearNever;
         z = fresh;
     }
     manpower_ = 0.0;

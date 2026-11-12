@@ -22,6 +22,11 @@ struct InfluenceZone {
     // Sim Settlements 2 Chapter 2+ (SS2_XPAC_Chapter2.esm).
     std::string skipWith;
     bool skipped = false;    // runtime, derived from skipWith each load: as if absent
+    // How the player clearing it is seen (no man's land): by its lair node, else by its
+    // Location's cleared flag; "clear": "area" (big places the game never marks cleared)
+    // when no hostile of its faction is left around the centre; "none": never.
+    bool clearByArea = false;
+    bool clearNever = false;
     double modifier = 1.0;   // runtime: lowered when lairs are cleared, saved
     double activity = 1.0;   // runtime, derived: quest factions are only active while
                              // hostile (1) or a remnant (fading); 0 otherwise

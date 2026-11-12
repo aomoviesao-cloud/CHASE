@@ -10,21 +10,25 @@
   // Fallout wikis 2026-11-12). Never remove or reorder sectors: the Controller keeps
   // per-sector arrays by index; new ones go at the end, and a sector with nobody
   // hostile left is switched off with "skipWith": "Fallout4.esm" (always loaded).
+  // No man's land: a sector the player clears is held by nobody. Seen by its lair
+  // node, else its "location" being cleared; towns and long stretches the game hardly
+  // ever marks cleared take "clear": "area" (no hostile of the faction left near the
+  // centre); "clear": "none" never. Sectors with neither (and roamers) never.
   "zones": [
     {"id": "corvega",   "faction": "raiders",      "center": [-34808, 32128], "radius": 18000, "strength": 4},
     {"id": "lexington", "faction": "ghouls",       "center": [-34491, 43176], "radius": 7000,  "strength": 3,
-     "location": "Fallout4.esm|0x00024FA8", "name": "Lexington"},
+     "location": "Fallout4.esm|0x00024FA8", "name": "Lexington", "clear": "area"},
     {"id": "quincy",    "faction": "gunners",      "center": [27462, -85580], "radius": 24000, "strength": 5},
     {"id": "gunners_plaza", "faction": "gunners",  "center": [-14182, -78684], "radius": 9000, "strength": 5, "name": "Gunners Plaza", "skipWith": "SS2_XPAC_Chapter2.esm"},
     {"id": "concord",   "faction": "raiders",      "center": [-60286, 72978], "radius": 6000,  "strength": 2,
-     "location": "Fallout4.esm|0x00017E00", "name": "Concord"},
+     "location": "Fallout4.esm|0x00017E00", "name": "Concord", "clear": "area"},
 
     // Feral ghouls, and places the wikis give to raiders (Malden Center, the Mass Pike
     // camp, Kendall Hospital, Sinjin's gang at Milton General) or to the Gunners (Mass
     // Bay). Egret Tours Marina has only Phyllis: off. Kingsport: Children of Atom.
-    {"id": "malden_ghouls",   "faction": "raiders", "center": [16300, 57600],   "radius": 9000,  "strength": 3, "name": "Malden", "location": "Fallout4.esm|0x00038DD9"},
+    {"id": "malden_ghouls",   "faction": "raiders", "center": [16300, 57600],   "radius": 9000,  "strength": 3, "name": "Malden", "clear": "area", "location": "Fallout4.esm|0x00038DD9"},
     {"id": "wildwood",        "faction": "ghouls", "center": [-11694, 67820],  "radius": 5000,  "strength": 2, "name": "Wildwood Cemetery", "location": "Fallout4.esm|0x0003757B"},
-    {"id": "mass_pike",       "faction": "raiders", "center": [-17500, -32850], "radius": 13000, "strength": 3, "name": "Mass Pike Tunnel", "location": "Fallout4.esm|0x0007D930"},
+    {"id": "mass_pike",       "faction": "raiders", "center": [-17500, -32850], "radius": 13000, "strength": 3, "name": "Mass Pike Tunnel", "clear": "area", "location": "Fallout4.esm|0x0007D930"},
     {"id": "kendall",         "faction": "raiders", "center": [-15165, 9908],   "radius": 5000,  "strength": 3, "name": "Kendall Hospital", "location": "Fallout4.esm|0x0019D3F8"},
     {"id": "mass_bay",        "faction": "gunners", "center": [19286, -26527], "radius": 5000,  "strength": 3, "name": "Mass Bay Medical Center", "location": "Fallout4.esm|0x0019D3EB"},
     {"id": "revere_ghouls",   "faction": "ghouls", "center": [57613, 29378],   "radius": 6000,  "strength": 2, "name": "Revere Beach Station", "location": "Fallout4.esm|0x00062507"},
@@ -40,7 +44,7 @@
     {"id": "nahant",          "faction": "mirelurks", "center": [92000, 25500],  "radius": 12000, "strength": 3, "name": "Nahant"},
     {"id": "spectacle",       "faction": "mirelurks", "center": [74771, -59107], "radius": 7000,  "strength": 4, "name": "Spectacle Island", "location": "Fallout4.esm|0x0008281C"},
     {"id": "coastal_cottage", "faction": "mirelurks", "center": [69519, 89355],  "radius": 5000,  "strength": 2, "name": "Coastal Cottage", "location": "Fallout4.esm|0x00176926"},
-    {"id": "charles_river",   "faction": "mirelurks", "center": [6838, -8582],   "radius": 7000,  "strength": 2, "name": "Charles River", "location": "Fallout4.esm|0x0005E1FB"},
+    {"id": "charles_river",   "faction": "mirelurks", "center": [6838, -8582],   "radius": 7000,  "strength": 2, "name": "Charles River", "clear": "area", "location": "Fallout4.esm|0x0005E1FB"},
     {"id": "uss_riptide",     "faction": "raiders",   "center": [-17465, -9900], "radius": 4000,  "strength": 3, "name": "Wreck of the USS Riptide", "location": "Fallout4.esm|0x0002FF7B"},
 
     // Deathclaws: no home, the sector wanders the roads (rare, very dangerous).

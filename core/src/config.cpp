@@ -216,6 +216,12 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
         if (z.contains("location") && z["location"].is_string()) zone.location = z["location"].get<std::string>();
         if (z.contains("name") && z["name"].is_string()) zone.name = z["name"].get<std::string>();
         if (z.contains("skipWith") && z["skipWith"].is_string()) zone.skipWith = z["skipWith"].get<std::string>();
+        if (z.contains("clear") && z["clear"].is_string()) {
+            const std::string c = z["clear"].get<std::string>();
+            if (c == "area") zone.clearByArea = true;
+            else if (c == "none") zone.clearNever = true;
+            else report.warnings.push_back("zones.json: zone '" + zone.id + "': clear is \"area\" or \"none\"");
+        }
         if (zone.radius <= 0.0 || zone.strength < 0.0 || zone.strength > kMaxThreat) {
             report.errors.push_back("zones.json: zone '" + zone.id +
                                     "' needs radius > 0 and strength 0..5");
