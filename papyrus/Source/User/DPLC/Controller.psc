@@ -115,6 +115,8 @@ int EVENT_DAILY_REPORT = 39 Const
 int EVENT_FRONT_ORDER = 40 Const
 int EVENT_ENEMY_RELIEF = 41 Const     ; relief armies, feints (2026-11-11)
 int EVENT_FEINT_REVEALED = 42 Const
+int EVENT_SITE_GREW = 43 Const        ; sites (2026-11-12)
+int EVENT_SITE_LOST = 44 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
@@ -302,6 +304,7 @@ Event OnTimer(int aiTimerID)
     UpdateArmyMarkers()
     CheckHeldSectors()
     CheckRearCamps()
+    CheckPlaces()
     CheckDisguisedAgent()
     CheckBattle3D()
     CheckDistantBattle()
@@ -310,7 +313,10 @@ EndEvent
 
 ; ---------------------------------------------------------------- events
 
+int SiteNotes = 0  ; site notices this tick
+
 Function ProcessEvents()
+    SiteNotes = 0
     int count = DPLC:Plugin.EventCount()
     int i = 0
     while i < count
@@ -376,7 +382,7 @@ Function ProcessEvents()
             OnPostEvent(i, type)
         elseif type == EVENT_ZONE_REINFESTED
             Debug.Notification(DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i)) + ": the " + DPLC:Plugin.EventFaction(i) + " are back.")
-        elseif type >= EVENT_SOLDIER_PROMOTED && type <= EVENT_FEINT_REVEALED
+        elseif type >= EVENT_SOLDIER_PROMOTED && type <= EVENT_SITE_LOST
             OnWar2Event(i, type)
         elseif type == EVENT_MARCH_ARRIVED
             string place = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
@@ -2039,6 +2045,15 @@ Function OnWar2Event(int i, int aiType)
         endif
     elseif aiType == EVENT_FEINT_REVEALED
         Debug.Notification(note)
+    elseif aiType == EVENT_SITE_GREW || aiType == EVENT_SITE_LOST
+        if DPLC:Plugin.EventFlag(i) || aiType == EVENT_SITE_LOST  ; ours, or a place changing hands
+            SiteNotes += 1
+            if SiteNotes <= 2  ; many places can grow in one tick: two notices, then a count
+                Debug.Notification(note)
+            elseif SiteNotes == 3
+                Debug.Notification("Other places change too. See the morning report.")
+            endif
+        endif
     endif
 EndFunction
 
@@ -3037,7 +3052,9 @@ Function HoloRun(int aiPage, int aiItem)
     ; 31 next plan; 32 send plan; 33 retreat; 34-36 commander; 40-45 reports;
     ; 50 next site; 51 build; 52 automatic; 53 next own post; 54 blow it up.
     if id == 4
-        DPLC:Terminal.EstablishCheckpointHere()
+        HoloCheckpointHere()  ; 2026-11-12: anywhere on a road
+    elseif id == 55
+        HoloNextTier()        ; Checkpoints item 6 (CK part O)
     elseif id >= 10 && id <= 12
         HoloSetKind(id - 10)
     elseif id == 22
@@ -3669,6 +3686,227 @@ Function HideCamp()
     CampNode = ""
 EndFunction
 
+; ---------------------------------------------------------------- sites in 3D (2026-11-12)
+; Owner's decisions 2026-11-12: every place has a role (data/DPLC/sites.json) and
+; develops while its ground is held. Near a developed site, outdoors, its look goes up:
+; the owner's own layout (sites.json "pieces") if there is one, else one by role and
+; stage from vanilla pieces, with people (settlers, soldiers, or the enemy's guards).
+; One site at a time near the player, all deleted when he leaves or the site changes.
+float PLACE_SHOW = 3500.0 Const
+float PLACE_HIDE = 6000.0 Const
+int PLACE_MEN_MAX = 8 Const
+string PlaceShown = ""
+int PlaceStageShown = 0
+int PlaceOwnerShown = 0
+ObjectReference PlaceAnchor
+ObjectReference[] PlacePieces
+Actor[] PlaceMen
+int ROLE_TOWN = 1 Const
+int ROLE_BASE = 2 Const
+int ROLE_HOSPITAL = 3 Const
+int ROLE_FACTORY = 4 Const
+int ROLE_FOUNDRY = 5 Const
+int ROLE_DEPOT = 6 Const
+int ROLE_WATCH = 7 Const
+
+Function CheckPlaces()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    bool outdoors = ws && ws.GetFormID() == 0x3C
+    if PlaceShown != ""
+        float[] info = DPLC:Plugin.SiteInfo(PlaceShown)
+        bool gone = !outdoors || info.Length < 6 || FlatDistance(player, info[0], info[1]) > PLACE_HIDE
+        if gone || (info[4] as int) != PlaceStageShown || (info[5] as int) != PlaceOwnerShown
+            HidePlace()
+        endif
+        return
+    endif
+    if !outdoors || Battle3DId != 0
+        return
+    endif
+    string[] near = DPLC:Plugin.SitesNear(player.GetPositionX(), player.GetPositionY(), PLACE_SHOW)
+    int i = 0
+    while i < near.Length
+        float[] info = DPLC:Plugin.SiteInfo(near[i])
+        if info.Length >= 6 && info[3] >= 1.0 && info[4] >= 1.0 && info[5] >= 1.0
+            ShowPlace(near[i], info)
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ShowPlace(string asSite, float[] afInfo)
+    PlaceAnchor = SetMarker(PlaceAnchor)
+    if !PlaceAnchor
+        return
+    endif
+    PlaceAnchor.SetPosition(afInfo[0], afInfo[1], afInfo[2])
+    PlaceAnchor.MoveToNearestNavmeshLocation()
+    PlaceShown = asSite
+    PlaceStageShown = afInfo[4] as int
+    PlaceOwnerShown = afInfo[5] as int
+    PlacePieces = new ObjectReference[0]
+    PlaceMen = new Actor[0]
+    int role = afInfo[3] as int
+    int stage = PlaceStageShown
+    bool ours = PlaceOwnerShown == 1
+    float[] own = DPLC:Plugin.SitePieces(asSite)
+    if own.Length >= 4
+        int k = 0
+        while k + 3 < own.Length
+            PlacePiece(own[k] as int, own[k + 1], own[k + 2], own[k + 3])
+            k += 4
+        endwhile
+    elseif ours
+        LayOutOurs(role, stage)
+    else
+        LayOutTheirs(DPLC:Plugin.SiteOwner(asSite), stage)
+    endif
+    if ours
+        PeopleOurs(role, stage)
+    else
+        Actor[] guards = SpawnGroup(PlaceAnchor, DPLC:Plugin.SiteOwner(asSite), Min(stage * 2, PLACE_MEN_MAX), 360.0, 300.0, 900.0, None, 2)
+        AddAll(PlaceMen, guards)
+    endif
+    DPLC:Plugin.NoteDiagnostic("Site shown: " + asSite + ", role " + role + ", stage " + stage + ", ours " + ours + ", " + PlacePieces.Length + " pieces, " + PlaceMen.Length + " people")
+EndFunction
+
+int Function Min(int a, int b)
+    if a < b
+        return a
+    endif
+    return b
+EndFunction
+
+; A ring of n pieces of one form around the anchor, from afFrom degrees.
+Function PlaceRing(int aiForm, int aiCount, float afDist, float afFrom)
+    int k = 0
+    while k < aiCount
+        float angle = afFrom + k * (360.0 / aiCount)
+        PlacePiece(aiForm, afDist * Math.Sin(angle), afDist * Math.Cos(angle), angle)
+        k += 1
+    endwhile
+EndFunction
+
+; Vanilla pieces only (Fallout4.esm statics), more with each stage.
+Function LayOutOurs(int aiRole, int aiStage)
+    PlacePiece(0x0016BD74, 0.0, 300.0, 0.0)  ; our flag
+    if aiRole == ROLE_TOWN
+        PlacePiece(0x00060D53, 0.0, 0.0, 0.0)    ; campfire
+        PlacePiece(0x001DA027, 0.0, 0.0, 0.0)    ; its fire
+        PlaceRing(0x00064130, aiStage + 1, 650.0, 30.0)  ; tents
+        if aiStage >= 2
+            PlaceRing(0x002039EC, aiStage, 900.0, 0.0)   ; more shelters
+        endif
+    elseif aiRole == ROLE_BASE
+        PlaceRing(0x00064130, aiStage * 2, 700.0, 0.0)   ; rows of tents
+        PlaceRing(0x00072A0C, 2 + aiStage, 1000.0, 45.0)  ; sandbag walls
+        PlaceRing(0x0008665B, aiStage, 450.0, 90.0)      ; cots
+    elseif aiRole == ROLE_HOSPITAL
+        PlaceRing(0x00064130, aiStage, 600.0, 0.0)
+        PlaceRing(0x0008665B, aiStage * 2, 350.0, 15.0)  ; cots for the wounded
+    elseif aiRole == ROLE_FOUNDRY
+        PlaceRing(0x001DA026, aiStage, 500.0, 0.0)       ; fires and smoke
+        PlaceRing(0x002039FD, aiStage, 800.0, 60.0)      ; work tents
+    elseif aiRole == ROLE_FACTORY || aiRole == ROLE_DEPOT
+        PlaceRing(0x00203A0B, aiStage, 600.0, 0.0)       ; covered stores
+        PlaceRing(0x00072A0C, aiStage, 900.0, 30.0)
+    elseif aiRole == ROLE_WATCH
+        PlaceRing(0x00072A0C, 3 + aiStage, 400.0, 0.0)   ; a sandbag ring
+    endif
+EndFunction
+
+Function LayOutTheirs(string asFaction, int aiStage)
+    PlaceRing(0x00001E02, 2 + aiStage, 800.0, 0.0)  ; barricades
+    if asFaction == "raiders" || asFaction == "forged"
+        PlaceRing(0x002039EC, aiStage + 1, 550.0, 20.0)  ; raider shelters
+    else
+        PlaceRing(0x00064130, aiStage + 1, 550.0, 20.0)
+    endif
+EndFunction
+
+Function PeopleOurs(int aiRole, int aiStage)
+    int soldiers = 1
+    int settlers = 0
+    if aiRole == ROLE_TOWN
+        settlers = aiStage * 2
+    elseif aiRole == ROLE_BASE
+        soldiers = aiStage * 3
+    elseif aiRole == ROLE_HOSPITAL
+        settlers = aiStage
+    elseif aiRole == ROLE_FACTORY || aiRole == ROLE_FOUNDRY || aiRole == ROLE_DEPOT
+        settlers = aiStage * 2
+    elseif aiRole == ROLE_WATCH
+        soldiers = aiStage
+    endif
+    soldiers = Min(soldiers, PLACE_MEN_MAX)
+    settlers = Min(settlers, PLACE_MEN_MAX - soldiers)
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    int k = 0
+    while soldier && k < soldiers
+        PlacePerson(soldier)
+        k += 1
+    endwhile
+    int[] folk = new int[6]  ; settlers without workshop scripts (EncWorkshopNPC...b)
+    folk[0] = 0x0024A022
+    folk[1] = 0x0024A015
+    folk[2] = 0x0024A023
+    folk[3] = 0x0024A016
+    folk[4] = 0x0024A024
+    folk[5] = 0x0024A017
+    k = 0
+    while k < settlers
+        ActorBase who = Game.GetFormFromFile(folk[Utility.RandomInt(0, 5)], "Fallout4.esm") as ActorBase
+        if who
+            PlacePerson(who)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function PlacePerson(ActorBase akBase)
+    Actor a = PlaceAnchor.PlaceActorAtMe(akBase)
+    if a
+        a.MoveTo(PlaceAnchor, Utility.RandomFloat(-600.0, 600.0), Utility.RandomFloat(-600.0, 600.0), 0.0)
+        a.MoveToNearestNavmeshLocation()
+        PlaceMen.Add(a)
+    endif
+EndFunction
+
+Function PlacePiece(int aiForm, float afX, float afY, float afRot)
+    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !base || !PlaceAnchor
+        return
+    endif
+    ObjectReference piece = PlaceAnchor.PlaceAtMe(base)
+    if piece
+        piece.MoveTo(PlaceAnchor, afX, afY, 0.0)
+        piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
+        piece.SetAngle(0.0, 0.0, afRot)
+        PlacePieces.Add(piece)
+    endif
+EndFunction
+
+Function HidePlace()
+    int k = 0
+    while PlacePieces && k < PlacePieces.Length
+        if PlacePieces[k]
+            PlacePieces[k].Disable()
+            PlacePieces[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while PlaceMen && k < PlaceMen.Length
+        KeepOrDelete(PlaceMen[k], true)
+        k += 1
+    endwhile
+    PlacePieces = new ObjectReference[0]
+    PlaceMen = new Actor[0]
+    PlaceShown = ""
+EndFunction
+
 ; ---------------------------------------------------------------- disguised agent (3D)
 ; Owner's decision 2026-11-11: our agent wears their colours. While a mission runs in
 ; an enemy sector and the player comes near its lair, one of them stands there who
@@ -3879,8 +4117,11 @@ EndFunction
 
 ; The materials are pooled from the 5 nearest owned settlements (owner's choice): the
 ; convoy leaves from the nearest one. Returns it, or "" if together they lack any.
-string Function CheckpointPayer(string asSite)
-    int tier = DPLC:Plugin.SiteTier(asSite)
+string Function CheckpointPayer(string asSite, int aiTier = -1)
+    int tier = aiTier
+    if tier < 0
+        tier = DPLC:Plugin.SiteTier(asSite)
+    endif
     int[] parts = DPLC:Plugin.TierComponents(tier)
     int[] counts = DPLC:Plugin.TierCounts(tier)
     string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
@@ -3940,8 +4181,11 @@ EndFunction
 ; Takes the materials from the suppliers' workbenches and sends the construction convoy
 ; from the payer (the nearest) with them as scrap. The convoy id, or <= 0 if refused
 ; (the materials go back to the payer's workbench).
-int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic)
-    int tier = DPLC:Plugin.SiteTier(asSite)
+int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic, int aiTier = -1)
+    int tier = aiTier
+    if tier < 0
+        tier = DPLC:Plugin.SiteTier(asSite)
+    endif
     ObjectReference bench = NodeRef(asPayer)
     if tier < 0 || !bench || DPLC:Plugin.BuildRefusal(asPayer, asSite) != 0
         return 0  ; nothing taken yet
@@ -3961,7 +4205,7 @@ int Function SendBuildConvoy(string asSite, string asPayer, bool abAutomatic)
     float bonus = DPLC:Plugin.RecruitBonus()
     float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, Game.GetPlayer().GetLevel(), bonus, 0.0)
     float morale = DPLC:Plugin.EscortMorale(troops, 0.0, 0.0, 0.0, bonus, 0.0)
-    int id = DPLC:Plugin.DispatchBuild(asPayer, asSite, power, morale, items, counts, abAutomatic)
+    int id = DPLC:Plugin.DispatchBuild(asPayer, asSite, power, morale, items, counts, abAutomatic, tier)
     if id <= 0
         k = 0
         while k < items.Length
@@ -3996,6 +4240,52 @@ Function CheckAutoCheckpoint()
     endif
 EndFunction
 
+; Owner's decision 2026-11-12: any size may be chosen (advice and a warning, no
+; minimum). -1 = the size the danger advises. Checkpoints menu item 6 (CK part O).
+int ChosenTier = -1
+
+int Function BuildTier(string asSite)
+    if ChosenTier >= 0 && ChosenTier < DPLC:Plugin.TierCount()
+        return ChosenTier
+    endif
+    return DPLC:Plugin.SiteTier(asSite)
+EndFunction
+
+; Size: advised -> small -> ... -> largest -> advised.
+Function HoloNextTier()
+    ChosenTier += 1
+    if ChosenTier >= DPLC:Plugin.TierCount()
+        ChosenTier = -1
+    endif
+    if CurrentSite() == ""
+        HoloNextSite()
+    else
+        ShowSite()
+    endif
+EndFunction
+
+; Owner's decision 2026-11-12: "Establish checkpoint here" anywhere on a road. The spot
+; becomes the chosen site (a node is added on the road if none is near); then choose
+; the size and build it from the Checkpoints menu, by convoy like any other.
+Function HoloCheckpointHere()
+    Actor player = Game.GetPlayer()
+    WorldSpace ws = player.GetWorldSpace()
+    string node = ""
+    if ws && ws.GetFormID() == 0x3C
+        node = DPLC:Plugin.RoadsideSite(player.GetPositionX(), player.GetPositionY())
+    endif
+    if node == "" || DPLC:Plugin.SiteTier(node) < 0
+        DPLC:Terminal.EstablishCheckpointHere()  ; off the road: the old way (nearest crossroads)
+        return
+    endif
+    SiteIds = new string[1]
+    SiteIds[0] = node
+    SiteIndex = 0
+    ChosenTier = -1
+    ShowSite()
+    Debug.Notification("Site marked. Checkpoints menu: Size, then Build.")
+EndFunction
+
 string Function CurrentSite()
     if !SiteIds || SiteIndex >= SiteIds.Length
         return ""
@@ -4026,11 +4316,23 @@ Function ShowSite()
         text += "None: every chokepoint is held.\n"
     else
         ShowMarker(PlaceOrderMarker(DPLC:Plugin.NodePosition(site)), NodeLocation(site))  ; roads.json "location" names it
-        int tier = DPLC:Plugin.SiteTier(site)
+        int advised = DPLC:Plugin.SiteTier(site)
+        int tier = BuildTier(site)
         text += DPLC:Plugin.NodeName(site) + " (" + (SiteIndex + 1) + " of " + SiteIds.Length + ")\n"
-        text += "Danger " + DPLC:Plugin.SiteDanger(site) + ": " + DPLC:Plugin.TierName(tier) + "\n"
+        text += "Danger " + DPLC:Plugin.SiteDanger(site) + ". Advised: " + DPLC:Plugin.TierName(advised) + "\n"
+        text += "Size: " + DPLC:Plugin.TierName(tier)
+        if ChosenTier < 0
+            text += " (advised)\n"
+        else
+            text += " (your choice)\n"
+        endif
+        if tier < advised
+            text += "WARNING: too small for this danger. Likely overrun.\n"
+        elseif tier > advised
+            text += "Bigger than needed: costs more men and materials.\n"
+        endif
         text += "Needs: " + MaterialsText(tier) + "\n"
-        string payer = CheckpointPayer(site)
+        string payer = CheckpointPayer(site, tier)
         if payer == ""
             text += "The 5 nearest settlements lack some of it.\n"
         else
@@ -4049,17 +4351,19 @@ Function HoloBuildSite()
         HoloNextSite()
         return
     endif
-    int troops = DPLC:Plugin.TierTroops(DPLC:Plugin.SiteTier(site))
+    int tier = BuildTier(site)
+    int troops = DPLC:Plugin.TierTroops(tier)
     if DPLC:Plugin.Manpower() < troops as float
         Debug.MessageBox("This checkpoint needs " + troops + " soldiers. Not enough to spare.")
         return
     endif
-    string payer = CheckpointPayer(site)
+    string payer = CheckpointPayer(site, tier)
     if payer == ""
         Debug.MessageBox("The 5 settlements nearest to " + DPLC:Plugin.NodeName(site) + " lack some of the materials.")
         return
     endif
-    int id = SendBuildConvoy(site, payer, false)
+    int id = SendBuildConvoy(site, payer, false, tier)
+    ChosenTier = -1  ; the next site starts from the advice again
     if id <= 0
         Debug.MessageBox("C.H.A.S.E.: cannot send the convoy (site taken, or no road).")
         return

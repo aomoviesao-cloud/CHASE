@@ -226,7 +226,11 @@ std::uint8_t LogisticsSim::pendingEnemyPlan(int key) const {
 // ---------------------------------------------------------------- spies
 
 bool LogisticsSim::intelOn(int zone) const {
-    return zone >= 0 && static_cast<std::size_t>(zone) < intelUntil_.size() && intelUntil_[zone] > now_;
+    if (zone < 0) return false;
+    if (static_cast<std::size_t>(zone) < intelUntil_.size() && intelUntil_[zone] > now_) return true;
+    // One of our lookouts sees it (war4.cpp).
+    return static_cast<std::size_t>(zone) < threat_.zones().size() &&
+           watchCovers(threat_.zones()[static_cast<std::size_t>(zone)].center);
 }
 
 double LogisticsSim::spyChance(SpyMission mission, std::uint32_t agent) const {

@@ -286,6 +286,46 @@ struct Balance {
     int supplyRunOrigins = 2;
     double supplyRunEscort = 4.0;
     double supplyRunKeep = 0.5;
+    // Difficulty (owner 2026-11-12): x enemy troops and x the upkeep of our sites.
+    double difficulty = 1.0;
+    // Posts anywhere on a road: within roadsideReach of a road, and not within
+    // roadsideGap of another node (then that node is used). Enemies put a post on a
+    // road (not a crossroads) with chance enemyRoadside when they build one.
+    double roadsideReach = 900.0;
+    double roadsideGap = 1500.0;
+    double enemyRoadside = 0.35;
+    // Sites (war4.cpp): a held site grows siteGrowthPerDay stages a day at best (x
+    // safety x supply), up to siteMaxStage; each stage needs one of our soldiers (taken
+    // from the reserve) and siteSupplyPerStage supplies a day (x difficulty); without
+    // supplies it falls back siteDecayPerDay. Enemy sites grow at siteEnemyGrowth.
+    double siteGrowthPerDay = 0.6;
+    double siteEnemyGrowth = 0.4;
+    double siteMaxStage = 3.0;
+    double siteSupplyPerStage = 0.4;
+    double siteDecayPerDay = 0.3;
+    double siteStaffBack = 0.5;      // share of a lost site's staff that comes home
+    // What a stage gives a day: town recruits and supplies, factory kits (foundry x2),
+    // depot supplies; base defense (x troopPower) and morale for battles within
+    // siteBaseRange; hospital: share of the fallen saved per stage (battles within
+    // siteHospitalRange, at most siteHospitalMax); watch: intel within siteWatchRange.
+    double siteTownRecruits = 0.3;
+    double siteTownSupplies = 0.5;
+    double siteFactoryWeapons = 0.5;
+    double siteDepotSupplies = 2.0;
+    double siteBaseDefense = 1.5;
+    double siteBaseMorale = 2.0;
+    double siteBaseRange = 20000.0;
+    double siteHospitalSave = 0.08;
+    double siteHospitalMax = 0.3;
+    double siteHospitalRange = 25000.0;
+    double siteWatchRange = 20000.0;
+    // Counterweights: their developed sites strengthen their attacks (x 1 + siteEnemyBonus
+    // per stage, at most siteEnemyBonusMax); ours draw their attacks (x 1 + siteAttention
+    // per stage within siteAttentionRange).
+    double siteEnemyBonus = 0.03;
+    double siteEnemyBonusMax = 1.5;
+    double siteAttention = 0.1;
+    double siteAttentionRange = 15000.0;
 
     // Escorts: power per person, + per player level, Minutemen progress bonus
     // (x (1 + progressBonus x escortProgressBonus)), gear counted up to escortGearCap

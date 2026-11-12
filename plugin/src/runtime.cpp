@@ -99,6 +99,14 @@ bool Runtime::LoadData() {
         loadZones(text, zones, zonesRep);
         LogReport("zones.json", zonesRep);
     }
+    std::vector<Site> sites;
+    if (ReadFile(DataDir() / "sites.json", text)) {
+        ConfigReport sitesRep;
+        loadSites(text, sites, sitesRep);
+        LogReport("sites.json", sitesRep);
+    } else {
+        Log("sites.json missing: places do not develop");
+    }
     if (ReadFile(DataDir() / "balance.json", text)) {
         loadBalance(text, balance, balanceRep);
         LogReport("balance.json", balanceRep);
@@ -140,12 +148,14 @@ bool Runtime::LoadData() {
         std::chrono::steady_clock::now().time_since_epoch().count());
     sim_ = std::make_unique<LogisticsSim>(graph_, balance_, seed);
     sim_->threat().zones() = zones_;
+    sim_->sites() = std::move(sites);
     sim_->updateZoneActivity();  // quest-faction zones start inactive
     sim_->threat().rebuild();
     if (!snapshot.empty()) Load(snapshot);
 
     Log("DPLC network: " + std::to_string(graph_.nodeCount()) + " nodes, " +
-        std::to_string(graph_.edgeCount()) + " roads, " + std::to_string(zones_.size()) + " zones");
+        std::to_string(graph_.edgeCount()) + " roads, " + std::to_string(zones_.size()) + " zones, " +
+        std::to_string(sim_->sites().size()) + " sites");
     return true;
 }
 

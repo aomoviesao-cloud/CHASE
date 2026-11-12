@@ -1,0 +1,53 @@
+#pragma once
+// Places of the Commonwealth and what they become in our hands or theirs (owner's
+// decisions 2026-11-12, docs/PHASE2_DESIGN.md "Sites"). Every map marker outdoors has a
+// role from its kind and lore (data/DPLC/sites.json, tools/esm/sites.py). Who holds a
+// site follows the War Map's provinces; a held site develops over time, dynamically
+// (safety, supply, upkeep), and is lost when the ground changes hands.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "dplc/types.hpp"
+
+namespace dplc {
+
+enum class SiteRole : std::uint8_t {
+    None,      // a place that stays as it is (graves, ponds, quest and faction places)
+    Town,      // settlers move in: recruits and supplies
+    Base,      // a Minutemen base: stronger front nearby, battles start steadier
+    Hospital,  // a field hospital: wounded come back from battles nearby
+    Factory,   // weapon kits for the arsenal
+    Foundry,   // the furnaces: more weapon kits and supplies (Saugus Ironworks)
+    Depot,     // supplies for the arsenal; counts as home for supply
+    Watch,     // a lookout: their numbers and plans known in reach
+    Count
+};
+const char* siteRoleName(SiteRole r);           // "town", "base", ...
+SiteRole siteRoleFromName(const std::string& s); // None if unknown
+
+// A piece the owner placed for a site in game (option C: curated layouts), relative
+// to the site's position: Fallout4.esm form, offset, heading.
+struct SitePiece {
+    std::uint32_t form = 0;
+    float x = 0.0f, y = 0.0f, rot = 0.0f;
+};
+
+struct Site {
+    std::string id;
+    std::string name;
+    Vec2 pos;
+    double z = 0.0;
+    SiteRole role = SiteRole::None;
+    std::string location;           // "Fallout4.esm|0xID" LCTN, optional
+    std::string skipWith;           // left out while this plugin is loaded (as zones)
+    std::vector<SitePiece> pieces;  // curated layout; empty = laid out by the game layer
+    // runtime (saved v20)
+    bool skipped = false;
+    std::string owner;              // "" nobody, "us", or an enemy faction
+    double stage = 0.0;             // 0..Balance::siteMaxStage
+    GameHours since = 0.0;          // when the current owner got it
+};
+
+}  // namespace dplc

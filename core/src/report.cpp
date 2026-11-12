@@ -226,6 +226,19 @@ std::string dailyReport(const LogisticsSim& sim) {
     out += fit("Land " + fmt("%.0f", sim.provinceShareOurs() * 100.0) + "% ours, battles " + std::to_string(battles),
                kTerminalWidth) + "\n";
     out += fit("Named men " + std::to_string(named) + ", agents out " + std::to_string(agents), kTerminalWidth) + "\n";
+    int places = 0, working = 0, theirs = 0;  // sites (2026-11-12)
+    for (const auto& s : sim.sites()) {
+        if (s.skipped || s.role == SiteRole::None) continue;
+        if (s.owner == "us") {
+            ++places;
+            working += s.stage >= 1.0 ? 1 : 0;
+        } else if (!s.owner.empty() && s.stage >= 1.0) {
+            ++theirs;
+        }
+    }
+    out += fit("Places " + std::to_string(places) + ", " + std::to_string(working) + " working, " +
+                   std::to_string(theirs) + " theirs",
+               kTerminalWidth) + "\n";
     const double leak = sim.enemySpies();
     out += std::string("Enemy spies: ") + (leak < 0.15 ? "few" : leak < 0.3 ? "some" : "many") + "\n";
     std::string needs;

@@ -290,6 +290,74 @@ std::vector<std::int32_t> TierComponents(std::monostate, std::int32_t a_tier) { 
 std::vector<std::int32_t> TierScraps(std::monostate, std::int32_t a_tier) { return TierColumn(a_tier, 1); }
 std::vector<std::int32_t> TierCounts(std::monostate, std::int32_t a_tier) { return TierColumn(a_tier, 2); }
 
+std::int32_t TierCount(std::monostate) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    return static_cast<std::int32_t>(Runtime::Get().BalanceData().checkpointTiers.size());
+}
+
+// ------------------------------------------------------------- roadside posts, sites (2026-11-12)
+
+// A place for a post on the road at (x, y): an existing node near, else a new one on
+// the nearest road. Its node id, "" if no road is near.
+RE::BSFixedString RoadsideSite(std::monostate, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const std::string id = rt.Sim().roadsideSite({a_x, a_y});
+    if (!id.empty() && rt.Graph().node(rt.Graph().find(id)).roadside) Log("Roadside site: " + id);
+    return id.c_str();
+}
+
+std::vector<RE::BSFixedString> SitesNear(std::monostate, float a_x, float a_y, float a_radius) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& id : rt.Sim().sitesNear({a_x, a_y}, a_radius)) out.emplace_back(id.c_str());
+    return out;
+}
+
+// [x, y, z, role, stage, owner: 0 nobody, 1 us, 2 an enemy], empty if unknown.
+std::vector<float> SiteInfo(std::monostate, RE::BSFixedString a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Site* s = rt.Loaded() ? rt.Sim().site(a_id.c_str()) : nullptr;
+    if (!s) return {};
+    const float owner = s->owner.empty() ? 0.0f : s->owner == "us" ? 1.0f : 2.0f;
+    return {static_cast<float>(s->pos.x), static_cast<float>(s->pos.y), static_cast<float>(s->z),
+            static_cast<float>(s->role), static_cast<float>(s->stage), owner};
+}
+
+RE::BSFixedString SiteName(std::monostate, RE::BSFixedString a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Site* s = rt.Loaded() ? rt.Sim().site(a_id.c_str()) : nullptr;
+    return s ? s->name.c_str() : "";
+}
+
+RE::BSFixedString SiteOwner(std::monostate, RE::BSFixedString a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Site* s = rt.Loaded() ? rt.Sim().site(a_id.c_str()) : nullptr;
+    return s ? s->owner.c_str() : "";
+}
+
+// The owner's own layout for a site: [form, x, y, rot] repeated; empty = automatic.
+std::vector<float> SitePieces(std::monostate, RE::BSFixedString a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<float> out;
+    const Site* s = rt.Loaded() ? rt.Sim().site(a_id.c_str()) : nullptr;
+    if (!s) return out;
+    for (const auto& p : s->pieces) {
+        out.push_back(static_cast<float>(p.form));
+        out.push_back(p.x);
+        out.push_back(p.y);
+        out.push_back(p.rot);
+    }
+    return out;
+}
+
 float CheckpointBuildHours(std::monostate) {
     std::scoped_lock lock(Runtime::Get().Mutex());
     return static_cast<float>(Runtime::Get().BalanceData().checkpointBuildHours);
@@ -552,7 +620,7 @@ std::int32_t BuildRefusal(std::monostate, RE::BSFixedString a_origin, RE::BSFixe
 // -(DispatchError) if refused (5 the site is taken).
 std::int32_t DispatchBuild(std::monostate, RE::BSFixedString a_origin, RE::BSFixedString a_site, float a_escortPower,
                            float a_morale, std::vector<RE::TESForm*> a_items, std::vector<std::int32_t> a_counts,
-                           bool a_automatic) {
+                           bool a_automatic, std::int32_t a_tier) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return -100;
@@ -568,7 +636,7 @@ std::int32_t DispatchBuild(std::monostate, RE::BSFixedString a_origin, RE::BSFix
         if (!form || a_counts[i] <= 0) continue;
         order.cargo.add({form->GetFormID(), CategoryOf(form), WeightOf(form), static_cast<std::uint32_t>(a_counts[i])});
     }
-    const auto result = rt.Sim().dispatchBuild(order, a_site.c_str(), a_automatic);
+    const auto result = rt.Sim().dispatchBuild(order, a_site.c_str(), a_automatic, a_tier);  // a_tier < 0: recommended
     for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
     if (!result) return -static_cast<std::int32_t>(result.error);
     return static_cast<std::int32_t>(result.id);
@@ -2388,6 +2456,8 @@ std::vector<std::string> ModGates(const LogisticsSim& sim) {
     std::vector<std::string> out;
     for (const auto& z : sim.threat().zones())
         if (!z.skipWith.empty() && std::find(out.begin(), out.end(), z.skipWith) == out.end()) out.push_back(z.skipWith);
+    for (const auto& s : sim.sites())  // sites.json uses the same gates (2026-11-12)
+        if (!s.skipWith.empty() && std::find(out.begin(), out.end(), s.skipWith) == out.end()) out.push_back(s.skipWith);
     return out;
 }
 }  // namespace
@@ -2609,6 +2679,13 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(TierComponents);
     BIND(TierScraps);
     BIND(TierCounts);
+    BIND(TierCount);
+    BIND(RoadsideSite);
+    BIND(SitesNear);
+    BIND(SiteInfo);
+    BIND(SiteName);
+    BIND(SiteOwner);
+    BIND(SitePieces);
     BIND(CheckpointBuildHours);
     BIND(DispatchBuild);
     BIND(BuildRefusal);

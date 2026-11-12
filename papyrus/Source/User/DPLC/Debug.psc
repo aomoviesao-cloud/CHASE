@@ -151,6 +151,25 @@ Function Assault(string asZone, float afMinutemen = 10.0, int aiPlan = 1) global
     Debug.MessageBox("Assault: battle #" + id + "\n\n" + DPLC:Plugin.BattleReport())
 EndFunction
 
+; Owner's layouts for sites (2026-11-12, option C): stand where a piece should go,
+; facing its way, and run cgf "DPLC:Debug.SitePiece" "0016BD74" (a Fallout4.esm form).
+; DPLC.log gets the line to paste into the site's "pieces" in data/DPLC/sites.json.
+Function SitePiece(string asForm) global
+    Actor player = Game.GetPlayer()
+    string[] near = DPLC:Plugin.SitesNear(player.GetPositionX(), player.GetPositionY(), 6000.0)
+    if near.Length == 0
+        Debug.MessageBox("DPLC: no site within 6000.")
+        return
+    endif
+    float[] info = DPLC:Plugin.SiteInfo(near[0])
+    int dx = (player.GetPositionX() - info[0]) as int
+    int dy = (player.GetPositionY() - info[1]) as int
+    int rot = player.GetAngleZ() as int
+    string line = "Site piece " + near[0] + ": [\"0x" + asForm + "\", " + dx + ", " + dy + ", " + rot + "]"
+    DPLC:Plugin.NoteDiagnostic(line)
+    Debug.Notification(DPLC:Plugin.SiteName(near[0]) + ": piece noted in DPLC.log")
+EndFunction
+
 ; Why an operation was refused: unknown sector, ours already, or no soldiers.
 string Function Refused(int aiZone) global
     if aiZone < 0

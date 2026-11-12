@@ -25,6 +25,7 @@ struct RoadNode {
     std::string zone;     // lairs: zones.json id of the zone they feed (optional)
     double heading = -1.0; // road direction here in game degrees (0 north, 90 east), logged
                            // in game with Debug.Mark; < 0 = take it from the most dangerous road
+    bool roadside = false; // added in play on a road (addRoadside), saved with the simulation
 };
 
 struct RoadEdge {
@@ -88,6 +89,17 @@ public:
     // Settlements a convoy from `origin` can be sent to, in file order (every
     // settlement but the origin). The crate's destination menu lists these.
     std::vector<NodeIndex> destinationsFrom(NodeIndex origin) const;
+
+    // Owner's decision 2026-11-12: posts anywhere on a road. The road nearest to p
+    // within maxDist (its edge, and p projected onto it in *at), kInvalidEdge if none.
+    EdgeIndex nearestEdge(Vec2 p, double maxDist, Vec2* at = nullptr) const;
+    // Adds a node on that road at the projected point, joined to both ends of the
+    // edge (the edge itself stays, so indices never shift). kInvalidNode if no road
+    // is within maxDist or the id is taken.
+    NodeIndex addRoadside(Vec2 p, const std::string& id, const std::string& name, double maxDist);
+    // Drops nodes and edges added after the first `nodes` / `edges` (a load starts
+    // again from the network in roads.json).
+    void truncate(std::size_t nodes, std::size_t edges);
 
 private:
     std::vector<RoadNode> nodes_;

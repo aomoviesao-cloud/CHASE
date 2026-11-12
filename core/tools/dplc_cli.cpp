@@ -68,7 +68,7 @@ static void box(const Footprint& f, const char* style, double cx, double cy) {
     std::printf("'/>\n");
 }
 
-static int drawSet(const std::string& dir, const RoadGraph& graph, const Balance& balance,
+static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& balance,
                    const std::vector<InfluenceZone>& zones, const std::string& nodeId, int tier, bool building) {
     std::string text;
     std::unordered_map<std::string, SiteRefs> sites;
@@ -170,6 +170,13 @@ int main(int argc, char** argv) {
     if (readFile(dir + "/balance.json", text)) {
         loadBalance(text, balance, br);
         errors += printReport("balance.json", br);
+    }
+    if (readFile(dir + "/sites.json", text)) {  // 2026-11-12
+        std::vector<Site> sites;
+        ConfigReport sr;
+        loadSites(text, sites, sr);
+        errors += printReport("sites.json", sr);
+        std::printf("%zu sites\n", sites.size());
     }
     // dplc_cli <data-dir> --set <node> <tier> [building] > set.svg: the 3D checkpoint
     // set planned from Fallout4.esm alone (site_refs.json), drawn from above.

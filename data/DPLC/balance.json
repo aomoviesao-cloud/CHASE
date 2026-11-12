@@ -71,6 +71,33 @@
   "supplyRunOrigins": 2,
   "supplyRunEscort": 4,
   "supplyRunKeep": 0.5,
+  // Difficulty (owner 2026-11-12): x enemy troops and x the upkeep of our sites.
+  "difficulty": 1.0,
+  // Posts anywhere on a road: within roadsideReach of a road; an existing crossroads
+  // within roadsideGap is used instead. enemyRoadside: chance an enemy post goes on a
+  // road rather than a crossroads.
+  "roadsideReach": 900,
+  "roadsideGap": 1500,
+  "enemyRoadside": 0.35,
+  // Sites (data/DPLC/sites.json): held ground develops a place by its role, up to
+  // siteMaxStage, siteGrowthPerDay stages a day at best (x safety x supply); a stage
+  // needs one soldier and siteSupplyPerStage supplies a day; without supplies it runs
+  // down siteDecayPerDay. What a stage gives (a day, or in reach): see balance.hpp.
+  "siteGrowthPerDay": 0.6,
+  "siteEnemyGrowth": 0.4,
+  "siteMaxStage": 3,
+  "siteSupplyPerStage": 0.4,
+  "siteDecayPerDay": 0.3,
+  "siteTownRecruits": 0.3,
+  "siteTownSupplies": 0.5,
+  "siteFactoryWeapons": 0.5,
+  "siteDepotSupplies": 2.0,
+  "siteBaseDefense": 1.5,
+  "siteBaseMorale": 2.0,
+  "siteHospitalSave": 0.08,
+  "siteEnemyBonus": 0.03,
+  "siteEnemyBonusMax": 1.5,
+  "siteAttention": 0.1,
   // Fighters per side in a 3D battle (losses are scaled to the real numbers). 12 is
   // safe; strong PCs can go up to 25 (Fallout 4's combat AI is heavy).
   "battle3DMax": 12,

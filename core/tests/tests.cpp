@@ -2231,6 +2231,7 @@ TEST(gunner_checkpoints_detours_capture_scuttle_and_feints) {
     RoadGraph g = makeGraph();
     Balance b;
     b.riskAversion = 0.0;
+    b.enemyRoadside = 0.0;  // crossroads only here (roadside posts: own test)
     for (auto& d : b.doctrines) {
         d.attackPerDay = 0.0;
         if (d.faction == "gunners") d.postScuttle = 0.0;  // they never blow it up here
@@ -3075,6 +3076,139 @@ TEST(creatures_never_take_settlements) {
         CHECK(sim.attackSettlement("sanctuary"));
         CHECK(sim.settlement("sanctuary")->attacker == "raiders");
     }
+}
+
+// Owner's decisions 2026-11-12: any post size may be chosen; posts anywhere on a road,
+// for the enemy too; added road nodes survive a save and go on a fresh load.
+TEST(chosen_tier_and_posts_anywhere_on_a_road) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 111);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    sim.returnTroops(40.0);
+    // A chosen tier overrides the recommended one.
+    DispatchOrder o = order("sanctuary", "bridge", someCargo());
+    const auto built = sim.dispatchBuild(o, "bridge", false, 0);
+    CHECK(static_cast<bool>(built));
+    CHECK(sim.caravan(built.id)->buildTier == 0);
+    CHECK(sim.siteTier("bridge") > 0);  // the danger there recommends more
+
+    // A post on the road between Sanctuary and Junction A.
+    const std::size_t nodes = g.nodeCount(), edges = g.edgeCount();
+    const std::string id = sim.roadsideSite({10000, 400});
+    CHECK(id == "road_1");
+    CHECK(g.nodeCount() == nodes + 1 && g.edgeCount() == edges + 2);
+    CHECK(g.node(g.find(id)).roadside && std::abs(g.node(g.find(id)).pos.y) < 1.0);
+    CHECK(sim.roadsideSite({10100, 300}) == id);     // the same place: the same node
+    CHECK(sim.roadsideSite({10000, 9000}).empty());  // no road there
+    CHECK(sim.addCheckpoint(id).has_value());
+    ByteWriter w;
+    sim.save(w);
+    RoadGraph g2 = makeGraph();
+    LogisticsSim back(g2, b, 112);
+    back.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(g2.find(id) != kInvalidNode && g2.nodeCount() == nodes + 1);
+    CHECK(back.postAt(id) != nullptr);
+    // Loading a save without it drops the added node again.
+    RoadGraph g0 = makeGraph();
+    ByteWriter empty;
+    LogisticsSim(g0, b, 114).save(empty);
+    RoadGraph g3 = makeGraph();
+    LogisticsSim other(g3, b, 115);
+    CHECK(other.roadsideSite({10000, 400}) == "road_1" && g3.nodeCount() == nodes + 1);
+    ByteReader rp(empty.data());
+    CHECK(other.load(rp));
+    CHECK(g3.nodeCount() == nodes);  // trimmed back to roads.json
+
+    // The enemy puts a post on a road too.
+    Balance eb = b;
+    eb.enemyRoadside = 1.0;
+    eb.enemyPostPerDay = 50.0;
+    for (auto& d : eb.doctrines)
+        if (d.faction == "raiders") d.postsCalm = 2.0;
+    RoadGraph g4 = makeGraph();
+    LogisticsSim war(g4, eb, 117);
+    war.threat().zones().push_back(raiderZone());
+    war.threat().rebuild();
+    war.advance(24.0);
+    bool roadside = false;
+    for (const auto& p : war.threat().enemyPosts()) roadside |= g4.node(p.node).roadside;
+    CHECK(roadside);
+}
+
+// Owner's decisions 2026-11-12: every place has a role; held ground develops it
+// (dynamic, with upkeep); their sites strengthen them; ours draw them; lost ground
+// loses the site.
+TEST(sites_develop_with_the_ground_they_stand_on) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.siteGrowthPerDay = 2.0;
+    b.siteEnemyGrowth = 2.0;
+    LogisticsSim sim(g, b, 121);
+    InfluenceZone ours = raiderZone();
+    ours.playerHeld = true;
+    ours.modifier = 0.0;  // quiet: safe to build
+    sim.threat().zones().push_back(ours);
+    InfluenceZone gun = gunnerZone("g", {72000, 15000});
+    sim.threat().zones().push_back(gun);
+    sim.threat().rebuild();
+    Site town;
+    town.id = "camp";
+    town.name = "Raider Camp";
+    town.pos = {40000, -5000};
+    town.role = SiteRole::Town;
+    Site watch = town;
+    watch.id = "tower";
+    watch.pos = {42000, 3000};
+    watch.role = SiteRole::Watch;
+    Site theirs = town;
+    theirs.id = "plant";
+    theirs.name = "Plant";
+    theirs.pos = {72000, 15000};
+    theirs.role = SiteRole::Factory;
+    Site skip = town;
+    skip.id = "ss2";
+    skip.skipWith = "SS2.esm";
+    sim.sites() = {town, watch, theirs, skip};
+    sim.setModPresent("SS2.esm", true);
+    sim.returnTroops(20.0);
+    sim.addToArsenal(0.0, 500.0);
+    bool grew = false;
+    for (int h = 0; h < 72; ++h) {
+        sim.advance(1.0);
+        for (const auto& e : sim.drainEvents()) grew |= e.type == EventType::SiteGrew && e.flag;
+    }
+    CHECK(grew);
+    CHECK(sim.site("camp")->owner == "us" && sim.site("camp")->stage >= 1.0);
+    CHECK(sim.site("plant")->owner == "gunners" && sim.site("plant")->stage >= 1.0);
+    CHECK(sim.site("ss2")->skipped && sim.site("ss2")->stage == 0.0);
+    CHECK(sim.siteStaff() >= 2.0);                   // a soldier per stage
+    CHECK(sim.factionSiteBonus("gunners") > 1.0);    // their factory makes them stronger
+    CHECK(sim.factionSiteBonus("raiders") == 1.0);
+    CHECK(sim.intelOn(1) == false);                  // the lookout reaches 20000, the Gunners are far
+    CHECK(sim.intelOn(0));                           // but sees our own sector's ground
+    CHECK(sim.sitesNear({40000, -5000}, 100.0).size() == 1);
+    // Saved by id.
+    ByteWriter w;
+    sim.save(w);
+    RoadGraph g2 = makeGraph();
+    LogisticsSim back(g2, b, 122);
+    back.threat().zones() = sim.threat().zones();
+    back.sites() = {town, watch, theirs, skip};
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.site("camp")->owner == "us" && std::abs(back.site("camp")->stage - sim.site("camp")->stage) < 1e-9);
+    // Without supplies a site runs down.
+    sim.addToArsenal(0.0, -1e9);
+    const double stage = sim.site("camp")->stage;
+    sim.advance(48.0);
+    CHECK(sim.site("camp")->stage < stage);
 }
 
 int main() {

@@ -155,6 +155,42 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
     return true;
 }
 
+bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "sites.json")) return false;
+    if (!j.is_object() || !j.contains("sites") || !j["sites"].is_array()) {
+        report.errors.push_back("sites.json: expected an object with a 'sites' array");
+        return false;
+    }
+    for (const auto& s : j["sites"]) {
+        Site site;
+        if (!s.is_object() || !s.contains("id") || !s["id"].is_string() || !s.contains("pos") ||
+            !readVec2(s["pos"], site.pos)) {
+            report.errors.push_back("sites.json: a site needs string 'id' and pos [x, y]");
+            continue;
+        }
+        site.id = s["id"].get<std::string>();
+        site.name = s.value("name", site.id);
+        site.z = s.value("z", 0.0);
+        site.role = siteRoleFromName(s.value("role", std::string("none")));
+        if (s.contains("location") && s["location"].is_string()) site.location = s["location"].get<std::string>();
+        if (s.contains("skipWith") && s["skipWith"].is_string()) site.skipWith = s["skipWith"].get<std::string>();
+        if (s.contains("pieces") && s["pieces"].is_array())
+            for (const auto& p : s["pieces"]) {
+                // [form "0x...", x, y, rot]
+                if (!p.is_array() || p.size() < 4 || !p[0].is_string()) continue;
+                SitePiece piece;
+                piece.form = static_cast<std::uint32_t>(std::stoul(p[0].get<std::string>(), nullptr, 16));
+                piece.x = p[1].is_number() ? p[1].get<float>() : 0.0f;
+                piece.y = p[2].is_number() ? p[2].get<float>() : 0.0f;
+                piece.rot = p[3].is_number() ? p[3].get<float>() : 0.0f;
+                if (piece.form) site.pieces.push_back(piece);
+            }
+        out.push_back(std::move(site));
+    }
+    return true;
+}
+
 bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "zones.json")) return false;
@@ -347,6 +383,22 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     out.feintPower = std::clamp(out.feintPower, 0.05, 1.0);
     out.feintWarning = std::clamp(out.feintWarning, 0.1, 1.0);
     out.supplyRunKeep = std::clamp(out.supplyRunKeep, 0.0, 1.0);
+    for (const auto& [key, ref] : std::initializer_list<std::pair<const char*, double*>>{
+             {"difficulty", &out.difficulty}, {"roadsideReach", &out.roadsideReach}, {"roadsideGap", &out.roadsideGap},
+             {"enemyRoadside", &out.enemyRoadside}, {"siteGrowthPerDay", &out.siteGrowthPerDay},
+             {"siteEnemyGrowth", &out.siteEnemyGrowth}, {"siteMaxStage", &out.siteMaxStage},
+             {"siteSupplyPerStage", &out.siteSupplyPerStage}, {"siteDecayPerDay", &out.siteDecayPerDay},
+             {"siteStaffBack", &out.siteStaffBack}, {"siteTownRecruits", &out.siteTownRecruits},
+             {"siteTownSupplies", &out.siteTownSupplies}, {"siteFactoryWeapons", &out.siteFactoryWeapons},
+             {"siteDepotSupplies", &out.siteDepotSupplies}, {"siteBaseDefense", &out.siteBaseDefense},
+             {"siteBaseMorale", &out.siteBaseMorale}, {"siteBaseRange", &out.siteBaseRange},
+             {"siteHospitalSave", &out.siteHospitalSave}, {"siteHospitalMax", &out.siteHospitalMax},
+             {"siteHospitalRange", &out.siteHospitalRange}, {"siteWatchRange", &out.siteWatchRange},
+             {"siteEnemyBonus", &out.siteEnemyBonus}, {"siteEnemyBonusMax", &out.siteEnemyBonusMax},
+             {"siteAttention", &out.siteAttention}, {"siteAttentionRange", &out.siteAttentionRange}})
+        readNumber(j, key, *ref, report);
+    out.difficulty = std::clamp(out.difficulty, 0.25, 4.0);
+    out.siteMaxStage = std::clamp(out.siteMaxStage, 1.0, 5.0);
     readNumber(j, "escortSoldierPower", out.escortSoldierPower, report);
     readNumber(j, "escortSynthPower", out.escortSynthPower, report);
     readNumber(j, "escortSettlerPower", out.escortSettlerPower, report);

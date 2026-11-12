@@ -1,6 +1,7 @@
 #include "dplc/road_graph.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <queue>
 
@@ -194,6 +195,62 @@ NodeIndex RoadGraph::nearestNode(Vec2 p, std::optional<NodeKind> kind,
         }
     }
     return best;
+}
+
+EdgeIndex RoadGraph::nearestEdge(Vec2 p, double maxDist, Vec2* at) const {
+    EdgeIndex best = kInvalidEdge;
+    double bestDist = maxDist;
+    for (EdgeIndex e = 0; e < edges_.size(); ++e) {
+        const Vec2 a = nodes_[edges_[e].a].pos, b = nodes_[edges_[e].b].pos;
+        const double dx = b.x - a.x, dy = b.y - a.y;
+        const double len2 = dx * dx + dy * dy;
+        const double t = len2 > 0.0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0, 1.0) : 0.0;
+        const Vec2 q{a.x + dx * t, a.y + dy * t};
+        const double d = distance(p, q);
+        if (d <= bestDist) {
+            bestDist = d;
+            best = e;
+            if (at) *at = q;
+        }
+    }
+    return best;
+}
+
+NodeIndex RoadGraph::addRoadside(Vec2 p, const std::string& id, const std::string& name, double maxDist) {
+    Vec2 q;
+    const EdgeIndex e = nearestEdge(p, maxDist, &q);
+    if (e == kInvalidEdge || find(id) != kInvalidNode) return kInvalidNode;
+    const RoadEdge road = edges_[e];
+    const RoadNode& a = nodes_[road.a];
+    const RoadNode& b = nodes_[road.b];
+    const double along = distance(a.pos, q), total = std::max(1.0, distance(a.pos, b.pos));
+    RoadNode n;
+    n.id = id;
+    n.name = name;
+    n.kind = NodeKind::Junction;
+    n.pos = q;
+    n.z = a.z + (b.z - a.z) * (along / total);
+    double heading = std::atan2(b.pos.x - a.pos.x, b.pos.y - a.pos.y) * 180.0 / 3.14159265358979;
+    if (heading < 0.0) heading += 360.0;
+    n.heading = heading;
+    n.roadside = true;
+    const std::string aId = a.id, bId = b.id;
+    if (addNode(std::move(n)) == kInvalidNode) return kInvalidNode;
+    addEdge(id, aId, road.road, road.length * along / total);
+    addEdge(id, bId, road.road, road.length * (1.0 - along / total));
+    return find(id);
+}
+
+void RoadGraph::truncate(std::size_t nodes, std::size_t edges) {
+    if (nodes >= nodes_.size() && edges >= edges_.size()) return;
+    for (std::size_t i = nodes; i < nodes_.size(); ++i) byId_.erase(idKey(nodes_[i].id));
+    if (nodes < nodes_.size()) {
+        nodes_.resize(nodes);
+        adjacency_.resize(nodes);
+    }
+    if (edges < edges_.size()) edges_.resize(edges);
+    for (auto& adj : adjacency_)
+        adj.erase(std::remove_if(adj.begin(), adj.end(), [&](EdgeIndex e) { return e >= edges; }), adj.end());
 }
 
 std::vector<NodeIndex> RoadGraph::destinationsFrom(NodeIndex origin) const {

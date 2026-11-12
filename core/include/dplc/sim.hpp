@@ -16,6 +16,7 @@
 #include "dplc/rng.hpp"
 #include "dplc/road_graph.hpp"
 #include "dplc/serializer.hpp"
+#include "dplc/sites.hpp"
 #include "dplc/threat.hpp"
 
 namespace dplc {
@@ -176,6 +177,9 @@ enum class EventType : std::uint8_t {
                           // flag = arrived (false: seen on its way, holdHours = time to arrive)
     FeintRevealed,        // the attack on node/zone was a feint: the real one hits here
                           // (zone or node); note says where
+    // 2026-11-12 (save v20, war4.cpp)
+    SiteGrew,             // a site reached a new stage: note, round = stage, flag = ours, faction
+    SiteLost,             // a developed site changed hands: note, flag = it was ours
 };
 
 // Ranks (owner's decision 2026-11-11): notable soldiers rise by surviving and winning.
@@ -296,7 +300,7 @@ struct SimStats {
 
 class LogisticsSim {
 public:
-    LogisticsSim(const RoadGraph& graph, const Balance& balance, std::uint64_t seed = 1);
+    LogisticsSim(RoadGraph& graph, const Balance& balance, std::uint64_t seed = 1);
 
     GameHours now() const { return now_; }
     // Used once when a game is first started with the mod, so time starts at the
@@ -339,7 +343,9 @@ public:
     int siteTier(const std::string& nodeId) const;
     // Sends the construction convoy: origin = the paying settlement, cargo = the tier's
     // scrap, escort = the tier's soldiers from the pool. Refused if the site is taken.
-    DispatchResult dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic);
+    // tier < 0: the one the site's danger recommends (siteTier); any tier may be chosen
+    // (owner 2026-11-12: advice and a warning, no minimum).
+    DispatchResult dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic, int tier = -1);
     // The 3D set: the checkpoint nearest to p within radius (nullptr if none), and the
     // way the road runs there (degrees clockwise from north, along the most dangerous
     // road meeting at the node) so the set stands across it.
@@ -483,6 +489,23 @@ public:
     // most of the time; at most once per run interval.
     std::vector<std::string> nextSupplyRuns();
     GameHours nextSupplyRunAt() const { return nextSupplyRun_; }
+
+    // ----- roadside posts, sites (war4.cpp, save v20) -----
+    // A place for a post at p on a road: an existing node within roadsideGap, else a new
+    // node on the nearest road within roadsideReach. Its id, or "" if no road is near.
+    std::string roadsideSite(Vec2 p);
+    // Every outdoor place (sites.json); set by the game layer before a load, like zones.
+    std::vector<Site>& sites() { return sites_; }
+    const std::vector<Site>& sites() const { return sites_; }
+    const Site* site(const std::string& id) const;
+    // Sites near p (radius), nearest first.
+    std::vector<std::string> sitesNear(Vec2 p, double radius) const;
+    // Leaves out sites whose skipWith names a loaded plugin (as setModPresent does for zones).
+    void setSiteModPresent(const std::string& gate, bool present);
+    // x the enemy's attack strength from a faction's developed sites.
+    double factionSiteBonus(const std::string& faction) const;
+    // Our soldiers working at our sites (they count in armySize).
+    double siteStaff() const;
 
     // ----- provinces (war2.cpp; the War Map's layer) -----
     // A grid of Balance::provinceSide x provinceSide cells over the map; each cell's
@@ -686,7 +709,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 19;  // 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 20;  // 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -748,6 +771,20 @@ private:
     void tookBait(int key);               // the player answered the attack on key
     void stepRelief(double dt);
     void stepFeints();
+    // war4.cpp
+    void saveRoadside(ByteWriter& w) const;  // right after the header (nodes first)
+    bool loadRoadside(ByteReader& r);
+    void saveV20(ByteWriter& w) const;
+    bool loadV20(ByteReader& r);
+    void resetV20();
+    void stepSites(double dt);
+    void battleStartedV20(Battle& b);      // a base nearby steadies the men
+    void battleEndedV20(const Battle& b);  // a hospital nearby saves some of the fallen
+    double siteBonusNear(SiteRole role, Vec2 p, double range) const;  // sum of our stages
+    double siteAttention(Vec2 p) const;    // x their attack rate near our sites, minus 1
+    bool watchCovers(Vec2 p) const;        // one of our lookouts sees this far
+    std::string siteOwnerAt(Vec2 p) const; // from the provinces: "", "us" or a faction
+    bool buildRoadsidePost(const std::string& faction, bool tight);
     void usePlan(Battle& b, BattlePlan plan);
     // The battle an order would start (troops clamped to the pools), or nothing.
     std::optional<Battle> assaultBattle(int zone, double minutemen, double synths, BattlePlan plan) const;
@@ -783,7 +820,7 @@ private:
     void emit(SimEvent e) { events_.push_back(std::move(e)); }
     void reset();
 
-    const RoadGraph& graph_;
+    RoadGraph& graph_;  // posts on roads add nodes in play (war4.cpp); trimmed back on load
     const Balance& balance_;
     ThreatMap threat_;
     Rng rng_;
@@ -841,6 +878,10 @@ private:
     bool quartermaster_ = false;
     GameHours nextSupplyRun_ = 0.0;
     bool feintsOff_ = false;  // while the real strike after a feint starts (not saved)
+    // v20 (war4.cpp)
+    std::size_t baseNodes_ = 0, baseEdges_ = 0;  // the network from roads.json
+    std::vector<Site> sites_;
+    GameHours nextSiteStep_ = 0.0;               // not saved
     int recruitSettlements_ = 0;
     double recruitBonus_ = 0.0;
     double synths_ = 0.0;

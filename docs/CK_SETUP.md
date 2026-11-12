@@ -806,5 +806,22 @@ Nothing here has been tried yet: send a screenshot after each step.
    **Use Straight Line Pathing** → **OK**
 3. **File → Save**, close the CK and tell Claude (no QUEST_VERSION change needed).
 
+## O. Checkpoint size (2026-11-12)
+
+Owner's decision 2026-11-12: choose the size of a checkpoint yourself (C.H.A.S.E. shows
+the advised size and warns when it is too small). One new item; no quest change, no
+QUEST_VERSION change. Until it is done: `cgf "DPLC:HoloMenu.Run" 4 6`.
+
+1. Object Window → **WorldObjects → Terminal** → Filter `DPLC` → double-click
+   **`DPLC_HolotapeCheckpoints`**
+2. **Menu Items** → right-click → **New** at the **end** (it must be item **6**):
+   - **Item Text** `Size: next` (no `<` or `>` in item texts)
+   - ◉ **Force Redraw**
+   - **Papyrus Fragment** `DPLC:HoloMenu.Run(4, 6)` → **Compile**
+3. **OK**, **File → Save**, close the CK and tell Claude.
+
+"Establish checkpoint here" (main menu item 4) now works anywhere on a road: it marks
+the spot as the site; then open Checkpoints, pick the size and Build.
+
 Later (not now): a quest alias that puts a marker on our disguised agent. His sign is
 already a vanilla Minuteman hat (owner and artist 2026-11-11, no CK needed).

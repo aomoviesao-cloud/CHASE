@@ -85,7 +85,18 @@ float[] Function FactionHome(string asFaction, float afX, float afY) global nati
 string[] Function OwnCheckpoints(float afX, float afY) global native  ; ours, nearest first
 float[] Function BattleSpots() global native  ; [x, y, kind, faction 1 gunners / 2 other] per battle under way
 int Function BuildRefusal(string asOrigin, string asSite) global native  ; 0 = it would go (check before paying)
-int Function DispatchBuild(string asOrigin, string asSite, float afEscortPower, float afMorale, Form[] akItems, int[] aiCounts, bool abAutomatic) global native
+int Function DispatchBuild(string asOrigin, string asSite, float afEscortPower, float afMorale, Form[] akItems, int[] aiCounts, bool abAutomatic, int aiTier = -1) global native  ; aiTier < 0: the one the danger recommends
+int Function TierCount() global native
+; Roadside posts and sites (2026-11-12). RoadsideSite: a node for a post on the road at
+; (x, y) (an existing one near, else a new one), "" if no road. SiteInfo = [x, y, z,
+; role (0 none, 1 town, 2 base, 3 hospital, 4 factory, 5 foundry, 6 depot, 7 watch),
+; stage, owner (0 nobody, 1 us, 2 enemy)]. SitePieces: [form, x, y, rot]... set by hand.
+string Function RoadsideSite(float afX, float afY) global native
+string[] Function SitesNear(float afX, float afY, float afRadius) global native
+float[] Function SiteInfo(string asSite) global native
+string Function SiteName(string asSite) global native
+string Function SiteOwner(string asSite) global native
+float[] Function SitePieces(string asSite) global native
 Function SetAutoCheckpoints(bool abOn) global native
 bool Function AutoCheckpoints() global native
 int Function AutoCheckpointCount() global native

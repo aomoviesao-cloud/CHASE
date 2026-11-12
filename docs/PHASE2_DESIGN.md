@@ -884,6 +884,48 @@ do enemies feint; does the General have to haul supplies himself.
   convoy is a normal one: it can be ambushed and raised by SOS, and its cargo feeds
   the arsenal on delivery.
 
+### Built 2026-11-12: checkpoint size, posts anywhere on a road, sites (save v20, core/src/war4.cpp), not yet seen in game
+Owner's answers that day: size free with advice and a warning; posts anywhere on a
+road, the enemy too; every Commonwealth place gets a role from lore (outside only);
+development dynamic; all five counterweights; layouts by the game, the owner's own
+for the places he cares about (option C).
+- **Checkpoint size**: Checkpoints menu item 6 `Size: next` (CK part O) cycles advised
+  / each tier; the site page shows the advised size, warns when the choice is smaller
+  ("Likely overrun") or bigger (costs more). `DispatchBuild` takes the tier.
+- **Posts anywhere on a road**: "Establish checkpoint here" marks the spot: an
+  existing crossroads within `roadsideGap` (1500), else a new node on the nearest road
+  within `roadsideReach` (900), joined to both ends of that road (the road stays, so no
+  index shifts). It then is the chosen site (size, build by convoy). Enemies put a post
+  on a road (not a crossroads) with chance `enemyRoadside` (0.35), on the stretch our
+  convoys were hit on when the war is tight. Added nodes are saved first in the save
+  and dropped on loading a save without them.
+- **Sites**: `data/DPLC/sites.json` (tools/esm/sites.py): all 310 Commonwealth map
+  markers with a role from their map icon and lore: town 63, depot 42, watch 37,
+  factory 25, base 17, hospital 14, foundry 1 (Saugus Ironworks), none 111 (workshop
+  settlements, faction homes, quest places, vaults, nature). Gunners Plaza keeps its
+  SS2 gate. Who holds a site follows the War Map provinces (creatures build nothing).
+  Ours grows `siteGrowthPerDay` (0.6) stages a day x safety (threat, no battle within
+  6000) x supply, up to 3; each stage takes one soldier from the reserve (they count in
+  the army) and `siteSupplyPerStage` (0.4) supplies a day x difficulty; without supplies
+  it runs down. Theirs grows `siteEnemyGrowth` (0.4). Changing hands resets it (half our
+  staff comes home).
+  - What a stage gives: town recruits and supplies; factory kits (foundry double, plus
+    supplies); depot supplies and counts as home for supply; base: defense of sectors
+    within 20000 and morale for battles there; hospital: 8% of the fallen of battles
+    within 25000 come back (max 30%); watch: intel on sectors within 20000 (their plans,
+    feints and relief armies seen).
+  - Counterweights: upkeep (soldiers, supplies); their attacks come more often near our
+    developed sites (+10% per stage); their developed sites make their attacks stronger
+    (+3% per stage, max x1.5); time to develop; `difficulty` in balance.json (x enemy
+    troops, x upkeep).
+  - 3D: near a developed site, outdoors, its look goes up (one at a time): the owner's
+    layout from sites.json `pieces` if any (record with `cgf "DPLC:Debug.SitePiece"
+    "<form>"`, the line goes to DPLC.log), else by role and stage from vanilla pieces
+    (tents, cots, sandbags, fires, shelters, our flag) and people (Minutemen, settlers
+    without workshop scripts); an enemy site gets barricades, shelters and guards.
+  - Notices: ours growing and places changing hands (two per tick, then a count); the
+    morning report counts places.
+
 ## Open questions for the owner
 - (2026-11-08) Which Gunner overhaul / rename mods to check for compatibility
   (send names; a mod that moves the Gunner base can use a `skipWith` gate).

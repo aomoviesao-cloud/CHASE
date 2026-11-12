@@ -12,8 +12,10 @@ constexpr double kEps = 1e-9;
 std::string nodeId(const RoadGraph& g, NodeIndex n);  // below, with the save code
 }
 
-LogisticsSim::LogisticsSim(const RoadGraph& graph, const Balance& balance, std::uint64_t seed)
+LogisticsSim::LogisticsSim(RoadGraph& graph, const Balance& balance, std::uint64_t seed)
     : graph_(graph), balance_(balance), threat_(graph, balance), rng_(seed) {
+    baseNodes_ = graph_.nodeCount();
+    baseEdges_ = graph_.edgeCount();
     weapons_ = balance_.armoryStartWeapons;
     supplies_ = balance_.armoryStartSupplies;
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
@@ -130,6 +132,7 @@ void LogisticsSim::setModPresent(const std::string& gate, bool present) {
     else
         modsPresent_.erase(gate);
     updateZoneActivity();
+    setSiteModPresent(gate, present);  // war4.cpp: sites with the same gate
 }
 
 void LogisticsSim::updateZoneActivity() {
@@ -504,6 +507,8 @@ std::optional<CheckpointId> LogisticsSim::addEnemyPost(const std::string& nodeId
 // nearest the sector's heart. Tight: forward too (within frontlineGap of its
 // sectors), on the roads our convoys were hit on and nearest our settlements.
 bool LogisticsSim::buildEnemyPost(const std::string& faction, bool tight) {
+    // Owner 2026-11-12: they too put posts on a road, not only at crossroads (war4.cpp).
+    if (rng_.chance(balance_.enemyRoadside) && buildRoadsidePost(faction, tight)) return true;
     const auto& zones = threat_.zones();
     NodeIndex best = kInvalidNode;
     double bestScore = 0.0;
@@ -803,12 +808,13 @@ DispatchError LogisticsSim::buildRefusal(const std::string& originId, const std:
     return DispatchError::None;
 }
 
-DispatchResult LogisticsSim::dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic) {
+DispatchResult LogisticsSim::dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic, int chosen) {
     const NodeIndex site = graph_.find(siteId);
-    const int tier = siteTier(siteId);
     DispatchResult refused;
     refused.error = buildRefusal(order.originId, siteId);
     if (refused.error != DispatchError::None) return refused;
+    const int tier = chosen >= 0 ? std::min(chosen, static_cast<int>(balance_.checkpointTiers.size()) - 1)
+                                 : siteTier(siteId);
     order.destinationId = graph_.node(site).id;
     order.build = true;
     order.buildAutomatic = automatic;
@@ -1068,7 +1074,9 @@ bool LogisticsSim::isFrontline(int zone) const {
 
 double LogisticsSim::zoneDefense(int zone) const {
     const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
-    double defense = z.garrison * balance_.troopPower + artilleryAt(z.center);
+    double defense = z.garrison * balance_.troopPower + artilleryAt(z.center) +
+                     siteBonusNear(SiteRole::Base, z.center, balance_.siteBaseRange) * balance_.siteBaseDefense *
+                         balance_.troopPower;  // our bases nearby (war4.cpp)
     for (const auto& cp : threat_.checkpoints())
         if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= z.radius)
             defense += cp.strength * balance_.checkpointDefense;
@@ -1105,7 +1113,8 @@ void LogisticsSim::startZoneAttack(int zone, double rateFactor) {
             z.attackDeadline += balance_.checkpointWarningHours;
             break;
         }
-    z.attackPower = z.strength * balance_.attackPerStrength * d.attackMult * rateFactor;
+    z.attackPower = z.strength * balance_.attackPerStrength * d.attackMult * rateFactor *
+                    factionSiteBonus(z.faction);  // their developed sites (war4.cpp)
     if (feintsOff_) {  // the real strike after a feint: less time to answer it (war3.cpp)
         z.attackDeadline = now_ + (z.attackDeadline - now_) * balance_.feintWarning;
     } else {           // or this one is the feint
@@ -1214,7 +1223,7 @@ double LogisticsSim::armySize() const {
         if (b.outcome == BattleOutcome::Ongoing) n += b.minutemen;
     for (const auto& c : caravans_)
         if (c.march) n += c.escortTroops;
-    return n;
+    return n + siteStaff();  // war4.cpp
 }
 
 double LogisticsSim::enemyScale() const {
@@ -1292,6 +1301,7 @@ void LogisticsSim::stepWar(double dt) {
                 suppressed = std::max(suppressed, o.suppression);
         factor *= 1.0 - suppressed;
         factor *= 1.0 - diversionAgainst(z.faction, zi);  // drawn away by our feint
+        factor *= 1.0 + siteAttention(z.center);          // our developed sites draw them (war4.cpp)
         if (rng_.chance(Rng::hazard(d.attackPerDay * factor / 24.0, dt))) startZoneAttack(zi, factor);
     }
 
@@ -1456,7 +1466,8 @@ void LogisticsSim::startSettlementAttack(SettlementState& s, int zone) {
             break;
         }
     s.attackPower = z.strength * z.modifier * z.activity * (1.0 - z.suppression) * balance_.attackPerStrength *
-                    balance_.doctrine(z.faction).attackMult * balance_.settlementAttackPower;
+                    balance_.doctrine(z.faction).attackMult * balance_.settlementAttackPower *
+                    factionSiteBonus(z.faction);  // war4.cpp
     if (feintsOff_)  // the real strike after a feint (war3.cpp)
         s.attackDeadline = now_ + (s.attackDeadline - now_) * balance_.feintWarning;
     else
@@ -1682,7 +1693,8 @@ void LogisticsSim::stepSettlements(double dt) {
         if (zone < 0) continue;
         const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
         const double perDay = balance_.doctrine(z.faction).attackPerDay * balance_.settlementAttackRate *
-                              z.activity * (1.0 - z.suppression) * (1.0 - diversionAgainst(z.faction, zone));
+                              z.activity * (1.0 - z.suppression) * (1.0 - diversionAgainst(z.faction, zone)) *
+                              (1.0 + siteAttention(graph_.node(s.node).pos));  // war4.cpp
         if (perDay > 0.0 && rng_.chance(Rng::hazard(perDay / 24.0, dt))) startSettlementAttack(s, zone);
     }
 }
@@ -1754,6 +1766,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepBattles();
         stepV18(dt);  // roster, spies, fronts, provinces, daily report (war2.cpp)
         stepV19(dt);  // relief armies, feints (war3.cpp)
+        stepSites(dt);  // sites develop (war4.cpp)
     }
 }
 
@@ -2072,7 +2085,7 @@ bool LogisticsSim::zoneInBattle(int zone) const {
 
 double LogisticsSim::enemyTroops(double attackPower) const {
     const double per = balance_.troopPower * balance_.enemyTroopPower;
-    return per > 0.0 ? std::max(0.0, attackPower) / per * enemyScale() : 0.0;
+    return per > 0.0 ? std::max(0.0, attackPower) / per * enemyScale() * balance_.difficulty : 0.0;
 }
 
 double LogisticsSim::artilleryAt(Vec2 p) const {
@@ -2099,6 +2112,7 @@ double LogisticsSim::supplyAt(Vec2 p) const {
         if (lastDelivery_[n] >= 0.0 && now_ - lastDelivery_[n] <= balance_.depotDays * 24.0 && !isOccupied(n) &&
             distance(graph_.node(n).pos, p) <= 2.0 * balance_.homeRange)
             return 1.0;
+    if (siteBonusNear(SiteRole::Depot, p, 2.0 * balance_.homeRange) >= 1.0) return 1.0;  // our depots (war4.cpp)
     return balance_.outOfSupply;
 }
 
@@ -2188,6 +2202,7 @@ std::uint32_t LogisticsSim::startBattle(Battle b) {
     usePlan(b, b.plan);
     battleStartedV18(b);  // named soldiers, the enemy's plan, leaks (war2.cpp)
     battleStartedV19(b);  // a feint's attackers break quickly (war3.cpp)
+    battleStartedV20(b);  // a base nearby (war4.cpp)
     battles_.push_back(b);
     Battle& stored = battles_.back();
     emitBattle(EventType::BattleStarted, stored);
@@ -2409,7 +2424,8 @@ std::optional<Battle> LogisticsSim::assaultBattle(int zone, double minutemen, do
     b.artillery = artilleryAt(z.center);
     b.enemy = enemyTroops(z.strength * z.modifier * z.activity * (1.0 - z.suppression) *
                           balance_.attackPerStrength * balance_.doctrine(z.faction).attackMult) *
-              (1.0 - diversionAgainst(z.faction, zone)) * (1.0 - reliefAway(zone));  // men away helping (war3.cpp)
+              (1.0 - diversionAgainst(z.faction, zone)) * (1.0 - reliefAway(zone)) *  // men away helping (war3.cpp)
+              factionSiteBonus(z.faction);  // their developed sites (war4.cpp)
     b.plan = plan;
     return b;
 }
@@ -2704,6 +2720,7 @@ void LogisticsSim::takeZone(int zone, bool decisive) {
 void LogisticsSim::finishBattle(Battle& b) {
     battleEndedV18(b);  // xp, promotions, the fallen (war2.cpp)
     battleEndedV19(b);  // relief armies go home (war3.cpp)
+    battleEndedV20(b);  // a field hospital nearby (war4.cpp)
     const bool won = b.outcome == BattleOutcome::Won;
     auto& zones = threat_.zones();
     if (b.kind != BattleKind::Uprising && b.kind != BattleKind::Diversion) markTight(b.faction);  // a feint is no real fight
@@ -3011,6 +3028,7 @@ void LogisticsSim::removeFinished() {
 }
 
 void LogisticsSim::reset() {
+    resetV20();  // first: back to the network in roads.json (roadside nodes go)
     now_ = 0.0;
     nextCaravanId_ = 1;
     nextCheckpointId_ = 1;
@@ -3099,6 +3117,7 @@ std::string nodeId(const RoadGraph& g, NodeIndex n) {
 void LogisticsSim::save(ByteWriter& w) const {
     w.u32(kSaveMagic);
     w.u32(kSaveVersion);
+    saveRoadside(w);  // v20: nodes added in play, before anything names them
     w.u64(rng_.state());
     w.f64(now_);
     w.u32(nextCaravanId_);
@@ -3363,6 +3382,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     w.f64(supplies_);
     saveV18(w);
     saveV19(w);
+    saveV20(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3375,6 +3395,7 @@ bool LogisticsSim::load(ByteReader& r) {
     std::uint32_t magic = 0, version = 0;
     if (!r.u32(magic) || magic != kSaveMagic) return fail();
     if (!r.u32(version) || version == 0 || version > kSaveVersion) return fail();
+    if (version >= 20 && !loadRoadside(r)) return fail();
 
     std::uint64_t rngState = 0;
     if (!r.u64(rngState) || !r.f64(now_) || !r.u32(nextCaravanId_) || !r.u32(nextCheckpointId_))
@@ -3790,6 +3811,7 @@ bool LogisticsSim::load(ByteReader& r) {
     }
     if (version >= 18 && !loadV18(r)) return fail();
     if (version >= 19 && !loadV19(r)) return fail();
+    if (version >= 20 && !loadV20(r)) return fail();
 
     if (!r.ok()) return fail();
     return true;
