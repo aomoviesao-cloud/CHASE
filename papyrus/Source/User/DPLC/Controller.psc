@@ -2039,12 +2039,19 @@ Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float
         Actor a = akGroup[k]
         if a && !a.IsDead()
             if abOrderly
-                a.SetValue(nerve, 1.0)  ; cautious: get away unless clearly winning (0 would cower)
+                ; Cautious (0 would cower), still hostile: they fall back shooting and stay
+                ; red on the compass (unaggressive ones showed as if friendly, 2026-11-13).
+                a.SetValue(nerve, 1.0)
+                if goal
+                    a.CallFunctionNoWait("PathToReference", args)
+                endif
             else
                 a.SetValue(nerve, 0.0)
+                a.SetValue(temper, 0.0)
             endif
-            a.SetValue(temper, 0.0)
-            if goal
+            if abOrderly
+                ; walking off already, fighting as they go
+            elseif goal
                 a.StopCombat()
                 a.CallFunctionNoWait("PathToReference", args)
             else
@@ -2066,8 +2073,8 @@ Function KeepRetreating(Actor akWho, int aiSlot, Actor akPlayer)
     if !FleeOrderly || aiSlot < 0 || aiSlot >= FleeOrderly.Length || !FleeOrderly[aiSlot] || !FleeGoals[aiSlot]
         return
     endif
-    if akWho.IsInCombat() && akWho.GetDistance(akPlayer) > CORNERED
-        akWho.StopCombat()
+    ; Not cornered: keep him moving off (he keeps his weapon up and may shoot as he goes).
+    if akWho.GetDistance(akPlayer) > CORNERED
         Var[] args = new Var[2]
         args[0] = FleeGoals[aiSlot]
         args[1] = 1.0
