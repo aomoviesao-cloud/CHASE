@@ -949,7 +949,7 @@ TEST(enemies_learn_plans_and_tricks_backfire) {
     bool backfire = false;
     CHECK_NEAR(planEffect(BattlePlan::Flank, 0.0, backfire), 1.0, 1e-12);
     CHECK(!backfire);
-    CHECK_NEAR(planEffect(BattlePlan::Flank, 1.0, backfire), 0.5, 1e-12);
+    CHECK_NEAR(planEffect(BattlePlan::Flank, 1.0, backfire), 0.7, 1e-12);  // a read flank: they guard that side
     CHECK_NEAR(planEffect(BattlePlan::Ambush, 0.8, backfire), 0.5, 1e-12);
     CHECK(backfire);
 
@@ -1009,10 +1009,15 @@ TEST(assault_takes_a_sector_and_raids_weaken_one) {
     sim.returnTroops(60.0);
     auto raid = sim.orderRaid(0, 20, 0, BattlePlan::HitAndRun);
     CHECK(raid.has_value());
+    const double weaponsBefore = sim.weapons();
     sim.advance(4.0);
-    CHECK_NEAR(sim.threat().zones()[0].suppression, b.raidSuppression, 1e-12);
+    // Weak by the share of their supply train killed (x0.5 .. x1.5), loot carried home.
+    CHECK(sim.threat().zones()[0].suppression >= b.raidSuppression * 0.5 - 1e-12);
+    CHECK(sim.threat().zones()[0].suppression <= b.raidSuppression * 1.5 + 1e-12);
     CHECK(sim.threat().edgeThreat(ab) < before);
-    sim.advance(b.raidDays * 24.0);
+    CHECK(sim.lastSalvage().zone == 0 && sim.lastSalvage().recruits == 0.0);
+    CHECK(sim.weapons() >= weaponsBefore - 20.0 * b.kitLoss);  // kits lost in the fight, loot came back
+    sim.advance(b.raidDays * 1.5 * 24.0);
     CHECK_NEAR(sim.threat().zones()[0].suppression, 0.0, 1e-12);
 
     auto assault = sim.orderAssault(0, 40, 0, BattlePlan::Flank);
@@ -2803,6 +2808,51 @@ TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
     CHECK_NEAR(held.manpower(), 7.0, 1e-9);
 }
 
+TEST(flank_has_a_cost_and_is_learned_fast) {
+    Balance bal;
+    // Round 1: the main group alone hurts them less than a frontal line does.
+    Battle front = fight(20, 0, 20, BattlePlan::Frontal);
+    Battle flank = fight(20, 0, 20, BattlePlan::Flank);
+    fightRound(front, bal);
+    fightRound(flank, bal);
+    CHECK(flank.enemy > front.enemy);
+    // Read (familiarity > 0.5): weaker, and the flank group is caught on the way.
+    bool backfire = false;
+    CHECK_NEAR(planEffect(BattlePlan::Flank, 0.6, backfire), 0.7, 1e-12);
+    CHECK(backfire);
+    CHECK_NEAR(planEffect(BattlePlan::Flank, 0.4, backfire), 0.8, 1e-12);
+    CHECK(!backfire);
+    Battle read = fight(20, 0, 20, BattlePlan::Flank);
+    Battle fresh = fight(20, 0, 20, BattlePlan::Flank);
+    read.backfire = true;
+    read.planFactor = 0.7;
+    fightRound(read, bal);
+    fightRound(fresh, bal);
+    CHECK(read.minutemen < fresh.minutemen);
+
+    // Learned 1.5x faster than other plans; no flank where there is no room.
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 61);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(60.0);
+    using K = LogisticsSim::OrderKind;
+    CHECK(sim.orderProblem(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Flank).empty());
+    CHECK(sim.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Flank));
+    CHECK_NEAR(sim.planFamiliarity("raiders", BattlePlan::Flank),
+               b.planMemoryPerUse * b.doctrine("raiders").learning * b.flankLearning, 1e-9);
+    LogisticsSim tight(g, b, 62);
+    InfluenceZone wreck = raiderZone();
+    wreck.noFlank = true;
+    tight.threat().zones().push_back(wreck);
+    tight.threat().rebuild();
+    tight.returnTroops(30.0);
+    CHECK(!tight.orderProblem(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Flank).empty());
+    CHECK(tight.orderProblem(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal).empty());
+}
+
 TEST(sector_on_our_settlement_is_gone_while_we_own_it) {
     RoadGraph g;
     g.addNode({"manor", "Croup Manor", NodeKind::Settlement, {0, 0}, 0.0, "", "", "Fallout4.esm|0x0003C0FE"});
@@ -2970,7 +3020,11 @@ TEST(battle_rounds_tell_what_happened) {
     Battle flank = before;
     flank.round = 1;
     flank.plan = BattlePlan::Flank;
-    CHECK(battleNote(before, flank, 0.0).find("from the east") != std::string::npos);  // the side, not the front
+    CHECK(battleNote(before, flank, 0.0).find("goes round") != std::string::npos);  // round 1: the main group alone
+    Battle flankBefore = flank;
+    Battle flank2 = flank;
+    flank2.round = 2;
+    CHECK(battleNote(flankBefore, flank2, 0.0).find("from the east") != std::string::npos);  // the side, not the front
     Battle front = flank;
     front.plan = BattlePlan::Frontal;
     CHECK(battleNote(before, front, 0.0).find("from the north") != std::string::npos);

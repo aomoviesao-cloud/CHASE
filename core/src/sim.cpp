@@ -1053,6 +1053,25 @@ void LogisticsSim::paySalvage(int zone) {
     manpower_ = std::min(manpowerLimit(), manpower_ + lastSalvage_.recruits);
 }
 
+// A won raid (a player asked 2026-11-13 what a raid gives: it was only a flat 30%
+// for 3 days). Our men carry home part of the supply train (salvage x raidLootShare),
+// and the share of the train they killed sets how weak and for how long the sector
+// stays: x0.5 (none killed) to x1.5 (all of it).
+void LogisticsSim::raidDone(Battle& b) {
+    auto& z = threat_.zones()[static_cast<std::size_t>(b.zone)];
+    const double share = b.startEnemy > 0.0 ? std::clamp((b.startEnemy - b.enemy) / b.startEnemy, 0.0, 1.0) : 0.0;
+    const double hit = 0.5 + share;
+    z.suppression = std::max(z.suppression, std::min(0.9, balance_.raidSuppression * hit));
+    z.suppressedUntil = std::max(z.suppressedUntil, now_ + balance_.raidDays * 24.0 * hit);
+    threat_.rebuild();
+    const Doctrine& d = balance_.doctrine(z.faction);
+    const double size = std::max(0.5, z.strength / 3.0) * std::max(0.0, balance_.raidLootShare) * hit;
+    lastSalvage_ = {d.salvageWeapons * size, d.salvageSupplies * size, 0.0, b.zone};
+    addToArsenal(lastSalvage_.weapons, lastSalvage_.supplies);
+    const int days = std::max(1, static_cast<int>(std::lround(balance_.raidDays * hit)));
+    b.note = "Raid done. They need about " + std::to_string(days) + " days to recover.";
+}
+
 bool LogisticsSim::lairRespawned(const std::string& lairId) {
     const int zi = zoneOfLair(graph_.find(lairId));
     if (zi < 0) return false;
@@ -2180,7 +2199,8 @@ void LogisticsSim::usePlan(Battle& b, BattlePlan plan) {
         mem = &planMemory_.back();
     }
     double& f = mem->familiarity[static_cast<std::size_t>(plan)];
-    f = std::min(1.0, f + balance_.planMemoryPerUse * balance_.doctrine(b.faction).learning);
+    const double fast = plan == BattlePlan::Flank ? balance_.flankLearning : 1.0;  // everyone guards a flank after a few
+    f = std::min(1.0, f + balance_.planMemoryPerUse * balance_.doctrine(b.faction).learning * fast);
 }
 
 // Fog of war: how far off our estimate of the enemy can be, unless there is intel nearby.
@@ -2671,6 +2691,12 @@ std::string LogisticsSim::orderProblem(OrderKind kind, const std::string& target
     const auto plans = orderPlans(kind);
     if (std::find(plans.begin(), plans.end(), plan) == plans.end())
         return std::string(planName(plan)) + " does not suit this order.";
+    if (plan == BattlePlan::Flank &&
+        (kind == OrderKind::Assault || kind == OrderKind::Raid || kind == OrderKind::Diversion)) {
+        const int zi = findZone(target);
+        if (zi >= 0 && threat_.zones()[static_cast<std::size_t>(zi)].noFlank)
+            return "No room to go round them there.";
+    }
     if (plan == BattlePlan::Encircle) {
         const auto b = orderBattle(kind, target, minutemen, synths, plan);
         const double need = std::ceil(balance_.encircleRatio * (b ? b->enemy : 0.0));
@@ -2850,11 +2876,7 @@ void LogisticsSim::finishBattle(Battle& b) {
             }
             break;
         case BattleKind::Raid:
-            if (won && zoneOk) {
-                zones[b.zone].suppression = balance_.raidSuppression;
-                zones[b.zone].suppressedUntil = now_ + balance_.raidDays * 24.0;
-                threat_.rebuild();
-            }
+            if (won && zoneOk) raidDone(b);
             returnTroops(b.minutemen);
             returnSynths(b.synths);
             break;
@@ -3154,6 +3176,7 @@ void LogisticsSim::reset() {
         fresh.skipWith = z.skipWith;
         fresh.clearByArea = z.clearByArea;
         fresh.clearNever = z.clearNever;
+        fresh.noFlank = z.noFlank;
         z = fresh;
     }
     manpower_ = 0.0;

@@ -10,7 +10,7 @@ namespace {
 //                         attack losses moraleHit mm    synth maxRounds
 const PlanSpec kPlans[] = {
     /* Frontal        */ {1.00, 1.20, 1.0, 0.85, 1.20, 12},
-    /* Flank          */ {1.15, 1.00, 1.5, 1.00, 1.00, 12},
+    /* Flank          */ {1.05, 1.05, 1.2, 1.00, 1.00, 12},  // 2026-11-13: was 1.15/1.00/1.5, better than Frontal in everything
     /* Encircle       */ {1.10, 1.10, 1.2, 0.95, 1.15, 16},
     /* Ambush         */ {1.40, 0.70, 1.5, 1.25, 0.90, 6},
     /* HitAndRun      */ {0.80, 0.50, 1.0, 1.25, 0.80, 3},
@@ -38,7 +38,7 @@ const char* planName(BattlePlan p) {
 const char* planBlurb(BattlePlan p) {
     static const char* blurbs[] = {
         "Straight at them. Simple, costly.",
-        "Hit their side. Fewer losses.",
+        "Split up, hit their side. Learned fast.",
         "Surround them: none escape. Needs numbers.",
         "Wait for them in cover. Short.",
         "Strike and pull out. Very short.",
@@ -62,8 +62,8 @@ const PlanSpec& planSpec(BattlePlan p) {
 
 double planEffect(BattlePlan p, double familiarity, bool& backfire) {
     const double f = std::clamp(familiarity, 0.0, 1.0);
-    backfire = isTrick(p) && f > 0.5;
-    if (backfire) return 0.5;
+    backfire = (isTrick(p) || p == BattlePlan::Flank) && f > 0.5;
+    if (backfire) return p == BattlePlan::Flank ? 0.7 : 0.5;  // a read flank: they guard that side
     return 1.0 - 0.5 * f;
 }
 
@@ -125,7 +125,10 @@ std::string battleNote(const Battle& before, const Battle& after, double ourSide
     if (after.round == 1 || changed) {
         switch (after.plan) {
             case BattlePlan::Frontal: return "Our line goes straight at them" + from + ".";
-            case BattlePlan::Flank: return "The flank group hits them" + side + ".";
+            case BattlePlan::Flank:
+                if (defending) return "The flank group hits them" + side + ".";
+                return after.backfire ? "They saw the flank coming. The flank group is caught."
+                                      : "Our main group holds their eyes. The flank group goes round.";
             case BattlePlan::Encircle: return "We close the ring around them. None will escape.";
             case BattlePlan::Ambush:
                 return after.backfire ? "They saw the ambush coming." : "The ambush springs. They walk into our fire.";
@@ -141,6 +144,8 @@ std::string battleNote(const Battle& before, const Battle& after, double ourSide
     }
     if (after.plan == BattlePlan::FeignedRetreat && after.round == 2 && !after.backfire)
         return "We turn on them as they chase.";
+    if (after.plan == BattlePlan::Flank && !defending && after.round == 2 && before.plan == BattlePlan::Flank)
+        return after.backfire ? "The flank group joins the line, battered." : "The flank group hits them" + side + ".";
     if (after.plan == BattlePlan::Siege && enemyLoss <= ourLoss) return "They grow hungry behind their walls.";
     if (after.enemyMorale < 30.0 && before.enemyMorale >= 30.0) return "They are wavering.";
     if (after.hasPeople() && after.morale < 30.0 && before.morale >= 30.0) return "Our men are wavering.";
@@ -164,7 +169,20 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
         return b.outcome;
     }
 
-    const double factor = b.planFactor * b.supply;
+    const bool defendingSide = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense ||
+                               b.kind == BattleKind::SettlementDefense;
+    // Flank (our attack): the main group fights alone while the flank group goes
+    // round; a flank they read catches that group on the way.
+    double split = 1.0;
+    if (b.plan == BattlePlan::Flank && !defendingSide && b.round <= bal.flankDelayRounds) {
+        split = std::clamp(bal.flankMainShare, 0.0, 1.0);
+        if (b.round == 1 && b.backfire) {
+            const double caught = std::clamp(bal.flankCaughtLoss, 0.0, 1.0);
+            b.minutemen *= 1.0 - caught;
+            b.synths *= 1.0 - caught;
+        }
+    }
+    const double factor = b.planFactor * b.supply * split;
     const double ours = (b.minutemen * spec.minutemen * moraleMult(b.morale) +
                          b.synths * spec.synths) * bal.troopPower * spec.attack * factor +
                         b.fixedDefense +

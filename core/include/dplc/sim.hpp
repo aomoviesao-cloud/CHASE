@@ -784,6 +784,7 @@ private:
     void emitBattle(EventType type, const Battle& b);
     double ourSideOf(Vec2 p) const;
     void paySalvage(int zone);
+    void raidDone(Battle& b);  // a won raid: loot home, the sector weak by what they lost
     // war2.cpp
     void saveV18(ByteWriter& w) const;
     bool loadV18(ByteReader& r);

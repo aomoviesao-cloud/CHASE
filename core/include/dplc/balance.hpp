@@ -389,8 +389,17 @@ struct Balance {
     double checkpointWarningHours = 2.0;
     double checkpointRaidPerDay = 0.05;
     int checkpointTroops = 2;
+    // Flank: the main group fights alone (x flankMainShare of our power) for
+    // flankDelayRounds while the flank group goes round; a flank they have read
+    // (familiarity > 0.5) catches the flank group on the way (flankCaughtLoss of our
+    // men); they learn it flankLearning x faster than other plans.
+    double flankMainShare = 0.55;
+    int flankDelayRounds = 1;
+    double flankCaughtLoss = 0.1;
+    double flankLearning = 1.5;
     double raidSuppression = 0.3;     // a successful raid: enemy sector x (1 - this)
-    double raidDays = 3.0;
+    double raidDays = 3.0;            // both x 0.5..1.5 by the share of their supply train killed
+    double raidLootShare = 0.4;       // a won raid carries home this share of the sector's salvage
     double generalMorale = 10.0;      // player present
     double prestonMorale = 15.0;      // Preston leads
     double ronnieArtillery = 1.5;     // Ronnie leads: artillery x this

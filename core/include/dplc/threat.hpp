@@ -27,6 +27,7 @@ struct InfluenceZone {
     // when no hostile of its faction is left around the centre; "none": never.
     bool clearByArea = false;
     bool clearNever = false;
+    bool noFlank = false;    // "flank": false: no room to go round (island, wreck, tunnel, alley)
     double modifier = 1.0;   // runtime: lowered when lairs are cleared, saved
     double activity = 1.0;   // runtime, derived: quest factions are only active while
                              // hostile (1) or a remnant (fading); 0 otherwise

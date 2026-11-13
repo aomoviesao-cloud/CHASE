@@ -338,6 +338,7 @@ Event OnTimer(int aiTimerID)
     CheckDisguisedAgent()
     DPLC:Plugin.PerfMark("Agent")
     CheckLyingLow()
+    CheckRaidWipeOut()
     DPLC:Plugin.PerfMark("LyingLow")
     CheckBattle3D()
     DPLC:Plugin.PerfMark("Battle3D")
@@ -2954,6 +2955,76 @@ EndFunction
 ; (DPLC:Terminal.ShowBattles). Placeholder texts until the writer's.
 int ReportEveryRounds = 3
 
+; ---------------------------------------------------------------- raids (2026-11-13)
+; A won raid says what it carried home and how long the sector stays weak. If the
+; sector is emptied (no man's land) within RAID_OFFER_DAYS of a raid there, C.H.A.S.E.
+; offers to send the raid's men to hold it (the order confirm box; no fight).
+int BATTLE_RAID = 2 Const
+float RAID_OFFER_DAYS = 0.25 Const  ; 6 game hours
+int LastRaidZone = -1
+float LastRaidDay = 0.0
+float LastRaidMen = 0.0
+
+Function RaidEnded(int i, bool abWon)
+    int zone = DPLC:Plugin.EventZone(i)
+    if abWon
+        string note = DPLC:Plugin.EventNote(i)
+        if note != ""
+            Debug.Notification(note)
+        endif
+        float[] loot = DPLC:Plugin.LastSalvage()
+        if loot.Length >= 4 && (loot[3] as int) == zone && (loot[0] >= 1.0 || loot[1] >= 1.0)
+            Debug.Notification("Raid loot: " + (loot[0] as int) + " weapons, " + (loot[1] as int) + " supplies.")
+        endif
+    endif
+    float[] n = DPLC:Plugin.EventBattleNumbers(i)
+    LastRaidZone = zone
+    LastRaidDay = Utility.GetCurrentGameTime()
+    LastRaidMen = 0.0
+    if n.Length >= 1
+        LastRaidMen = n[0]
+    endif
+EndFunction
+
+Function CheckRaidWipeOut()
+    if LastRaidZone < 0
+        return
+    endif
+    if Utility.GetCurrentGameTime() - LastRaidDay > RAID_OFFER_DAYS
+        LastRaidZone = -1
+        return
+    endif
+    if !DPLC:Plugin.ZoneVacant(LastRaidZone)
+        return
+    endif
+    int zone = LastRaidZone
+    LastRaidZone = -1  ; asked once
+    float men = LastRaidMen
+    if men > DPLC:Plugin.Manpower()
+        men = DPLC:Plugin.Manpower()
+    endif
+    men = Math.Floor(men)
+    if men < 1.0 || !DPLC_OrderConfirmMenu
+        return
+    endif
+    Location loc = ZoneLocation(zone)
+    LocationAlias where = GetAlias(ORDER_LOCATION_ALIAS) as LocationAlias
+    if where && loc
+        where.ForceLocationTo(loc)
+        DPLC:Plugin.SetAliasText(self, ORDER_LOCATION_ALIAS, loc)
+    endif
+    Debug.Notification(DPLC:Plugin.ZoneName(zone) + " is empty after the raid. Hold it?")
+    if DPLC_OrderConfirmMenu.Show(men, 100.0) != 0
+        return  ; Cancel
+    endif
+    int id = DPLC:Plugin.StartMarch(ORDER_ASSAULT, DPLC:Plugin.ZoneId(zone), men, 0.0, PLAN_FRONTAL)
+    if id == -999999
+        Debug.MessageBox(DPLC:Plugin.ZoneName(zone) + ": " + (men as int) + " Minutemen take it without a fight.")
+    elseif id > 0
+        Debug.MessageBox(DPLC:Plugin.ZoneName(zone) + ": army #" + id + " (" + (men as int) + " Minutemen) marches to hold it.\nArrives in about " + (Math.Ceiling(DPLC:Plugin.MarchHoursLeft(id)) as int) + " h.")
+    endif
+EndFunction
+
 Function OnBattleEvent(int i, int aiType, string asSector)
     int battle = DPLC:Plugin.EventBattle(i)
     float[] n = DPLC:Plugin.EventBattleNumbers(i)
@@ -2983,6 +3054,9 @@ Function OnBattleEvent(int i, int aiType, string asSector)
             result = "over: we fell back in order"
         endif
         Debug.Notification("Battle #" + battle + " at " + asSector + " " + result + ".")
+        if kind == BATTLE_RAID
+            RaidEnded(i, outcome == 1)
+        endif
     elseif aiType == EVENT_COMMANDER_WOUNDED
         Debug.Notification("Our field commander is wounded and will be out for a few days.")
     endif
@@ -6239,9 +6313,24 @@ Function ShowOrder()
             if chance < LOW_CHANCE
                 text += "\nWARNING: likely to fail."
             endif
+            text += RaidHint(target)
         endif
     endif
     Debug.MessageBox(text)
+EndFunction
+
+; A raid takes no ground (asked 2026-11-13: why raid a weak base instead of taking
+; it?). Say what it gives, and when an assault with the same men looks likely to win.
+string Function RaidHint(string asTarget)
+    if OrderKind != ORDER_RAID
+        return ""
+    endif
+    string hint = "\nRaid: loot home, them weak a few days. No ground taken."
+    float take = DPLC:Plugin.ForecastOrder(ORDER_ASSAULT, asTarget, OrderTroopCount(), 0.0, PLAN_FRONTAL)
+    if take >= 0.7
+        hint += "\nAn assault would likely take it (about " + ((take * 100.0) as int) + " percent)."
+    endif
+    return hint
 EndFunction
 
 int PLAN_BARRAGE = 7 Const

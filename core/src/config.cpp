@@ -222,6 +222,7 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
             else if (c == "none") zone.clearNever = true;
             else report.warnings.push_back("zones.json: zone '" + zone.id + "': clear is \"area\" or \"none\"");
         }
+        if (z.contains("flank") && z["flank"].is_boolean()) zone.noFlank = !z["flank"].get<bool>();
         if (zone.radius <= 0.0 || zone.strength < 0.0 || zone.strength > kMaxThreat) {
             report.errors.push_back("zones.json: zone '" + zone.id +
                                     "' needs radius > 0 and strength 0..5");
@@ -447,8 +448,14 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "outOfSupply", out.outOfSupply, report);
     readNumber(j, "checkpointWarningHours", out.checkpointWarningHours, report);
     readNumber(j, "checkpointRaidPerDay", out.checkpointRaidPerDay, report);
+    readNumber(j, "flankMainShare", out.flankMainShare, report);
+    readNumber(j, "flankCaughtLoss", out.flankCaughtLoss, report);
+    readNumber(j, "flankLearning", out.flankLearning, report);
+    if (j.contains("flankDelayRounds") && j["flankDelayRounds"].is_number_integer())
+        out.flankDelayRounds = std::max(0, j["flankDelayRounds"].get<int>());
     readNumber(j, "raidSuppression", out.raidSuppression, report);
     readNumber(j, "raidDays", out.raidDays, report);
+    readNumber(j, "raidLootShare", out.raidLootShare, report);
     readNumber(j, "generalMorale", out.generalMorale, report);
     readNumber(j, "prestonMorale", out.prestonMorale, report);
     readNumber(j, "ronnieArtillery", out.ronnieArtillery, report);
