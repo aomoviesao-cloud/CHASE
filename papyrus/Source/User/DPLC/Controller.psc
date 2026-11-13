@@ -848,6 +848,24 @@ Function ShowHeld(int aiZone)
     endif
     ObjectReference[] spots = new ObjectReference[1]
     spots[0] = HeldAnchor
+    ; Seen 2026-11-13 (Back Street Apparel): our men took long to appear. They are put at
+    ; the camp first; the outposts are found and built afterwards.
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    int men = Math.Ceiling(garrison)
+    if men > HELD_MAX
+        men = HELD_MAX
+    endif
+    HeldMen = new Actor[0]
+    int m = 0
+    while soldier && m < men
+        Actor man = HeldAnchor.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(HeldAnchor, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
+            man.MoveToNearestNavmeshLocation()
+            HeldMen.Add(man)
+        endif
+        m += 1
+    endwhile
     float[] area = DPLC:Plugin.ZoneArea(aiZone)
     if area.Length >= 3 && posts > 1
         float reach = area[2] * 0.45
@@ -890,20 +908,13 @@ Function ShowHeld(int aiZone)
         PlaceCampPiece(spots[s], 0x00072A0C, -220.0, 0.0, 90.0)
         s += 1
     endwhile
-    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
-    int men = Math.Ceiling(garrison)
-    if men > HELD_MAX
-        men = HELD_MAX
-    endif
-    HeldMen = new Actor[0]
+    ; then the men already standing at the camp walk to their outposts' places
     int k = 0
-    while soldier && k < men
+    while spots.Length > 1 && k < HeldMen.Length
         ObjectReference post = spots[k % spots.Length]
-        Actor man = post.PlaceActorAtMe(soldier)
-        if man
-            man.MoveTo(post, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
-            man.MoveToNearestNavmeshLocation()
-            HeldMen.Add(man)
+        if post != HeldAnchor && HeldMen[k]
+            HeldMen[k].MoveTo(post, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
+            HeldMen[k].MoveToNearestNavmeshLocation()
         endif
         k += 1
     endwhile
@@ -955,6 +966,12 @@ Function PlaceCampPiece(ObjectReference akAt, int aiForm, float afX, float afY, 
     if piece
         piece.MoveTo(akAt, afX, afY, 0.0)
         piece.MoveToNearestNavmeshLocation()  ; seen 2026-11-11: sandbags floating on the water at the Riptide
+        ; Seen 2026-11-13: sandbags in mid-air on the Riptide's deck (the nearest navmesh
+        ; was a deck above). A piece that ends up far above or below its post goes.
+        if Math.Abs(piece.GetPositionZ() - akAt.GetPositionZ()) > 150.0
+            piece.Delete()
+            return
+        endif
         piece.SetAngle(0.0, 0.0, afRot)
         HeldCamp.Add(piece)
     endif
@@ -2257,7 +2274,7 @@ bool SOSWaveCalled = false
 int SOSWave2 = 0
 
 Function UpdateSOSMorale()
-    if !SOSWaveCalled && SOSWave2 > 0 && SpawnedAttackers.Length > 0 && SpawnedAttackers[0] && !SpawnedAttackers[0].IsDead() && DeadIn(SpawnedAttackers) * 2 >= SpawnedAttackers.Length
+    if !SOSBroken && !SOSWaveCalled && SOSWave2 > 0 && SpawnedAttackers.Length > 0 && SpawnedAttackers[0] && !SpawnedAttackers[0].IsDead() && DeadIn(SpawnedAttackers) * 2 >= SpawnedAttackers.Length
         SOSWaveCalled = true
         Actor[] more = SpawnGroup(SOSMarker, ActiveSOSFaction, SOSWave2, SideOfHome(SOSMarker, ActiveSOSFaction), 2500.0, 3200.0, Me(), SpawnedAttackers.Length)
         int k = 0
@@ -3037,7 +3054,9 @@ Function StartDefenseFight()
         n -= DefendWave2
     endif
     ; They come from outside, from their own sector's side.
-    DefendAttackers = SpawnGroup(workshop, enemy, n, SideOfHome(workshop, enemy), 2000.0, 3000.0, Me())
+    ; Seen in game 2026-11-13 (Warwick): they appeared in plain view. Now farther out, and
+    ; they walk in.
+    DefendAttackers = SpawnGroup(workshop, enemy, n, SideOfHome(workshop, enemy), 3500.0, 4500.0, Me())
     Debug.Notification("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(DefendNode) + "!")
 EndFunction
 
@@ -3050,9 +3069,11 @@ Function UpdateDefenseMorale(ObjectReference akWorkshop, string asEnemy)
         return
     endif
     bool leaderDown = asEnemy == "gunners" && DefendAttackers[0] && DefendAttackers[0].IsDead()
-    if !DefendWaveCalled && DefendWave2 > 0 && !leaderDown && DeadIn(DefendAttackers) * 2 >= DefendAttackers.Length
+    ; Seen 2026-11-13 (Warwick): the second wave came after the first had broken and was
+    ; dead, which read as a respawn. A broken group calls no one.
+    if !DefendBroken && !DefendWaveCalled && DefendWave2 > 0 && !leaderDown && DeadIn(DefendAttackers) * 2 >= DefendAttackers.Length
         DefendWaveCalled = true
-        Actor[] more = SpawnGroup(akWorkshop, asEnemy, DefendWave2, SideOfHome(akWorkshop, asEnemy), 2500.0, 3200.0, Me(), DefendAttackers.Length)
+        Actor[] more = SpawnGroup(akWorkshop, asEnemy, DefendWave2, SideOfHome(akWorkshop, asEnemy), 4000.0, 5000.0, Me(), DefendAttackers.Length)
         int k = 0
         while k < more.Length
             DefendAttackers.Add(more[k])
@@ -3147,7 +3168,7 @@ Function CheckOccupied()
     Actor player = Me()
     Location here = player.GetCurrentLocation()
     if OccupiedNode != ""
-        if !DPLC:Plugin.LocationWithin(here, OccupyLoc)
+        if !DPLC:Plugin.LocationWithin(here, OccupyLoc) && PlayerDist(OccupyX, OccupyY) > OCCUPIED_NEAR + 1000.0
             EndOccupierFight()  ; left before it was over
             return
         endif
@@ -3189,16 +3210,19 @@ Function CheckOccupied()
         endif
         return
     endif
-    if !here
-        return
-    endif
+    ; Seen 2026-11-13 (Finch Farm): the player was there and no fight started. The game's
+    ; Location may not be the settlement's at its edge; being near the workbench counts too.
     int count = DPLC:Plugin.DestinationCount("")
     int i = 0
     while i < count
         string node = DPLC:Plugin.DestinationAt("", i)
-        if DPLC:Plugin.SettlementOccupied(node) && DPLC:Plugin.LocationWithin(here, NodeLocation(node))
-            StartOccupierFight(node)
-            return
+        if DPLC:Plugin.SettlementOccupied(node)
+            float[] at = DPLC:Plugin.NodePosition(node)
+            bool near = at.Length >= 2 && PlayerDist(at[0], at[1]) <= OCCUPIED_NEAR
+            if near || (here && DPLC:Plugin.LocationWithin(here, NodeLocation(node)))
+                StartOccupierFight(node)
+                return
+            endif
         endif
         i += 1
     endwhile
@@ -3252,11 +3276,27 @@ Function SpawnLiberators(string asNode)
     endif
 EndFunction
 
+float OCCUPIED_NEAR = 2500.0 Const  ; this close to an occupied workbench starts its fight
+float OccupyX = 0.0
+float OccupyY = 0.0
+string OccupyWaitLogged = ""
+
 Function StartOccupierFight(string asNode)
     ObjectReference workbench = NodeRef(asNode)
     if !workbench || !workbench.Is3DLoaded()
+        if OccupyWaitLogged != asNode
+            OccupyWaitLogged = asNode
+            DPLC:Plugin.NoteDiagnostic("Occupier fight at " + asNode + " waits: workbench found " + (workbench != None) + ", loaded false")
+        endif
         return  ; next tick, once the cell is loaded
     endif
+    OccupyWaitLogged = ""
+    float[] spot = DPLC:Plugin.NodePosition(asNode)
+    if spot.Length >= 2
+        OccupyX = spot[0]
+        OccupyY = spot[1]
+    endif
+    DPLC:Plugin.NoteDiagnostic("Occupier fight starts at " + asNode)
     string enemy = DPLC:Plugin.SettlementEnemy(asNode)
     ActorBase base = EnemyBase(enemy)
     int n = Math.Ceiling(DPLC:Plugin.Occupiers(asNode))
@@ -3442,11 +3482,13 @@ Function RollBreakout()
     bool out = Utility.RandomFloat(0.0, 1.0) < chance
     DPLC:Plugin.NoteDiagnostic("Breakout at " + OccupiedNode + ": happiness " + happiness + ", Minutemen " + allies + " (faction found " + (minutemen != None) + "), chance " + chance + ", " + out)
     if out
-        Barricaders = new Actor[0]
-        AddAll(Barricaders, CaptiveSettlers)
+        ; A break-out is not an uprising: they just join the fight (the barricade goes up
+        ; only when the settlers rise by themselves).
+        Actor[] freed = new Actor[0]
+        AddAll(freed, CaptiveSettlers)
         FreeCaptives()
+        StartFighting(freed, OccupierActors)
         Debug.Notification("The settlers broke out and joined the fight!")
-        RaiseBarricade(NodeRef(OccupiedNode), DPLC:Plugin.SettlementEnemy(OccupiedNode))
     endif
 EndFunction
 
@@ -3470,15 +3512,18 @@ bool SweepDiagDone = false     ; one diagnostic line per load (reset in Boot)
 int SweepTicks = 0
 
 Function CheckSweep()
-    SweepTicks += 1  ; every third tick is enough (FPS, 2026-11-12)
-    if SweepTicks < 3
-        return
-    endif
-    SweepTicks = 0
     if DPLC:Plugin.SweepPendingCount() <= 0
         SweepActive = ""
         return
     endif
+    ; Seen in game 2026-11-13: raiders kept shooting from beyond the sweep's reach until
+    ; the player walked right up. Sectors are swept every tick, wider; lairs every third.
+    CheckZoneSweeps()
+    SweepTicks += 1
+    if SweepTicks < 3
+        return
+    endif
+    SweepTicks = 0
     float today = Utility.GetCurrentGameTime()
     int count = DPLC:Plugin.LairCount()
     int i = 0
@@ -3511,7 +3556,6 @@ Function CheckSweep()
         endif
         i += 1
     endwhile
-    CheckZoneSweeps()
 EndFunction
 
 ; Kills the generic enemies loaded in the lair, and those of its sector's faction
@@ -3559,6 +3603,7 @@ EndFunction
 ; Location, else around their centre (generic enemies of their faction), once the
 ; player is in the sector; done after SWEEP_DONE_DAYS with nobody left to kill.
 float[] ZoneSweepLastKill  ; by zone index, game day of the last kill (0 = not started)
+float ZONE_SWEEP_NEAR = 3000.0 Const  ; swept while the player is this far outside the sector or closer
 
 Function CheckZoneSweeps()
     int[] zones = DPLC:Plugin.SweepZones()
@@ -3574,13 +3619,13 @@ Function CheckZoneSweeps()
     while i < zones.Length
         int zone = zones[i]
         float[] area = DPLC:Plugin.ZoneArea(zone)
-        if area.Length >= 3 && zone < 128 && PlayerDist(area[0], area[1]) <= area[2] * 1.2
+        if area.Length >= 3 && zone < 128 && PlayerDist(area[0], area[1]) <= area[2] + ZONE_SWEEP_NEAR
             ; Its faction around the centre (seen 2026-11-12 at Back Street Apparel: by the
             ; Location alone the raiders outside it were never swept), plus whatever
             ; hostile stands in its Location (turrets).
             Location loc = ZoneLocation(zone)
             Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
-            Actor[] targets = DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2], who)
+            Actor[] targets = DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2] * 1.5 + 1500.0, who)
             if loc
                 AddAll(targets, DPLC:Plugin.SweepTargets(loc, who))
             endif
@@ -4651,20 +4696,32 @@ Function RaiseBarricade(ObjectReference akBench, string asEnemy)
     BarricadeAnchor.SetAngle(0.0, 0.0, side)
     BarricadePieces = new ObjectReference[0]
     SettlersCharged = false
-    int[] forms = new int[5]
-    forms[0] = 0x00001E02
-    forms[1] = 0x00072A0C
-    forms[2] = 0x00001E03
-    forms[3] = 0x00072A0C
-    forms[4] = 0x00001E07
+    ; The owner's picture: a street barricade of junk, not a line of concrete blocks.
+    ; Front row: settler-built junk walls and trash piles across the occupiers' way, with
+    ; gaps; behind them sandbags and brick rubble to fire from.
+    int[] forms = new int[9]
+    forms[0] = 0x001B4ABA  ; workshop_JunkWall01A
+    forms[1] = 0x001C9AF1  ; TrashPileWall03_Gravel
+    forms[2] = 0x001D15DF  ; JunkWall04
+    forms[3] = 0x001B4ABB  ; workshop_JunkWall02
+    forms[4] = 0x001D15E1  ; JunkWall05
+    forms[5] = 0x00072A0C  ; sandbags (second row)
+    forms[6] = 0x0024612A  ; DebrisPileLargeBrick01noAlpha
+    forms[7] = 0x00072A0C
+    forms[8] = 0x0024612B  ; DebrisPileLargeBrick02noAlpha
     int k = 0
     while k < forms.Length
         Form base = Game.GetFormFromFile(forms[k], "Fallout4.esm")
         if base
             ObjectReference piece = BarricadeAnchor.PlaceAtMe(base)
             if piece
-                float across = (k - 2) * 170.0  ; a line across the occupiers' way, with gaps
-                piece.MoveTo(BarricadeAnchor, across * Math.Cos(side), -across * Math.Sin(side), 0.0)
+                float across = (k - 2) * 260.0  ; front row, with gaps
+                float back = 0.0
+                if k >= 5
+                    across = (k - 6.5) * 300.0
+                    back = -220.0  ; the row behind, on our side
+                endif
+                piece.MoveTo(BarricadeAnchor, across * Math.Cos(side) + back * Math.Sin(side), -across * Math.Sin(side) + back * Math.Cos(side), 0.0)
                 piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
                 piece.SetAngle(0.0, 0.0, side)
                 BarricadePieces.Add(piece)
