@@ -1450,6 +1450,20 @@ TEST(settlement_defense_withdraw_and_3d_liberation) {
     CHECK_NEAR(restored.settlement("depot")->defenseRating, 80.0, 1e-12);
     CHECK(restored.settlement("depot")->attacker == "gunners");
 
+    // With our army's liberation battle under way there, his kills go into it.
+    {
+        LogisticsSim lib(g, b, 2);
+        lib.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+        ByteReader rl(w.data());
+        CHECK(lib.load(rl));
+        lib.returnTroops(20.0);
+        const auto id = lib.sendOrder(LogisticsSim::OrderKind::Liberation, "depot", 10.0, 0.0, BattlePlan::Frontal);
+        CHECK(id && *id > 0);
+        CHECK(lib.damageOccupiers("depot", 1.0));
+        lib.advance(0.1);
+        CHECK(!lib.isOccupied(depot));
+    }
+
     // The player fights them in 3D: half killed, then the rest.
     const double occupiers = restored.settlement("depot")->occupiers;
     CHECK(restored.damageOccupiers("depot", 0.5));

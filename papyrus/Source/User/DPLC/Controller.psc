@@ -2015,6 +2015,10 @@ Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float
         FleeSince = new float[6]
     endif
     FleeSince[aiSlot] = Utility.GetCurrentRealTime()
+    if !FleeOrderly || FleeOrderly.Length < 6
+        FleeOrderly = new bool[6]
+    endif
+    FleeOrderly[aiSlot] = abOrderly
     ObjectReference goal = None
     if akCenter
         goal = SetMarker(FleeGoals[aiSlot])
@@ -2034,7 +2038,9 @@ Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float
     while k < akGroup.Length
         Actor a = akGroup[k]
         if a && !a.IsDead()
-            if !abOrderly
+            if abOrderly
+                a.SetValue(nerve, 1.0)  ; cautious: get away unless clearly winning (0 would cower)
+            else
                 a.SetValue(nerve, 0.0)
             endif
             a.SetValue(temper, 0.0)
@@ -2047,6 +2053,26 @@ Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float
         endif
         k += 1
     endwhile
+EndFunction
+
+bool[] FleeOrderly  ; by slot: the group falls back in order (Gunners)
+float CORNERED = 1500.0 Const  ; an orderly one closer than this to the player stands and fights
+
+; Seen in game 2026-11-13: one shot Gunner brought the whole retreating group back into
+; the fight (the game's allies help each other), and those who could get away turned
+; to fight instead of fighting their way out. Each tick an orderly one drawn into a
+; fight walks on, unless the player is on him.
+Function KeepRetreating(Actor akWho, int aiSlot, Actor akPlayer)
+    if !FleeOrderly || aiSlot < 0 || aiSlot >= FleeOrderly.Length || !FleeOrderly[aiSlot] || !FleeGoals[aiSlot]
+        return
+    endif
+    if akWho.IsInCombat() && akWho.GetDistance(akPlayer) > CORNERED
+        akWho.StopCombat()
+        Var[] args = new Var[2]
+        args[0] = FleeGoals[aiSlot]
+        args[1] = 1.0
+        akWho.CallFunctionNoWait("PathToReference", args)
+    endif
 EndFunction
 
 ; Real seconds since the group in aiSlot broke (FLEE_FORCE if unknown, e.g. a load).
@@ -2077,6 +2103,9 @@ int Function StillFighting(Actor[] akGroup, ObjectReference akCenter, bool abBro
             if abBroken && (since >= FLEE_FORCE || (since >= FLEE_GIVE_UP && !player.HasDetectionLOS(a)))
                 a.Disable(true)
                 DPLC:Plugin.NoteDiagnostic("A broken fighter stuck " + (since as int) + " s was taken off")
+            elseif abBroken && since < FLEE_GIVE_UP
+                KeepRetreating(a, aiSlot, player)
+                n += 1
             elseif abBroken && since >= FLEE_GIVE_UP && !a.IsInCombat()
                 ; Seen 2026-11-13: cowering in view, they kept the fight going forever (the
                 ; player left, came back, and it started again). Beaten: not fighting.

@@ -1635,6 +1635,21 @@ bool LogisticsSim::damageOccupiers(const std::string& nodeId, double share) {
         }
         return true;
     }
+    // Seen in game 2026-11-13 (Jamaica Plain): our army's liberation battle was under
+    // way, so the player's win there in 3D counted for nothing; the place stayed
+    // occupied and the fight started again with new occupiers. His kills now go into
+    // that battle, as they do into an uprising.
+    for (auto& b : battles_) {
+        if (b.node != s->node || b.kind != BattleKind::Liberation || b.outcome != BattleOutcome::Ongoing) continue;
+        b.enemy *= 1.0 - share;
+        s->occupiers *= 1.0 - share;
+        if (b.enemy < 0.5) {
+            b.outcome = BattleOutcome::Won;
+            b.playerPresent = true;
+            finishBattle(b);  // liberated; removed at the next step
+        }
+        return true;
+    }
     if (settlementInBattle(s->node)) return false;
     s->occupiers *= 1.0 - share;
     if (s->occupiers < 0.5) liberate(*s);
