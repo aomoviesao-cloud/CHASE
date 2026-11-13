@@ -315,10 +315,13 @@ Function Sweep(string asLair = "corvega_lair") global
         Debug.MessageBox("DPLC: " + asLair + " has no location in roads.json")
         return
     endif
-    Actor[] targets = DPLC:Plugin.SweepTargets(loc)
+    int[] targets = DPLC:Plugin.SweepTargets(loc)
     int k = 0
     while k < targets.Length
-        targets[k].Kill()
+        Actor a = Game.GetForm(targets[k]) as Actor
+        if a
+            a.Kill()
+        endif
         k += 1
     endwhile
     Debug.MessageBox(loc.GetName() + ": pending " + DPLC:Plugin.LairNeedsSweep(asLair) + ", loaded " + loc.IsLoaded() + ", cleared " + loc.IsCleared() + ", killed " + targets.Length + ". Details in DPLC.log.")

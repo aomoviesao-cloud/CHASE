@@ -2719,6 +2719,62 @@ TEST(armies_march_and_battles_in_3d) {
     CHECK(!left.battle(*id2) || left.battle(*id2)->round > 0);
 }
 
+TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.ambushPerHour = {0, 0, 0, 0, 0, 0};
+    using K = LogisticsSim::OrderKind;
+
+    // Ordered at noon: no round until 20:00, then the fight.
+    LogisticsSim sim(g, b, 41);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(30.0);
+    sim.advance(12.0);
+    const auto id = sim.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::NightRaid);
+    CHECK(id && sim.battle(*id) && sim.waitingForDark(*sim.battle(*id)));
+    sim.advance(7.5);  // 19:30
+    CHECK(sim.battle(*id) && sim.battle(*id)->round == 0);
+    sim.advance(1.0);  // 20:30
+    CHECK(!sim.battle(*id) || sim.battle(*id)->round > 0);
+    // A frontal assault by day does not wait.
+    LogisticsSim day(g, b, 42);
+    day.threat().zones().push_back(raiderZone());
+    day.threat().rebuild();
+    day.returnTroops(30.0);
+    day.advance(12.0);
+    const auto id2 = day.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
+    CHECK(id2 && !day.waitingForDark(*day.battle(*id2)));
+
+    // In 3D: the dead count at once; the result adds only what came after.
+    LogisticsSim fight(g, b, 43);
+    fight.threat().zones().push_back(raiderZone());
+    fight.threat().rebuild();
+    fight.returnTroops(30.0);
+    const auto f = fight.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
+    CHECK(f && !fight.battle3DLosses(*f, 1.0, 0.0));  // not in 3D yet
+    CHECK(fight.takeBattle3D(*f));
+    const double enemy = fight.battle(*f)->enemy;
+    CHECK(fight.battle3DLosses(*f, 2.0, 1.0));
+    CHECK_NEAR(fight.battle(*f)->minutemen, 18.0, 1e-9);
+    CHECK_NEAR(fight.battle(*f)->enemy, enemy - 1.0, 1e-9);
+
+    // Killed after the fight: the garrison of the sector we hold there, else the pool.
+    LogisticsSim held(g, b, 44);
+    held.threat().zones().push_back(raiderZone());
+    held.threat().zones()[0].playerHeld = true;
+    held.threat().zones()[0].garrison = 6.0;
+    held.threat().rebuild();
+    held.returnTroops(10.0);
+    CHECK(held.menKilled(held.threat().zones()[0].center, 2.0) == 0);
+    CHECK_NEAR(held.threat().zones()[0].garrison, 4.0, 1e-9);
+    const Vec2 far{held.threat().zones()[0].center.x + 1.0e6, held.threat().zones()[0].center.y};
+    CHECK(held.menKilled(far, 3.0) == -1);
+    CHECK_NEAR(held.manpower(), 7.0, 1e-9);
+}
+
 TEST(marked_road_heading_turns_the_checkpoint_set) {
     // A heading marked in game wins over the straight line to the next node.
     const std::string roads = R"({"nodes": [

@@ -978,6 +978,10 @@ Function PlaceCampPiece(ObjectReference akAt, int aiForm, float afX, float afY, 
 EndFunction
 
 Function HideHeld()
+    int dead = DeadIn(HeldMen)  ; killed while the camp stood: the garrison loses them
+    if dead > 0 && HeldShown >= 0
+        DPLC:Plugin.MenKilled(HeldX, HeldY, dead as float)
+    endif
     int k = 0
     while HeldMen && k < HeldMen.Length
         if HeldMen[k]
@@ -1063,7 +1067,9 @@ Function CheckBattle3D()
             int i = 0
             while i < ids.Length
                 float[] s = DPLC:Plugin.BattleState(ids[i])
-                if s.Length >= 6 && KindIn3D(s[2] as int) && PlayerDist(s[0], s[1]) <= BATTLE3D_TAKE
+                ; s[6]: a night raid lying low until dark (seen 2026-11-13: ordered at night,
+                ; the army arrived after dawn and went in by day)
+                if s.Length >= 7 && s[6] < 0.5 && KindIn3D(s[2] as int) && PlayerDist(s[0], s[1]) <= BATTLE3D_TAKE
                     StartBattle3D(ids[i], s, player)
                     return
                 endif
@@ -1131,6 +1137,9 @@ Function CheckBattle3D()
     if Enemy3D.Length > 0
         enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
     endif
+    ShowLosses3D(oursLost, enemyLost)
+    oursLost -= Battle3DOursShown  ; the result reports only what is not yet shown
+    enemyLost -= Battle3DEnemyShown
     int theirs = StillFighting(Enemy3D, Battle3DMarker, Enemy3DBroken, FLEE_ENEMY3D)
     int ours = StillFighting(Our3D, Battle3DMarker, Our3DBroken, FLEE_OURS3D) + (Reserve3D.Length - DeadIn(Reserve3D))
     if theirs == 0
@@ -1154,11 +1163,37 @@ Function CheckBattle3D()
     endif
 EndFunction
 
+; Seen 2026-11-13: our men died in the fight and the Battles page kept the same
+; number until it ended. The dead now count each tick (what is already shown is not
+; reported again with the result).
+float Battle3DOursShown = 0.0
+float Battle3DEnemyShown = 0.0
+
+Function ShowLosses3D(float afOursLost, float afEnemyLost)
+    float ours = afOursLost - Battle3DOursShown
+    float theirs = afEnemyLost - Battle3DEnemyShown
+    if ours < 0.01 && theirs < 0.01
+        return
+    endif
+    if ours < 0.0
+        ours = 0.0
+    endif
+    if theirs < 0.0
+        theirs = 0.0
+    endif
+    if DPLC:Plugin.Battle3DLosses(Battle3DId, ours, theirs)
+        Battle3DOursShown += ours
+        Battle3DEnemyShown += theirs
+    endif
+EndFunction
+
 Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     Battle3DMarker = SetMarker(Battle3DMarker)
     if !Battle3DMarker || !DPLC:Plugin.TakeBattle3D(aiBattle)
         return
     endif
+    Battle3DOursShown = 0.0
+    Battle3DEnemyShown = 0.0
     Battle3DMarker.SetPosition(afState[0], afState[1], TickZ)
     Battle3DMarker.MoveToNearestNavmeshLocation()
     Battle3DId = aiBattle
@@ -1334,8 +1369,8 @@ string Function CompassWord(float afHeading)
     return words[(((h + 22.5) / 45.0) as int) % 8]
 EndFunction
 
-bool Function IsNight()
-    float day = Utility.GetCurrentGameTime()
+bool Function IsNight(float afHoursAhead = 0.0)
+    float day = Utility.GetCurrentGameTime() + afHoursAhead / 24.0
     float hour = (day - Math.Floor(day)) * 24.0
     return hour >= 20.0 || hour < 6.0
 EndFunction
@@ -1534,7 +1569,7 @@ bool Function RunPlan3D(Actor akPlayer)
             result = 1  ; the raid did its job
         endif
         Debug.Notification("Hit and run: our men pull out.")
-        DPLC:Plugin.ResolveBattle3D(Battle3DId, oursLost, enemyLost, result)
+        DPLC:Plugin.ResolveBattle3D(Battle3DId, oursLost - Battle3DOursShown, enemyLost - Battle3DEnemyShown, result)
         EndBattle3D()
         return true
     elseif Battle3DPlan == PLAN_FEINT && Battle3DPhase == 0 && since > FEINT_BACK
@@ -1763,6 +1798,12 @@ Function CheckLingering(Actor akPlayer)
             go = true
         endif
         if a && a.IsDead()
+            ; Seen 2026-11-13 (USS Riptide): our men killed by the game's own Gunners after
+            ; the fight was won left the garrison's number as it was.
+            Faction mm = Game.GetFormFromFile(MINUTEMEN_FACTION, "Fallout4.esm") as Faction
+            if mm && a.IsInFaction(mm)
+                DPLC:Plugin.MenKilled(a.GetPositionX(), a.GetPositionY(), 1.0)
+            endif
             KeepOrDelete(a)
             go = true
         elseif go && a
@@ -1888,7 +1929,7 @@ int Function TakeCaptives(bool abAll, bool abVanilla)
         Faction who = Game.GetFormFromFile(FactionFormOf(Battle3DFaction), "Fallout4.esm") as Faction
         CaptivesFaction = who
         if who
-            Actor[] vanilla = DPLC:Plugin.SweepTargetsNear(Battle3DMarker.GetPositionX(), Battle3DMarker.GetPositionY(), CAPTIVE_RANGE, who)
+            Actor[] vanilla = ActorsOf(DPLC:Plugin.SweepTargetsNear(Battle3DMarker.GetPositionX(), Battle3DMarker.GetPositionY(), CAPTIVE_RANGE, who))
             DPLC:Plugin.NoteDiagnostic("Captives found: " + vanilla.Length)  ; the list reached Papyrus
             k = 0
             while k < vanilla.Length
@@ -2617,16 +2658,22 @@ int Function HostilesAround(int aiZone, float[] afArea)
     if !who
         return 0
     endif
-    Actor[] found = DPLC:Plugin.SweepTargetsNear(afArea[0], afArea[1], afArea[2], who)
-    int n = 0
+    return DPLC:Plugin.SweepTargetsNear(afArea[0], afArea[1], afArea[2], who).Length  ; living, captives left out
+EndFunction
+
+; Form ids from the DLL as actors. Seen 2026-11-13 (Back Street Apparel): the game
+; crashed while the DLL handed a list of actors to Papyrus; it now hands form ids.
+Actor[] Function ActorsOf(int[] aiIds)
+    Actor[] out = new Actor[0]
     int k = 0
-    while k < found.Length
-        if found[k] && !found[k].IsDead() && found[k].GetValue(Game.GetAggressionAV()) > 0.0
-            n += 1
+    while k < aiIds.Length
+        Actor a = Game.GetForm(aiIds[k]) as Actor
+        if a
+            out.Add(a)
         endif
         k += 1
     endwhile
-    return n
+    return out
 EndFunction
 
 ; Seen in game 2026-11-12: Faction.IsPlayerEnemy said False for raiders, Gunners,
@@ -3642,7 +3689,7 @@ int Function SweepNow(Location akLair, string asLair = "")
     if zone >= 0
         who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
     endif
-    Actor[] targets = DPLC:Plugin.SweepTargets(akLair, who)
+    Actor[] targets = ActorsOf(DPLC:Plugin.SweepTargets(akLair, who))
     if zone >= 0
         float[] area = DPLC:Plugin.ZoneArea(zone)
         if area.Length >= 3 && who
@@ -3650,7 +3697,7 @@ int Function SweepNow(Location akLair, string asLair = "")
             if reach > LAIR_SWEEP_REACH
                 reach = LAIR_SWEEP_REACH
             endif
-            AddAll(targets, DPLC:Plugin.SweepTargetsNear(area[0], area[1], reach, who))
+            AddAll(targets, ActorsOf(DPLC:Plugin.SweepTargetsNear(area[0], area[1], reach, who)))
         endif
     endif
     return KillAll(targets)
@@ -3700,9 +3747,9 @@ Function CheckZoneSweeps()
             ; hostile stands in its Location (turrets).
             Location loc = ZoneLocation(zone)
             Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
-            Actor[] targets = DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2] * 1.5 + 1500.0, who)
+            Actor[] targets = ActorsOf(DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2] * 1.5 + 1500.0, who))
             if loc
-                AddAll(targets, DPLC:Plugin.SweepTargets(loc, who))
+                AddAll(targets, ActorsOf(DPLC:Plugin.SweepTargets(loc, who)))
             endif
             int killed = KillAll(targets, IsCreatureFaction(DPLC:Plugin.ZoneFaction(zone)))
             if killed > 0
@@ -6113,7 +6160,11 @@ Function HoloSend()
     RefreshOrderObjective()
     if id > 0
         float hours = DPLC:Plugin.MarchHoursLeft(id)
-        Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + ": army #" + id + " (" + (troops as int) + " Minutemen) is marching.\nArrives in about " + (Math.Ceiling(hours) as int) + " h. Be there to lead it.")
+        string dark = ""
+        if OrderPlan == PLAN_NIGHT && !IsNight(hours)
+            dark = "\nThey lie low there until dark (20:00)."
+        endif
+        Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + ": army #" + id + " (" + (troops as int) + " Minutemen) is marching.\nArrives in about " + (Math.Ceiling(hours) as int) + " h." + dark + " Be there to lead it.")
         return
     endif
     id = -id  ; no settlement to march from: the battle started at once

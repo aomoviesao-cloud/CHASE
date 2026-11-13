@@ -2237,6 +2237,7 @@ std::uint32_t LogisticsSim::startBattle(Battle b) {
     battleStartedV20(b);  // a base nearby (war4.cpp)
     battles_.push_back(b);
     Battle& stored = battles_.back();
+    if (waitingForDark(stored)) stored.note = "Our men lie low until dark.";
     emitBattle(EventType::BattleStarted, stored);
     if (stored.plan == BattlePlan::Barrage && stored.artillery > 0.0)
         fireArtillery(stored.pos, stored.node, stored.zone);
@@ -2344,15 +2345,59 @@ bool LogisticsSim::takeBattle3D(std::uint32_t id) {
     return false;
 }
 
+// Losses: Minutemen first, then synths.
+static void takeLosses(Battle& b, double oursLost, double enemyLost) {
+    const double lost = std::max(0.0, oursLost);
+    const double fromMen = std::min(lost, b.minutemen);
+    b.minutemen -= fromMen;
+    b.synths = std::max(0.0, b.synths - (lost - fromMen));
+    b.enemy = std::max(0.0, b.enemy - std::max(0.0, enemyLost));
+}
+
+bool LogisticsSim::battle3DLosses(std::uint32_t id, double oursLost, double enemyLost) {
+    for (auto& b : battles_) {
+        if (b.id != id || b.outcome != BattleOutcome::Ongoing || !b.in3D) continue;
+        takeLosses(b, oursLost, enemyLost);
+        return true;
+    }
+    return false;
+}
+
+bool LogisticsSim::waitingForDark(const Battle& b) const {
+    const bool ourAttack = b.kind == BattleKind::Assault || b.kind == BattleKind::Raid ||
+                           b.kind == BattleKind::Liberation || b.kind == BattleKind::PostAssault ||
+                           b.kind == BattleKind::Diversion;
+    return ourAttack && b.plan == BattlePlan::NightRaid && b.round == 0 && b.outcome == BattleOutcome::Ongoing &&
+           !isNight(now_);
+}
+
+int LogisticsSim::menKilled(Vec2 p, double men) {
+    if (men <= 0.0) return -1;
+    auto& zones = threat_.zones();
+    int best = -1;
+    double bestDist = 0.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (!z.playerHeld || z.garrison <= 0.0) continue;
+        const double d = distance(p, z.center);
+        if (d <= z.radius + 2000.0 && (best < 0 || d < bestDist)) {
+            best = static_cast<int>(i);
+            bestDist = d;
+        }
+    }
+    if (best >= 0) {
+        auto& z = zones[static_cast<std::size_t>(best)];
+        z.garrison = std::max(0.0, z.garrison - men);
+    } else {
+        manpower_ = std::max(0.0, manpower_ - men);
+    }
+    return best;
+}
+
 bool LogisticsSim::resolveBattle3D(std::uint32_t id, double oursLost, double enemyLost, int result) {
     for (auto& b : battles_) {
         if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
-        // Losses: Minutemen first, then synths.
-        double lost = std::max(0.0, oursLost);
-        const double fromMen = std::min(lost, b.minutemen);
-        b.minutemen -= fromMen;
-        b.synths = std::max(0.0, b.synths - (lost - fromMen));
-        b.enemy = std::max(0.0, b.enemy - std::max(0.0, enemyLost));
+        takeLosses(b, oursLost, enemyLost);
         b.in3D = false;
         if (result == 0) {  // he left: the rounds go on
             b.playerPresent = false;
@@ -2959,6 +3004,14 @@ void LogisticsSim::stepBattles() {
                     if (st.node == b.node) rebels = &st;
             if ((rebels && rebels->playerDefending) || b.in3D) {  // the 3D fight decides meanwhile
                 b.nextRound = now_ + 1.0;
+                break;
+            }
+            if (waitingForDark(b)) {  // the men lie low until dark
+                const double hour = std::fmod(std::max(0.0, now_), 24.0);
+                double wait = balance_.nightFrom - hour;
+                if (wait <= 0.0) wait += 24.0;
+                b.nextRound = now_ + std::max(wait, 0.05);
+                b.note = "Our men lie low until dark.";
                 break;
             }
             if (b.pendingAt >= 0.0 && b.pendingAt <= b.nextRound) {

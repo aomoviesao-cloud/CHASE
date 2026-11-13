@@ -612,6 +612,15 @@ public:
     // left (the simulation goes on with what is left), 1 won, 2 lost, 3 our men ran.
     bool takeBattle3D(std::uint32_t id);
     bool resolveBattle3D(std::uint32_t id, double oursLost, double enemyLost, int result);
+    // Losses so far in a fight in 3D, applied at once so the Battles page shows them
+    // while it lasts; resolveBattle3D then reports only what came after.
+    bool battle3DLosses(std::uint32_t id, double oursLost, double enemyLost);
+    // A Night raid of ours that has not fought a round waits for dark (no rounds, no
+    // 3D fight) while it is day (Balance::nightFrom .. nightTo).
+    bool waitingForDark(const Battle& b) const;
+    // Our men killed after a fight is over (lingering, the held camp): the garrison
+    // of a sector we hold around p loses them, else the pool. The sector, -1 the pool.
+    int menKilled(Vec2 p, double men);
     // Targets for an order, nearest to `from` first: sector ids (enemy sectors) for
     // an assault, raid or diversion, settlement node ids (occupied) for a liberation,
     // enemy post node ids for a post.

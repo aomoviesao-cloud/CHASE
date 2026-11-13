@@ -1049,7 +1049,8 @@ std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
     const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
     if (!b || b->outcome != BattleOutcome::Ongoing) return {};
     return {static_cast<float>(b->pos.x), static_cast<float>(b->pos.y), static_cast<float>(static_cast<int>(b->kind)),
-            static_cast<float>(b->ours()), static_cast<float>(b->enemy), static_cast<float>(b->hasPeople() ? b->morale : 100.0)};
+            static_cast<float>(b->ours()), static_cast<float>(b->enemy), static_cast<float>(b->hasPeople() ? b->morale : 100.0),
+            rt.Sim().waitingForDark(*b) ? 1.0f : 0.0f};  // [6]: a night raid lying low until dark
 }
 
 // For the 3D battle: [plan, planFactor, backfire 0/1,
@@ -1094,6 +1095,24 @@ bool ResolveBattle3D(std::monostate, std::int32_t a_battle, float a_oursLost, fl
     Log("Battle #" + std::to_string(a_battle) + " 3D result " + std::to_string(a_result) + ": ours lost " +
         std::to_string(a_oursLost) + ", theirs lost " + std::to_string(a_enemyLost));
     return ok;
+}
+
+// The dead of a 3D fight so far (since the last call): the Battles page shows them.
+bool Battle3DLosses(std::monostate, std::int32_t a_battle, float a_oursLost, float a_enemyLost) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().battle3DLosses(static_cast<std::uint32_t>(a_battle), a_oursLost, a_enemyLost);
+}
+
+// Our men killed after a fight (lingering, the held camp) at (x, y).
+std::int32_t MenKilled(std::monostate, float a_x, float a_y, float a_men) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    const int zone = rt.Sim().menKilled({a_x, a_y}, a_men);
+    Log("Men killed after the fight: " + std::to_string(static_cast<int>(a_men)) +
+        (zone >= 0 ? " from the garrison of " + rt.Sim().threat().zones()[static_cast<std::size_t>(zone)].id : " from the pool"));
+    return zone;
 }
 
 // ---- enemy checkpoints
@@ -1191,7 +1210,7 @@ std::vector<float> BattleSpots(std::monostate) {
     std::vector<float> out;
     if (!rt.Loaded()) return out;
     for (const auto& b : rt.Sim().battles()) {
-        if (b.outcome != BattleOutcome::Ongoing) continue;
+        if (b.outcome != BattleOutcome::Ongoing || rt.Sim().waitingForDark(b)) continue;  // no gunfire while they lie low
         out.insert(out.end(), {static_cast<float>(b.pos.x), static_cast<float>(b.pos.y),
                                static_cast<float>(static_cast<int>(b.kind)), sameId(b.faction, "gunners") ? 1.0f : 2.0f});
     }
@@ -2206,13 +2225,39 @@ bool IsTurret(RE::Actor* a_actor) {
     return a_actor->race && a_actor->race->HasKeywordID(kActorTypeTurret);
 }
 
+// Calmed (aggression 0): a captive who gave up. Seen 2026-11-13 at the USS Riptide:
+// two captives (still of the faction on their base record) came back from every
+// sweep, a fifth of a second each tick.
+bool Calmed(RE::Actor* a_actor) {
+    static RE::ActorValueInfo* const aggression = [] {
+        auto* av = RE::ActorValue::GetSingleton();
+        return av ? av->aggression : nullptr;
+    }();
+    return aggression && a_actor->GetActorValue(*aggression) <= 0.0f;
+}
+
+// Not to be handed to Papyrus: being removed (disabled, deleted).
+bool Gone(RE::Actor* a_actor) {
+    return a_actor->IsDisabled() || a_actor->IsDeleted();
+}
+
+// Seen 2026-11-13 (Back Street Apparel, won): the game crashed while a list of three
+// raiders was turned into Papyrus objects. Sweep lists now go to Papyrus as form ids
+// (Game.GetForm there, ActorsOf in the Controller), as item lists already do.
+std::vector<std::int32_t> IdsOf(const std::vector<RE::Actor*>& a_actors) {
+    std::vector<std::int32_t> out;
+    out.reserve(a_actors.size());
+    for (auto* a : a_actors) out.push_back(static_cast<std::int32_t>(a->GetFormID()));
+    return out;
+}
+
 // Inside a_lair: generic actors hostile to the player now, of a_faction (may be
 // None), or turrets (seen 2026-11-13: turrets that had not seen the player yet
 // counted as not hostile and were left).
-std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair, RE::TESFaction* a_faction) {
+std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, RE::TESFaction* a_faction) {
     std::vector<RE::Actor*> out;
     auto* player = RE::PlayerCharacter::GetSingleton();
-    if (!a_lair || !player) return out;
+    if (!a_lair || !player) return {};
     int inside = 0, named = 0, quest = 0, friendly = 0;
     ForLoadedActors([&](RE::Actor* a) {
         if (!Within(a->GetCurrentLocation(), a_lair)) return;
@@ -2226,7 +2271,8 @@ std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair, RE
             ++quest;
             return;
         }
-        if (!a->GetHostileToActor(player) && !OfFaction(a, a_faction) && !IsTurret(a)) {  // settlers, our men
+        if (Gone(a) || Calmed(a) ||
+            (!a->GetHostileToActor(player) && !OfFaction(a, a_faction) && !IsTurret(a))) {  // settlers, our men, captives
             ++friendly;
             return;
         }
@@ -2241,15 +2287,15 @@ std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair, RE
         if (line != last) Log(line);
         last = line;
     }
-    return out;
+    return IdsOf(out);
 }
 
 // Generic actors of a_faction (by their base's faction list) within a_radius of
 // (x, y): the sector's own enemies, whether or not they have seen the player yet.
-// Captives (calmed) are left out by the caller (aggression 0).
-std::vector<RE::Actor*> SweepTargetsNear(std::monostate, float a_x, float a_y, float a_radius, RE::TESFaction* a_faction) {
+// Captives (calmed) and those being removed are left out.
+std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y, float a_radius, RE::TESFaction* a_faction) {
     std::vector<RE::Actor*> out;
-    if (!a_faction) return out;
+    if (!a_faction) return {};
     const RE::NiPoint3 c{a_x, a_y, 0.0f};
     int inside = 0;
     ForLoadedActors([&](RE::Actor* a) {
@@ -2260,6 +2306,7 @@ std::vector<RE::Actor*> SweepTargetsNear(std::monostate, float a_x, float a_y, f
         ++inside;
         if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
         if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) return;
+        if (Gone(a) || Calmed(a)) return;
         out.push_back(a);
     });
     if (inside > 0) {  // only when it changed: no man's land by area asks every tick
@@ -2270,7 +2317,7 @@ std::vector<RE::Actor*> SweepTargetsNear(std::monostate, float a_x, float a_y, f
         if (line != last) Log(line);
         last = line;
     }
-    return out;
+    return IdsOf(out);
 }
 
 // Loaded, living actors of a_faction (by their base's faction list) within a_radius
@@ -3151,6 +3198,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(PlayerSpot);
     BIND(GroupDead);
     BIND(GroupAlive);
+    BIND(Battle3DLosses);
+    BIND(MenKilled);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);
