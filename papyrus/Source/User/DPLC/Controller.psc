@@ -235,6 +235,7 @@ Function Boot()
     UpdateRecruitment()  ; owned settlements are not saved: known before any holotape order
     TicksToRecruit = RECRUIT_EVERY_TICKS
     GiveHolotape()
+    WindowSetup()  ; custom menus and key registrations are not saved
     StartTimer(TickSeconds, TickTimer)
 EndFunction
 
@@ -279,6 +280,9 @@ EndFunction
 Event OnTimer(int aiTimerID)
     if aiTimerID == GUNFIRE_TIMER
         FireDistantShot()
+        return
+    elseif aiTimerID == WINDOW_TIMER || aiTimerID == WINDOW_CHECK_TIMER
+        WindowTimer(aiTimerID)
         return
     elseif aiTimerID != TickTimer
         return
@@ -4059,11 +4063,15 @@ bool HolotapeGiven = false
 Function HoloRun(int aiPage, int aiItem)
     ReadPlayerSpot()  ; the menus use the player's position too
     int id = aiItem
-    if aiPage == 1
-        id += 9
-    elseif aiPage == 2
-        id += 29
-    elseif aiPage == 3
+    ; The order and battle pages open the command window instead of message boxes.
+    if aiPage == 1 || aiPage == 5
+        OpenWindow(WINDOW_ORDER)
+        return
+    elseif aiPage == 2 || aiPage == 6
+        OpenWindow(WINDOW_BATTLES)
+        return
+    endif
+    if aiPage == 3
         id += 39
     elseif aiPage == 4
         id += 49
@@ -4148,6 +4156,445 @@ Function HoloRun(int aiPage, int aiItem)
     elseif id == 52
         HoloToggleAutoCheckpoints()
     endif
+EndFunction
+
+; ---------------------------------------------------------------- command window (2026-11-13)
+; A player found the holotape confusing everywhere: every item popped a message box,
+; targets and plans were cycled one at a time. The command window (Interface/
+; DPLCMenu.swf, ui/src/DPLCMenu.hx) shows everything at once: order kinds, every
+; target and the plans that suit as lists to click, troops, the forecast and Send;
+; a Battles page with the battles, a new plan, reinforce and retreat. The SWF only
+; draws what WindowRender sends and reports clicks (external event DPLC_Menu).
+; Opened by the holotape's Order and Battle items and by balance.json menuKey (F10);
+; while the Pip-Boy or a terminal is up it opens once they are put away. If it does
+; not answer within WINDOW_WAIT seconds the old message boxes are used.
+string WINDOW_MENU = "DPLCMenu" Const
+int WINDOW_TIMER = 3 Const        ; polls for the Pip-Boy to close
+int WINDOW_CHECK_TIMER = 4 Const  ; did the window load?
+float WINDOW_WAIT = 4.0 Const
+int WINDOW_ORDER = 0 Const
+int WINDOW_BATTLES = 1 Const
+int WindowScreen = 0
+bool WindowWanted = false
+bool WindowReady = false
+int WindowPolls = 0
+string WindowNote = ""
+int WindowKey = 0
+
+Function WindowSetup()
+    if !UI.IsMenuRegistered(WINDOW_MENU)
+        UI:MenuData data = new UI:MenuData
+        UI.RegisterCustomMenu(WINDOW_MENU, WINDOW_MENU, "root1", data)
+    endif
+    RegisterForExternalEvent("DPLC_Menu", "OnDplcMenu")
+    if WindowKey > 0
+        UnregisterForKey(WindowKey)
+    endif
+    WindowKey = DPLC:Plugin.MenuKey()
+    if WindowKey > 0
+        RegisterForKey(WindowKey)
+    endif
+EndFunction
+
+Event OnKeyDown(int aiKeyCode)
+    if aiKeyCode != WindowKey || WindowKey <= 0
+        return
+    endif
+    if UI.IsMenuOpen(WINDOW_MENU)
+        CloseWindow()
+    elseif !Utility.IsInMenuMode()
+        OpenWindow(WindowScreen)
+    endif
+EndEvent
+
+bool Function GameMenuUp()
+    return UI.IsMenuOpen("PipboyMenu") || UI.IsMenuOpen("TerminalMenu") || UI.IsMenuOpen("TerminalHolotapeMenu")
+EndFunction
+
+Function OpenWindow(int aiScreen)
+    WindowScreen = aiScreen
+    WindowNote = ""
+    if !UI.IsMenuRegistered(WINDOW_MENU)
+        WindowSetup()
+    endif
+    if GameMenuUp()
+        WindowWanted = true
+        WindowPolls = 0
+        StartTimer(0.5, WINDOW_TIMER)
+        Debug.Notification("C.H.A.S.E.: the command window opens when you put the Pip-Boy away.")
+        return
+    endif
+    WindowWanted = false
+    WindowReady = false
+    UI.OpenMenu(WINDOW_MENU)
+    StartTimer(WINDOW_WAIT, WINDOW_CHECK_TIMER)
+EndFunction
+
+Function CloseWindow()
+    WindowReady = false
+    UI.CloseMenu(WINDOW_MENU)
+EndFunction
+
+; From OnTimer.
+Function WindowTimer(int aiTimerID)
+    if aiTimerID == WINDOW_TIMER && WindowWanted
+        WindowPolls += 1
+        if !GameMenuUp()
+            OpenWindow(WindowScreen)
+        elseif WindowPolls < 240  ; two minutes
+            StartTimer(0.5, WINDOW_TIMER)
+        else
+            WindowWanted = false
+        endif
+    elseif aiTimerID == WINDOW_CHECK_TIMER && !WindowReady
+        ; never answered: the old message boxes
+        DPLC:Plugin.NoteDiagnostic("Command window did not load; message boxes instead")
+        UI.CloseMenu(WINDOW_MENU)
+        if WindowScreen == WINDOW_BATTLES
+            HoloBattlePage(0)
+        else
+            ShowOrder()
+        endif
+    endif
+EndFunction
+
+Function OnDplcMenu(float afList, float afIndex)  ; F4SE external event (a function: new events need a native script)
+    int list = afList as int
+    int index = afIndex as int
+    if list == -1
+        WindowReady = true
+    elseif list == -2
+        CloseWindow()
+        return
+    elseif list == 0
+        if WindowButton(index)
+            return  ; closed
+        endif
+    else
+        WindowRow(list, index)
+    endif
+    WindowRender()
+EndFunction
+
+Var Function Rows(string[] asRows)
+    Var[] v = new Var[asRows.Length]
+    int k = 0
+    while k < asRows.Length
+        v[k] = asRows[k]
+        k += 1
+    endwhile
+    return Utility.VarArrayToVar(v)
+EndFunction
+
+Function WindowShow(string asTitle, string asInfo, string asT1, string[] a1, int s1, string asT2, string[] a2, int s2, string asT3, string[] a3, int s3, string[] asButtons)
+    Var[] args = new Var[12]
+    args[0] = asTitle
+    args[1] = asInfo
+    args[2] = asT1
+    args[3] = Rows(a1)
+    args[4] = s1 as float
+    args[5] = asT2
+    args[6] = Rows(a2)
+    args[7] = s2 as float
+    args[8] = asT3
+    args[9] = Rows(a3)
+    args[10] = s3 as float
+    args[11] = Rows(asButtons)
+    UI.Invoke(WINDOW_MENU, "root1.Show", args)
+EndFunction
+
+Function WindowRender()
+    ReadPlayerSpot()  ; targets nearest first
+    if WindowScreen == WINDOW_BATTLES
+        RenderBattles()
+    else
+        RenderOrder()
+    endif
+EndFunction
+
+string[] Function OrderKindNames()
+    string[] k = new string[5]
+    k[0] = "Assault"
+    k[1] = "Raid"
+    k[2] = "Liberate"
+    k[3] = "Enemy post"
+    k[4] = "Feint"
+    return k
+EndFunction
+
+Function RenderOrder()
+    RefreshOrderTargets()
+    string[] targets = new string[0]
+    int i = 0
+    while OrderTargetIds && i < OrderTargetIds.Length
+        targets.Add(OrderTargetName(OrderTargetIds[i]))
+        i += 1
+    endwhile
+    int[] planIds = DPLC:Plugin.OrderPlans(OrderKind)
+    string[] plans = new string[0]
+    i = 0
+    while i < planIds.Length
+        plans.Add(DPLC:Plugin.PlanName(planIds[i]))
+        i += 1
+    endwhile
+    int pick = -1
+    if targets.Length > 0
+        pick = OrderIndex
+    endif
+    string[] b = new string[0]
+    b.Add("Troops -5")
+    b.Add("Troops +5")
+    b.Add("All troops")
+    b.Add("Commander")
+    b.Add("SEND ORDER")
+    b.Add("Clear marker")
+    b.Add("Battles")
+    b.Add("Close")
+    string title = "C.H.A.S.E. ORDERS  -  reserve " + (DPLC:Plugin.Manpower() as int) + " Minutemen"
+    WindowShow(title, OrderInfo(), "Order", OrderKindNames(), OrderKind, "Target", targets, pick, "Plan", plans, planIds.Find(OrderPlan), b)
+EndFunction
+
+string Function OrderInfo()
+    string target = OrderTarget()
+    string text = ""
+    if target == ""
+        if OrderKind == ORDER_LIBERATE
+            text = "No settlement is occupied.\n"
+        elseif OrderKind == ORDER_POST
+            text = "No enemy post to attack.\n"
+        else
+            text = "No enemy sector to attack.\n"
+        endif
+    else
+        text = OrderKindName(OrderKind) + ": " + OrderTargetName(target) + "\n"
+    endif
+    text += "\nPlan: " + DPLC:Plugin.PlanName(OrderPlan) + "\n" + DPLC:Plugin.PlanBlurb(OrderPlan) + "\n"
+    if OrderPlan == PLAN_BARRAGE
+        string guns = DPLC:Plugin.GunsLine(OrderKind, target)
+        if guns == ""
+            guns = "Guns: none until the Castle's guns are restored."
+        endif
+        text += guns + "\n"
+    endif
+    text += "\nTroops: " + (OrderTroopCount() as int) + " Minutemen\n"
+    text += "Commander: " + CommanderName() + "\n"
+    if target != ""
+        string problem = DPLC:Plugin.OrderProblem(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
+        float chance = DPLC:Plugin.ForecastOrder(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
+        if problem != ""
+            text += "\nCANNOT SEND: " + problem
+        elseif chance < 0.0
+            text += "\nRefused: no troops, or it is already under way."
+        else
+            text += "\nWin chance: about " + ((chance * 100.0) as int) + " percent"
+            if chance < LOW_CHANCE
+                text += "\nWARNING: likely to fail."
+            endif
+            text += RaidHint(target)
+        endif
+    endif
+    if WindowNote != ""
+        text += "\n\n" + WindowNote
+    endif
+    return text
+EndFunction
+
+Function SetOrderKind(int aiKind)
+    OrderKind = aiKind
+    OrderTargetIds = DPLC:Plugin.OrderTargets(aiKind, TickX, TickY)
+    OrderIndex = 0
+    int[] plans = DPLC:Plugin.OrderPlans(aiKind)
+    if plans.Length > 0 && plans.Find(OrderPlan) < 0
+        OrderPlan = plans[0]  ; the old plan does not suit this kind of order
+    endif
+    MarkOrderTarget()
+EndFunction
+
+Function RenderBattles()
+    int[] ids = DPLC:Plugin.BattleIds()
+    string[] rows = new string[0]
+    string listTitle = "Battle"
+    string info = ""
+    int pick = -1
+    if ids.Length == 0
+        listTitle = "On the march"
+        int[] marches = DPLC:Plugin.MarchIds()
+        int m = 0
+        while m < marches.Length && m < 20
+            rows.Add(DPLC:Plugin.MarchLine(marches[m]))
+            m += 1
+        endwhile
+        info = "No battle under way."
+        if marches.Length > 0
+            info += "\nArmies on the march are listed. Each fights when it arrives; be there to lead it."
+        endif
+    else
+        int battle = OrderBattle()
+        pick = OrderBattleIndex
+        int i = 0
+        while i < ids.Length
+            rows.Add("#" + ids[i] + " " + BattlePlaceName(ids[i]))
+            i += 1
+        endwhile
+        info = BattlePlaceName(battle) + "\n" + DPLC:Plugin.BattleLine(battle) + "\n"
+        string last = DPLC:Plugin.BattleNote(battle)
+        if last != ""
+            info += "\nLast hour: " + last + "\n"
+        endif
+        float relief = DPLC:Plugin.ReliefOnWay(battle)
+        if relief >= 1.0
+            info += "Enemy help on its way: " + (relief as int) + " men\n"
+        endif
+        info += "\nNew plan: " + DPLC:Plugin.PlanName(OrderBattlePlan) + "\n" + DPLC:Plugin.PlanBlurb(OrderBattlePlan) + "\n"
+        info += "\nCommander: " + CommanderName()
+    endif
+    if WindowNote != ""
+        info += "\n\n" + WindowNote
+    endif
+    string[] plans = new string[0]
+    int p = 0
+    while p < PLAN_COUNT
+        plans.Add(DPLC:Plugin.PlanName(p))
+        p += 1
+    endwhile
+    string planTitle = ""
+    if ids.Length > 0
+        planTitle = "New plan"
+    endif
+    string[] b = new string[0]
+    b.Add("Send plan")
+    b.Add("Reinforce +5")
+    b.Add("Commander")
+    b.Add("Retreat")
+    b.Add("Orders")
+    b.Add("Close")
+    string[] empty = new string[0]
+    string title = "C.H.A.S.E. BATTLES  -  reserve " + (DPLC:Plugin.Manpower() as int) + " Minutemen"
+    WindowShow(title, info, listTitle, rows, pick, planTitle, plans, OrderBattlePlan, "", empty, -1, b)
+EndFunction
+
+string Function BattlePlaceName(int aiBattle)
+    string place = DPLC:Plugin.BattlePlace(aiBattle)
+    if place != ""
+        return DPLC:Plugin.NodeName(place)
+    endif
+    return DPLC:Plugin.ZoneName(DPLC:Plugin.BattleZone(aiBattle))
+EndFunction
+
+Function WindowRow(int aiList, int aiIndex)
+    WindowNote = ""
+    if WindowScreen == WINDOW_BATTLES
+        int[] ids = DPLC:Plugin.BattleIds()
+        if aiList == 1 && aiIndex >= 0 && aiIndex < ids.Length
+            OrderBattleIndex = aiIndex
+            float[] info = DPLC:Plugin.BattlePlanInfo(ids[aiIndex])
+            if info.Length >= 1
+                OrderBattlePlan = info[0] as int  ; start from the plan it uses now
+            endif
+            MarkBattle(ids[aiIndex])
+        elseif aiList == 2 && aiIndex >= 0 && aiIndex < PLAN_COUNT
+            OrderBattlePlan = aiIndex
+        endif
+        return
+    endif
+    if aiList == 1 && aiIndex >= 0 && aiIndex <= ORDER_DIVERSION
+        SetOrderKind(aiIndex)
+    elseif aiList == 2 && OrderTargetIds && aiIndex >= 0 && aiIndex < OrderTargetIds.Length
+        OrderIndex = aiIndex
+        MarkOrderTarget()
+    elseif aiList == 3
+        int[] plans = DPLC:Plugin.OrderPlans(OrderKind)
+        if aiIndex >= 0 && aiIndex < plans.Length
+            OrderPlan = plans[aiIndex]
+        endif
+    endif
+EndFunction
+
+; True if the window closed.
+bool Function WindowButton(int aiIndex)
+    WindowNote = ""
+    if WindowScreen == WINDOW_BATTLES
+        int battle = OrderBattle()
+        if aiIndex == 0
+            if battle > 0 && DPLC:Plugin.OrderPlan(battle, OrderBattlePlan)
+                WindowNote = "New plan sent by radio: " + DPLC:Plugin.PlanName(OrderBattlePlan) + "."
+            endif
+        elseif aiIndex == 1
+            if battle > 0
+                float went = DPLC:Plugin.ReinforceBattle(battle, 5.0)
+                if went > 0.0
+                    WindowNote = (went as int) + " more Minutemen join the battle."
+                else
+                    WindowNote = "No reinforcements: the reserve is empty, or this battle takes none."
+                endif
+            endif
+        elseif aiIndex == 2
+            HoloNextCommander()
+        elseif aiIndex == 3
+            if battle > 0 && DPLC:Plugin.OrderRetreat(battle)
+                WindowNote = "Retreat ordered by radio."
+            endif
+        elseif aiIndex == 4
+            WindowScreen = WINDOW_ORDER
+        else
+            CloseWindow()
+            return true
+        endif
+        return false
+    endif
+    if aiIndex == 0
+        HoloStepTroops(-5)
+    elseif aiIndex == 1
+        HoloStepTroops(5)
+    elseif aiIndex == 2
+        OrderTroops = -2
+    elseif aiIndex == 3
+        HoloNextCommander()
+    elseif aiIndex == 4
+        WindowNote = WindowSend()
+    elseif aiIndex == 5
+        HoloClearMarker()
+        WindowNote = "Target marker cleared."
+    elseif aiIndex == 6
+        WindowScreen = WINDOW_BATTLES
+    else
+        CloseWindow()
+        return true
+    endif
+    return false
+EndFunction
+
+; HoloSend without its message boxes (the window shows the answer).
+string Function WindowSend()
+    string target = OrderTarget()
+    if target == ""
+        return "No target."
+    endif
+    float troops = OrderTroopCount()
+    string problem = DPLC:Plugin.OrderProblem(OrderKind, target, troops, 0.0, OrderPlan)
+    if problem != ""
+        return "Cannot send: " + problem
+    endif
+    if DPLC:Plugin.ForecastOrder(OrderKind, target, troops, 0.0, OrderPlan) < 0.0
+        return "Refused: no troops to send, or it is already under way."
+    endif
+    int id = DPLC:Plugin.StartMarch(OrderKind, target, troops, 0.0, OrderPlan)
+    if id == -999999
+        return OrderTargetName(target) + ": nobody holds it. " + (troops as int) + " Minutemen take it without a fight."
+    elseif id == 0
+        return "Order refused."
+    endif
+    MarkOrderTarget()
+    RefreshOrderObjective()
+    if id > 0
+        float hours = DPLC:Plugin.MarchHoursLeft(id)
+        string dark = ""
+        if OrderPlan == PLAN_NIGHT && !IsNight(hours)
+            dark = " They lie low there until dark (20:00)."
+        endif
+        return "SENT: army #" + id + " (" + (troops as int) + " Minutemen) marches on " + OrderTargetName(target) + ". Arrives in about " + (Math.Ceiling(hours) as int) + " h." + dark + " Be there to lead it."
+    endif
+    return "SENT: battle #" + (-id) + " under way at " + OrderTargetName(target) + " (" + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ")."
 EndFunction
 
 ; ---------------------------------------------------------------- one-page orders (CK part J)

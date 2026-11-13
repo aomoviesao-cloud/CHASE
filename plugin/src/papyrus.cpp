@@ -1742,6 +1742,13 @@ std::int32_t Battle3DMax(std::monostate) {
     return rt.Loaded() ? rt.Sim().balance().battle3DMax : 12;
 }
 
+// The key that opens the command window (balance.json menuKey), 0 none.
+std::int32_t MenuKey(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().balance().menuKey : 68;
+}
+
 // Holotape Battle page: Minutemen from the pool into a battle; how many went.
 float ReinforceBattle(std::monostate, std::int32_t a_battle, float a_minutemen) {
     auto& rt = Runtime::Get();
@@ -3210,6 +3217,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(Battle3DLosses);
     BIND(MenKilled);
     BIND(GoInNow);
+    BIND(MenuKey);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);

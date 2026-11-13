@@ -456,6 +456,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "raidSuppression", out.raidSuppression, report);
     readNumber(j, "raidDays", out.raidDays, report);
     readNumber(j, "raidLootShare", out.raidLootShare, report);
+    if (j.contains("menuKey") && j["menuKey"].is_number_integer()) out.menuKey = std::max(0, j["menuKey"].get<int>());
     readNumber(j, "generalMorale", out.generalMorale, report);
     readNumber(j, "prestonMorale", out.prestonMorale, report);
     readNumber(j, "ronnieArtillery", out.ronnieArtillery, report);

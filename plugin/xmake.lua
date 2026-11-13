@@ -81,6 +81,15 @@ task("dplc-package")
             cprint("${yellow}no compiled scripts${clear} (run `xmake dplc-papyrus` first)")
         end
 
+        -- The command window (ui/, built by `xmake dplc-ui`).
+        local swf = path.join(repo, "out", "ui", "DPLCMenu.swf")
+        if os.isfile(swf) then
+            os.cp(swf, path.join(stage, "Interface") .. "/")
+            table.insert(roots, "Interface")
+        else
+            cprint("${yellow}no command window${clear} (run `xmake dplc-ui` first)")
+        end
+
         -- A local install keeps the esp loose (the CK edits it in Data); a
         -- player needs it in the archive, with the CK-compiled terminal fragments.
         local name = "DPLC-" .. project.version()
@@ -152,4 +161,32 @@ task("dplc-papyrus")
             "-o=" .. out
         })
         cprint("${bright green}compiled${clear} -> %s", out)
+    end)
+
+-- `xmake dplc-ui --haxe="<haxe folder>"` (or set HAXEPATH): builds the command
+-- window ui/src/DPLCMenu.hx into out/ui/DPLCMenu.swf (Flash 10, AS3, as Scaleform
+-- loads it; installed to Data/Interface by dplc-package).
+task("dplc-ui")
+    set_menu({
+        usage = "xmake dplc-ui [options]",
+        description = "Build the DPLC command window (Haxe -> SWF).",
+        options = {
+            { nil, "haxe", "kv", nil, "Haxe install folder (default: HAXEPATH)." }
+        }
+    })
+    on_run(function()
+        import("core.base.option")
+        local haxe = option.get("haxe") or os.getenv("HAXEPATH")
+        if not haxe then
+            raise("Pass --haxe=\"<Haxe folder>\" or set HAXEPATH.")
+        end
+        local repo = path.directory(os.projectdir())
+        local out = path.join(repo, "out", "ui")
+        os.mkdir(out)
+        os.execv(path.join(haxe, "haxe.exe"), {
+            "-cp", path.join(repo, "ui", "src"), "-main", "DPLCMenu",
+            "-swf", path.join(out, "DPLCMenu.swf"), "-swf-version", "10",
+            "-D", "swf-header=1280:720:30:000000", "-D", "no-traces"
+        }, { envs = { HAXE_STD_PATH = path.join(haxe, "std") } })
+        cprint("${bright green}built${clear} -> %s", path.join(out, "DPLCMenu.swf"))
     end)

@@ -400,6 +400,7 @@ struct Balance {
     double raidSuppression = 0.3;     // a successful raid: enemy sector x (1 - this)
     double raidDays = 3.0;            // both x 0.5..1.5 by the share of their supply train killed
     double raidLootShare = 0.4;       // a won raid carries home this share of the sector's salvage
+    int menuKey = 68;                 // DirectInput scan code that opens the command window (68 = F10, 0 = none)
     double generalMorale = 10.0;      // player present
     double prestonMorale = 15.0;      // Preston leads
     double ronnieArtillery = 1.5;     // Ronnie leads: artillery x this
