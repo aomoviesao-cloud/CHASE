@@ -186,7 +186,7 @@ task("dplc-ui")
         os.execv(path.join(haxe, "haxe.exe"), {
             "-cp", path.join(repo, "ui", "src"), "-main", "DPLCMenu",
             "-swf", path.join(out, "DPLCMenu.swf"), "-swf-version", "10",
-            "-D", "swf-header=1280:720:30:000000", "-D", "no-traces"
+            "-D", "swf-header=1280:720:30:000000", "-D", "no-traces", "-D", "dontWaitStage"
         }, { envs = { HAXE_STD_PATH = path.join(haxe, "std") } })
         cprint("${bright green}built${clear} -> %s", path.join(out, "DPLCMenu.swf"))
     end)

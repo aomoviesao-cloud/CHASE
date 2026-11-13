@@ -4227,7 +4227,23 @@ Function OpenWindow(int aiScreen)
     WindowWanted = false
     WindowReady = false
     UI.OpenMenu(WINDOW_MENU)
-    StartTimer(WINDOW_WAIT, WINDOW_CHECK_TIMER)
+    ; Seen 2026-11-13: the window showed only a cursor and the check never came (timers
+    ; stop while a menu is up). WaitMenuMode counts in menus too; the window's "ready"
+    ; (OnDplcMenu) can come in meanwhile.
+    Utility.WaitMenuMode(WINDOW_WAIT)
+    if !WindowReady
+        WindowFailed()
+    endif
+EndFunction
+
+Function WindowFailed()
+    DPLC:Plugin.NoteDiagnostic("Command window did not load; message boxes instead")
+    UI.CloseMenu(WINDOW_MENU)
+    if WindowScreen == WINDOW_BATTLES
+        HoloBattlePage(0)
+    else
+        ShowOrder()
+    endif
 EndFunction
 
 Function CloseWindow()
@@ -4246,15 +4262,6 @@ Function WindowTimer(int aiTimerID)
         else
             WindowWanted = false
         endif
-    elseif aiTimerID == WINDOW_CHECK_TIMER && !WindowReady
-        ; never answered: the old message boxes
-        DPLC:Plugin.NoteDiagnostic("Command window did not load; message boxes instead")
-        UI.CloseMenu(WINDOW_MENU)
-        if WindowScreen == WINDOW_BATTLES
-            HoloBattlePage(0)
-        else
-            ShowOrder()
-        endif
     endif
 EndFunction
 
@@ -4263,6 +4270,7 @@ Function OnDplcMenu(float afList, float afIndex)  ; F4SE external event (a funct
     int index = afIndex as int
     if list == -1
         WindowReady = true
+        DPLC:Plugin.NoteDiagnostic("Command window ready")
     elseif list == -2
         CloseWindow()
         return

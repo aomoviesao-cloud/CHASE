@@ -48,8 +48,10 @@ class DPLCMenu extends Sprite {
         root.addChild(inst);
         // Papyrus calls root1.Show(...) (UI.Invoke); root1 is this movie's root
         root.Show = inst.show;
-        if (root.stage != null) inst.ready(null);
-        else root.addEventListener(Event.ADDED_TO_STAGE, inst.ready);
+        // Seen 2026-11-13: in the game nothing was drawn (only the cursor): the boot
+        // waited for an added-to-stage that never came. Built with -D dontWaitStage
+        // now, and "ready" goes on the first frame, which always comes.
+        inst.addEventListener(Event.ENTER_FRAME, inst.ready);
     }
 
     function new() {
@@ -80,8 +82,10 @@ class DPLCMenu extends Sprite {
     }
 
     function ready(e:Event) {
+        removeEventListener(Event.ENTER_FRAME, ready);
         var root:Dynamic = flash.Lib.current;
         if (root.stage != null) root.stage.addEventListener(KeyboardEvent.KEY_DOWN, key);
+        else root.addEventListener(KeyboardEvent.KEY_DOWN, key);
         send(-1, 0);
     }
 
