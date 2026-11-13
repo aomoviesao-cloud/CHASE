@@ -2464,7 +2464,46 @@ EndEvent
 ; No man's land the game respawned: the old owner is back (once a minute). Lairs and
 ; sectors with a Location ask the game's cleared flag; area sectors are seen in
 ; CheckAreaClear.
+; Seen 2026-11-13: Saugus Ironworks was cleared in the game's own quest, yet the Forged
+; still held it in the simulation: a place counts only when the player leaves it
+; cleared, and he had done that before. Once a minute the lairs, and a few sectors in
+; turn, whose Location the game marks cleared become no man's land.
+int ClearedScanAt = 0
+int CLEARED_SCAN_PER_MINUTE = 8 Const
+
+Function CatchUpCleared()
+    int count = DPLC:Plugin.LairCount()
+    int i = 0
+    while i < count
+        string lair = DPLC:Plugin.LairAt(i)
+        if !DPLC:Plugin.LairHeld(lair)
+            Location loc = NodeLocation(lair)
+            if loc && loc.IsCleared() && DPLC:Plugin.LairEmptied(lair)
+                Debug.Notification(DPLC:Plugin.NodeName(lair) + " was cleared: no man's land. Send men to hold it.")
+            endif
+        endif
+        i += 1
+    endwhile
+    int zones = DPLC:Plugin.ZoneCount()
+    int done = 0
+    while zones > 0 && done < CLEARED_SCAN_PER_MINUTE
+        if ClearedScanAt >= zones
+            ClearedScanAt = 0
+        endif
+        int z = ClearedScanAt
+        ClearedScanAt += 1
+        done += 1
+        if DPLC:Plugin.ZoneClearMethod(z) == 1 && !DPLC:Plugin.ZoneVacant(z)
+            Location loc = ZoneLocation(z)
+            if loc && loc.IsCleared() && DPLC:Plugin.ZoneEmptied(z)
+                Debug.Notification(DPLC:Plugin.ZoneName(z) + " was cleared: no man's land. Send men to hold it.")
+            endif
+        endif
+    endwhile
+EndFunction
+
 Function CheckVacantLairs()
+    CatchUpCleared()
     string[] lairs = DPLC:Plugin.VacantLairs()
     int i = 0
     while i < lairs.Length
