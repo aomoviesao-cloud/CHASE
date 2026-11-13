@@ -1759,7 +1759,7 @@ std::int32_t HudColor(std::monostate) {
 std::int32_t MenuKey(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? rt.Sim().balance().menuKey : 68;
+    return rt.Loaded() ? rt.Sim().balance().menuKey : 121;
 }
 
 // Holotape Battle page: Minutemen from the pool into a battle; how many went.

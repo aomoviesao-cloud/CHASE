@@ -167,15 +167,30 @@ package
       private function onFirstFrame(param1:Event) : void
       {
          this.waitFrames++;
-         if (this.hasOwnProperty("f4se") || this.waitFrames > 150)
+         if (this.F4SE() != null || this.waitFrames > 30)
          {
             this.removeEventListener(Event.ENTER_FRAME, this.onFirstFrame);
             this.Send(-1, 0);
-            if (!this.hasOwnProperty("f4se"))
+            if (this.F4SE() == null)
             {
                this.NoF4SE();
             }
          }
+      }
+
+      // Seen in game 2026-11-13: hasOwnProperty("f4se") said no although F4SE had set
+      // it (a native member), so "ready" never went. Read it directly instead.
+      private function F4SE() : Object
+      {
+         try
+         {
+            var me:Object = this;
+            return me["f4se"];
+         }
+         catch (e:Error)
+         {
+         }
+         return null;
       }
 
       // Opened outside the game (a Flash player preview): nothing to talk to.
@@ -185,10 +200,10 @@ package
 
       private function Send(param1:int, param2:int) : void
       {
-         // F4SE puts "f4se" on the root (this); reading a missing property throws
-         if (this.hasOwnProperty("f4se"))
+         var f4se:Object = this.F4SE();  // F4SE puts "f4se" on the root (this)
+         if (f4se != null)
          {
-            this["f4se"].SendExternalEvent("DPLC_Menu", param1, param2);
+            f4se.SendExternalEvent("DPLC_Menu", param1, param2);
          }
       }
 

@@ -808,6 +808,7 @@ int HELD_MAX = 10 Const
 int HELD_POSTS = 4 Const
 int HELD_PER_POST = 3 Const
 float HELD_SNAP_MAX = 400.0 Const  ; an outpost spot that snaps farther than this is over water
+float HELD_POST_GAP = 900.0 Const  ; outposts at least this far apart (and from the camp)
 int HeldShown = -1
 Actor[] HeldMen
 ObjectReference[] HeldCamp
@@ -898,6 +899,12 @@ Function ShowHeld(int aiZone)
                 spot.SetPosition(wantX, wantY, at[2])
                 spot.MoveToNearestNavmeshLocation()
                 good = FlatDistance(spot, wantX, wantY) <= HELD_SNAP_MAX
+                ; not on top of another post (on a bridge they all snap to the same deck)
+                int o = 0
+                while good && o < spots.Length
+                    good = spots[o].GetDistance(spot) >= HELD_POST_GAP
+                    o += 1
+                endwhile
                 tries += 1
             endwhile
             if spot && good
@@ -973,10 +980,15 @@ Function PlaceCampPiece(ObjectReference akAt, int aiForm, float afX, float afY, 
     ObjectReference piece = akAt.PlaceAtMe(base)
     if piece
         piece.MoveTo(akAt, afX, afY, 0.0)
+        float wantX = piece.GetPositionX()
+        float wantY = piece.GetPositionY()
         piece.MoveToNearestNavmeshLocation()  ; seen 2026-11-11: sandbags floating on the water at the Riptide
         ; Seen 2026-11-13: sandbags in mid-air on the Riptide's deck (the nearest navmesh
         ; was a deck above). A piece that ends up far above or below its post goes.
-        if Math.Abs(piece.GetPositionZ() - akAt.GetPositionZ()) > 150.0
+        ; Seen 2026-11-13 on a bridge: both walls of a post were off the narrow deck,
+        ; snapped back to its middle and stood one on the other across the way. A piece
+        ; that the snap moved far from its place goes too.
+        if Math.Abs(piece.GetPositionZ() - akAt.GetPositionZ()) > 150.0 || FlatDistance(piece, wantX, wantY) > 120.0
             piece.Delete()
             return
         endif
@@ -4172,7 +4184,7 @@ EndFunction
 string WINDOW_MENU = "DPLCMenu" Const
 int WINDOW_TIMER = 3 Const        ; polls for the Pip-Boy to close
 int WINDOW_CHECK_TIMER = 4 Const  ; did the window load?
-float WINDOW_WAIT = 4.0 Const
+float WINDOW_WAIT = 6.0 Const  ; the window says "ready" within about a second (30 frames)
 int WINDOW_ORDER = 0 Const
 int WINDOW_BATTLES = 1 Const
 int WindowScreen = 0
