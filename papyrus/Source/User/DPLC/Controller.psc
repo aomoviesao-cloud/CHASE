@@ -4197,6 +4197,13 @@ int WindowKey = 0
 Function WindowSetup()
     if !UI.IsMenuRegistered(WINDOW_MENU)
         UI:MenuData data = new UI:MenuData
+        ; Seen in game 2026-11-13: with F4SE's default flags (0x801849D) only a cursor
+        ; showed and the window never ran: they include custom rendering (bit 15, how
+        ; the Pip-Boy draws to its own screen) and assign-cursor-to-renderer (bit 16).
+        ; A plain 2D menu now: pauses the game, cursor, menu controls, modal, no pause
+        ; menu over it, cursor updates (1 + 4 + 8 + 16 + 128 + 1024).
+        data.menuFlags = 0x49D
+        data.extendedFlags = 2  ; F4SE: gamepad check; not the inherited colour (1): SetColor tints it once
         UI.RegisterCustomMenu(WINDOW_MENU, WINDOW_MENU, "root1", data)
     endif
     RegisterForExternalEvent("DPLC_Menu", "OnDplcMenu")
