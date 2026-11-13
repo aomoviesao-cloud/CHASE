@@ -131,15 +131,41 @@ package
          param1.addEventListener(MouseEvent.ROLL_OUT, function(e:Event):void { me.RestorePick(param2); });
       }
 
-      // A text field in the game's font, like the menu's own confirm line.
+      // Seen in game 2026-11-13: array items from Papyrus come wrapped as
+      // {"__var__": value} (UI.Invoke turns Vars into objects) and showed as
+      // "[object Object]".
+      private static function Str(param1:*) : String
+      {
+         if (param1 != null && typeof param1 == "object" && param1.hasOwnProperty("__var__"))
+         {
+            return String(param1["__var__"]);
+         }
+         return String(param1);
+      }
+
+      // The list rows' own text field: its font has every letter (the confirm line's
+      // embedded only a few, seen in game as boxes).
+      private var rowText:TextField;
+
+      private function RowText() : TextField
+      {
+         if (this.rowText == null)
+         {
+            var entry:CaravanListEntry = new CaravanListEntry();
+            this.rowText = entry.textField != null ? entry.textField : this.Header_tf;
+         }
+         return this.rowText;
+      }
+
+      // A text field in the game's font, like the list rows.
       private function MakeText(param1:Number, param2:Number, param3:Number, param4:Number, param5:Boolean, param6:Number) : TextField
       {
-         var fmt:TextFormat = this.ConfirmMessage_tf.getTextFormat();
+         var fmt:TextFormat = this.RowText().getTextFormat();
          fmt.size = param6;
          fmt.color = 0xFFFFFF;  // white like the menu's own text; SetColor tints the whole menu
          fmt.align = "left";
          var t:TextField = new TextField();
-         t.embedFonts = this.ConfirmMessage_tf.embedFonts;
+         t.embedFonts = this.RowText().embedFonts;
          t.defaultTextFormat = fmt;
          t.selectable = false;
          t.mouseEnabled = false;
@@ -263,7 +289,7 @@ package
          var k:int = 0;
          while (param3 != null && k < param3.length)
          {
-            rows.push({"text": (k == param4 ? "> " : "") + String(param3[k]), "disabled": false});
+            rows.push({"text": (k == param4 ? "> " : "") + Str(param3[k]), "disabled": false});
             k++;
          }
          list.entryList = rows;
@@ -391,7 +417,7 @@ package
          var k:int = 0;
          while (param1 != null && k < param1.length)
          {
-            var parts:Array = String(param1[k]).split("|");
+            var parts:Array = Str(param1[k]).split("|");
             var key:String = parts.length > 1 ? parts[0] : "";
             var label:String = parts.length > 1 ? parts[1] : parts[0];
             data.push(new BSButtonHintData(label, key, "", "", 1, this.ButtonCallback(k)));
