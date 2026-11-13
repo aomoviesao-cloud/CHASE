@@ -1792,16 +1792,11 @@ bool Function FactionBreaks(string asFaction)
     return asFaction == "gunners" || asFaction == "raiders" || asFaction == "forged"
 EndFunction
 
-int Function AliveIn(Actor[] akGroup)
-    int alive = 0
-    int k = 0
-    while akGroup && k < akGroup.Length
-        if akGroup[k] && !akGroup[k].IsDead()
-            alive += 1
-        endif
-        k += 1
-    endwhile
-    return alive
+int Function AliveIn(Actor[] akGroup)  ; alive and not taken off, one DLL call
+    if !akGroup || akGroup.Length == 0
+        return 0
+    endif
+    return DPLC:Plugin.GroupAlive(akGroup)
 EndFunction
 
 ; ---------------------------------------------------------------- captives (2026-11-12)
@@ -1960,16 +1955,12 @@ Function CheckCaptives(Actor akPlayer)
     CaptivesVanilla = new Actor[0]
 EndFunction
 
+; One DLL call for the whole group (asking each actor waits a frame per actor).
 int Function DeadIn(Actor[] akGroup)
-    int dead = 0
-    int k = 0
-    while k < akGroup.Length
-        if akGroup[k] && akGroup[k].IsDead()
-            dead += 1
-        endif
-        k += 1
-    endwhile
-    return dead
+    if !akGroup || akGroup.Length == 0
+        return 0
+    endif
+    return DPLC:Plugin.GroupDead(akGroup)
 EndFunction
 
 ; Half of them dead, or (Gunners, abLeader) the leader: index 0.
@@ -3156,18 +3147,24 @@ Function CheckOccupied()
     Actor player = Me()
     Location here = player.GetCurrentLocation()
     if OccupiedNode != ""
-        if !DPLC:Plugin.LocationWithin(here, NodeLocation(OccupiedNode))
+        if !DPLC:Plugin.LocationWithin(here, OccupyLoc)
             EndOccupierFight()  ; left before it was over
             return
         endif
-        ObjectReference bench = NodeRef(OccupiedNode)
-        string enemy = DPLC:Plugin.SettlementEnemy(OccupiedNode)
+        ObjectReference bench = OccupyBench
+        string enemy = OccupyEnemy
+        OccupyTicks += 1
         if !OccupyBroken && bench && GroupShouldBreak(OccupierActors, enemy, enemy == "gunners")
             OccupyBroken = true
             BreakGroup(OccupierActors, FLEE_OCCUPIERS, bench, SideOfHome(bench, enemy), enemy == "gunners")
             AnnounceBreak(enemy, enemy == "gunners" && OccupierActors[0] && OccupierActors[0].IsDead())
         endif
-        int alive = StillFighting(OccupierActors, bench, OccupyBroken, FLEE_OCCUPIERS)
+        ; Measured 2026-11-13: ~450 ms a tick during this fight. The full check (each
+        ; fighter's distance, sight, state) runs every other tick.
+        int alive = 1
+        if OccupyTicks % 2 == 0
+            alive = StillFighting(OccupierActors, bench, OccupyBroken, FLEE_OCCUPIERS)
+        endif
         if alive == 0
             if OccupyBroken
                 CountEscapees(OccupierActors, bench, enemy)
@@ -3214,6 +3211,10 @@ EndFunction
 ; during the fight joins it (CheckBattle3D hands it over).
 int LIBERATORS_MAX = 6 Const
 Actor[] OccupyAllies
+ObjectReference OccupyBench  ; the fight's workbench, location and enemy, found once
+Location OccupyLoc
+string OccupyEnemy = ""
+int OccupyTicks = 0
 
 Function SpawnLiberators(string asNode)
     OccupyAllies = new Actor[0]
@@ -3265,6 +3266,10 @@ Function StartOccupierFight(string asNode)
         n = OCCUPIERS_MAX
     endif
     OccupiedNode = asNode
+    OccupyBench = workbench
+    OccupyLoc = NodeLocation(asNode)
+    OccupyEnemy = enemy
+    OccupyTicks = 0
     OccupierActors = new Actor[0]
     ; During an uprising the settlers are already fighting: only the turrets go off.
     bool uprising = DPLC:Plugin.SettlementUprisingUnderWay(asNode)
@@ -3338,9 +3343,11 @@ Function LockUpSettlement(ObjectReference akWorkbench, bool abSettlers)
     int k = 0
     while k < linked.Length
         Actor a = linked[k] as Actor
-        if a && a != player && !a.IsDead() && !a.IsDisabled() && !a.IsPlayerTeammate()
+        ; Measured 2026-11-13: 11.6 s to start the fight at Jamaica Plain. Settlers are
+        ; checked only for what matters (a companion, already hidden), turrets not at all.
+        if a && a != player
             if a as WorkshopNPCScript
-                if abSettlers
+                if abSettlers && !a.IsPlayerTeammate() && !a.IsDisabled()
                     a.Disable()
                     CaptiveSettlers.Add(a)
                 endif
@@ -4690,6 +4697,8 @@ Function ReleaseBarricaders()
 EndFunction
 
 ; Each tick of the occupier fight: settlers behind the barricade until we are winning.
+int BarricadeHeldCount = -1  ; settlers given to the hold package (reset with the barricade)
+
 Function HoldBarricade(Actor[] akSettlers, Actor[] akOccupiers)
     if !BarricadeAnchor || BarricadePieces.Length == 0
         return
@@ -4704,6 +4713,9 @@ Function HoldBarricade(Actor[] akSettlers, Actor[] akOccupiers)
     if SettlersCharged
         return
     endif
+    if BarricadeHeldCount == akSettlers.Length
+        return  ; all handed to the package already
+    endif
     RefCollectionAlias holders = GetAlias(BARRICADERS_ALIAS) as RefCollectionAlias
     if holders  ; CK part M: the package holds them there
         int h = 0
@@ -4715,6 +4727,7 @@ Function HoldBarricade(Actor[] akSettlers, Actor[] akOccupiers)
             endif
             h += 1
         endwhile
+        BarricadeHeldCount = akSettlers.Length
         return
     endif
     Var[] args = new Var[2]
@@ -4731,6 +4744,7 @@ Function HoldBarricade(Actor[] akSettlers, Actor[] akOccupiers)
 EndFunction
 
 Function LowerBarricade()
+    BarricadeHeldCount = -1
     ReleaseBarricaders()
     ReferenceAlias spot = GetAlias(BARRICADE_SPOT_ALIAS) as ReferenceAlias
     if spot
@@ -5434,10 +5448,6 @@ Function CheckDistantBattle()
         return
     endif
     DistantQuietTicks = 0
-    DistantCursor = SetMarker(DistantCursor)
-    if !DistantCursor
-        return
-    endif
     float dist = PlayerDist(battle[0], battle[1])
     if (dist / 1000.0) as int != DistantLoggedAt
         DistantLoggedAt = (dist / 1000.0) as int
@@ -5448,17 +5458,33 @@ Function CheckDistantBattle()
     ; (auto-fire sounds loop until stopped). Now everything is at the battle itself,
     ; on its ground (while that ground is loaded): fires with a tall plume over them,
     ; explosions now and then, and single shots in bursts.
+    ; Measured 2026-11-13: ~150 ms a tick, the ground being searched for every effect.
+    ; Now up to GROUND_SPOTS spots are found once per battle (one per tick) and every
+    ; fire, plume and explosion is set on one of them.
     if dist <= DISTANT_SMOKE_MAX
-        if !DistantPlume
-            DistantPlume = PlaceAtBattle(battle, 300.0, PlumeForm())
-            DistantPlumeTicks = SMOKE_TICKS * 2
+        if GroundCount == 0 || Math.Abs(GroundForX - battle[0]) > 500.0 || Math.Abs(GroundForY - battle[1]) > 500.0
+            if GroundCount > 0
+                ClearDistantBattle()  ; another battle: its own ground
+            endif
+            GroundCount = 0
+            GroundForX = battle[0]
+            GroundForY = battle[1]
         endif
-        if !DistantSmoke
-            DistantSmoke = PlaceAtBattle(battle, 300.0, FireForm())
-            DistantSmokeTicks = SMOKE_TICKS
+        if GroundCount < GROUND_SPOTS
+            FindGroundSpot(battle)
         endif
-        if Utility.RandomFloat() < 0.35
-            PlaceAtBattle(battle, 700.0, BoomForm())  ; an explosion goes by itself
+        if GroundCount > 0
+            if !DistantPlume
+                DistantPlume = PlaceOnGround(0, PlumeForm())
+                DistantPlumeTicks = SMOKE_TICKS * 2
+            endif
+            if !DistantSmoke
+                DistantSmoke = PlaceOnGround(0, FireForm())
+                DistantSmokeTicks = SMOKE_TICKS
+            endif
+            if Utility.RandomFloat() < 0.35
+                PlaceOnGround(Utility.RandomInt(0, GroundCount - 1), BoomForm())  ; goes by itself
+            endif
         endif
     endif
     if dist <= DISTANT_GUNFIRE_MAX && GunfireLeft <= 0 && Utility.RandomFloat() < 0.8
@@ -5470,20 +5496,49 @@ float DISTANT_SMOKE_MAX = 11000.0 Const    ; farther, the ground there is not lo
 float DISTANT_GUNFIRE_MAX = 14000.0 Const
 float GUNFIRE_EARSHOT = 4500.0 Const       ; shots farther than this are not heard
 
-; An effect on the ground at the battle (a random spot within afSpread), None if the
-; ground there is not loaded (nothing to stand on).
-ObjectReference Function PlaceAtBattle(float[] afBattle, float afSpread, int aiForm)
-    Form fx = Game.GetFormFromFile(aiForm, "Fallout4.esm")
-    if !fx || !DistantCursor
-        return None
+; Ground spots at the battle: found once (navmesh), then reused.
+int GROUND_SPOTS = 3 Const
+float[] GroundX
+float[] GroundY
+float[] GroundZ
+int GroundCount = 0
+float GroundForX = 0.0
+float GroundForY = 0.0
+
+; One more spot on the battle's ground, if that ground is loaded (else nothing to
+; stand on: the spot snaps somewhere else and is not kept).
+Function FindGroundSpot(float[] afBattle)
+    if !GroundX || GroundX.Length != GROUND_SPOTS
+        GroundX = new float[3]
+        GroundY = new float[3]
+        GroundZ = new float[3]
     endif
-    float wantX = afBattle[0] + Utility.RandomFloat(-afSpread, afSpread)
-    float wantY = afBattle[1] + Utility.RandomFloat(-afSpread, afSpread)
+    DistantCursor = SetMarker(DistantCursor)
+    if !DistantCursor
+        return
+    endif
+    float spread = 200.0 + GroundCount * 300.0  ; the first in the middle, the others around
+    float wantX = afBattle[0] + Utility.RandomFloat(-spread, spread)
+    float wantY = afBattle[1] + Utility.RandomFloat(-spread, spread)
     DistantCursor.SetPosition(wantX, wantY, TickZ)
     DistantCursor.MoveToNearestNavmeshLocation()
-    if FlatDistance(DistantCursor, wantX, wantY) > 1500.0
-        return None  ; snapped somewhere else: the battle's ground is not loaded yet
+    float x = DistantCursor.GetPositionX()
+    float y = DistantCursor.GetPositionY()
+    if Math.Sqrt((x - wantX) * (x - wantX) + (y - wantY) * (y - wantY)) > 1500.0
+        return
     endif
+    GroundX[GroundCount] = x
+    GroundY[GroundCount] = y
+    GroundZ[GroundCount] = DistantCursor.GetPositionZ()
+    GroundCount += 1
+EndFunction
+
+ObjectReference Function PlaceOnGround(int aiSpot, int aiForm)
+    Form fx = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !fx || !DistantCursor || aiSpot >= GroundCount
+        return None
+    endif
+    DistantCursor.SetPosition(GroundX[aiSpot], GroundY[aiSpot], GroundZ[aiSpot])
     return DistantCursor.PlaceAtMe(fx, 1, false, false, true)
 EndFunction
 
@@ -5608,14 +5663,14 @@ EndFunction
 Function TickDistantObjects(Actor akPlayer)
     if DistantPlume
         DistantPlumeTicks -= 1
-        if DistantPlumeTicks <= 0 || akPlayer.GetDistance(DistantPlume) < 1200.0
+        if DistantPlumeTicks <= 0 || (GroundCount > 0 && PlayerDist(GroundX[0], GroundY[0]) < 1200.0)
             RemoveEffect(DistantPlume)
             DistantPlume = None
         endif
     endif
     if DistantSmoke
         DistantSmokeTicks -= 1
-        if DistantSmokeTicks <= 0 || akPlayer.GetDistance(DistantSmoke) < 1200.0
+        if DistantSmokeTicks <= 0 || (GroundCount > 0 && PlayerDist(GroundX[0], GroundY[0]) < 1200.0)
             RemoveEffect(DistantSmoke)
             DistantSmoke = None
         endif
@@ -5635,6 +5690,7 @@ Function RemoveEffect(ObjectReference akRef)
 EndFunction
 
 Function ClearDistantBattle()
+    GroundCount = 0
     RemoveEffect(DistantPlume)
     DistantPlume = None
     RemoveEffect(DistantSmoke)

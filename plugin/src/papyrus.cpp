@@ -2340,6 +2340,22 @@ std::string Ms(double ms) {
 }
 }  // namespace perf
 
+// Dead / alive (not disabled) counts of a group in one call: Papyrus asking each actor
+// waits a frame per actor (measured 2026-11-13: a liberation fight cost ~450 ms a tick).
+std::int32_t GroupDead(std::monostate, std::vector<RE::Actor*> a_group) {
+    std::int32_t n = 0;
+    for (auto* a : a_group)
+        if (a && a->IsDead(false)) ++n;
+    return n;
+}
+
+std::int32_t GroupAlive(std::monostate, std::vector<RE::Actor*> a_group) {
+    std::int32_t n = 0;
+    for (auto* a : a_group)
+        if (a && !a->IsDead(false) && !a->IsDisabled()) ++n;
+    return n;
+}
+
 // [x, y, z, outdoors (1: in the Commonwealth worldspace)] of the player, read once per
 // tick. Papyrus' GetPositionX / GetWorldSpace each wait for the game's main thread (a
 // frame each): a dozen of them per tick cost a quarter of a second.
@@ -3133,6 +3149,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(AreaZoneNear);
     BIND(VacantZones);
     BIND(PlayerSpot);
+    BIND(GroupDead);
+    BIND(GroupAlive);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);
