@@ -4251,10 +4251,45 @@ Function OpenWindow(int aiScreen)
     ; Seen 2026-11-13: the window showed only a cursor and the check never came (timers
     ; stop while a menu is up). WaitMenuMode counts in menus too; the window's "ready"
     ; (OnDplcMenu) can come in meanwhile.
-    Utility.WaitMenuMode(WINDOW_WAIT)
+    ; Seen 2026-11-13 later: the window drew but its "ready" never came. Papyrus now
+    ; also asks the window itself (root1.alive) and fills it either way; whether
+    ; F4SE's object is there (clicks need it) goes to DPLC.log.
+    float waited = 0.0
+    while !WindowReady && waited < WINDOW_WAIT
+        Utility.WaitMenuMode(0.5)
+        waited += 0.5
+        if !WindowReady && UI.IsMenuOpen(WINDOW_MENU) && (UI.Get(WINDOW_MENU, "root1.alive") as bool)
+            DPLC:Plugin.NoteDiagnostic("Command window up (asked), f4se seen: " + (UI.Get(WINDOW_MENU, "root1.f4seSeen") as bool))
+            WindowReadyNow()
+        endif
+    endwhile
     if !WindowReady
         WindowFailed()
+        return
     endif
+    ; Without F4SE's object in the window its clicks never come as events: read them
+    ; from the window instead while it stays open.
+    if !(UI.Get(WINDOW_MENU, "root1.f4seSeen") as bool)
+        DPLC:Plugin.NoteDiagnostic("Command window: reading clicks from the window")
+        int seen = UI.Get(WINDOW_MENU, "root1.clickSeq") as int
+        while UI.IsMenuOpen(WINDOW_MENU)
+            Utility.WaitMenuMode(0.2)
+            int now = UI.Get(WINDOW_MENU, "root1.clickSeq") as int
+            if now != seen
+                seen = now
+                OnDplcMenu(UI.Get(WINDOW_MENU, "root1.clickList") as float, UI.Get(WINDOW_MENU, "root1.clickIndex") as float)
+            endif
+        endwhile
+    endif
+EndFunction
+
+; The window is up: colour, then the page.
+Function WindowReadyNow()
+    WindowReady = true
+    Var[] color = new Var[1]
+    color[0] = DPLC:Plugin.HudColor() as float  ; the player's HUD colour, like the Pip-Boy
+    UI.Invoke(WINDOW_MENU, "root1.SetColor", color)
+    WindowRender()
 EndFunction
 
 Function OnDplcMenuError(string asError)  ; the window's own error at start (F4SE external event)
@@ -4293,12 +4328,12 @@ EndFunction
 Function OnDplcMenu(float afList, float afIndex)  ; F4SE external event (a function: new events need a native script)
     int list = afList as int
     int index = afIndex as int
-    if list == -1
-        WindowReady = true
-        DPLC:Plugin.NoteDiagnostic("Command window ready")
-        Var[] color = new Var[1]
-        color[0] = DPLC:Plugin.HudColor() as float  ; the player's HUD colour, like the Pip-Boy
-        UI.Invoke(WINDOW_MENU, "root1.SetColor", color)
+    if list == -1  ; sent again every few frames until the window is filled
+        if !WindowReady
+            DPLC:Plugin.NoteDiagnostic("Command window ready")
+            WindowReadyNow()
+        endif
+        return
     elseif list == -2
         CloseWindow()
         return

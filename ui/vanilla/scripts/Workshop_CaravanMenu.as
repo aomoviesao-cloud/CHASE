@@ -164,17 +164,33 @@ package
       // frames late); never more than once.
       private var waitFrames:int = 0;
 
+      // Read by Papyrus (UI.Get) to tell the window is up, and whether F4SE's object
+      // was found (clicks go through it).
+      public var alive:Boolean = true;
+      public var f4seSeen:Boolean = false;
+      public var clickSeq:int = 0;
+      public var clickList:int = 0;
+      public var clickIndex:int = 0;
+      private var shownOnce:Boolean = false;
+
+      // Seen in game 2026-11-13: the window drew but "ready" never reached Papyrus.
+      // It is now sent every 10 frames until Papyrus fills the window (Show).
       private function onFirstFrame(param1:Event) : void
       {
          this.waitFrames++;
-         if (this.F4SE() != null || this.waitFrames > 30)
+         this.f4seSeen = this.F4SE() != null;
+         if (this.shownOnce || this.waitFrames > 300)
          {
             this.removeEventListener(Event.ENTER_FRAME, this.onFirstFrame);
+            return;
+         }
+         if (this.waitFrames % 10 == 1)
+         {
             this.Send(-1, 0);
-            if (this.F4SE() == null)
-            {
-               this.NoF4SE();
-            }
+         }
+         if (this.waitFrames == 31 && !this.f4seSeen)
+         {
+            this.NoF4SE();
          }
       }
 
@@ -200,6 +216,12 @@ package
 
       private function Send(param1:int, param2:int) : void
       {
+         if (param1 != -1)  // the last click, for Papyrus to read (UI.Get) if F4SE's object is missing
+         {
+            this.clickList = param1;
+            this.clickIndex = param2;
+            this.clickSeq++;
+         }
          var f4se:Object = this.F4SE();  // F4SE puts "f4se" on the root (this)
          if (f4se != null)
          {
@@ -215,6 +237,7 @@ package
 
       public function Show(param1:String, param2:String, param3:String, param4:Array, param5:Number, param6:String, param7:Array, param8:Number, param9:String, param10:Array, param11:Number, param12:Array) : void
       {
+         this.shownOnce = true;
          GlobalFunc.SetText(this.Header_tf, param1 == null ? "" : param1.toUpperCase(), false);
          this.FillInfo(param2 == null ? "" : param2);
          this.Fill(0, param3, param4, int(param5));
