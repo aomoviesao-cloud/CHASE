@@ -1053,12 +1053,23 @@ Function CheckBattle3D()
                 i += 1
             endwhile
         endif
-        ; A column that arrived with no 3D battle to join stays until it is out of sight.
+        ; A column that arrived with no 3D battle to join: into the liberation fight if one
+        ; is on, else it stays until it is out of sight.
         int h = 0
         while HandOver && h < HandOver.Length
-            Linger(HandOver[h])
+            if OccupiedNode != "" && OccupierActors.Length > 0 && HandOver[h] && !HandOver[h].IsDead()
+                if !OccupyAllies
+                    OccupyAllies = new Actor[0]
+                endif
+                OccupyAllies.Add(HandOver[h])
+            else
+                Linger(HandOver[h])
+            endif
             h += 1
         endwhile
+        if OccupiedNode != "" && OccupyAllies && OccupyAllies.Length > 0
+            StartFighting(OccupyAllies, OccupierActors)
+        endif
         HandOver = new Actor[0]
         return
     endif
@@ -1087,7 +1098,7 @@ Function CheckBattle3D()
     if !Enemy3DBroken && !trapped && GroupShouldBreak(Enemy3D, Battle3DFaction, Battle3DFaction == "gunners")
         Enemy3DBroken = true
         TakeCaptives(false, false)  ; those close by give up, the rest run
-        BreakGroup(Enemy3D, FLEE_ENEMY3D, Battle3DMarker, SideOfHome(Battle3DMarker, Battle3DFaction))
+        BreakGroup(Enemy3D, FLEE_ENEMY3D, Battle3DMarker, SideOfHome(Battle3DMarker, Battle3DFaction), Battle3DFaction == "gunners")
         AnnounceBreak(Battle3DFaction, Battle3DFaction == "gunners" && Enemy3D[0] && Enemy3D[0].IsDead())
     endif
     if !Our3DBroken && Our3D.Length > 0 && DeadIn(Our3D) * 2 >= Our3D.Length && now3D[5] < ESCORT_BREAK_MORALE
@@ -1987,7 +1998,10 @@ int FLEE_OURS3D = 5 Const
 ObjectReference[] FleeGoals
 float[] FleeSince
 
-Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float afSide)
+; Seen in game 2026-11-13 (Jamaica Plain): broken Gunners knelt and cowered (nerve 0),
+; and the Gunners never surrender (lore). abOrderly: they keep their nerve and only stop
+; attacking while they walk off; if cornered or shot at they fight back.
+Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float afSide, bool abOrderly = false)
     if !FleeGoals || FleeGoals.Length < 6
         FleeGoals = new ObjectReference[6]
         FleeSince = new float[6]
@@ -2012,7 +2026,9 @@ Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float
     while k < akGroup.Length
         Actor a = akGroup[k]
         if a && !a.IsDead()
-            a.SetValue(nerve, 0.0)
+            if !abOrderly
+                a.SetValue(nerve, 0.0)
+            endif
             a.SetValue(temper, 0.0)
             if goal
                 a.StopCombat()
@@ -2053,6 +2069,9 @@ int Function StillFighting(Actor[] akGroup, ObjectReference akCenter, bool abBro
             if abBroken && (since >= FLEE_FORCE || (since >= FLEE_GIVE_UP && !player.HasDetectionLOS(a)))
                 a.Disable(true)
                 DPLC:Plugin.NoteDiagnostic("A broken fighter stuck " + (since as int) + " s was taken off")
+            elseif abBroken && since >= FLEE_GIVE_UP && !a.IsInCombat()
+                ; Seen 2026-11-13: cowering in view, they kept the fight going forever (the
+                ; player left, came back, and it started again). Beaten: not fighting.
             else
                 n += 1
             endif
@@ -2259,12 +2278,12 @@ Function UpdateSOSMorale()
     endif
     if !SOSBroken && (SOSWaveCalled || SOSWave2 == 0) && GroupShouldBreak(SpawnedAttackers, ActiveSOSFaction, ActiveSOSFaction == "gunners")
         SOSBroken = true
-        BreakGroup(SpawnedAttackers, FLEE_SOS, SOSMarker, SideOfHome(SOSMarker, ActiveSOSFaction))
+        BreakGroup(SpawnedAttackers, FLEE_SOS, SOSMarker, SideOfHome(SOSMarker, ActiveSOSFaction), ActiveSOSFaction == "gunners")
         AnnounceBreak(ActiveSOSFaction, SpawnedAttackers[0] && SpawnedAttackers[0].IsDead())
     elseif !SOSBroken && ActiveSOSFaction == "gunners" && SpawnedAttackers.Length > 0 && SpawnedAttackers[0] && SpawnedAttackers[0].IsDead()
         SOSBroken = true  ; the leader fell before calling the second wave
         SOSWave2 = 0
-        BreakGroup(SpawnedAttackers, FLEE_SOS, SOSMarker, SideOfHome(SOSMarker, ActiveSOSFaction))
+        BreakGroup(SpawnedAttackers, FLEE_SOS, SOSMarker, SideOfHome(SOSMarker, ActiveSOSFaction), ActiveSOSFaction == "gunners")
         AnnounceBreak(ActiveSOSFaction, true)
     endif
     ; Our escort: half the guards down and their morale low, the rest run.
@@ -3052,7 +3071,7 @@ Function UpdateDefenseMorale(ObjectReference akWorkshop, string asEnemy)
     endif
     if !DefendBroken && (leaderDown || ((DefendWaveCalled || DefendWave2 == 0) && GroupShouldBreak(DefendAttackers, asEnemy, false)))
         DefendBroken = true
-        BreakGroup(DefendAttackers, FLEE_DEFENSE, akWorkshop, SideOfHome(akWorkshop, asEnemy))
+        BreakGroup(DefendAttackers, FLEE_DEFENSE, akWorkshop, SideOfHome(akWorkshop, asEnemy), asEnemy == "gunners")
         AnnounceBreak(asEnemy, leaderDown)
     endif
 EndFunction
@@ -3145,7 +3164,7 @@ Function CheckOccupied()
         string enemy = DPLC:Plugin.SettlementEnemy(OccupiedNode)
         if !OccupyBroken && bench && GroupShouldBreak(OccupierActors, enemy, enemy == "gunners")
             OccupyBroken = true
-            BreakGroup(OccupierActors, FLEE_OCCUPIERS, bench, SideOfHome(bench, enemy))
+            BreakGroup(OccupierActors, FLEE_OCCUPIERS, bench, SideOfHome(bench, enemy), enemy == "gunners")
             AnnounceBreak(enemy, enemy == "gunners" && OccupierActors[0] && OccupierActors[0].IsDead())
         endif
         int alive = StillFighting(OccupierActors, bench, OccupyBroken, FLEE_OCCUPIERS)
@@ -3188,6 +3207,50 @@ Function CheckOccupied()
     endwhile
 EndFunction
 
+; Seen in game 2026-11-13 (Jamaica Plain): the army sent to liberate it vanished and the
+; player fought alone. The liberation is fought here, not as a 3D battle, so the men
+; had nothing to join. Now the Minutemen of a liberation battle under way at this
+; settlement come in with the player (up to LIBERATORS_MAX), and a column arriving
+; during the fight joins it (CheckBattle3D hands it over).
+int LIBERATORS_MAX = 6 Const
+Actor[] OccupyAllies
+
+Function SpawnLiberators(string asNode)
+    OccupyAllies = new Actor[0]
+    float ours = 0.0
+    int[] ids = DPLC:Plugin.BattleIds()
+    int i = 0
+    while i < ids.Length && ours < 1.0
+        if DPLC:Plugin.BattlePlace(ids[i]) == asNode
+            float[] s = DPLC:Plugin.BattleState(ids[i])
+            if s.Length >= 6
+                ours = s[3]
+            endif
+        endif
+        i += 1
+    endwhile
+    int men = Math.Ceiling(ours)
+    if men > LIBERATORS_MAX
+        men = LIBERATORS_MAX
+    endif
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    Actor player = Me()
+    int k = 0
+    while soldier && k < men
+        Actor man = player.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(player, Utility.RandomFloat(-500.0, 500.0), Utility.RandomFloat(-500.0, 500.0), 0.0)
+            man.MoveToNearestNavmeshLocation()
+            OccupyAllies.Add(man)
+        endif
+        k += 1
+    endwhile
+    if OccupyAllies.Length > 0
+        StartFighting(OccupyAllies, OccupierActors)
+        Debug.Notification(OccupyAllies.Length + " of our men are with you.")
+    endif
+EndFunction
+
 Function StartOccupierFight(string asNode)
     ObjectReference workbench = NodeRef(asNode)
     if !workbench || !workbench.Is3DLoaded()
@@ -3219,6 +3282,7 @@ Function StartOccupierFight(string asNode)
         endif
         k += 1
     endwhile
+    SpawnLiberators(asNode)
     if uprising
         Debug.Notification("The settlers of " + DPLC:Plugin.NodeName(asNode) + " are fighting. Help them!")
         Barricaders = SettlersOf(workbench)
@@ -3230,6 +3294,12 @@ Function StartOccupierFight(string asNode)
 EndFunction
 
 Function EndOccupierFight()
+    int m = 0
+    while OccupyAllies && m < OccupyAllies.Length
+        Linger(OccupyAllies[m])  ; they stay until out of sight
+        m += 1
+    endwhile
+    OccupyAllies = new Actor[0]
     BarricadeTried = false
     LowerBarricade()
     Barricaders = new Actor[0]
@@ -3441,11 +3511,14 @@ EndFunction
 ; around it (they need not stand inside the Location, nor have seen the player);
 ; returns how many.
 int Function SweepNow(Location akLair, string asLair = "")
-    Actor[] targets = DPLC:Plugin.SweepTargets(akLair)
     int zone = ZoneOfLairNode(asLair)
+    Faction who = None
+    if zone >= 0
+        who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
+    endif
+    Actor[] targets = DPLC:Plugin.SweepTargets(akLair, who)
     if zone >= 0
         float[] area = DPLC:Plugin.ZoneArea(zone)
-        Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
         if area.Length >= 3 && who
             float reach = area[2]
             if reach > LAIR_SWEEP_REACH
@@ -3502,7 +3575,7 @@ Function CheckZoneSweeps()
             Faction who = Game.GetFormFromFile(FactionFormOf(DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
             Actor[] targets = DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2], who)
             if loc
-                AddAll(targets, DPLC:Plugin.SweepTargets(loc))
+                AddAll(targets, DPLC:Plugin.SweepTargets(loc, who))
             endif
             int killed = KillAll(targets, IsCreatureFaction(DPLC:Plugin.ZoneFaction(zone)))
             if killed > 0
@@ -5347,12 +5420,14 @@ EndFunction
 Function CheckDistantBattle()
     Actor player = Me()
     TickDistantObjects(player)
-    if !TickOutdoors || player.IsInCombat() || Battle3DId != 0
+    if !TickOutdoors || Battle3DId != 0
+        GunfireLeft = 0  ; the player is in the fight now, or inside: its own sounds
         return
     endif
     float[] battle = NearestDistantBattle(player)
     if battle.Length < 3
         DistantQuietTicks += 1
+        GunfireLeft = 0
         if DistantQuietTicks > 2
             ClearDistantBattle()  ; the battle is over
         endif
@@ -5368,30 +5443,35 @@ Function CheckDistantBattle()
         DistantLoggedAt = (dist / 1000.0) as int
         DPLC:Plugin.NoteDiagnostic("Distant battle effects: battle " + (dist as int) + " away")
     endif
-    ; Seen in game 2026-11-12: shell bursts in mid-air between the player and the
-    ; battle, a vertibird hanging still in the sky, and no gunfire at all, which did
-    ; not read as a battle. Now: smoke rises from the battle itself (seen from afar,
-    ; while the ground there is loaded), and gunfire is heard from its direction.
+    ; Seen in game 2026-11-12/13: shell bursts in mid-air, a vertibird hanging still,
+    ; thin smoke, and gunfire that stayed in one spot and kept going after the battle
+    ; (auto-fire sounds loop until stopped). Now everything is at the battle itself,
+    ; on its ground (while that ground is loaded): fires with a tall plume over them,
+    ; explosions now and then, and single shots in bursts.
     if dist <= DISTANT_SMOKE_MAX
         if !DistantPlume
-            DistantPlume = PlaceAtBattle(battle, 500.0, PlumeForm())
+            DistantPlume = PlaceAtBattle(battle, 300.0, PlumeForm())
             DistantPlumeTicks = SMOKE_TICKS * 2
         endif
         if !DistantSmoke
-            DistantSmoke = PlaceAtBattle(battle, 900.0, SmokeForm())
+            DistantSmoke = PlaceAtBattle(battle, 300.0, FireForm())
             DistantSmokeTicks = SMOKE_TICKS
         endif
+        if Utility.RandomFloat() < 0.35
+            PlaceAtBattle(battle, 700.0, BoomForm())  ; an explosion goes by itself
+        endif
     endif
-    if dist <= DISTANT_GUNFIRE_MAX && GunfireLeft <= 0 && Utility.RandomFloat() < 0.7
+    if dist <= DISTANT_GUNFIRE_MAX && GunfireLeft <= 0 && Utility.RandomFloat() < 0.8
         StartGunfire(player, battle, dist)
     endif
 EndFunction
 
 float DISTANT_SMOKE_MAX = 11000.0 Const    ; farther, the ground there is not loaded
 float DISTANT_GUNFIRE_MAX = 14000.0 Const
+float GUNFIRE_EARSHOT = 4500.0 Const       ; shots farther than this are not heard
 
-; A smoke effect on the ground at the battle (a random spot within afSpread), None if
-; the ground there is not loaded (nothing to stand on).
+; An effect on the ground at the battle (a random spot within afSpread), None if the
+; ground there is not loaded (nothing to stand on).
 ObjectReference Function PlaceAtBattle(float[] afBattle, float afSpread, int aiForm)
     Form fx = Game.GetFormFromFile(aiForm, "Fallout4.esm")
     if !fx || !DistantCursor
@@ -5399,7 +5479,7 @@ ObjectReference Function PlaceAtBattle(float[] afBattle, float afSpread, int aiF
     endif
     float wantX = afBattle[0] + Utility.RandomFloat(-afSpread, afSpread)
     float wantY = afBattle[1] + Utility.RandomFloat(-afSpread, afSpread)
-    DistantCursor.SetPosition(wantX, wantY, Me().GetPositionZ())
+    DistantCursor.SetPosition(wantX, wantY, TickZ)
     DistantCursor.MoveToNearestNavmeshLocation()
     if FlatDistance(DistantCursor, wantX, wantY) > 1500.0
         return None  ; snapped somewhere else: the battle's ground is not loaded yet
@@ -5414,20 +5494,37 @@ int Function PlumeForm()
     return 0x0021113D  ; SmokeSaugusFoundry
 EndFunction
 
-; Gunfire from the battle: bursts of the enemy's guns and ours, played at a point
-; toward it (a shot played at the battle itself would be out of earshot), the shots
-; spaced by a short timer so the tick is not held up.
+int Function FireForm()
+    if Utility.RandomFloat() < 0.5
+        return 0x001DA028  ; FXFireBigWallFlames
+    endif
+    return 0x001DA026  ; FXFireMedSmokey01
+EndFunction
+
+int Function BoomForm()
+    float roll = Utility.RandomFloat()
+    if roll < 0.15
+        return 0x00089706  ; ExplosionAutomotiveCar05Stage3 (a wreck goes up)
+    elseif roll < 0.4
+        return 0x001D412E  ; ExplosionMolotovCocktail
+    endif
+    return 0x000E574F  ; fragGrenadeExplosion
+EndFunction
+
+; Gunfire from the battle: single shots of the enemy's guns and ours, in bursts. Shot
+; at the battle itself once the player is within earshot, else at the edge of
+; earshot toward it; the spot is taken again for every burst, so it follows him.
 int GUNFIRE_TIMER = 2 Const
 int GunfireLeft = 0
 bool GunfireGunners = false
 ObjectReference GunfireSpot
 
 Function StartGunfire(Actor akPlayer, float[] afBattle, float afDist)
-    float out = afDist * 0.5
-    if out > 3500.0
-        out = 3500.0
+    float out = afDist
+    if out > GUNFIRE_EARSHOT
+        out = GUNFIRE_EARSHOT
     endif
-    float[] at = TowardBattle(akPlayer, afBattle[0], afBattle[1], out, Utility.RandomFloat(-600.0, 600.0))
+    float[] at = TowardBattle(akPlayer, afBattle[0], afBattle[1], out, Utility.RandomFloat(-300.0, 300.0))
     GunfireSpot = SetMarker(GunfireSpot)
     if !GunfireSpot
         return
@@ -5438,6 +5535,7 @@ Function StartGunfire(Actor akPlayer, float[] afBattle, float afDist)
     StartTimer(Utility.RandomFloat(0.1, 1.5), GUNFIRE_TIMER)
 EndFunction
 
+; Single-shot sounds only: the auto-fire ones loop until stopped.
 Function FireDistantShot()
     if GunfireLeft <= 0 || !GunfireSpot
         GunfireLeft = 0
@@ -5448,27 +5546,27 @@ Function FireDistantShot()
     float roll = Utility.RandomFloat()
     if roll < 0.55
         if GunfireGunners
-            id = 0x00203277  ; WPNRifleAFireAuto (combat rifle)
-            if roll < 0.2
-                id = 0x002044AA  ; WPNRifleAFireSemi
+            id = 0x002044AA  ; WPNRifleAFireSemi (combat rifle)
+            if roll < 0.12
+                id = 0x000195AE  ; WPNShotgunAFire
             endif
         else
-            id = 0x0005F6F5  ; WPNRifleHandmadePipeAAutoFire
-            if roll < 0.2
+            id = 0x0001DC64  ; WPNRifleHandmadePipeAFire
+            if roll < 0.15
                 id = 0x000195AE  ; WPNShotgunAFire
-            elseif roll < 0.35
-                id = 0x0001DC64  ; WPNRifleHandmadePipeAFire
+            elseif roll < 0.25
+                id = 0x00055F98  ; WPNPistolHandmadeRevolverAFire
             endif
         endif
     elseif roll < 0.7
-        id = 0x0001DC64  ; a pipe rifle on our side
+        id = 0x000EE6B8  ; WPNRifleHuntingAFire, on our side
     endif
     Sound shot = Game.GetFormFromFile(id, "Fallout4.esm") as Sound
     if shot
         shot.Play(GunfireSpot)
     endif
     if GunfireLeft > 0
-        float gap = Utility.RandomFloat(0.08, 0.2)  ; a burst
+        float gap = Utility.RandomFloat(0.12, 0.25)  ; rapid shots: a burst
         if Utility.RandomFloat() < 0.3
             gap = Utility.RandomFloat(0.6, 2.0)  ; a pause between bursts
         endif

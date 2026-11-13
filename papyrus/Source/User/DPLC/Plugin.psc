@@ -289,7 +289,7 @@ bool Function LairNeedsSweep(string asLair) global native
 bool Function LairSwept(string asLair) global native
 int Function SweepPendingCount() global native
 bool Function RequestSweep(string asLair) global native  ; console tests: a held lair waits for a sweep again
-Actor[] Function SweepTargets(Location akLair) global native
+Actor[] Function SweepTargets(Location akLair, Faction akFaction = None) global native  ; hostile now, of akFaction, or turrets
 ; Sectors with no lair node: which wait for a sweep, their area and faction, the
 ; generic enemies of a faction around a centre, and closing the sweep.
 int[] Function SweepZones() global native

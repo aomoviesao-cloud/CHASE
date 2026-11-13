@@ -2188,7 +2188,28 @@ void ForLoadedActors(F&& a_fn) {
     }
 }
 
-std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
+// Seen 2026-11-13: the faction sweep found no raider at all. The base record of a
+// leveled actor need not list the faction (it comes from its template); the
+// engine's own per-actor check knows it, and also sees a captive taken out of it.
+bool OfFaction(RE::Actor* a_actor, const RE::TESFaction* a_faction) {
+    if (!a_faction) return false;
+    if (a_actor->IsInFaction(a_faction)) return true;
+    auto* npc = a_actor->GetNPC();
+    return npc && npc->IsInFaction(a_faction);
+}
+
+// An automated turret (keyword ActorTypeTurret on the actor's base or race).
+bool IsTurret(RE::Actor* a_actor) {
+    constexpr RE::TESFormID kActorTypeTurret = 0x000B2BF3;
+    const auto* npc = a_actor->GetNPC();
+    if (npc && npc->HasKeywordID(kActorTypeTurret)) return true;
+    return a_actor->race && a_actor->race->HasKeywordID(kActorTypeTurret);
+}
+
+// Inside a_lair: generic actors hostile to the player now, of a_faction (may be
+// None), or turrets (seen 2026-11-13: turrets that had not seen the player yet
+// counted as not hostile and were left).
+std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair, RE::TESFaction* a_faction) {
     std::vector<RE::Actor*> out;
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!a_lair || !player) return out;
@@ -2205,7 +2226,7 @@ std::vector<RE::Actor*> SweepTargets(std::monostate, RE::BGSLocation* a_lair) {
             ++quest;
             return;
         }
-        if (!a->GetHostileToActor(player)) {  // no faction to go by here: settlers, our men
+        if (!a->GetHostileToActor(player) && !OfFaction(a, a_faction) && !IsTurret(a)) {  // settlers, our men
             ++friendly;
             return;
         }
@@ -2235,7 +2256,7 @@ std::vector<RE::Actor*> SweepTargetsNear(std::monostate, float a_x, float a_y, f
         const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
         if (dx * dx + dy * dy > a_radius * a_radius) return;
         auto* npc = a->GetNPC();
-        if (!npc || !npc->IsInFaction(a_faction)) return;
+        if (!npc || !OfFaction(a, a_faction)) return;
         ++inside;
         if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
         if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) return;
