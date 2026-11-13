@@ -2748,6 +2748,34 @@ TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
     const auto id2 = day.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
     CHECK(id2 && !day.waitingForDark(*day.battle(*id2)));
 
+    // The player opens fire while they lie low: they go in now, frontal.
+    LogisticsSim go(g, b, 45);
+    go.threat().zones().push_back(raiderZone());
+    go.threat().rebuild();
+    go.returnTroops(30.0);
+    go.advance(12.0);
+    const auto gid = go.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::NightRaid);
+    CHECK(gid && go.goInNow(*gid));
+    CHECK(!go.waitingForDark(*go.battle(*gid)) && go.battle(*gid)->plan == BattlePlan::Frontal);
+    CHECK(!go.goInNow(*gid));
+    go.advance(1.5);
+    CHECK(!go.battle(*gid) || go.battle(*gid)->round > 0);
+
+    // He clears the sector first: the men walk in and hold it, no round fought.
+    LogisticsSim clear(g, b, 46);
+    clear.threat().zones().push_back(raiderZone());
+    clear.threat().rebuild();
+    clear.returnTroops(30.0);
+    clear.advance(12.0);
+    const auto cid = clear.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::NightRaid);
+    CHECK(cid && clear.zoneClearMethod(0) > 0);
+    CHECK(clear.zoneEmptied(0));
+    CHECK(clear.threat().zones()[0].playerHeld && !clear.threat().zones()[0].vacant);
+    CHECK_NEAR(clear.threat().zones()[0].garrison, 20.0, 1e-9);
+    CHECK_NEAR(clear.manpower(), 10.0, 1e-9);
+    clear.advance(1.0);
+    CHECK(!clear.battle(*cid));
+
     // In 3D: the dead count at once; the result adds only what came after.
     LogisticsSim fight(g, b, 43);
     fight.threat().zones().push_back(raiderZone());

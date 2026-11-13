@@ -618,6 +618,10 @@ public:
     // A Night raid of ours that has not fought a round waits for dark (no rounds, no
     // 3D fight) while it is day (Balance::nightFrom .. nightTo).
     bool waitingForDark(const Battle& b) const;
+    // The player opened fire there while they lay low: they go in now, as a frontal
+    // assault (the night is lost). If he clears the sector first (zoneEmptied), an
+    // assault lying low walks in and holds it; a raid or feint goes home.
+    bool goInNow(std::uint32_t id);
     // Our men killed after a fight is over (lingering, the held camp): the garrison
     // of a sector we hold around p loses them, else the pool. The sector, -1 the pool.
     int menKilled(Vec2 p, double men);

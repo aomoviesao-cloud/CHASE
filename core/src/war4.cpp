@@ -154,14 +154,41 @@ bool LogisticsSim::zoneRetaken(int zone) {
 bool LogisticsSim::zoneEmptied(int zi) {
     if (zi < 0 || static_cast<std::size_t>(zi) >= threat_.zones().size() || zoneClearMethod(zi) == 0) return false;
     auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
-    if (z.playerHeld || z.vacant || z.skipped || z.activity <= 0.0 || zoneInBattle(zi)) return false;
+    if (z.playerHeld || z.vacant || z.skipped || z.activity <= 0.0) return false;
+    // Our night raid lying low there and the player cleared it first: an assault's men
+    // walk in and hold it, a raid or feint goes home. No round is fought.
+    double walkIn = 0.0;
+    bool assault = false;
+    for (auto& b : battles_) {
+        if (b.zone != zi || !waitingForDark(b)) continue;
+        manpower_ += b.minutemen;
+        synths_ += b.synths;
+        if (b.kind == BattleKind::Assault) {
+            assault = true;
+            walkIn += b.minutemen;
+        }
+        b.outcome = BattleOutcome::Withdrew;  // dropped at the next step, never finished
+    }
+    if (zoneInBattle(zi)) return false;  // a real fight there (not one lying low)
     z.vacant = true;
     z.underAttack = false;
     z.playerDefending = false;
     markTight(z.faction);
     updateZoneActivity();
     threat_.rebuild();
+    if (assault) occupyVacant(zi, walkIn);
     return true;
+}
+
+bool LogisticsSim::goInNow(std::uint32_t id) {
+    for (auto& b : battles_) {
+        if (b.id != id || !waitingForDark(b)) continue;
+        usePlan(b, BattlePlan::Frontal);  // they know we are here now
+        b.nextRound = now_ + 1.0;
+        b.note = "The General went in. We follow!";
+        return true;
+    }
+    return false;
 }
 
 bool LogisticsSim::occupyVacant(int zone, double minutemen) {

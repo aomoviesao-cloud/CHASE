@@ -1104,6 +1104,15 @@ bool Battle3DLosses(std::monostate, std::int32_t a_battle, float a_oursLost, flo
     return rt.Loaded() && rt.Sim().battle3DLosses(static_cast<std::uint32_t>(a_battle), a_oursLost, a_enemyLost);
 }
 
+// A night raid lying low: the player opened fire there, they go in now (frontal).
+bool GoInNow(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().goInNow(static_cast<std::uint32_t>(a_battle));
+    if (ok) Log("Battle #" + std::to_string(a_battle) + ": the player went in, the night raid follows now");
+    return ok;
+}
+
 // Our men killed after a fight (lingering, the held camp) at (x, y).
 std::int32_t MenKilled(std::monostate, float a_x, float a_y, float a_men) {
     auto& rt = Runtime::Get();
@@ -3200,6 +3209,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(GroupAlive);
     BIND(Battle3DLosses);
     BIND(MenKilled);
+    BIND(GoInNow);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);

@@ -214,6 +214,7 @@ Function Boot()
     EndBattle3D(true)  ; a 3D battle ends with the load (the simulation fights on)
     ClearFallBackGoals()
     HideHeld()
+    HideLyingLow()
     HideCamp()
     if AgentActor
         AgentActor.Delete()
@@ -336,6 +337,8 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.PerfMark("Places")
     CheckDisguisedAgent()
     DPLC:Plugin.PerfMark("Agent")
+    CheckLyingLow()
+    DPLC:Plugin.PerfMark("LyingLow")
     CheckBattle3D()
     DPLC:Plugin.PerfMark("Battle3D")
     CheckDistantBattle()
@@ -1053,6 +1056,132 @@ Actor[] Reserve3D   ; held back: the flank group, the feint's second line
 
 bool Function KindIn3D(int aiKind)
     return aiKind == 1 || aiKind == 2 || aiKind == BATTLE_POST_ASSAULT || aiKind == BATTLE_DIVERSION
+EndFunction
+
+; ---------------------------------------------------------------- a night raid lying low
+; An army on a night raid that arrived by day waits for dark. Near it the player sees
+; its men crouched LIE_LOW_DIST from the target on his side, keeping quiet (not
+; aggressive). No smoke or gunfire meanwhile. If he opens fire near the target they
+; go in at once (frontal, the night is lost); at dark they go in as planned. Either
+; way these same men join the 3D fight (HandOver). Gone when he is LIE_LOW_HIDE away.
+float LIE_LOW_SHOW = 4500.0 Const   ; = BATTLE3D_TAKE: whoever sees them is near enough for the fight
+float LIE_LOW_HIDE = 7000.0 Const
+float LIE_LOW_DIST = 2000.0 Const
+float LIE_LOW_GO_IN = 2500.0 Const  ; the player fighting this close to the target
+int LyingLowBattle = 0
+float LyingLowX = 0.0
+float LyingLowY = 0.0
+Actor[] LyingLowMen
+ObjectReference LyingLowAnchor
+
+Function CheckLyingLow()
+    if Battle3DId != 0
+        return
+    endif
+    if LyingLowBattle != 0
+        float[] s = DPLC:Plugin.BattleState(LyingLowBattle)
+        if s.Length < 7
+            ; settled (the player cleared it: they hold it now, the held camp shows them)
+            int k = 0
+            while LyingLowMen && k < LyingLowMen.Length
+                if LyingLowMen[k] && !LyingLowMen[k].IsDead()
+                    LyingLowMen[k].SetValue(Game.GetAggressionAV(), 1.0)
+                    LyingLowMen[k].EvaluatePackage()  ; back to their own package: they stand up
+                    Linger(LyingLowMen[k])  ; gone once out of his sight
+                endif
+                k += 1
+            endwhile
+            LyingLowMen = new Actor[0]
+            LyingLowBattle = 0
+        elseif s[6] < 0.5
+            HandOverLyingLow()  ; dark: they go in
+        elseif !TickOutdoors || PlayerDist(LyingLowX, LyingLowY) > LIE_LOW_HIDE
+            HideLyingLow()
+        elseif PlayerDist(LyingLowX, LyingLowY) <= LIE_LOW_GO_IN && Me().IsInCombat() && DPLC:Plugin.GoInNow(LyingLowBattle)
+            Debug.Notification("The General went in. We follow!")
+            HandOverLyingLow()
+        endif
+        return
+    endif
+    if !TickOutdoors
+        return
+    endif
+    int[] ids = DPLC:Plugin.BattleIds()
+    int i = 0
+    while i < ids.Length
+        float[] s = DPLC:Plugin.BattleState(ids[i])
+        if s.Length >= 7 && s[6] > 0.5 && KindIn3D(s[2] as int) && PlayerDist(s[0], s[1]) <= LIE_LOW_SHOW
+            ShowLyingLow(ids[i], s)
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ShowLyingLow(int aiBattle, float[] afState)
+    LyingLowAnchor = SetMarker(LyingLowAnchor)
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    if !LyingLowAnchor || !soldier
+        return
+    endif
+    LyingLowBattle = aiBattle
+    LyingLowX = afState[0]
+    LyingLowY = afState[1]
+    float side = HeadingOf(TickX - LyingLowX, TickY - LyingLowY)  ; on the player's side
+    LyingLowAnchor.SetPosition(LyingLowX + LIE_LOW_DIST * Math.Sin(side), LyingLowY + LIE_LOW_DIST * Math.Cos(side), TickZ)
+    LyingLowAnchor.MoveToNearestNavmeshLocation()
+    int cap = DPLC:Plugin.Battle3DMax()
+    if cap < 4
+        cap = BATTLE3D_MAX
+    endif
+    int count = Math.Ceiling(afState[3])
+    if count > cap
+        count = cap
+    endif
+    LyingLowMen = new Actor[0]
+    ActorValue temper = Game.GetAggressionAV()
+    int k = 0
+    while k < count
+        Actor man = LyingLowAnchor.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(LyingLowAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
+            man.MoveToNearestNavmeshLocation()
+            man.SetValue(temper, 0.0)  ; they keep quiet; StartFighting makes them aggressive again
+            man.StartSneaking()
+            LyingLowMen.Add(man)
+        endif
+        k += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Night raid lying low: battle " + aiBattle + ", " + LyingLowMen.Length + " men")
+EndFunction
+
+; Into the fight: CheckBattle3D starts it this tick and they join it first.
+Function HandOverLyingLow()
+    if !HandOver
+        HandOver = new Actor[0]
+    endif
+    int k = 0
+    while LyingLowMen && k < LyingLowMen.Length
+        if LyingLowMen[k] && !LyingLowMen[k].IsDead()
+            HandOver.Add(LyingLowMen[k])
+        endif
+        k += 1
+    endwhile
+    LyingLowMen = new Actor[0]
+    LyingLowBattle = 0
+EndFunction
+
+Function HideLyingLow()
+    int k = 0
+    while LyingLowMen && k < LyingLowMen.Length
+        if LyingLowMen[k]
+            LyingLowMen[k].Disable()
+            LyingLowMen[k].Delete()
+        endif
+        k += 1
+    endwhile
+    LyingLowMen = new Actor[0]
+    LyingLowBattle = 0
 EndFunction
 
 Function CheckBattle3D()
