@@ -143,30 +143,30 @@ package
          return String(param1);
       }
 
-      // The list rows' own text field: its font has every letter (the confirm line's
-      // embedded only a few, seen in game as boxes).
-      private var rowText:TextField;
-
-      private function RowText() : TextField
-      {
-         if (this.rowText == null)
-         {
-            var entry:CaravanListEntry = new CaravanListEntry();
-            this.rowText = entry.textField != null ? entry.textField : this.Header_tf;
-         }
-         return this.rowText;
-      }
-
-      // A text field in the game's font, like the list rows.
+      // A text field in the game's font. Seen in game 2026-11-13: text fields made
+      // here showed boxes for every letter (they never found the game's font), while
+      // the list rows' fields, laid out in the game's file, show any text. So each
+      // one is a list row's own field, taken out of a fresh row; only its size,
+      // colour and alignment change, never its font.
       private function MakeText(param1:Number, param2:Number, param3:Number, param4:Number, param5:Boolean, param6:Number) : TextField
       {
-         var fmt:TextFormat = this.RowText().getTextFormat();
+         var entry:CaravanListEntry = new CaravanListEntry();
+         var t:TextField = entry.textField;
+         if (t == null)
+         {
+            t = new TextField();
+         }
+         else
+         {
+            entry.removeChild(t);
+         }
+         var fmt:TextFormat = t.defaultTextFormat;
          fmt.size = param6;
          fmt.color = 0xFFFFFF;  // white like the menu's own text; SetColor tints the whole menu
          fmt.align = "left";
-         var t:TextField = new TextField();
-         t.embedFonts = this.RowText().embedFonts;
          t.defaultTextFormat = fmt;
+         t.text = "";
+         t.alpha = 1;
          t.selectable = false;
          t.mouseEnabled = false;
          t.multiline = param5;
