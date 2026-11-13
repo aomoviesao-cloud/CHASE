@@ -1742,6 +1742,19 @@ std::int32_t Battle3DMax(std::monostate) {
     return rt.Loaded() ? rt.Sim().balance().battle3DMax : 12;
 }
 
+// The player's HUD colour (Fallout4Prefs.ini [Interface] iHUDColorR/G/B) as 0xRRGGBB,
+// for the command window; the default Pip-Boy green if unreadable.
+std::int32_t HudColor(std::monostate) {
+    auto read = [](const char* a_name, std::int32_t a_default) {
+        const RE::Setting* s = RE::GetINISetting(a_name);
+        if (!s) return a_default;
+        if (s->GetType() == RE::Setting::SETTING_TYPE::kInt) return std::clamp(s->GetInt(), 0, 255);
+        if (s->GetType() == RE::Setting::SETTING_TYPE::kUInt) return static_cast<std::int32_t>(std::min<std::uint32_t>(s->GetUInt(), 255));
+        return a_default;
+    };
+    return (read("iHUDColorR:Interface", 26) << 16) | (read("iHUDColorG:Interface", 255) << 8) | read("iHUDColorB:Interface", 128);
+}
+
 // The key that opens the command window (balance.json menuKey), 0 none.
 std::int32_t MenuKey(std::monostate) {
     auto& rt = Runtime::Get();
@@ -3218,6 +3231,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MenKilled);
     BIND(GoInNow);
     BIND(MenuKey);
+    BIND(HudColor);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);

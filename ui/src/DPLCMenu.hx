@@ -1,6 +1,6 @@
 package;
 
-import flash.display.MovieClip;
+import flash.display.Shape;
 import flash.display.Sprite;
 import flash.events.Event;
 import flash.events.KeyboardEvent;
@@ -9,8 +9,11 @@ import flash.text.TextField;
 import flash.text.TextFieldAutoSize;
 import flash.text.TextFormat;
 
-// The C.H.A.S.E. command window (Interface/DPLCMenu.swf). It only draws what
-// Papyrus sends (DPLC:Controller.WindowRender) and reports clicks back:
+// The C.H.A.S.E. command window (Interface/DPLCMenu.swf), drawn like the Pip-Boy:
+// one colour (the player's HUD colour), dark screen with faint scan lines, a header
+// bar, lists where the picked row is a solid bar with dark text, thin rules.
+// It only draws what Papyrus sends (DPLC:Controller.WindowRender) and reports clicks:
+//   root1.SetColor(0xRRGGBB)
 //   root1.Show(title, info, t1, a1, s1, t2, a2, s2, t3, a3, s3, buttons)
 //     t = list title ("" hides the list), a = rows, s = selected row (-1 none)
 //   f4se.SendExternalEvent("DPLC_Menu", list, index)
@@ -18,18 +21,21 @@ import flash.text.TextFormat;
 class DPLCMenu extends Sprite {
     static inline var W = 1280.0;
     static inline var H = 720.0;
-    static inline var ROW_H = 26.0;
-    static inline var TOP = 112.0;
-    static inline var ROWS = 18;  // rows shown per list before it scrolls
+    static inline var LEFT = 64.0;
+    static inline var RIGHT = 1216.0;
+    static inline var ROW_H = 27.0;
+    static inline var TOP = 138.0;   // first row
+    static inline var ROWS = 17;     // rows shown per list before it scrolls
+    static inline var BAR_Y = 640.0; // the command bar
     static inline var FONT = "$MAIN_Font";
-    static inline var TEXT = 0xC8FFC8;
-    static inline var DIM = 0x6FA06F;
-    static inline var PANEL = 0x0A140A;
-    static inline var PICK = 0x1F5A1F;
-    static inline var HOVER = 0x143A14;
+    static inline var FONT_BOLD = "$MAIN_Font_Bold";
+    static inline var INK = 0x000000;  // text on a solid bar
 
     static var inst:DPLCMenu;
 
+    var hud = 0x1AFF80;  // vanilla Pip-Boy green until SetColor
+    var dim = 0x0E8C46;
+    var backdrop:Shape;
     var title:TextField;
     var info:TextField;
     var lists:Array<Sprite> = [];
@@ -37,10 +43,11 @@ class DPLCMenu extends Sprite {
     var listPick:Array<Int> = [-1, -1, -1];
     var listTop:Array<Int> = [0, 0, 0];
     var listTitles:Array<String> = ["", "", ""];
+    var lastButtons:Array<Dynamic> = [];
     var buttons:Sprite;
-    // x and width of the three lists and the info panel
-    var colX:Array<Float> = [40.0, 250.0, 600.0];
-    var colW:Array<Float> = [200.0, 340.0, 240.0];
+    var colX:Array<Float> = [LEFT, 268.0, 604.0];
+    var colW:Array<Float> = [180.0, 312.0, 220.0];
+    static inline var INFO_X = 862.0;
 
     static function main() {
         start();
@@ -50,25 +57,17 @@ class DPLCMenu extends Sprite {
         inst = new DPLCMenu();
         var root:Dynamic = flash.Lib.current;
         root.addChild(inst);
-        // Papyrus calls root1.Show(...) (UI.Invoke): flash.Boot.Show -> showNow.
-        // Seen in a Flash player 2026-11-13: setting root.Show on the sealed root
-        // threw and stopped everything (in game: only a cursor).
-        // Seen 2026-11-13: in the game nothing was drawn (only the cursor): the boot
-        // waited for an added-to-stage that never came. Built with -D dontWaitStage
-        // now, and "ready" goes on the first frame, which always comes.
+        // Papyrus calls root1.Show / root1.SetColor (UI.Invoke): flash.Boot forwards
+        // them here. Setting a property on the sealed root throws, so they are real
+        // methods there. "ready" goes on the first frame, which always comes.
         inst.addEventListener(Event.ENTER_FRAME, inst.ready);
     }
 
     function new() {
         super();
-        graphics.beginFill(0x000000, 0.55);
-        graphics.drawRect(0, 0, W, H);
-        graphics.endFill();
-        graphics.beginFill(PANEL, 0.92);
-        graphics.lineStyle(2, DIM, 1.0);
-        graphics.drawRect(24, 24, W - 48, H - 48);
-        graphics.endFill();
-        title = text(40, 36, W - 80, 30, 26, TEXT, false);
+        backdrop = new Shape();
+        addChild(backdrop);
+        title = text(LEFT, 44, RIGHT - LEFT, 40, 30, false, true);
         addChild(title);
         for (i in 0...3) {
             var s = new Sprite();
@@ -79,11 +78,12 @@ class DPLCMenu extends Sprite {
             lists.push(s);
             addChild(s);
         }
-        info = text(870, TOP, W - 870 - 44, H - TOP - 120, 17, TEXT, true);
+        info = text(INFO_X + 24, TOP - 4, RIGHT - INFO_X - 24, BAR_Y - TOP - 16, 19, true, false);
         addChild(info);
         buttons = new Sprite();
-        buttons.y = H - 84;
+        buttons.y = BAR_Y + 18;
         addChild(buttons);
+        paintBackdrop();
     }
 
     function ready(e:Event) {
@@ -93,8 +93,8 @@ class DPLCMenu extends Sprite {
         else root.addEventListener(KeyboardEvent.KEY_DOWN, key);
         send(-1, 0);
         #if demo  // a browser preview (Ruffle) with made-up rows: -D demo
-        show("C.H.A.S.E. ORDERS  -  reserve 21 Minutemen",
-            "Assault: Back Street Apparel\n\nPlan: Flank\nSplit up, hit their side. Learned fast.\n\nTroops: 10 Minutemen\nCommander: none\n\nWin chance: about 84 percent",
+        show("C.H.A.S.E. Orders",
+            "ASSAULT: BACK STREET APPAREL\n\nPlan: Flank\nSplit up, hit their side. Learned fast.\n\nTroops: 10 Minutemen\nReserve: 21\nCommander: none\n\nWin chance: about 84 percent",
             "Order", ["Assault", "Raid", "Liberate", "Enemy post", "Feint"], 0,
             "Target", [for (i in 0...30) "Sector number " + i], 3,
             "Plan", ["Frontal assault", "Flank", "Encircle", "Night raid", "Siege", "Barrage", "Feigned retreat"], 1,
@@ -112,24 +112,53 @@ class DPLCMenu extends Sprite {
         if (root.hasOwnProperty("f4se")) root.f4se.SendExternalEvent("DPLC_Menu", list, index);
     }
 
-    function text(x:Float, y:Float, w:Float, h:Float, size:Int, color:Int, multi:Bool):TextField {
-        var t = new TextField();
-        #if demo
-        t.defaultTextFormat = new TextFormat("_sans", size, color);
-        #else
-        t.embedFonts = true;  // the game's font library ("$MAIN_Font", fontconfig.txt)
-        t.defaultTextFormat = new TextFormat(FONT, size, color);
-        #end
-        t.selectable = false;
-        t.mouseEnabled = false;
-        t.multiline = multi;
-        t.wordWrap = multi;
-        t.x = x;
-        t.y = y;
-        t.width = w;
-        t.height = h;
-        return t;
+    // ---- colour
+
+    public static function setColorNow(c:Float) {
+        if (inst != null) inst.setColor(Std.int(c));
     }
+
+    function setColor(c:Int) {
+        hud = c & 0xFFFFFF;
+        var r = (hud >> 16) & 0xFF, g = (hud >> 8) & 0xFF, b = hud & 0xFF;
+        dim = (Std.int(r * 0.55) << 16) | (Std.int(g * 0.55) << 8) | Std.int(b * 0.55);
+        title.textColor = hud;
+        info.textColor = hud;
+        paintBackdrop();
+        for (i in 0...3) drawList(i);
+        drawButtons(lastButtons);
+    }
+
+    // Dark screen, faint scan lines, the header rule with its end ticks, the rule over
+    // the command bar and the line between the lists and the info panel.
+    function paintBackdrop() {
+        var g = backdrop.graphics;
+        g.clear();
+        g.beginFill(0x000000, 0.86);
+        g.drawRect(0, 0, W, H);
+        g.endFill();
+        var y = 0.0;
+        while (y < H) {
+            g.lineStyle(1, hud, 0.045);
+            g.moveTo(0, y);
+            g.lineTo(W, y);
+            y += 3;
+        }
+        g.lineStyle(2, hud, 1.0);
+        g.moveTo(LEFT, 92);
+        g.lineTo(RIGHT, 92);
+        g.moveTo(LEFT, 92);
+        g.lineTo(LEFT, 100);
+        g.moveTo(RIGHT, 92);
+        g.lineTo(RIGHT, 100);
+        g.moveTo(LEFT, BAR_Y);
+        g.lineTo(RIGHT, BAR_Y);
+        g.lineStyle(1, dim, 1.0);
+        g.moveTo(INFO_X, TOP - 34);
+        g.lineTo(INFO_X, BAR_Y - 14);
+    }
+
+    // ---- content
 
     public static function showNow(t:String, inf:String, t1:String, a1:Array<Dynamic>, s1:Float, t2:String, a2:Array<Dynamic>, s2:Float,
             t3:String, a3:Array<Dynamic>, s3:Float, btns:Array<Dynamic>) {
@@ -138,7 +167,7 @@ class DPLCMenu extends Sprite {
 
     public function show(t:String, inf:String, t1:String, a1:Array<Dynamic>, s1:Float, t2:String, a2:Array<Dynamic>, s2:Float,
             t3:String, a3:Array<Dynamic>, s3:Float, btns:Array<Dynamic>) {
-        title.text = t == null ? "" : t;
+        title.text = t == null ? "" : t.toUpperCase();
         info.text = inf == null ? "" : inf;
         var ts = [t1, t2, t3];
         var rowSets = [a1, a2, a3];
@@ -155,7 +184,27 @@ class DPLCMenu extends Sprite {
                 listTop[i] = Std.int(Math.max(0, Math.min(listPick[i] - 2, rows.length - ROWS)));
             drawList(i);
         }
-        drawButtons(btns);
+        lastButtons = btns == null ? [] : btns;
+        drawButtons(lastButtons);
+    }
+
+    function text(x:Float, y:Float, w:Float, h:Float, size:Int, multi:Bool, bold:Bool):TextField {
+        var t = new TextField();
+        #if demo
+        t.defaultTextFormat = new TextFormat("_sans", size, hud, bold);
+        #else
+        t.embedFonts = true;  // the game's font library ("$MAIN_Font", fontconfig.txt)
+        t.defaultTextFormat = new TextFormat(bold ? FONT_BOLD : FONT, size, hud);
+        #end
+        t.selectable = false;
+        t.mouseEnabled = false;
+        t.multiline = multi;
+        t.wordWrap = multi;
+        t.x = x;
+        t.y = y;
+        t.width = w;
+        t.height = h;
+        return t;
     }
 
     function drawList(i:Int) {
@@ -163,8 +212,15 @@ class DPLCMenu extends Sprite {
         clear(s);
         if (listTitles[i] == "") return;
         var w = colW[i];
-        s.addChild(text(0, -30, w, 26, 19, DIM, false));
-        cast(s.getChildAt(0), TextField).text = listTitles[i].toUpperCase();
+        var head = text(0, -34, w, 26, 18, false, true);
+        head.text = listTitles[i].toUpperCase();
+        head.textColor = dim;
+        s.addChild(head);
+        var rule = new Shape();
+        rule.graphics.lineStyle(1, dim, 1.0);
+        rule.graphics.moveTo(0, -8);
+        rule.graphics.lineTo(w, -8);
+        s.addChild(rule);
         var rows = listRows[i];
         var top = listTop[i];
         var shown = Std.int(Math.min(ROWS, rows.length - top));
@@ -172,10 +228,13 @@ class DPLCMenu extends Sprite {
             var idx = top + k;
             s.addChild(row(rows[idx], w, k * ROW_H, idx == listPick[i], function() send(i + 1, idx)));
         }
-        if (top > 0)
-            s.addChild(row("  ...more above", w, -ROW_H * 0.0 - 4 + ROWS * ROW_H + 4, false, function() scroll(i, -ROWS + 2)));
+        var y = shown * ROW_H + 4;
+        if (top > 0) {
+            s.addChild(row("▲  more", w, y, false, function() scroll(i, -ROWS + 2), true));
+            y += ROW_H;
+        }
         if (top + ROWS < rows.length)
-            s.addChild(row("  ...more below", w, ROWS * ROW_H + 4 + (top > 0 ? ROW_H : 0), false, function() scroll(i, ROWS - 2)));
+            s.addChild(row("▼  more", w, y, false, function() scroll(i, ROWS - 2), true));
     }
 
     static function clear(s:Sprite) {
@@ -188,56 +247,71 @@ class DPLCMenu extends Sprite {
         drawList(i);
     }
 
-    function row(label:String, w:Float, y:Float, picked:Bool, click:Void->Void):Sprite {
+    // A row: plain text; picked = a solid bar in the HUD colour with dark text;
+    // under the mouse = a faint bar.
+    function row(label:String, w:Float, y:Float, picked:Bool, click:Void->Void, faint:Bool = false):Sprite {
         var r = new Sprite();
         r.y = y;
-        var fill = picked ? PICK : PANEL;
-        paint(r, w, ROW_H - 2, fill, picked ? TEXT : 0x000000, picked ? 1.0 : 0.0);
-        var t = text(8, 2, w - 12, ROW_H - 4, 17, picked ? 0xFFFFFF : TEXT, false);
+        var t = text(10, 2, w - 14, ROW_H - 2, 19, false, false);
         t.text = label;
+        var rest = function() {
+            bar(r, w, ROW_H - 3, hud, picked ? 1.0 : 0.0);
+            t.textColor = picked ? INK : (faint ? dim : hud);
+        };
+        rest();
         r.addChild(t);
         r.buttonMode = true;
-        r.addEventListener(MouseEvent.ROLL_OVER, function(e) if (!picked) paint(r, w, ROW_H - 2, HOVER, DIM, 1.0));
-        r.addEventListener(MouseEvent.ROLL_OUT, function(e) if (!picked) paint(r, w, ROW_H - 2, PANEL, 0x000000, 0.0));
+        r.addEventListener(MouseEvent.ROLL_OVER, function(e) if (!picked) bar(r, w, ROW_H - 3, hud, 0.22));
+        r.addEventListener(MouseEvent.ROLL_OUT, function(e) rest());
         r.addEventListener(MouseEvent.CLICK, function(e) click());
         return r;
     }
 
-    function paint(s:Sprite, w:Float, h:Float, fill:Int, line:Int, lineAlpha:Float) {
+    function bar(s:Sprite, w:Float, h:Float, color:Int, alpha:Float) {
         s.graphics.clear();
-        s.graphics.lineStyle(1, line, lineAlpha);
-        s.graphics.beginFill(fill, 1.0);
+        s.graphics.beginFill(color, alpha < 0.01 ? 0.001 : alpha);  // a fill always, so the mouse finds it
         s.graphics.drawRect(0, 0, w, h);
         s.graphics.endFill();
     }
 
+    // The command bar: words in a row like the game's own button hints; the main
+    // command (upper case, e.g. SEND ORDER) framed; under the mouse a solid bar.
     function drawButtons(btns:Array<Dynamic>) {
         clear(buttons);
         if (btns == null) return;
-        var x = 40.0;
-        var y = 0.0;
+        var x = LEFT;
         for (k in 0...btns.length) {
             var label = Std.string(btns[k]);
-            var t = text(12, 8, 400, 28, 19, TEXT, false);
+            var main = label == label.toUpperCase() && label.length > 1;
+            var t = text(12, 5, 400, 28, 20, false, main);
             t.autoSize = TextFieldAutoSize.LEFT;
-            t.text = label;
-            var bw = Math.max(96.0, t.textWidth + 28);
-            if (x + bw > W - 40) {
-                x = 40.0;
-                y -= 46;
-            }
+            t.text = label.toUpperCase();
+            var bw = t.textWidth + 26;
             var b = new Sprite();
             b.x = x;
-            b.y = y;
-            paint(b, bw, 38, HOVER, DIM, 1.0);
+            var rest = function() {
+                b.graphics.clear();
+                b.graphics.beginFill(hud, 0.001);
+                if (main) b.graphics.lineStyle(2, hud, 1.0);
+                b.graphics.drawRect(0, 0, bw, 36);
+                b.graphics.endFill();
+                t.textColor = hud;
+            };
+            rest();
             b.addChild(t);
             b.buttonMode = true;
             var idx = k;
-            b.addEventListener(MouseEvent.ROLL_OVER, function(e) paint(b, bw, 38, PICK, TEXT, 1.0));
-            b.addEventListener(MouseEvent.ROLL_OUT, function(e) paint(b, bw, 38, HOVER, DIM, 1.0));
+            b.addEventListener(MouseEvent.ROLL_OVER, function(e) {
+                b.graphics.clear();
+                b.graphics.beginFill(hud, 1.0);
+                b.graphics.drawRect(0, 0, bw, 36);
+                b.graphics.endFill();
+                t.textColor = INK;
+            });
+            b.addEventListener(MouseEvent.ROLL_OUT, function(e) rest());
             b.addEventListener(MouseEvent.CLICK, function(e) send(0, idx));
             buttons.addChild(b);
-            x += bw + 10;
+            x += bw + 14;
         }
     }
 }

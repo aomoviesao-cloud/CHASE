@@ -4276,6 +4276,9 @@ Function OnDplcMenu(float afList, float afIndex)  ; F4SE external event (a funct
     if list == -1
         WindowReady = true
         DPLC:Plugin.NoteDiagnostic("Command window ready")
+        Var[] color = new Var[1]
+        color[0] = DPLC:Plugin.HudColor() as float  ; the player's HUD colour, like the Pip-Boy
+        UI.Invoke(WINDOW_MENU, "root1.SetColor", color)
     elseif list == -2
         CloseWindow()
         return
@@ -4363,7 +4366,7 @@ Function RenderOrder()
     b.Add("Clear marker")
     b.Add("Battles")
     b.Add("Close")
-    string title = "C.H.A.S.E. ORDERS  -  reserve " + (DPLC:Plugin.Manpower() as int) + " Minutemen"
+    string title = "C.H.A.S.E. Orders"
     WindowShow(title, OrderInfo(), "Order", OrderKindNames(), OrderKind, "Target", targets, pick, "Plan", plans, planIds.Find(OrderPlan), b)
 EndFunction
 
@@ -4389,7 +4392,7 @@ string Function OrderInfo()
         endif
         text += guns + "\n"
     endif
-    text += "\nTroops: " + (OrderTroopCount() as int) + " Minutemen\n"
+    text += "\nTroops: " + (OrderTroopCount() as int) + " Minutemen\nReserve: " + (DPLC:Plugin.Manpower() as int) + "\n"
     text += "Commander: " + CommanderName() + "\n"
     if target != ""
         string problem = DPLC:Plugin.OrderProblem(OrderKind, target, OrderTroopCount(), 0.0, OrderPlan)
@@ -4459,7 +4462,7 @@ Function RenderBattles()
             info += "Enemy help on its way: " + (relief as int) + " men\n"
         endif
         info += "\nNew plan: " + DPLC:Plugin.PlanName(OrderBattlePlan) + "\n" + DPLC:Plugin.PlanBlurb(OrderBattlePlan) + "\n"
-        info += "\nCommander: " + CommanderName()
+        info += "\nCommander: " + CommanderName() + "\nReserve: " + (DPLC:Plugin.Manpower() as int) + " Minutemen"
     endif
     if WindowNote != ""
         info += "\n\n" + WindowNote
@@ -4475,14 +4478,14 @@ Function RenderBattles()
         planTitle = "New plan"
     endif
     string[] b = new string[0]
-    b.Add("Send plan")
+    b.Add("SEND PLAN")
     b.Add("Reinforce +5")
     b.Add("Commander")
     b.Add("Retreat")
     b.Add("Orders")
     b.Add("Close")
     string[] empty = new string[0]
-    string title = "C.H.A.S.E. BATTLES  -  reserve " + (DPLC:Plugin.Manpower() as int) + " Minutemen"
+    string title = "C.H.A.S.E. Battles"
     WindowShow(title, info, listTitle, rows, pick, planTitle, plans, OrderBattlePlan, "", empty, -1, b)
 EndFunction
 

@@ -189,6 +189,7 @@ bool Function ResolveBattle3D(int aiBattle, float afOursLost, float afEnemyLost,
 bool Function Battle3DLosses(int aiBattle, float afOursLost, float afEnemyLost) global native  ; the dead since the last call, shown at once
 int Function MenKilled(float afX, float afY, float afMen) global native  ; ours killed after a fight: the garrison there, else the pool
 bool Function GoInNow(int aiBattle) global native  ; a night raid lying low goes in now (the player opened fire)
+int Function HudColor() global native  ; the player's HUD colour 0xRRGGBB (Fallout4Prefs.ini)
 int Function MenuKey() global native  ; balance.json menuKey: the key that opens the command window, 0 none
 float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; 0..1, -1 refused
 int Function EffectiveOrderPlan(int aiKind, string asTarget, int aiPlan) global native  ; Barrage with no guns ready -> Frontal

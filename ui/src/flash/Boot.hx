@@ -67,6 +67,10 @@ class Boot extends flash.display.MovieClip {
 		DPLCMenu.showNow(t, inf, t1, a1, s1, t2, a2, s2, t3, a3, s3, btns);
 	}
 
+	public function SetColor(c:Float):Void {  // DPLC: root1.SetColor(0xRRGGBB)
+		DPLCMenu.setColorNow(c);
+	}
+
 	static var tf:flash.text.TextField;
 	static var lines:Array<String>;
 	static var lastError:flash.errors.Error;
