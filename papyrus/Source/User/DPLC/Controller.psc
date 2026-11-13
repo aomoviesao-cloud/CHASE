@@ -4161,7 +4161,8 @@ EndFunction
 ; ---------------------------------------------------------------- command window (2026-11-13)
 ; A player found the holotape confusing everywhere: every item popped a message box,
 ; targets and plans were cycled one at a time. The command window (Interface/
-; DPLCMenu.swf, ui/src/DPLCMenu.hx) shows everything at once: order kinds, every
+; DPLCMenu.swf: the game's own supply line menu with ui/vanilla's class, so its
+; lists, fonts and button bar are the game's) shows everything at once: order kinds, every
 ; target and the plans that suit as lists to click, troops, the forecast and Send;
 ; a Battles page with the battles, a new plan, reinforce and retreat. The SWF only
 ; draws what WindowRender sends and reports clicks (external event DPLC_Menu).
@@ -4358,14 +4359,14 @@ Function RenderOrder()
         pick = OrderIndex
     endif
     string[] b = new string[0]
-    b.Add("Troops -5")
-    b.Add("Troops +5")
-    b.Add("All troops")
-    b.Add("Commander")
-    b.Add("SEND ORDER")
-    b.Add("Clear marker")
-    b.Add("Battles")
-    b.Add("Close")
+    b.Add("Q|Troops -5")
+    b.Add("E|Troops +5")
+    b.Add("R|All troops")
+    b.Add("C|Commander")
+    b.Add("Enter|Send order")
+    b.Add("X|Clear marker")
+    b.Add("B|Battles")
+    b.Add("Tab|Close")
     string title = "C.H.A.S.E. Orders"
     WindowShow(title, OrderInfo(), "Order", OrderKindNames(), OrderKind, "Target", targets, pick, "Plan", plans, planIds.Find(OrderPlan), b)
 EndFunction
@@ -4402,9 +4403,9 @@ string Function OrderInfo()
         elseif chance < 0.0
             text += "\nRefused: no troops, or it is already under way."
         else
-            text += "\nWin chance: about " + ((chance * 100.0) as int) + " percent"
+            text += "\nWin chance: " + ((chance * 100.0) as int) + "%"
             if chance < LOW_CHANCE
-                text += "\nWARNING: likely to fail."
+                text += "\nLikely to fail."
             endif
             text += RaidHint(target)
         endif
@@ -4478,12 +4479,12 @@ Function RenderBattles()
         planTitle = "New plan"
     endif
     string[] b = new string[0]
-    b.Add("SEND PLAN")
-    b.Add("Reinforce +5")
-    b.Add("Commander")
-    b.Add("Retreat")
-    b.Add("Orders")
-    b.Add("Close")
+    b.Add("Enter|Send plan")
+    b.Add("E|Reinforce +5")
+    b.Add("C|Commander")
+    b.Add("R|Retreat")
+    b.Add("B|Orders")
+    b.Add("Tab|Close")
     string[] empty = new string[0]
     string title = "C.H.A.S.E. Battles"
     WindowShow(title, info, listTitle, rows, pick, planTitle, plans, OrderBattlePlan, "", empty, -1, b)

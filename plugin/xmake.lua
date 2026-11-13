@@ -163,30 +163,42 @@ task("dplc-papyrus")
         cprint("${bright green}compiled${clear} -> %s", out)
     end)
 
--- `xmake dplc-ui --haxe="<haxe folder>"` (or set HAXEPATH): builds the command
--- window ui/src/DPLCMenu.hx into out/ui/DPLCMenu.swf (Flash 10, AS3, as Scaleform
--- loads it; installed to Data/Interface by dplc-package).
+-- `xmake dplc-ui --game="<Fallout 4 folder>" --ffdec="<JPEXS FFDec folder>"` (or
+-- XSE_FO4_GAME_PATH / FFDEC_PATH): builds the command window on the game's own
+-- Workshop supply line menu. Takes Interface/Workshop_CaravanMenu.swf out of
+-- "Fallout4 - Interface.ba2" with the Creation Kit's Archive2 (into out/vanilla-ui,
+-- never into git), compiles ui/vanilla/scripts/Workshop_CaravanMenu.as into it with
+-- FFDec and writes out/ui/DPLCMenu.swf (installed to Data/Interface by dplc-package).
 task("dplc-ui")
     set_menu({
         usage = "xmake dplc-ui [options]",
-        description = "Build the DPLC command window (Haxe -> SWF).",
+        description = "Build the DPLC command window from the game's supply line menu.",
         options = {
-            { nil, "haxe", "kv", nil, "Haxe install folder (default: HAXEPATH)." }
+            { "g", "game", "kv", nil, "Fallout 4 install folder (default: XSE_FO4_GAME_PATH)." },
+            { nil, "ffdec", "kv", nil, "JPEXS FFDec folder (default: FFDEC_PATH)." }
         }
     })
     on_run(function()
         import("core.base.option")
-        local haxe = option.get("haxe") or os.getenv("HAXEPATH")
-        if not haxe then
-            raise("Pass --haxe=\"<Haxe folder>\" or set HAXEPATH.")
+        local game = option.get("game") or os.getenv("XSE_FO4_GAME_PATH")
+        local ffdec = option.get("ffdec") or os.getenv("FFDEC_PATH")
+        if not game or not ffdec then
+            raise("Pass --game=\"<Fallout 4 folder>\" and --ffdec=\"<FFDec folder>\".")
         end
         local repo = path.directory(os.projectdir())
+        local vanilla = path.join(repo, "out", "vanilla-ui")
+        local base = path.join(vanilla, "Interface", "Workshop_CaravanMenu.swf")
+        if not os.isfile(base) then
+            local archive2 = path.join(game, "Tools", "Archive2", "Archive2.exe")
+            if not os.isfile(archive2) then
+                raise("%s not found. Install the Fallout 4 Creation Kit.", archive2)
+            end
+            os.mkdir(vanilla)
+            os.execv(archive2, { path.join(game, "Data", "Fallout4 - Interface.ba2"), "-extract=" .. vanilla, "-quiet" })
+        end
         local out = path.join(repo, "out", "ui")
         os.mkdir(out)
-        os.execv(path.join(haxe, "haxe.exe"), {
-            "-cp", path.join(repo, "ui", "src"), "-main", "DPLCMenu",
-            "-swf", path.join(out, "DPLCMenu.swf"), "-swf-version", "10",
-            "-D", "swf-header=1280:720:30:000000", "-D", "no-traces", "-D", "dontWaitStage"
-        }, { envs = { HAXE_STD_PATH = path.join(haxe, "std") } })
+        os.execv("java", { "-jar", path.join(ffdec, "ffdec-cli.jar"), "-importScript", base,
+                           path.join(out, "DPLCMenu.swf"), path.join(repo, "ui", "vanilla") })
         cprint("${bright green}built${clear} -> %s", path.join(out, "DPLCMenu.swf"))
     end)
