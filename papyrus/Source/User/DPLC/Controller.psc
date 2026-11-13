@@ -4187,6 +4187,7 @@ Function WindowSetup()
         UI.RegisterCustomMenu(WINDOW_MENU, WINDOW_MENU, "root1", data)
     endif
     RegisterForExternalEvent("DPLC_Menu", "OnDplcMenu")
+    RegisterForExternalEvent("DPLC_MenuError", "OnDplcMenuError")
     if WindowKey > 0
         UnregisterForKey(WindowKey)
     endif
@@ -4234,6 +4235,10 @@ Function OpenWindow(int aiScreen)
     if !WindowReady
         WindowFailed()
     endif
+EndFunction
+
+Function OnDplcMenuError(string asError)  ; the window's own error at start (F4SE external event)
+    DPLC:Plugin.NoteDiagnostic("Command window error: " + asError)
 EndFunction
 
 Function WindowFailed()

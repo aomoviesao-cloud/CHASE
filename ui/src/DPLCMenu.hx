@@ -19,7 +19,7 @@ class DPLCMenu extends Sprite {
     static inline var W = 1280.0;
     static inline var H = 720.0;
     static inline var ROW_H = 26.0;
-    static inline var TOP = 96.0;
+    static inline var TOP = 112.0;
     static inline var ROWS = 18;  // rows shown per list before it scrolls
     static inline var FONT = "$MAIN_Font";
     static inline var TEXT = 0xC8FFC8;
@@ -43,11 +43,16 @@ class DPLCMenu extends Sprite {
     var colW:Array<Float> = [200.0, 340.0, 240.0];
 
     static function main() {
+        start();
+    }
+
+    static function start() {
         inst = new DPLCMenu();
         var root:Dynamic = flash.Lib.current;
         root.addChild(inst);
-        // Papyrus calls root1.Show(...) (UI.Invoke); root1 is this movie's root
-        root.Show = inst.show;
+        // Papyrus calls root1.Show(...) (UI.Invoke): flash.Boot.Show -> showNow.
+        // Seen in a Flash player 2026-11-13: setting root.Show on the sealed root
+        // threw and stopped everything (in game: only a cursor).
         // Seen 2026-11-13: in the game nothing was drawn (only the cursor): the boot
         // waited for an added-to-stage that never came. Built with -D dontWaitStage
         // now, and "ready" goes on the first frame, which always comes.
@@ -87,6 +92,14 @@ class DPLCMenu extends Sprite {
         if (root.stage != null) root.stage.addEventListener(KeyboardEvent.KEY_DOWN, key);
         else root.addEventListener(KeyboardEvent.KEY_DOWN, key);
         send(-1, 0);
+        #if demo  // a browser preview (Ruffle) with made-up rows: -D demo
+        show("C.H.A.S.E. ORDERS  -  reserve 21 Minutemen",
+            "Assault: Back Street Apparel\n\nPlan: Flank\nSplit up, hit their side. Learned fast.\n\nTroops: 10 Minutemen\nCommander: none\n\nWin chance: about 84 percent",
+            "Order", ["Assault", "Raid", "Liberate", "Enemy post", "Feint"], 0,
+            "Target", [for (i in 0...30) "Sector number " + i], 3,
+            "Plan", ["Frontal assault", "Flank", "Encircle", "Night raid", "Siege", "Barrage", "Feigned retreat"], 1,
+            ["Troops -5", "Troops +5", "All troops", "Commander", "SEND ORDER", "Clear marker", "Battles", "Close"]);
+        #end
     }
 
     function key(e:KeyboardEvent) {
@@ -94,14 +107,19 @@ class DPLCMenu extends Sprite {
     }
 
     function send(list:Int, index:Int) {
+        // F4SE puts "f4se" on the root; reading a missing property of the sealed root throws
         var root:Dynamic = flash.Lib.current;
-        if (root.f4se != null) root.f4se.SendExternalEvent("DPLC_Menu", list, index);
+        if (root.hasOwnProperty("f4se")) root.f4se.SendExternalEvent("DPLC_Menu", list, index);
     }
 
     function text(x:Float, y:Float, w:Float, h:Float, size:Int, color:Int, multi:Bool):TextField {
         var t = new TextField();
-        t.embedFonts = true;
+        #if demo
+        t.defaultTextFormat = new TextFormat("_sans", size, color);
+        #else
+        t.embedFonts = true;  // the game's font library ("$MAIN_Font", fontconfig.txt)
         t.defaultTextFormat = new TextFormat(FONT, size, color);
+        #end
         t.selectable = false;
         t.mouseEnabled = false;
         t.multiline = multi;
@@ -111,6 +129,11 @@ class DPLCMenu extends Sprite {
         t.width = w;
         t.height = h;
         return t;
+    }
+
+    public static function showNow(t:String, inf:String, t1:String, a1:Array<Dynamic>, s1:Float, t2:String, a2:Array<Dynamic>, s2:Float,
+            t3:String, a3:Array<Dynamic>, s3:Float, btns:Array<Dynamic>) {
+        if (inst != null) inst.show(t, inf, t1, a1, s1, t2, a2, s2, t3, a3, s3, btns);
     }
 
     public function show(t:String, inf:String, t1:String, a1:Array<Dynamic>, s1:Float, t2:String, a2:Array<Dynamic>, s2:Float,
