@@ -146,7 +146,14 @@ void LogisticsSim::updateZoneActivity() {
         }
         const bool peaceful = std::any_of(peaceful_.begin(), peaceful_.end(),
                                           [&](const std::string& f) { return sameId(f, z.faction); });
-        if (skip || z.vacant || peaceful) {
+        // Seen 2026-11-13: Croup Manor (ghouls) and Spectacle Island (mirelurks) stayed
+        // enemy sectors after the player cleared them and took the workshop. A sector on
+        // the Location of a settlement we own is gone while we own it.
+        const bool ourSettlement =
+            !z.location.empty() && std::any_of(ownedSettlements_.begin(), ownedSettlements_.end(), [&](NodeIndex n) {
+                return n < graph_.nodeCount() && sameId(graph_.node(n).location, z.location);
+            });
+        if (skip || z.vacant || peaceful || ourSettlement) {
             a = 0.0;
         } else if (sameId(z.faction, "synths")) {
             // The Institute's synths in the field: hostile until the player sides with
@@ -2133,6 +2140,7 @@ void LogisticsSim::setOwnedSettlements(const std::vector<std::string>& nodeIds) 
         const NodeIndex n = graph_.find(id);
         if (n != kInvalidNode) ownedSettlements_.push_back(n);
     }
+    updateZoneActivity();  // sectors on our settlements' ground
 }
 
 double LogisticsSim::supplyAt(Vec2 p) const {

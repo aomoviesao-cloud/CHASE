@@ -1627,12 +1627,16 @@ EndFunction
 
 ; The plan's timed phases, each tick of the 3D battle. True if it settled the battle.
 bool Function RunPlan3D(Actor akPlayer)
-    if Enemy3D.Length > 0 && AliveIn(Enemy3D) == 0
-        return false  ; seen 2026-11-12: a feint fell back after the ghouls were all dead
-    endif
     float since = Utility.GetCurrentRealTime() - Battle3DStartTime
     if since < 0.0
         since = 1000.0
+    endif
+    ; Seen 2026-11-13 (Back Street Apparel): three raiders all died between two ticks
+    ; (5 s), so the pull-out never came; the battle counted as won and our men went on
+    ; killing the game's own raiders. A hit and run now pulls out even then.
+    bool hitRunDone = Battle3DPlan == PLAN_HITRUN && Battle3DPhase == 0 && (since > HITRUN_TIME || DeadIn(Enemy3D) * 3 >= Enemy3D.Length)
+    if !hitRunDone && Enemy3D.Length > 0 && AliveIn(Enemy3D) == 0
+        return false  ; seen 2026-11-12: a feint fell back after the ghouls were all dead
     endif
     if Battle3DPlan == PLAN_BARRAGE && Battle3DPhase == 0
         ; A smoke round marks the target, then one shell a tick on their positions
@@ -1687,7 +1691,7 @@ bool Function RunPlan3D(Actor akPlayer)
                 Debug.Notification("The ambush springs!")
             endif
         endif
-    elseif Battle3DPlan == PLAN_HITRUN && Battle3DPhase == 0 && (since > HITRUN_TIME || DeadIn(Enemy3D) * 3 >= Enemy3D.Length)
+    elseif hitRunDone
         ; Seen in game 2026-11-08: Hit and Run fought to the last man. Now it pulls out.
         Battle3DPhase = 1
         float oursLost = Battle3DOurs * (DeadIn(Our3D) as float / Our3D.Length as float)

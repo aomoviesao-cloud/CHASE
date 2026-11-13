@@ -2803,6 +2803,29 @@ TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
     CHECK_NEAR(held.manpower(), 7.0, 1e-9);
 }
 
+TEST(sector_on_our_settlement_is_gone_while_we_own_it) {
+    RoadGraph g;
+    g.addNode({"manor", "Croup Manor", NodeKind::Settlement, {0, 0}, 0.0, "", "", "Fallout4.esm|0x0003C0FE"});
+    g.addNode({"x", "X", NodeKind::Junction, {20000, 0}, 0.0, "", ""});
+    g.addEdge("manor", "x", RoadKind::Street);
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 51);
+    InfluenceZone z = raiderZone();
+    z.id = "croup_manor";
+    z.faction = "ghouls";
+    z.center = {0, 0};
+    z.location = "fallout4.esm|0x0003c0fe";
+    sim.threat().zones().push_back(z);
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({});
+    CHECK(sim.threat().zones()[0].activity > 0.0);
+    sim.setOwnedSettlements({"manor"});
+    CHECK(sim.threat().zones()[0].activity == 0.0);
+    sim.setOwnedSettlements({});
+    CHECK(sim.threat().zones()[0].activity > 0.0);
+}
+
 TEST(marked_road_heading_turns_the_checkpoint_set) {
     // A heading marked in game wins over the straight line to the next node.
     const std::string roads = R"({"nodes": [
