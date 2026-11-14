@@ -734,7 +734,9 @@ package
             if (cls != null)
             {
                this.mapState |= 2;
-               this.mapBmp = new cls(0, 0) as BitmapData;
+               // the real size, as the game's own linked bitmaps do (seen in game
+               // 2026-11-14: (0, 0) gave an empty bitmap)
+               this.mapBmp = new cls(TEX, TEX) as BitmapData;
                this.mapPicW = this.mapBmp == null ? -1 : this.mapBmp.width;
                if (this.mapPicW < 16)
                {
@@ -1598,6 +1600,11 @@ package
          {
             param1.beginFill(param3, param4);
          }
+         // Seen in game 2026-11-14: Scaleform ignores the moveTo above for the fill and
+         // starts it at the shape's corner, so the first line went from the corner to
+         // the second point (a thin wedge). Going to the first point first makes that
+         // line and the fill's closing line back to the corner the same, adding nothing.
+         param1.lineTo(a[0], a[1]);
          var i:int = 0;
          while (i < param2.length)
          {

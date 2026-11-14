@@ -2,13 +2,14 @@
 
 usage: swf_embed.py <in.swf> <out.swf> <image> <ClassName>
 
-Adds, before the first frame ends: DefineBitsLossless (the picture in 256 colours,
-zlib-packed; seen in game 2026-11-14: a JPEG came out 0 x 0 in the game's Scaleform,
-which has no JPEG decoder), a small DoABC with
-`public class <ClassName> extends flash.display.BitmapData` (constructor (w, h) that
-calls super(w, h)) and a SymbolClass entry linking the two. ActionScript then gets the
-picture with `new <ClassName>(0, 0)`. FFDec's script import only replaces classes the
-SWF already has, so the class is written here as bytecode.
+Adds, before the first frame ends: DefineBitsLossless format 5 (32-bit, zlib-packed,
+as the game's own SWFs store theirs, e.g. CreditsMenu), a small DoABC with
+`public dynamic class <ClassName> extends flash.display.BitmapData` (constructor
+(w, h) that calls super(w, h)) and a SymbolClass entry linking the two. ActionScript
+then gets the picture with `new <ClassName>(width, height)`: seen in game 2026-11-14,
+the game's Scaleform makes a bitmap of the size asked for, so (0, 0) gave an empty
+one (the game's own linked bitmaps pass their real size). FFDec's script import only
+replaces classes the SWF already has, so the class is written here as bytecode.
 """
 import struct
 import sys
@@ -52,7 +53,7 @@ def abc_class(name):
 
     body = u30(0)  # no metadata
     body += u30(1)  # one class
-    body += u30(1) + u30(2) + bytes([0x01]) + u30(0) + u30(0) + u30(0)  # instance: sealed, iinit 0, no traits
+    body += u30(1) + u30(2) + bytes([0x00]) + u30(0) + u30(0) + u30(0)  # instance: dynamic, iinit 0, no traits
     body += u30(1) + u30(0)                                                # class: cinit 1, no traits
     body += u30(1) + u30(2) + u30(1) + u30(1) + bytes([0x04]) + u30(1) + u30(0)  # script: init 2, trait Class slot 1 class 0
 
@@ -79,17 +80,15 @@ def abc_class(name):
 
 
 def lossless(path):
-    """DefineBitsLossless body after the character id: format 3 (colour mapped)."""
+    """DefineBitsLossless body after the character id: format 5 (32-bit, as the game's
+    own SWFs store their bitmaps), and the picture's size."""
     from PIL import Image
-    img = Image.open(path).convert('RGB').quantize(256, dither=Image.Dither.NONE)
+    img = Image.open(path).convert('RGB')
     w, h = img.size
-    pal = img.getpalette()[:256 * 3]
-    pal += [0] * (256 * 3 - len(pal))
-    rows = img.tobytes()
-    stride = (w + 3) & ~3
-    if stride != w:
-        rows = b''.join(rows[y * w:(y + 1) * w] + b'\0' * (stride - w) for y in range(h))
-    return struct.pack('<BHHB', 3, w, h, 255) + zlib.compress(bytes(pal) + rows, 9)
+    r, g, b = img.split()
+    a = Image.new('L', img.size, 255)
+    argb = Image.merge('RGBA', (a, r, g, b)).tobytes()  # byte order A R G B
+    return struct.pack('<BHH', 5, w, h) + zlib.compress(argb, 9), w, h
 
 
 def tag(code, data):
@@ -132,14 +131,14 @@ def main():
     if first_frame is None:
         raise SystemExit('no frame in ' + src)
     char_id = max_id + 1
-    picture = lossless(jpg)
+    picture, pw, ph = lossless(jpg)
     extra = tag(20, struct.pack('<H', char_id) + picture)
     extra += tag(82, struct.pack('<I', 1) + name.encode() + b'\0' + abc_class(name))
     extra += tag(76, struct.pack('<HH', 1, char_id) + name.encode() + b'\0')
     body = body[:first_frame] + extra + body[first_frame:]
     out = b'CWS' + bytes([ver]) + struct.pack('<I', len(body) + 8) + zlib.compress(body, 9)
     open(dst, 'wb').write(out)
-    print('%s: %s as character %d (%d KB packed)' % (dst, name, char_id, len(picture) // 1024))
+    print('%s: %s as character %d, %d x %d (%d KB packed)' % (dst, name, char_id, pw, ph, len(picture) // 1024))
 
 
 if __name__ == '__main__':
