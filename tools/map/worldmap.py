@@ -199,17 +199,22 @@ def main():
     # the roads, as the Pip-Boy map shows them
     rgb = np.asarray(img, dtype=np.int32)
     lum = np.asarray(img.convert('L'), dtype=np.float32)
-    major, minor = roads(img, wet_mask(rgb, lum))
+    wet = wet_mask(rgb, lum)
+    major, minor = roads(img, wet)
+    light_ground, coast = terrain(img, wet)
     try:
         a = next(i for i, l in enumerate(lines) if l.strip() == ROADS_BEGIN)
         b = next(i for i, l in enumerate(lines) if l.strip() == ROADS_END)
     except StopIteration:
         raise SystemExit('road marker lines not found in ' + menu)
     lines[a:b + 1] = [lines[a], indent + 'private static const ROADS:String = "' + major + '";',
-                      indent + 'private static const ROADS_MINOR:String = "' + minor + '";', lines[b]]
+                      indent + 'private static const ROADS_MINOR:String = "' + minor + '";',
+                      indent + 'private static const TERRAIN_LIGHT:String = "' + light_ground + '";',
+                      indent + 'private static const TERRAIN_DARK:String = "' + coast + '";', lines[b]]
     open(menu, 'w', encoding='utf-8', newline='').write(nl.join(lines))
-    print('%s: water %d corners (%d KB), light %d corners (%d KB), roads %d KB + minor %d KB'
-          % (menu, n_fine, len(fine) // 1024, n_light, len(light) // 1024, len(major) // 1024, len(minor) // 1024))
+    print('%s: water %d corners (%d KB), light %d corners (%d KB), roads %d KB + minor %d KB, terrain %d KB + %d KB'
+          % (menu, n_fine, len(fine) // 1024, n_light, len(light) // 1024, len(major) // 1024, len(minor) // 1024,
+             len(light_ground) // 1024, len(coast) // 1024))
 
 
 ROAD_LUM = 60        # roads are lighter than land (land 40-63, roads 72-79)
@@ -376,6 +381,38 @@ def roads(img, wet):
         text = ' '.join('%g %g' % (x + 0.5, y + 0.5) for x, y in s)
         (major if wide else minor).append(text)
     return ';'.join(major), ';'.join(minor)
+
+
+TERRAIN_LIGHT = (61, 66)  # open, high ground: lighter than the land round it
+TERRAIN_DARK = (38, 55)   # the shading stepped down to the water (and dark hollows)
+
+
+def mask_outlines(mask, grid, eps, min_area):
+    """Outlines of a full-resolution mask traced at `grid` (as the water)."""
+    f = TEX // grid
+    m = mask.astype(np.float32).reshape(grid, f, grid, f).mean(axis=(1, 3)) >= 0.5
+    p = np.pad(m.astype(np.int32), 1)
+    n = sum(p[1 + dy:1 + dy + grid, 1 + dx:1 + dx + grid] for dy in (-1, 0, 1) for dx in (-1, 0, 1))
+    m = n >= 5
+    loops = [simplify(chaikin(l, SMOOTH), eps) for l in trace(m) if abs(area(l)) >= min_area]
+    s = TEX / grid
+    parts = [' '.join('%g %g' % (round(x * s, 1), round(y * s, 1)) for x, y in loop) for loop in loops if len(loop) >= 3]
+    return ';'.join(parts)
+
+
+def terrain(img, wet):
+    """The land's shading as the Pip-Boy map has it: (light ground, coast shadow)."""
+    lum = np.asarray(img.convert('L'), dtype=np.float32)
+    inside = np.zeros(lum.shape, dtype=bool)
+    x0, y0, x1, y1 = ROADS_AREA
+    inside[y0:y1, x0:x1] = True
+    land = inside & ~wet
+    # light: roads crossing it are closed over, roads elsewhere are not light ground
+    light = close_lines((lum >= TERRAIN_LIGHT[0]) & (lum <= TERRAIN_LIGHT[1]), 5) & land
+    # dark: the faint grid lines and the coast's black line are thin: opened away
+    dark = (lum >= TERRAIN_DARK[0]) & (lum <= TERRAIN_DARK[1]) & land
+    dark = dilate(erode(dark))
+    return mask_outlines(light, 512, 0.7, 6.0), mask_outlines(dark, 512, 0.7, 6.0)
 
 
 def outlines(img, grid, eps, min_area):
