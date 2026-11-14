@@ -1215,7 +1215,7 @@ Function CheckBattle3D()
                 float[] s = DPLC:Plugin.BattleState(ids[i])
                 ; s[6]: a night raid lying low until dark (seen 2026-11-13: ordered at night,
                 ; the army arrived after dawn and went in by day)
-                if s.Length >= 7 && s[6] < 0.5 && KindIn3D(s[2] as int) && PlayerDist(s[0], s[1]) <= BATTLE3D_TAKE
+                if ids[i] != Battle3DLeft && s.Length >= 7 && s[6] < 0.5 && KindIn3D(s[2] as int) && PlayerDist(s[0], s[1]) <= BATTLE3D_TAKE
                     StartBattle3D(ids[i], s, player)
                     return
                 endif
@@ -1406,9 +1406,15 @@ Function Retreat3DNow()
     endif
     FallBack(Our3D, Battle3DOurSide, 4500.0)
     Debug.Notification("Battle #" + Battle3DId + ": our men fall back.")
+    ; Seen in game 2026-11-14: right after the retreat the same battle was taken into
+    ; 3D again (the player still there), with fresh men who did not run and the plan's
+    ; opening line again. A battle we pulled out of is not taken again.
+    Battle3DLeft = Battle3DId
     DPLC:Plugin.ResolveBattle3D(Battle3DId, oursLost - Battle3DOursShown, enemyLost - Battle3DEnemyShown, 0)
     EndBattle3D()
 EndFunction
+
+int Battle3DLeft = 0  ; the battle our men pulled out of (not taken into 3D again)
 
 ; Fresh men from the reserve come in from our side (as many as the fight may hold).
 Function Reinforce3DNow(float afMen)
@@ -4402,17 +4408,33 @@ Function OpenWindow(int aiScreen)
     endif
     ; Without F4SE's object in the window its clicks never come as events: read them
     ; from the window instead while it stays open.
+    ; Seen in game 2026-11-14: only the last click was read every 0.2 s, so two at
+    ; once (Enter on a row and the Send button) lost one. The window queues them;
+    ; each is taken off (root1.PopClick) and handled, then the page is drawn once.
     if !(UI.Get(WINDOW_MENU, "root1.f4seSeen") as bool)
         DPLC:Plugin.NoteDiagnostic("Command window: reading clicks from the window")
-        int seen = UI.Get(WINDOW_MENU, "root1.clickSeq") as int
         while UI.IsMenuOpen(WINDOW_MENU)
-            Utility.WaitMenuMode(0.2)
-            int now = UI.Get(WINDOW_MENU, "root1.clickSeq") as int
-            if now != seen
-                seen = now
-                OnDplcMenu(UI.Get(WINDOW_MENU, "root1.clickList") as float, UI.Get(WINDOW_MENU, "root1.clickIndex") as float)
+            Utility.WaitMenuMode(0.1)
+            int code = UI.Get(WINDOW_MENU, "root1.clickHead") as int
+            bool draw = false
+            bool closed = false
+            while code > 0 && !closed
+                UI.Invoke(WINDOW_MENU, "root1.PopClick")
+                int r = HandleClick(code / 1000 - 10, code % 1000 - 1)
+                if r == 2
+                    closed = true
+                else
+                    draw = draw || r == 1
+                    code = UI.Get(WINDOW_MENU, "root1.clickHead") as int
+                endif
+            endwhile
+            if draw && !closed && UI.IsMenuOpen(WINDOW_MENU)
+                WindowRender()
             endif
         endwhile
+        if MarkerPending
+            MarkOrderTarget()
+        endif
     endif
 EndFunction
 
@@ -4424,6 +4446,16 @@ Function WindowReadyNow()
     color[0] = DPLC:Plugin.HudColor() as float  ; the player's HUD colour, like the Pip-Boy
     UI.Invoke(WINDOW_MENU, "root1.SetColor", color)
     WindowRender()
+EndFunction
+
+; A short line over the window for a few seconds (an order sent or refused).
+Function WindowToast(string asText)
+    if asText == "" || !UI.IsMenuOpen(WINDOW_MENU)
+        return
+    endif
+    Var[] args = new Var[1]
+    args[0] = asText
+    UI.Invoke(WINDOW_MENU, "root1.Toast", args)
 EndFunction
 
 Function OnDplcMenuError(string asError)  ; the window's own error at start (F4SE external event)
@@ -4444,6 +4476,9 @@ Function CloseWindow()
     WindowReady = false
     PadKeys(false)
     UI.CloseMenu(WINDOW_MENU)
+    if MarkerPending
+        MarkOrderTarget()
+    endif
 EndFunction
 
 ; From OnTimer.
@@ -4461,31 +4496,39 @@ Function WindowTimer(int aiTimerID)
 EndFunction
 
 Function OnDplcMenu(float afList, float afIndex)  ; F4SE external event (a function: new events need a native script)
-    int list = afList as int
-    int index = afIndex as int
-    if list == -1  ; sent again every few frames until the window is filled
+    if HandleClick(afList as int, afIndex as int) == 1
+        WindowRender()
+    endif
+EndFunction
+
+; One click from the window: 0 nothing to draw, 1 draw the page again, 2 closed.
+int Function HandleClick(int aiList, int aiIndex)
+    if aiList == -1  ; sent again every few frames until the window is filled
         if !WindowReady
             DPLC:Plugin.NoteDiagnostic("Command window ready")
             WindowReadyNow()
         endif
-        return
-    elseif list == -2
+        return 0
+    elseif aiList == -2
         CloseWindow()
-        return
-    elseif list >= 10  ; a sector or marker picked on the map
-        MapPick(list - 10, index)
-    elseif list == 0 && WindowScreen == WINDOW_MAP
-        if MapButton(index)
-            return  ; closed, or nothing to redraw (zoom)
+        return 2
+    elseif aiList >= 10  ; a sector or marker picked on the map
+        MapPick(aiList - 10, aiIndex)
+    elseif aiList == 0 && WindowScreen == WINDOW_MAP
+        if MapButton(aiIndex)
+            if UI.IsMenuOpen(WINDOW_MENU)
+                return 0  ; nothing to redraw (zoom)
+            endif
+            return 2
         endif
-    elseif list == 0
-        if WindowButton(index)
-            return  ; closed
+    elseif aiList == 0
+        if WindowButton(aiIndex)
+            return 2  ; closed
         endif
     else
-        WindowRow(list, index)
+        WindowRow(aiList, aiIndex)
     endif
-    WindowRender()
+    return 1
 EndFunction
 
 Var Function Rows(string[] asRows)
@@ -4538,19 +4581,20 @@ EndFunction
 
 Function RenderOrder()
     RefreshOrderTargets()
+    ; the names in one call each (seen in game 2026-11-14: a call per name made every
+    ; click lag)
     string[] targets = new string[0]
-    int i = 0
-    while OrderTargetIds && i < OrderTargetIds.Length
-        targets.Add(OrderTargetName(OrderTargetIds[i]))
-        i += 1
-    endwhile
+    if OrderTargetIds && OrderTargetIds.Length > 0
+        int mode = 0
+        if OrderKind == ORDER_POST
+            mode = 2
+        elseif OrderOnNode()
+            mode = 1
+        endif
+        targets = DPLC:Plugin.TargetNames(mode, OrderTargetIds)
+    endif
     int[] planIds = DPLC:Plugin.OrderPlans(OrderKind)
-    string[] plans = new string[0]
-    i = 0
-    while i < planIds.Length
-        plans.Add(DPLC:Plugin.PlanName(planIds[i]))
-        i += 1
-    endwhile
+    string[] plans = DPLC:Plugin.PlanNames(planIds)
     int pick = -1
     if targets.Length > 0
         pick = OrderIndex
@@ -4733,14 +4777,17 @@ bool Function WindowButton(int aiIndex)
         int battle = OrderBattle()
         if aiIndex == 0
             WindowNote = SendBattlePlan(battle, OrderBattlePlan)
+            WindowToast(WindowNote)
         elseif aiIndex == 1
             if battle > 0
                 WindowNote = SendReinforcements(battle)
+                WindowToast(WindowNote)
             endif
         elseif aiIndex == 2
             HoloNextCommander()
         elseif aiIndex == 3
             WindowNote = SendRetreat(battle)
+            WindowToast(WindowNote)
         elseif aiIndex == 4
             WindowScreen = WINDOW_ORDER
         elseif aiIndex == 5
@@ -4761,6 +4808,7 @@ bool Function WindowButton(int aiIndex)
         HoloNextCommander()
     elseif aiIndex == 4
         WindowNote = WindowSend()
+        WindowToast(WindowNote)  ; seen 2026-11-14: hard to tell whether it went
     elseif aiIndex == 5
         HoloClearMarker()
         WindowNote = "Target marker cleared."
@@ -7202,7 +7250,16 @@ Function HoloSend()
     Debug.MessageBox(OrderKindName(OrderKind) + " on " + OrderTargetName(target) + " under way (#" + id + ", " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(OrderKind, target, OrderPlan)) + ", " + (troops as int) + " Minutemen).")
 EndFunction
 
+; While the command window is open the marker waits until it closes (placing it takes
+; several frames of script calls, and every click in the window lagged for it).
+bool MarkerPending = false
+
 Function MarkOrderTarget()
+    if WindowReady && UI.IsMenuOpen(WINDOW_MENU)
+        MarkerPending = true
+        return
+    endif
+    MarkerPending = false
     string target = OrderTarget()
     if target == ""
         HoloClearMarker()

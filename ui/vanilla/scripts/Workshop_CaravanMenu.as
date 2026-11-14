@@ -157,7 +157,7 @@ package
          // again the row under a still mouse is not the picked one (the list picks on
          // roll-over), so the first click sent the old row. The row under the mouse is
          // picked as the button goes down, before the list's own click.
-         param1.addEventListener(MouseEvent.MOUSE_DOWN, function(e:MouseEvent):void { me.PickUnderMouse(param2, e.stageX, e.stageY); }, true);
+         param1.addEventListener(MouseEvent.MOUSE_DOWN, function(e:MouseEvent):void { me.rowDownAt[param2] = getTimer(); me.PickUnderMouse(param2, e.stageX, e.stageY); }, true);
          param1.addEventListener(MouseEvent.ROLL_OUT, function(e:Event):void { me.RestorePick(param2); });
       }
 
@@ -272,13 +272,33 @@ package
       {
       }
 
+      // Clicks wait in a queue for Papyrus (seen in game 2026-11-14: it read only the
+      // last one, so two at once lost one): clickHead is the oldest as
+      // (list + 10) * 1000 + index + 1, 0 when none; Papyrus takes it with PopClick.
+      private var clickQueue:Array = [];
+      public var clickHead:int = 0;
+
+      public function PopClick() : void
+      {
+         if (this.clickQueue.length > 0)
+         {
+            this.clickQueue.shift();
+         }
+         this.clickHead = this.clickQueue.length > 0 ? int(this.clickQueue[0]) : 0;
+      }
+
       private function Send(param1:int, param2:int) : void
       {
-         if (param1 != -1)  // the last click, for Papyrus to read (UI.Get) if F4SE's object is missing
+         if (param1 != -1)  // for Papyrus to read (UI.Get) if F4SE's object is missing
          {
             this.clickList = param1;
             this.clickIndex = param2;
             this.clickSeq++;
+            if (this.clickQueue.length < 32)
+            {
+               this.clickQueue.push((param1 + 10) * 1000 + Math.max(0, Math.min(998, param2)) + 1);
+               this.clickHead = int(this.clickQueue[0]);
+            }
          }
          var f4se:Object = this.F4SE();  // F4SE puts "f4se" on the root (this)
          if (f4se != null)
@@ -503,14 +523,77 @@ package
          }
       }
 
+      // Seen in game 2026-11-14: Enter (Send order) also "pressed" the row under the
+      // mouse in the list in focus, so the order went with that row's plan, or not at
+      // all. A row counts only when clicked (the controller's A and the arrow keys
+      // pick rows their own way).
+      private var rowDownAt:Array = [-10000, -10000, -10000];
+
       private function OnRowPress(param1:int) : void
       {
+         if (getTimer() - int(this.rowDownAt[param1]) > 1000)
+         {
+            this.RestorePick(param1);
+            return;
+         }
          var list:BSScrollingList = this.lists[param1] as BSScrollingList;
          this.SetFocus(param1);  // keys and the controller carry on from the clicked column
          if (list.selectedIndex >= 0)
          {
-            this.Send(param1 + 1, list.selectedIndex);
+            this.Pick(param1, list.selectedIndex);
          }
+      }
+
+      // A row picked: marked at once (Papyrus draws the page again a moment later).
+      private function Pick(param1:int, param2:int) : void
+      {
+         var list:BSScrollingList = this.lists[param1] as BSScrollingList;
+         var rows:Array = list.entryList;
+         if (rows != null && param2 < rows.length && param2 != this.picks[param1])
+         {
+            var k:int = 0;
+            while (k < rows.length)
+            {
+               var t:String = String(rows[k].text);
+               if (t.indexOf("> ") == 0)
+               {
+                  t = t.substr(2);
+               }
+               rows[k].text = (k == param2 ? "> " : "") + t;
+               k++;
+            }
+            list.InvalidateData();
+            this.picks[param1] = param2;
+            list.selectedIndex = param2;
+         }
+         this.Send(param1 + 1, param2);
+      }
+
+      // A short line over the window (an order sent, ...), for a few seconds.
+      private var toast:TextField;
+      private var toastUntil:int = 0;
+
+      public function Toast(param1:String) : void
+      {
+         if (this.toast == null)
+         {
+            this.toast = this.MakeText(LIST_X[0], 18, 1136, 30, false, 20);
+            var fmt:TextFormat = this.toast.defaultTextFormat;
+            fmt.align = "center";
+            this.toast.defaultTextFormat = fmt;
+            this.addChild(this.toast);
+            this.toast.transform.colorTransform = this.Tint(1);
+            var me:Workshop_CaravanMenu = this;
+            this.addEventListener(Event.ENTER_FRAME, function(e:Event):void {
+               if (me.toast.visible && getTimer() > me.toastUntil)
+               {
+                  me.toast.visible = false;
+               }
+            });
+         }
+         GlobalFunc.SetText(this.toast, param1 == null ? "" : param1.toUpperCase(), false);
+         this.toast.visible = true;
+         this.toastUntil = getTimer() + 3500;
       }
 
       // The game's button bar: "Key|Pad|Label" from Papyrus; a click, the key or the
@@ -553,7 +636,14 @@ package
          }
          if (code == 38 || code == 40)
          {
-            this.lastNative = getTimer();  // the list in focus moves by itself
+            // the list in focus has moved by itself (it has the key first): that row
+            // is the pick (Enter only sends the order)
+            this.lastNative = getTimer();
+            var moved:BSScrollingList = this.lists[this.focusList] as BSScrollingList;
+            if (moved.visible && moved.selectedIndex >= 0 && moved.selectedIndex != this.picks[this.focusList])
+            {
+               this.Pick(this.focusList, moved.selectedIndex);
+            }
             return;
          }
          if (code == 37 || code == 39)
@@ -2439,7 +2529,7 @@ package
          {
             if (list.selectedIndex >= 0)
             {
-               this.Send(this.focusList + 1, list.selectedIndex);
+               this.Pick(this.focusList, list.selectedIndex);
             }
             return;
          }

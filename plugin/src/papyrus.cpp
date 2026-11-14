@@ -3247,6 +3247,39 @@ RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
     return n == kInvalidNode ? "" : rt.Graph().node(n).name.c_str();
 }
 
+// The names of a list of order targets in one call (the command window fills its
+// Target column with them on every click; one call per name made it lag).
+// a_mode: 0 sectors (zone ids), 1 road nodes, 2 enemy posts ("Name (faction)").
+std::vector<RE::BSFixedString> TargetNames(std::monostate, std::int32_t a_mode, std::vector<RE::BSFixedString> a_ids) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    out.reserve(a_ids.size());
+    for (const auto& id : a_ids) {
+        std::string name;
+        if (a_mode == 0) {
+            const int z = rt.Sim().findZone(id.c_str());
+            if (z >= 0) name = rt.Sim().zoneName(z);
+        } else {
+            const NodeIndex n = rt.Graph().find(id.c_str());
+            if (n != kInvalidNode) name = rt.Graph().node(n).name;
+            if (a_mode == 2) {
+                const Checkpoint* cp = rt.Loaded() ? rt.Sim().postAt(id.c_str()) : nullptr;
+                name += " (" + std::string(cp ? cp->faction : "") + ")";
+            }
+        }
+        out.emplace_back(name.c_str());
+    }
+    return out;
+}
+
+std::vector<RE::BSFixedString> PlanNames(std::monostate, std::vector<std::int32_t> a_plans) {
+    std::vector<RE::BSFixedString> out;
+    out.reserve(a_plans.size());
+    for (const auto p : a_plans) out.emplace_back(planName(PlanOf(p)));
+    return out;
+}
+
 // [x, y, z] of a road node (roads.json), empty if unknown.
 std::vector<float> NodePosition(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
@@ -3536,6 +3569,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapAction);
     BIND(MapSummary);
     BIND(MapProvinces);
+    BIND(TargetNames);
+    BIND(PlanNames);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);
