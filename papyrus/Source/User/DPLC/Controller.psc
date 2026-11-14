@@ -4744,13 +4744,17 @@ Function RenderMap()
     args[8] = TickX
     args[9] = TickY
     args[10] = sel
-    args[11] = Rows(DPLC:Plugin.MapProvinces())
+    string[] provinces = DPLC:Plugin.MapProvinces()
+    args[11] = Rows(provinces)
     UI.Invoke(WINDOW_MENU, "root1.ShowMap", args)
-    ; which map picture and markers loaded (they load while the page is open)
-    string source = (UI.Get(WINDOW_MENU, "root1.mapSource") as string) + " / " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
+    ; how the page drew (numbers: seen in game 2026-11-14, strings made at run time in
+    ; the window read back as None)
+    int drawn = UI.Get(WINDOW_MENU, "root1.mapState") as int
+    int coloured = UI.Get(WINDOW_MENU, "root1.mapRegions") as int
+    string source = "state " + drawn + ", provinces " + provinces.Length + " lines, " + coloured + " coloured, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
     if source != MapLoggedSource
         MapLoggedSource = source
-        DPLC:Plugin.NoteDiagnostic("War map picture / markers: " + source)
+        DPLC:Plugin.NoteDiagnostic("War map: " + source)
     endif
 EndFunction
 

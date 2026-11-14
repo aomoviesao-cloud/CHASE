@@ -537,6 +537,9 @@ public:
     // owner: -1 nobody, 0 us, 1 + zone index of the enemy sector holding it.
     int provinceSide() const { return provinceSide_; }
     const std::vector<std::int16_t>& provinces() const { return provinces_; }
+    // Makes sure the grid exists and is drawn: the War Map can open before the first
+    // step after loading a save made with another grid size.
+    void ensureProvinces();
     // The grid's corners in world units (row 0 is the southern edge, min.y).
     Vec2 provinceMin() const { return provinceMin_; }
     Vec2 provinceMax() const { return provinceMax_; }

@@ -1958,6 +1958,7 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     std::scoped_lock lock(rt.Mutex());
     std::vector<RE::BSFixedString> out;
     if (!rt.Loaded()) return out;
+    rt.Sim().ensureProvinces();
     const auto& sim = rt.Sim();
     const auto& cells = sim.provinces();
     const int side = sim.provinceSide();

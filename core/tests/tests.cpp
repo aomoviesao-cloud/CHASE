@@ -3206,6 +3206,14 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     for (const auto o : fresh.provinces()) oursNow += o == 0 ? 1 : 0;
     CHECK(oursNow > 0 && oursNow < enemyCells);
 
+    // The map can ask for the grid before any step: it is drawn then.
+    LogisticsSim early(g, b, 86);
+    early.threat().zones().push_back(raiderZone());
+    early.threat().rebuild();
+    early.ensureProvinces();
+    CHECK(early.provinces().size() == static_cast<std::size_t>(b.provinceSide * b.provinceSide));
+    CHECK(early.provinces()[static_cast<std::size_t>(early.provinceAt(raiderZone().center))] == 1);
+
     // A small sector we hold inside a stronger enemy one is ours on the map.
     LogisticsSim inside(g, b, 85);
     InfluenceZone held = raiderZone();

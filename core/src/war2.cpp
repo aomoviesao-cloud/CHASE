@@ -478,6 +478,11 @@ int LogisticsSim::provinceAt(Vec2 p) const {
     return static_cast<int>(fy * provinceSide_) * provinceSide_ + static_cast<int>(fx * provinceSide_);
 }
 
+void LogisticsSim::ensureProvinces() {
+    if (provinceSide_ <= 0 || provinces_.size() != static_cast<std::size_t>(provinceSide_ * provinceSide_)) initProvinces();
+    if (provincesFresh_) stepProvinces(0.0);
+}
+
 double LogisticsSim::provinceShareOurs() const {
     int ours = 0, claimed = 0;
     for (const auto o : provinces_) {
