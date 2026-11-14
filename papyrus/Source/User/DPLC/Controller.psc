@@ -4187,6 +4187,7 @@ int WINDOW_CHECK_TIMER = 4 Const  ; did the window load?
 float WINDOW_WAIT = 6.0 Const  ; the window says "ready" within about a second (30 frames)
 int WINDOW_ORDER = 0 Const
 int WINDOW_BATTLES = 1 Const
+int WINDOW_MAP = 2 Const
 int WindowScreen = 0
 bool WindowWanted = false
 bool WindowReady = false
@@ -4374,6 +4375,12 @@ Function OnDplcMenu(float afList, float afIndex)  ; F4SE external event (a funct
     elseif list == -2
         CloseWindow()
         return
+    elseif list >= 10  ; a sector or marker picked on the map
+        MapPick(list - 10, index)
+    elseif list == 0 && WindowScreen == WINDOW_MAP
+        if MapButton(index)
+            return  ; closed, or nothing to redraw (zoom)
+        endif
     elseif list == 0
         if WindowButton(index)
             return  ; closed
@@ -4415,6 +4422,8 @@ Function WindowRender()
     ReadPlayerSpot()  ; targets nearest first
     if WindowScreen == WINDOW_BATTLES
         RenderBattles()
+    elseif WindowScreen == WINDOW_MAP
+        RenderMap()
     else
         RenderOrder()
     endif
@@ -4457,6 +4466,7 @@ Function RenderOrder()
     b.Add("Enter|X|Send order")
     b.Add("X|Select|Clear marker")
     b.Add("B|Y|Battles")
+    b.Add("M|Start|Map")
     b.Add("Tab|B|Close")
     string title = "C.H.A.S.E. Orders"
     WindowShow(title, OrderInfo(), "Order", OrderKindNames(), OrderKind, "Target", targets, pick, "Plan", plans, planIds.Find(OrderPlan), b)
@@ -4575,6 +4585,7 @@ Function RenderBattles()
     b.Add("C|R3|Commander")
     b.Add("R|Select|Retreat")
     b.Add("B|Y|Orders")
+    b.Add("M|Start|Map")
     b.Add("Tab|B|Close")
     string[] empty = new string[0]
     string title = "C.H.A.S.E. Battles"
@@ -4644,6 +4655,8 @@ bool Function WindowButton(int aiIndex)
             endif
         elseif aiIndex == 4
             WindowScreen = WINDOW_ORDER
+        elseif aiIndex == 5
+            WindowScreen = WINDOW_MAP
         else
             CloseWindow()
             return true
@@ -4665,11 +4678,160 @@ bool Function WindowButton(int aiIndex)
         WindowNote = "Target marker cleared."
     elseif aiIndex == 6
         WindowScreen = WINDOW_BATTLES
+    elseif aiIndex == 7
+        WindowScreen = WINDOW_MAP
     else
         CloseWindow()
         return true
     endif
     return false
+EndFunction
+
+; ---------------------------------------------------------------- war map (2026-11-14)
+; The window's Map page: the Pip-Boy's own map with every sector (ours filled, the
+; enemy's outlined, no man's land dashed, the front, attacks pulsing), settlements,
+; battles, armies and convoys on the roads with where they go, posts, and the player.
+; Picking one shows its card (DPLC:Plugin.MapInfo) and, where there is one, the order
+; to give there (MapAction): it opens the Orders page with that target, or the
+; Battles page on that battle.
+int MapSelLayer = -1
+int MapSelIndex = -1
+string MapActionKind = ""
+string MapActionTarget = ""
+
+Function RenderMap()
+    string info = DPLC:Plugin.MapSummary()
+    string sel = ""
+    MapActionKind = ""
+    MapActionTarget = ""
+    if MapSelLayer >= 0
+        string card = DPLC:Plugin.MapInfo(MapSelLayer, MapSelIndex)
+        if card == ""
+            MapSelLayer = -1  ; it is gone (the battle ended, the army arrived)
+        else
+            info = card
+            sel = MapSelLayer + ":" + MapSelIndex
+            string[] acts = DPLC:Plugin.MapAction(MapSelLayer, MapSelIndex)
+            if acts.Length >= 2
+                MapActionKind = acts[0]
+                MapActionTarget = acts[1]
+            endif
+        endif
+    endif
+    if WindowNote != ""
+        info += "\n\n" + WindowNote
+    endif
+    string[] b = new string[0]
+    b.Add("Q|L2|Zoom out")
+    b.Add("E|R2|Zoom in")
+    b.Add("C|R3|Centre on me")
+    string act = MapActionLabel()
+    if act != ""
+        b.Add("Enter|X|" + act)
+    endif
+    b.Add("O|Y|Orders")
+    b.Add("B|Select|Battles")
+    b.Add("Tab|B|Close")
+    Var[] args = new Var[11]
+    args[0] = "C.H.A.S.E. War Map"
+    args[1] = info
+    args[2] = Rows(DPLC:Plugin.MapData(0))
+    args[3] = Rows(DPLC:Plugin.MapData(1))
+    args[4] = Rows(DPLC:Plugin.MapData(2))
+    args[5] = Rows(DPLC:Plugin.MapData(3))
+    args[6] = Rows(DPLC:Plugin.MapData(4))
+    args[7] = Rows(b)
+    args[8] = TickX
+    args[9] = TickY
+    args[10] = sel
+    UI.Invoke(WINDOW_MENU, "root1.ShowMap", args)
+EndFunction
+
+string Function MapActionLabel()
+    if MapActionKind == "assault"
+        return "Attack here"
+    elseif MapActionKind == "hold"
+        return "Send men to hold it"
+    elseif MapActionKind == "liberate"
+        return "Liberate"
+    elseif MapActionKind == "post"
+        return "Take the post"
+    elseif MapActionKind == "battle"
+        return "Open the battle"
+    endif
+    return ""
+EndFunction
+
+Function MapPick(int aiLayer, int aiIndex)
+    WindowNote = ""
+    if aiLayer == MapSelLayer && aiIndex == MapSelIndex
+        MapSelLayer = -1  ; picked again: let go
+        return
+    endif
+    MapSelLayer = aiLayer
+    MapSelIndex = aiIndex
+EndFunction
+
+; True when nothing is to be redrawn (closed, or only the view changed).
+bool Function MapButton(int aiIndex)
+    WindowNote = ""
+    int shift = 0
+    if MapActionLabel() != ""
+        shift = 1
+    endif
+    if aiIndex == 0 || aiIndex == 1
+        Var[] z = new Var[1]
+        z[0] = (aiIndex * 2 - 1) as float  ; -1 out, +1 in
+        UI.Invoke(WINDOW_MENU, "root1.MapZoom", z)
+        return true
+    elseif aiIndex == 2
+        UI.Invoke(WINDOW_MENU, "root1.MapCentre")
+        return true
+    elseif shift == 1 && aiIndex == 3
+        MapOrder()
+    elseif aiIndex == 3 + shift
+        WindowScreen = WINDOW_ORDER
+    elseif aiIndex == 4 + shift
+        WindowScreen = WINDOW_BATTLES
+    else
+        CloseWindow()
+        return true
+    endif
+    return false
+EndFunction
+
+; The order picked on the map: the Orders page set on it, or the battle opened.
+Function MapOrder()
+    if MapActionKind == "battle"
+        int[] ids = DPLC:Plugin.BattleIds()
+        int i = ids.Find(MapActionTarget as int)
+        if i >= 0
+            OrderBattleIndex = i
+            float[] info = DPLC:Plugin.BattlePlanInfo(ids[i])
+            if info.Length >= 1
+                OrderBattlePlan = info[0] as int
+            endif
+            MarkBattle(ids[i])
+        endif
+        WindowScreen = WINDOW_BATTLES
+        return
+    endif
+    int kind = ORDER_ASSAULT
+    if MapActionKind == "liberate"
+        kind = ORDER_LIBERATE
+    elseif MapActionKind == "post"
+        kind = ORDER_POST
+    endif
+    SetOrderKind(kind)
+    int t = OrderTargetIds.Find(MapActionTarget)
+    if t >= 0
+        OrderIndex = t
+        MarkOrderTarget()
+    endif
+    if MapActionKind == "hold"
+        WindowNote = "Nobody holds it: the men walk in without a fight."
+    endif
+    WindowScreen = WINDOW_ORDER
 EndFunction
 
 ; HoloSend without its message boxes (the window shows the answer).

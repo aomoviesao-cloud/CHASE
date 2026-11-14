@@ -85,6 +85,10 @@ task("dplc-package")
         local swf = path.join(repo, "out", "ui", "DPLCMenu.swf")
         if os.isfile(swf) then
             os.cp(swf, path.join(stage, "Interface") .. "/")
+            local map = path.join(repo, "out", "ui", "DPLC", "WorldMap.dds")
+            if os.isfile(map) then
+                os.cp(map, path.join(stage, "Interface", "DPLC") .. "/")
+            end
             table.insert(roots, "Interface")
         else
             cprint("${yellow}no command window${clear} (run `xmake dplc-ui` first)")
@@ -200,5 +204,17 @@ task("dplc-ui")
         os.mkdir(out)
         os.execv("java", { "-jar", path.join(ffdec, "ffdec-cli.jar"), "-importScript", base,
                            path.join(out, "DPLCMenu.swf"), path.join(repo, "ui", "vanilla") })
+        -- The war map's picture, in case the game's own "img://WorldMap" is only there
+        -- for the Pip-Boy: the Pip-Boy's map texture, taken out of the game's archive.
+        local map = path.join(out, "DPLC", "WorldMap.dds")
+        if not os.isfile(map) then
+            os.mkdir(path.join(out, "DPLC"))
+            os.execv("python", { "-I", path.join(repo, "tools", "esm", "ba2_dds.py"),
+                                 path.join(game, "Data", "Fallout4 - Textures6.ba2"), path.join(out, "DPLC"), "pip-boy\\worldmap" })
+            local got = path.join(out, "DPLC", "WorldMap_d.DDS")
+            if os.isfile(got) then
+                os.mv(got, map)
+            end
+        end
         cprint("${bright green}built${clear} -> %s", path.join(out, "DPLCMenu.swf"))
     end)

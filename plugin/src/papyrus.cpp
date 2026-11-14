@@ -1755,6 +1755,226 @@ std::int32_t HudColor(std::monostate) {
     return (read("iHUDColorR:Interface", 26) << 16) | (read("iHUDColorG:Interface", 255) << 8) | read("iHUDColorB:Interface", 128);
 }
 
+// ---- war map (the command window's Map page)
+// Each layer as items: the line the window draws ("|"-separated), the card shown
+// when it is picked ("Label: value" lines) and what the window can order on it
+// ("action|target"). Papyrus cannot split strings, so all of it is made here.
+//   0 sectors     id|name|x|y|radius|faction|flags|garrison|strength
+//                 flags: 1 ours, 2 no man's land, 4 under attack, 8 frontline,
+//                 16 raided (weakened), 32 sweep pending, 64 a battle there
+//   1 settlements id|name|x|y|flags|garrison|attacker   flags: 1 ours, 2 occupied, 4 under attack
+//   2 battles     id|x|y|kind|ours|enemy|faction|place|waiting for dark (0/1)
+//   3 on the road id|x|y|toX|toY|men|type   type: 0 convoy, 1 army, 2 construction
+//   4 posts       node|name|x|y|faction ("" ours)|troops|flags   flags: 1 manned, 2 building, 4 idle
+// Actions: assault|<sector id>, hold|<sector id>, liberate|<node>, post|<node>,
+// battle|<battle id>.
+struct MapItem {
+    std::string line, info, action;
+};
+
+std::string Num(double v) { return std::to_string(static_cast<long long>(std::lround(v))); }
+std::string Dec(double v) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%.1f", v);
+    return b;
+}
+std::string Title(std::string s) {  // "gunners" -> "Gunners"
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+const char* BattleKindName(BattleKind k) {
+    switch (k) {
+        case BattleKind::ZoneDefense: return "Sector defence";
+        case BattleKind::Assault: return "Assault";
+        case BattleKind::Raid: return "Raid";
+        case BattleKind::CheckpointDefense: return "Post defence";
+        case BattleKind::Spoiling: return "Spoiling attack";
+        case BattleKind::SettlementDefense: return "Settlement defence";
+        case BattleKind::Liberation: return "Liberation";
+        case BattleKind::Uprising: return "Uprising";
+        case BattleKind::PostAssault: return "Attack on a post";
+        case BattleKind::Diversion: return "Feint";
+    }
+    return "Battle";
+}
+
+// Under the simulation lock.
+std::vector<MapItem> MapItems(Runtime& rt, int a_kind) {
+    std::vector<MapItem> out;
+    const auto& sim = rt.Sim();
+    const auto& g = rt.Graph();
+    if (a_kind == 0) {
+        const auto& zones = sim.threat().zones();
+        for (std::size_t i = 0; i < zones.size() && out.size() < 120; ++i) {
+            const auto& z = zones[i];
+            if (z.skipped || (z.activity <= 0.0 && !z.playerHeld && !z.vacant)) continue;
+            const int zi = static_cast<int>(i);
+            bool fighting = false;
+            for (const auto& b : sim.battles()) fighting |= b.zone == zi && b.outcome == BattleOutcome::Ongoing;
+            const bool front = sim.isFrontline(zi);
+            const int flags = (z.playerHeld ? 1 : 0) | (z.vacant ? 2 : 0) | (z.underAttack ? 4 : 0) | (front ? 8 : 0) |
+                              (z.suppression > 0.0 ? 16 : 0) | (z.sweepPending ? 32 : 0) | (fighting ? 64 : 0);
+            const double strength = z.strength * z.modifier * z.activity * (1.0 - z.suppression);
+            const std::string name = sim.zoneName(zi);
+            MapItem it;
+            it.line = z.id + "|" + name + "|" + Num(z.center.x) + "|" + Num(z.center.y) + "|" + Num(z.radius) + "|" + z.faction + "|" +
+                      std::to_string(flags) + "|" + Dec(z.garrison) + "|" + Dec(strength);
+            it.info = name + "\n";
+            if (z.playerHeld) {
+                it.info += "Held by: Minutemen\nGarrison: " + Num(z.garrison) + " men\nWants it back: " + Title(z.faction) + "\n";
+            } else if (z.vacant) {
+                it.info += "Held by: nobody\nWas: " + Title(z.faction) + "\nOur men can walk in without a fight.\n";
+                it.action = "hold|" + z.id;
+            } else {
+                it.info += "Held by: " + Title(z.faction) + "\nStrength: " + Dec(strength) + " of 5\n";
+                it.action = "assault|" + z.id;
+            }
+            if (front) it.info += "Front: yes\n";
+            if (z.underAttack) it.info += "Under attack!\n";
+            if (fighting && !z.underAttack) it.info += "Battle: under way\n";
+            if (z.suppression > 0.0) it.info += "Raided: weakened for now\n";
+            if (z.sweepPending) it.info += "Sweep: when you go there\n";
+            out.push_back(std::move(it));
+        }
+    } else if (a_kind == 1) {
+        const auto& owned = sim.ownedSettlements();
+        for (NodeIndex n = 0; n < g.nodeCount() && out.size() < 120; ++n) {
+            const auto& node = g.node(n);
+            if (node.kind != NodeKind::Settlement) continue;
+            const bool ours = std::find(owned.begin(), owned.end(), n) != owned.end();
+            const SettlementState* s = sim.settlement(node.id);
+            const bool occupied = s && s->occupied, attacked = s && s->underAttack;
+            const int flags = (ours ? 1 : 0) | (occupied ? 2 : 0) | (attacked ? 4 : 0);
+            MapItem it;
+            it.line = node.id + "|" + node.name + "|" + Num(node.pos.x) + "|" + Num(node.pos.y) + "|" + std::to_string(flags) + "|" +
+                      Dec(s ? s->garrison : 0.0) + "|" + (s ? s->attacker : std::string());
+            it.info = node.name + "\nSettlement: " + std::string(ours ? "ours" : "not ours") + "\n";
+            if (occupied) {
+                it.info += "Occupied by: " + Title(s->attacker) + "\nOccupiers: about " + Num(s->occupiers) + "\n";
+                it.action = "liberate|" + node.id;
+            }
+            if (attacked) it.info += "Under attack by: " + Title(s->attacker) + "\n";
+            if (s && s->garrison >= 1.0) it.info += "Garrison: " + Num(s->garrison) + " men\n";
+            if (s && ours) it.info += "Defense: " + Num(s->defenseRating) + "\nSettlers: " + Num(s->settlers) + "\n";
+            out.push_back(std::move(it));
+        }
+    } else if (a_kind == 2) {
+        for (const auto& b : sim.battles()) {
+            if (b.outcome != BattleOutcome::Ongoing || out.size() >= 60) continue;
+            const std::string place = sim.battlePlace(b.id);
+            const NodeIndex pn = place.empty() ? kInvalidNode : g.find(place);
+            const std::string name = pn != kInvalidNode ? g.node(pn).name : (b.zone >= 0 ? sim.zoneName(b.zone) : std::string("the field"));
+            const bool dark = sim.waitingForDark(b);
+            MapItem it;
+            it.line = std::to_string(b.id) + "|" + Num(b.pos.x) + "|" + Num(b.pos.y) + "|" + std::to_string(static_cast<int>(b.kind)) + "|" +
+                      Dec(b.ours()) + "|" + Dec(b.enemy) + "|" + b.faction + "|" + name + "|" + (dark ? "1" : "0");
+            it.info = "Battle at " + name + "\nKind: " + BattleKindName(b.kind) + "\nAgainst: " + Title(b.faction) + "\nPlan: " +
+                      planName(b.plan) + "\nOurs: " + Num(b.ours()) + " men\nMorale: " + Num(b.hasPeople() ? b.morale : 100.0) +
+                      "\nHour: " + std::to_string(b.round) + "\n";
+            if (dark) it.info += "Waiting for dark.\n";
+            if (b.in3D) it.info += "You are there.\n";
+            if (!b.note.empty()) it.info += b.note + "\n";
+            it.action = "battle|" + std::to_string(b.id);
+            out.push_back(std::move(it));
+        }
+    } else if (a_kind == 3) {
+        for (const auto& c : sim.caravans()) {
+            if (out.size() >= 60) break;
+            const auto at = sim.caravanPosition(c.id);
+            if (!at || c.destination >= g.nodeCount()) continue;
+            const auto& dest = g.node(c.destination);
+            const int type = c.march ? 1 : c.build ? 2 : 0;
+            MapItem it;
+            it.line = std::to_string(c.id) + "|" + Num(at->x) + "|" + Num(at->y) + "|" + Num(dest.pos.x) + "|" + Num(dest.pos.y) + "|" +
+                      Dec(c.escortTroops) + "|" + std::to_string(type);
+            double left = 0.0;
+            for (std::size_t i = c.stepIndex; i < c.route.steps.size(); ++i) {
+                const auto& e = g.edge(c.route.steps[i].edge);
+                left += (e.length - (i == c.stepIndex ? c.progress : 0.0)) / sim.balance().speed(e.road);
+            }
+            const std::string kind = type == 1 ? "Army #" : type == 2 ? "Construction convoy #" : "Convoy #";
+            it.info = kind + std::to_string(c.id) + "\nTo: " + dest.name + "\nFrom: " + g.node(c.origin).name + "\nMen: " + Num(c.escortTroops) +
+                      "\nArrives in: about " + Num(std::ceil(left)) + " h\n" +
+                      (c.state == CaravanState::EnRoute ? "" : "UNDER ATTACK!\n");
+            out.push_back(std::move(it));
+        }
+    } else if (a_kind == 4) {
+        auto post = [&](const Checkpoint& cp) {
+            if (cp.node >= g.nodeCount() || out.size() >= 100) return;
+            const auto& node = g.node(cp.node);
+            const int flags = (cp.manned() ? 1 : 0) | (cp.building ? 2 : 0) | (cp.mothballed ? 4 : 0);
+            MapItem it;
+            it.line = node.id + "|" + node.name + "|" + Num(node.pos.x) + "|" + Num(node.pos.y) + "|" + cp.faction + "|" + Dec(cp.troops) +
+                      "|" + std::to_string(flags);
+            it.info = node.name + "\nPost: " + (cp.faction.empty() ? std::string("ours") : Title(cp.faction)) + "\nMen: " + Num(cp.troops) +
+                      "\nState: " + (cp.building ? "being built" : cp.mothballed ? "idle (roads quiet)" : "manned") + "\n";
+            if (!cp.faction.empty()) it.action = "post|" + node.id;
+            out.push_back(std::move(it));
+        };
+        for (const auto& cp : sim.threat().checkpoints()) post(cp);
+        for (const auto& cp : sim.threat().enemyPosts()) post(cp);
+    }
+    return out;
+}
+
+std::vector<RE::BSFixedString> MapData(std::monostate, std::int32_t a_kind) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& it : MapItems(rt, a_kind)) out.emplace_back(it.line.c_str());
+    return out;
+}
+
+// The card of item a_index in layer a_kind (as MapData lists them), "" if gone.
+RE::BSFixedString MapInfo(std::monostate, std::int32_t a_kind, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const auto items = MapItems(rt, a_kind);
+    return a_index >= 0 && static_cast<std::size_t>(a_index) < items.size() ? items[static_cast<std::size_t>(a_index)].info.c_str() : "";
+}
+
+// What can be ordered on it: [action, target] ("" if nothing).
+std::vector<RE::BSFixedString> MapAction(std::monostate, std::int32_t a_kind, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {"", ""};
+    const auto items = MapItems(rt, a_kind);
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= items.size()) return {"", ""};
+    const std::string& a = items[static_cast<std::size_t>(a_index)].action;
+    const auto bar = a.find('|');
+    if (bar == std::string::npos) return {"", ""};
+    return {a.substr(0, bar).c_str(), a.substr(bar + 1).c_str()};
+}
+
+// The Commonwealth at a glance, when nothing is picked.
+RE::BSFixedString MapSummary(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const auto& sim = rt.Sim();
+    int ours = 0, enemy = 0, vacant = 0, attacked = 0;
+    for (const auto& z : sim.threat().zones()) {
+        if (z.skipped || (z.activity <= 0.0 && !z.playerHeld && !z.vacant)) continue;
+        if (z.playerHeld) ++ours;
+        else if (z.vacant) ++vacant;
+        else ++enemy;
+        if (z.underAttack) ++attacked;
+    }
+    int armies = 0, convoys = 0;
+    for (const auto& c : sim.caravans()) (c.march ? armies : convoys) += 1;
+    int occupied = 0;
+    for (const auto& s : sim.settlements()) occupied += s.occupied ? 1 : 0;
+    const std::string text = "The Commonwealth\nOur sectors: " + std::to_string(ours) + "\nEnemy sectors: " + std::to_string(enemy) +
+                             "\nNo man's land: " + std::to_string(vacant) + "\nUnder attack: " + std::to_string(attacked) +
+                             "\nBattles: " + std::to_string(sim.battleIds().size()) + "\nArmies marching: " + std::to_string(armies) +
+                             "\nConvoys: " + std::to_string(convoys) + "\nOccupied settlements: " + std::to_string(occupied) +
+                             "\nReserve: " + Num(sim.manpower()) + " men\n\nFilled ring = ours, plain = theirs, dashed = no man's land, "
+                             "thick = the front, blinking = fighting. A cross is a battle, a dashed line an army or convoy on its way.\n"
+                             "Pick a sector or a marker to see it.";
+    return text.c_str();
+}
 // The key that opens the command window (balance.json menuKey), 0 none.
 std::int32_t MenuKey(std::monostate) {
     auto& rt = Runtime::Get();
@@ -3232,6 +3452,10 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(GoInNow);
     BIND(MenuKey);
     BIND(HudColor);
+    BIND(MapData);
+    BIND(MapInfo);
+    BIND(MapAction);
+    BIND(MapSummary);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);
