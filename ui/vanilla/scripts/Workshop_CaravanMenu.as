@@ -1267,6 +1267,7 @@ package
          }
          var chains:Array = this.Chains(comb);
          this.provStats = [0, 0, 0, 0, chains.length];  // places, outlines, tiny, holes, chains (for the log)
+         this.mapStrips = 0;
          var byLabel:Object = {};
          var labels:Array = [];
          var c:int = 0;
@@ -1323,41 +1324,61 @@ package
             }
             var cycles:Array = this.Cycles(byLabel["L" + label], label);
             this.provStats[0]++;
-            // Seen in game 2026-11-14: none at all were drawn (0 coloured) where the
-            // preview drew them. The largest outline of a place is its ground for sure;
-            // the others go in when the hole test says they are not holes.
+            // Seen in game 2026-11-14 (twice): none drawn, every outline "tiny" by its
+            // area while the preview drew them all. Size is now judged by the outline's
+            // box (Box works in game: it places the water); the largest box is the
+            // place's ground for sure, the others go in when the hole test says so.
             var biggest:int = -1;
-            var biggestArea:Number = 0;
+            var biggestBox:Number = 0;
             var r:int = 0;
             while (r < cycles.length)
             {
-               var a0:Number = Math.abs(RingArea(cycles[r].p));
-               if (a0 > biggestArea)
+               var bb:Array = cycles[r].b;
+               var boxArea:Number = (Number(bb[2]) - Number(bb[0])) * (Number(bb[3]) - Number(bb[1]));
+               if (boxArea > biggestBox)
                {
-                  biggestArea = a0;
+                  biggestBox = boxArea;
                   biggest = r;
                }
                r++;
             }
+            var drawn:int = 0;
             r = 0;
             while (r < cycles.length)
             {
                var ring:Array = cycles[r].p;
+               var rb:Array = cycles[r].b;
+               var bw:Number = Number(rb[2]) - Number(rb[0]);
+               var bh:Number = Number(rb[3]) - Number(rb[1]);
                var area:Number = RingArea(ring);
+               if (this.provStats[1] == 0)  // the first outline, for the log
+               {
+                  this.mapDiagLen = ring.length;
+                  this.mapDiagArea = int(area);
+                  this.mapDiagW = int(bw * 10);
+                  this.mapDiagH = int(bh * 10);
+                  this.mapDiagX = ring.length > 0 ? int(Number(ring[0]) * 10) : -1;
+                  this.mapDiagY = ring.length > 1 ? int(Number(ring[1]) * 10) : -1;
+               }
                this.provStats[1]++;
-               if (Math.abs(area) <= 0.5)
+               if (!(bw > 0.5 && bh > 0.5))
                {
                   this.provStats[2]++;
                }
                else if (r == biggest || this.IsOuter(ring, area, comb, label))
                {
-                  this.regions.push({"colour": this.FactionColour(who), "faction": who, "p": ring, "b": cycles[r].b, "area": Math.abs(area)});
+                  this.regions.push({"colour": this.FactionColour(who), "faction": who, "p": ring, "b": rb, "area": bw * bh});
+                  drawn++;
                }
                else
                {
                   this.provStats[3]++;
                }
                r++;
+            }
+            if (drawn == 0)
+            {
+               this.CellStrips(comb, label, who);  // no usable outline: its cells as strips
             }
          }
          this.mapStatPlaces = int(this.provStats[0]);
@@ -1421,16 +1442,68 @@ package
 
       private static function RingArea(param1:Array) : Number  // signed (shoelace)
       {
-         var a:Number = 0;
-         var n:int = param1.length / 2;
+         var n:int = int(param1.length / 2);
+         if (n < 3)
+         {
+            return 0;
+         }
+         var sum:Number = 0;
+         var px:Number = Number(param1[n * 2 - 2]);
+         var py:Number = Number(param1[n * 2 - 1]);
          var i:int = 0;
          while (i < n)
          {
-            var j:int = (i + 1) % n;
-            a += param1[i * 2] * param1[j * 2 + 1] - param1[j * 2] * param1[i * 2 + 1];
+            var cx:Number = Number(param1[i * 2]);
+            var cy:Number = Number(param1[i * 2 + 1]);
+            sum = sum + (px * cy - cx * py);
+            px = cx;
+            py = cy;
             i++;
          }
-         return a / 2;
+         return sum / 2;
+      }
+
+      // the first outline as the window saw it (DPLC.log "War map:")
+      public var mapDiagLen:int = 0;
+      public var mapDiagArea:int = 0;
+      public var mapDiagW:int = 0;
+      public var mapDiagH:int = 0;
+      public var mapDiagX:int = 0;
+      public var mapDiagY:int = 0;
+      public var mapStrips:int = 0;
+
+      // A place's ground as strips of grid cells (one shape each: rectangles draw
+      // safely), when no outline of it came out with a size.
+      private function CellStrips(param1:Array, param2:int, param3:int) : void
+      {
+         var side:int = this.provSide;
+         var cw:Number = (this.provMax.x - this.provMin.x) / side;
+         var ch:Number = (this.provMax.y - this.provMin.y) / side;
+         var y:int = 0;
+         while (y < side)
+         {
+            var x:int = 0;
+            while (x < side)
+            {
+               if (int(param1[y * side + x]) != param2)
+               {
+                  x++;
+                  continue;
+               }
+               var x0:int = x;
+               while (x < side && int(param1[y * side + x]) == param2)
+               {
+                  x++;
+               }
+               var a:Point = this.W2T(this.provMin.x + x0 * cw, this.provMin.y + y * ch);
+               var b:Point = this.W2T(this.provMin.x + x * cw, this.provMin.y + (y + 1) * ch);
+               var p:Array = [a.x, a.y, b.x, a.y, b.x, b.y, a.x, b.y];
+               this.regions.push({"colour": this.FactionColour(param3), "faction": param3, "p": p, "b": Box(p),
+                                  "area": Math.abs((b.x - a.x) * (b.y - a.y))});
+               this.mapStrips++;
+            }
+            y++;
+         }
       }
 
       // Whether the label's ground is inside the ring (its outline) or outside (a hole):
