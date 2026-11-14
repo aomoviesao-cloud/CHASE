@@ -219,11 +219,11 @@ task("dplc-ui")
             end
         end
         -- (the water outlines in Workshop_CaravanMenu.as come from the same texture:
-        -- tools/map/worldmap.py <dds> <jpg> ui/vanilla/scripts/Workshop_CaravanMenu.as)
-        local jpg = path.join(out, "worldmap.jpg")
-        os.execv("python", { "-I", path.join(repo, "tools", "map", "worldmap.py"), map, jpg })
+        -- tools/map/worldmap.py <dds> <png> ui/vanilla/scripts/Workshop_CaravanMenu.as)
+        local png = path.join(out, "worldmap.png")
+        os.execv("python", { "-I", path.join(repo, "tools", "map", "worldmap.py"), map, png })
         os.execv("python", { "-I", path.join(repo, "tools", "map", "swf_embed.py"), compiled,
-                             path.join(out, "DPLCMenu.swf"), jpg, "DPLCWarMapImage" })
+                             path.join(out, "DPLCMenu.swf"), png, "DPLCWarMapImage" })
         os.rm(compiled)
         cprint("${bright green}built${clear} -> %s", path.join(out, "DPLCMenu.swf"))
     end)

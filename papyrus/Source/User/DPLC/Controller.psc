@@ -4751,7 +4751,7 @@ Function RenderMap()
     ; the window read back as None)
     int drawn = UI.Get(WINDOW_MENU, "root1.mapState") as int
     int coloured = UI.Get(WINDOW_MENU, "root1.mapRegions") as int
-    string source = "state " + drawn + ", provinces " + provinces.Length + " lines, " + coloured + " coloured, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
+    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide), provinces " + provinces.Length + " lines, " + coloured + " coloured, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
     if source != MapLoggedSource
         MapLoggedSource = source
         DPLC:Plugin.NoteDiagnostic("War map: " + source)

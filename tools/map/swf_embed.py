@@ -1,8 +1,10 @@
-"""Put a JPEG into a SWF as a library bitmap the SWF's code can create.
+"""Put a picture into a SWF as a library bitmap the SWF's code can create.
 
-usage: swf_embed.py <in.swf> <out.swf> <image.jpg> <ClassName>
+usage: swf_embed.py <in.swf> <out.swf> <image> <ClassName>
 
-Adds, before the first frame ends: DefineBitsJPEG2 (the picture), a small DoABC with
+Adds, before the first frame ends: DefineBitsLossless (the picture in 256 colours,
+zlib-packed; seen in game 2026-11-14: a JPEG came out 0 x 0 in the game's Scaleform,
+which has no JPEG decoder), a small DoABC with
 `public class <ClassName> extends flash.display.BitmapData` (constructor (w, h) that
 calls super(w, h)) and a SymbolClass entry linking the two. ActionScript then gets the
 picture with `new <ClassName>(0, 0)`. FFDec's script import only replaces classes the
@@ -76,8 +78,22 @@ def abc_class(name):
     return struct.pack('<HH', 16, 46) + pool + methods + body + bodies
 
 
+def lossless(path):
+    """DefineBitsLossless body after the character id: format 3 (colour mapped)."""
+    from PIL import Image
+    img = Image.open(path).convert('RGB').quantize(256, dither=Image.Dither.NONE)
+    w, h = img.size
+    pal = img.getpalette()[:256 * 3]
+    pal += [0] * (256 * 3 - len(pal))
+    rows = img.tobytes()
+    stride = (w + 3) & ~3
+    if stride != w:
+        rows = b''.join(rows[y * w:(y + 1) * w] + b'\0' * (stride - w) for y in range(h))
+    return struct.pack('<BHHB', 3, w, h, 255) + zlib.compress(bytes(pal) + rows, 9)
+
+
 def tag(code, data):
-    if len(data) < 0x3F and code not in (21, 35, 36):
+    if len(data) < 0x3F and code not in (20, 21, 35, 36):
         return struct.pack('<H', (code << 6) | len(data)) + data
     return struct.pack('<HI', (code << 6) | 0x3F, len(data)) + data
 
@@ -116,16 +132,14 @@ def main():
     if first_frame is None:
         raise SystemExit('no frame in ' + src)
     char_id = max_id + 1
-    picture = open(jpg, 'rb').read()
-    if picture[:2] != b'\xFF\xD8':
-        raise SystemExit(jpg + ' is not a JPEG')
-    extra = tag(21, struct.pack('<H', char_id) + picture)
+    picture = lossless(jpg)
+    extra = tag(20, struct.pack('<H', char_id) + picture)
     extra += tag(82, struct.pack('<I', 1) + name.encode() + b'\0' + abc_class(name))
     extra += tag(76, struct.pack('<HH', 1, char_id) + name.encode() + b'\0')
     body = body[:first_frame] + extra + body[first_frame:]
     out = b'CWS' + bytes([ver]) + struct.pack('<I', len(body) + 8) + zlib.compress(body, 9)
     open(dst, 'wb').write(out)
-    print('%s: %s as character %d (%d KB)' % (dst, name, char_id, len(picture) // 1024))
+    print('%s: %s as character %d (%d KB packed)' % (dst, name, char_id, len(picture) // 1024))
 
 
 if __name__ == '__main__':
