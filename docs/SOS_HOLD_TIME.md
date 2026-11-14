@@ -46,12 +46,19 @@ When an SOS starts, `DPLC:Controller` measures the player's distance to it and
 calls `DPLC:Plugin.SetSOSDistance`. The deadline becomes now + hold, with
 
 ```
-hold = clamp(travel x sosHoldMargin x 2 x winChance, minHoldHours, maxHoldHours)
-travel = distance x sosPathFactor / sosRunSpeed x timescale / 3600   (game hours)
+hold = clamp(travel x sosHoldMargin x (1 + winChance), minHoldHours, maxHoldHours)
+travel = max(distance x sosPathFactor / sosRunSpeed,      (running the road)
+             distance / sosWalkSpeed)                     (fast travel)
+         x timescale / 3600                               (game hours)
 ```
 
-- Even fight (win chance 0.5): travel time + 25%. Strong escort (0.8): about
-  2x travel. Weak escort (0.1): about 0.25x, so only a nearby player makes it.
+- Fast travel passes game time as if the player walked the straight line (walk
+  92.6 units a second), about three times the run by road, so it is the travel
+  time that usually counts. The first version scaled the hold by 2 x win chance
+  and fast travel always arrived too late; the hold is now never shorter than the
+  way there.
+- Even fight (win chance 0.5): 1.65x travel. Strong escort (0.8): about 2x.
+  Weak escort (0.1): about 1.2x. Defaults: margin 1.1, hold within [0.5, 12] h.
 - Player in another worldspace (indoors): travel = `sosUnknownTravelHours` (2).
 - Timescale is read from the game (GLOB TimeScale), so time mods are handled.
 - An ambush that starts and ends within one tick (sleeping, waiting) never asks

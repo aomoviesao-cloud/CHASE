@@ -8,15 +8,17 @@
 
   "attackPerStrength": 10,
   "baseHoldHours": 1.0,
-  "minHoldHours": 0.25,
-  "maxHoldHours": 6.0,
+  "minHoldHours": 0.5,
+  "maxHoldHours": 12.0,
   "cargoLossOnWin": 0.10,
 
-  // SOS hold = player's run time to the ambush x margin x (2 x win chance),
+  // SOS hold = the player's time to get there (running the road, or fast travel,
+  // which the game counts as walking the straight line) x margin x (1 + win chance),
   // clamped to [minHoldHours, maxHoldHours]. See docs/SOS_HOLD_TIME.md.
   "sosRunSpeed": 373,
+  "sosWalkSpeed": 92.6,
   "sosPathFactor": 1.4,
-  "sosHoldMargin": 1.25,
+  "sosHoldMargin": 1.1,
   "sosUnknownTravelHours": 2.0,
 
   "riskAversion": 0.6,

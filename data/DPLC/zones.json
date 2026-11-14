@@ -44,7 +44,7 @@
     {"id": "nahant",          "faction": "mirelurks", "center": [92000, 25500],  "radius": 12000, "strength": 3, "name": "Nahant"},
     {"id": "spectacle",       "faction": "mirelurks", "center": [74771, -59107], "radius": 7000,  "strength": 4, "name": "Spectacle Island", "location": "Fallout4.esm|0x0008281C", "flank": false},
     {"id": "coastal_cottage", "faction": "mirelurks", "center": [69519, 89355],  "radius": 5000,  "strength": 2, "name": "Coastal Cottage", "location": "Fallout4.esm|0x00176926"},
-    {"id": "charles_river",   "faction": "mirelurks", "center": [6838, -8582],   "radius": 7000,  "strength": 2, "name": "Charles River", "clear": "area", "location": "Fallout4.esm|0x0005E1FB"},
+    {"id": "charles_river",   "faction": "mirelurks", "center": [6838, -8582],   "radius": 7000,  "strength": 2, "name": "Charles View Amphitheater", "clear": "area", "location": "Fallout4.esm|0x0005E1FB"},
     {"id": "uss_riptide",     "faction": "raiders",   "center": [-17465, -9900], "radius": 4000,  "strength": 3, "name": "Wreck of the USS Riptide", "location": "Fallout4.esm|0x0002FF7B", "flank": false},
 
     // Deathclaws: no home, the sector wanders the roads (rare, very dangerous).

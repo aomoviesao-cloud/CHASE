@@ -352,12 +352,17 @@ bool LogisticsSim::resolveByPlayer(CaravanId id, bool won, double survival) {
 GameHours sosTravelHours(const Balance& b, double distance, double timescale) {
     if (!(distance >= 0.0) || !(timescale > 0.0) || !(b.sosRunSpeed > 0.0))
         return b.sosUnknownTravelHours;
-    const double realSeconds = distance * b.sosPathFactor / b.sosRunSpeed;
+    // Running there by road, or fast travel: the game passes time for it as if the
+    // player walked the straight line (the slower of the two counts).
+    double realSeconds = distance * b.sosPathFactor / b.sosRunSpeed;
+    if (b.sosWalkSpeed > 0.0) realSeconds = std::max(realSeconds, distance / b.sosWalkSpeed);
     return realSeconds * timescale / 3600.0;
 }
 
 GameHours sosHoldHours(const Balance& b, GameHours travelHours, double winChance) {
-    const double strength = 2.0 * std::clamp(winChance, 0.0, 1.0);
+    // Never less than the way there (fast travel included); a strong escort holds up to
+    // twice that.
+    const double strength = 1.0 + std::clamp(winChance, 0.0, 1.0);
     return std::clamp(std::max(0.0, travelHours) * b.sosHoldMargin * strength, b.minHoldHours,
                       b.maxHoldHours);
 }
@@ -2446,6 +2451,11 @@ bool LogisticsSim::resolveBattle3D(std::uint32_t id, double oursLost, double ene
 bool LogisticsSim::orderPlan(std::uint32_t id, BattlePlan plan) {
     for (auto& b : battles_) {
         if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
+        if (b.in3D) {  // the player is there, fighting: no radio, the men change now
+            usePlan(b, plan);
+            b.pendingAt = -1.0;
+            return true;
+        }
         b.pendingPlan = plan;
         b.pendingAt = now_ + (b.playerPresent ? 0.0 : balance_.commandDelayHours);
         return true;
@@ -2456,8 +2466,9 @@ bool LogisticsSim::orderPlan(std::uint32_t id, BattlePlan plan) {
 double LogisticsSim::reinforceBattle(std::uint32_t id, double minutemen) {
     if (minutemen <= 0.0) return 0.0;
     for (auto& b : battles_) {
-        if (b.id != id || b.outcome != BattleOutcome::Ongoing || b.in3D) continue;
-        // Only battles whose survivors go back to the pool or the garrison.
+        if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
+        // Only battles whose survivors go back to the pool or the garrison. Fought in
+        // 3D, the new men are placed there too (the Controller).
         const bool ours = b.kind == BattleKind::Assault || b.kind == BattleKind::Raid ||
                           b.kind == BattleKind::Liberation || b.kind == BattleKind::PostAssault ||
                           b.kind == BattleKind::Diversion || b.kind == BattleKind::Spoiling ||
@@ -2478,7 +2489,7 @@ double LogisticsSim::reinforceBattle(std::uint32_t id, double minutemen) {
 bool LogisticsSim::orderRetreat(std::uint32_t id) {
     for (auto& b : battles_) {
         if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
-        b.retreatAt = now_ + (b.playerPresent ? 0.0 : balance_.commandDelayHours);
+        b.retreatAt = now_ + (b.playerPresent || b.in3D ? 0.0 : balance_.commandDelayHours);
         return true;
     }
     return false;

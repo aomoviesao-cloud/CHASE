@@ -1088,12 +1088,24 @@ bool TakeBattle3D(std::monostate, std::int32_t a_battle) {
     return ok;
 }
 
+// The dead already counted during each 3D fight (Battle3DLosses), for the result line:
+// the result itself only carries what was not counted yet.
+std::unordered_map<std::int32_t, std::pair<double, double>> g_lost3D;
+std::string OneDecimal(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.1f", v);
+    return buf;
+}
+
 bool ResolveBattle3D(std::monostate, std::int32_t a_battle, float a_oursLost, float a_enemyLost, std::int32_t a_result) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     const bool ok = rt.Loaded() && rt.Sim().resolveBattle3D(static_cast<std::uint32_t>(a_battle), a_oursLost, a_enemyLost, a_result);
-    Log("Battle #" + std::to_string(a_battle) + " 3D result " + std::to_string(a_result) + ": ours lost " +
-        std::to_string(a_oursLost) + ", theirs lost " + std::to_string(a_enemyLost));
+    const auto before = g_lost3D[a_battle];
+    g_lost3D.erase(a_battle);
+    Log("Battle #" + std::to_string(a_battle) + " 3D result " + std::to_string(a_result) + ": the whole fight cost us " +
+        OneDecimal(before.first + a_oursLost) + ", them " + OneDecimal(before.second + a_enemyLost) + " (at the end " +
+        OneDecimal(a_oursLost) + " / " + OneDecimal(a_enemyLost) + ")");
     return ok;
 }
 
@@ -1101,7 +1113,13 @@ bool ResolveBattle3D(std::monostate, std::int32_t a_battle, float a_oursLost, fl
 bool Battle3DLosses(std::monostate, std::int32_t a_battle, float a_oursLost, float a_enemyLost) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() && rt.Sim().battle3DLosses(static_cast<std::uint32_t>(a_battle), a_oursLost, a_enemyLost);
+    const bool ok = rt.Loaded() && rt.Sim().battle3DLosses(static_cast<std::uint32_t>(a_battle), a_oursLost, a_enemyLost);
+    if (ok) {
+        auto& sum = g_lost3D[a_battle];
+        sum.first += a_oursLost;
+        sum.second += a_enemyLost;
+    }
+    return ok;
 }
 
 // A night raid lying low: the player opened fire there, they go in now (frontal).

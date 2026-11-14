@@ -2052,19 +2052,22 @@ TEST(advance_to_game_time_survives_a_reload) {
 
 // The SOS hold follows how far the player is and how strong the escort is.
 TEST(sos_hold_follows_player_distance_and_escort) {
-    Balance b;  // run 373 u/s, path 1.4, margin 1.25, hold clamped to [0.25, 6]
+    Balance b;  // run 373 u/s, walk 92.6, path 1.4, margin 1.1, hold clamped to [0.5, 12]
 
-    // Sanctuary to Red Rocket (13282 units) at timescale 20.
-    CHECK_NEAR(sosTravelHours(b, 13282.0, 20.0), 13282.0 * 1.4 / 373.0 * 20.0 / 3600.0, 1e-9);
+    // Sanctuary to Red Rocket (13282 units) at timescale 20: fast travel (walking the
+    // straight line, as the game counts it) takes longer than running the road.
+    CHECK_NEAR(sosTravelHours(b, 13282.0, 20.0), 13282.0 / 92.6 * 20.0 / 3600.0, 1e-9);
+    CHECK(sosTravelHours(b, 13282.0, 20.0) > 13282.0 * 1.4 / 373.0 * 20.0 / 3600.0);
     CHECK_NEAR(sosTravelHours(b, -1.0, 20.0), b.sosUnknownTravelHours, 1e-12);
     // A slower clock (timescale 10) means fewer game hours for the same run.
     CHECK_NEAR(sosTravelHours(b, 50000.0, 10.0), sosTravelHours(b, 50000.0, 20.0) / 2.0, 1e-9);
 
-    CHECK_NEAR(sosHoldHours(b, 1.0, 0.5), 1.25, 1e-12);  // even fight: travel + margin
-    CHECK_NEAR(sosHoldHours(b, 1.0, 0.8), 2.0, 1e-12);   // strong escort holds longer
-    CHECK_NEAR(sosHoldHours(b, 1.0, 0.1), 0.25, 1e-12);  // weak one: hurry (clamped to min)
-    CHECK_NEAR(sosHoldHours(b, 0.0, 0.9), 0.25, 1e-12);  // player on the spot
-    CHECK_NEAR(sosHoldHours(b, 50.0, 0.5), 6.0, 1e-12);  // never past maxHoldHours
+    CHECK_NEAR(sosHoldHours(b, 1.0, 0.5), 1.65, 1e-12);  // even fight: the way there and more
+    CHECK_NEAR(sosHoldHours(b, 1.0, 0.8), 1.98, 1e-12);  // strong escort holds longer
+    CHECK_NEAR(sosHoldHours(b, 1.0, 0.1), 1.21, 1e-12);  // weak one: still enough to get there
+    CHECK(sosHoldHours(b, 1.0, 0.0) >= 1.0);
+    CHECK_NEAR(sosHoldHours(b, 0.0, 0.9), 0.5, 1e-12);   // player on the spot
+    CHECK_NEAR(sosHoldHours(b, 50.0, 0.5), 12.0, 1e-12); // never past maxHoldHours
 
     // In the sim: the deadline moves to now + hold, and the caravan waits that long.
     RoadGraph g = makeGraph();
@@ -3082,7 +3085,14 @@ TEST(reinforce_a_battle_under_way) {
     CHECK_NEAR(sim.reinforceBattle(999, 5.0), 0.0, 1e-9);
     sim.returnTroops(5.0);
     CHECK(sim.takeBattle3D(*id));
-    CHECK_NEAR(sim.reinforceBattle(*id, 5.0), 0.0, 1e-9);  // fought in 3D: not by radio
+    const double in3D = sim.battle(*id)->minutemen;
+    CHECK_NEAR(sim.reinforceBattle(*id, 5.0), 5.0, 1e-9);  // fought in 3D: they join there
+    CHECK_NEAR(sim.battle(*id)->minutemen, in3D + 5.0, 1e-9);
+    // In 3D the player is there: a new plan holds at once, a retreat is not delayed.
+    CHECK(sim.orderPlan(*id, BattlePlan::Frontal));
+    CHECK(sim.battle(*id)->plan == BattlePlan::Frontal);
+    CHECK(sim.orderRetreat(*id));
+    CHECK(sim.battle(*id)->retreatAt <= sim.now() + 1e-9);
 }
 
 // The army grows with our land; so does the enemy.

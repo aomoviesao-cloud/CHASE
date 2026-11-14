@@ -3,6 +3,7 @@ package
    import Shared.AS3.BSButtonHintBar;
    import Shared.AS3.BSButtonHintData;
    import Shared.AS3.BSScrollingList;
+   import Shared.AS3.BSScrollingListEntry;
    import Shared.GlobalFunc;
    import Shared.IMenu;
    import Shared.PlatformChangeEvent;
@@ -27,7 +28,7 @@ package
    import flash.display.BitmapData;
    import flash.display.Graphics;
    import flash.geom.Matrix;
-   import flash.utils.getDefinitionByName;
+   import flash.geom.Rectangle;
 
    // The C.H.A.S.E. command window, built on the game's own Workshop supply line
    // menu (Interface/Workshop_CaravanMenu.swf from Fallout4 - Interface.ba2): its
@@ -152,6 +153,11 @@ package
          param1.disableSelection = false;
          var me:Workshop_CaravanMenu = this;
          param1.addEventListener(BSScrollingList.ITEM_PRESS, function(e:Event):void { me.OnRowPress(param2); });
+         // Seen in game 2026-11-14: rows needed two clicks. After the window is filled
+         // again the row under a still mouse is not the picked one (the list picks on
+         // roll-over), so the first click sent the old row. The row under the mouse is
+         // picked as the button goes down, before the list's own click.
+         param1.addEventListener(MouseEvent.MOUSE_DOWN, function(e:MouseEvent):void { me.PickUnderMouse(param2, e.stageX, e.stageY); }, true);
          param1.addEventListener(MouseEvent.ROLL_OUT, function(e:Event):void { me.RestorePick(param2); });
       }
 
@@ -477,6 +483,26 @@ package
          }
       }
 
+      private function PickUnderMouse(param1:int, param2:Number, param3:Number) : void
+      {
+         var list:BSScrollingList = this.lists[param1] as BSScrollingList;
+         var i:int = 0;
+         while (i < ROWS)
+         {
+            var row:BSScrollingListEntry = list.GetClipByIndex(i);
+            if (row != null && row.visible && row.hitTestPoint(param2, param3, false))
+            {
+               var idx:int = int(row.itemIndex);
+               if (list.entryList != null && idx < list.entryList.length && list.selectedIndex != idx)
+               {
+                  list.selectedIndex = idx;
+               }
+               return;
+            }
+            i++;
+         }
+      }
+
       private function OnRowPress(param1:int) : void
       {
          var list:BSScrollingList = this.lists[param1] as BSScrollingList;
@@ -620,19 +646,21 @@ package
       public var mapSource:String = "not set up";  // which map picture loaded
       public var iconSource:String = "loading";    // whether the Pip-Boy's markers loaded (read by Papyrus)
       // Read by Papyrus as numbers (seen in game 2026-11-14: strings made here at run
-      // time read back as None). mapState bits: 1 set up, 2 bitmap class found,
-      // 4 embedded bitmap made, 8 class lookup failed, 16 file load started,
-      // 32 file loaded, 64 file gave a bitmap, 128 file load failed, 256 the embedded
-      // bitmap came out empty (seen in game 2026-11-14 with a JPEG: state 147).
+      // time read back as None). mapState bits: 1 set up, 16 texture load started,
+      // 32 loaded, 64 it gave a bitmap (fills), 128 load failed, 512 shown as it is.
       public var mapState:int = 0;
-      public var mapPicW:int = 0;      // the embedded bitmap's width
+      public var mapPicW:int = 0;      // the picture's width
+      public var mapBad:int = 0;       // outline points that were not numbers (left out)
       public var mapRegions:int = -1;  // coloured regions drawn from the provinces
       private var mapMode:Boolean = false;
       private var mapView:Sprite;     // the view; its children draw in view space
-      private var mapBase:Shape;      // the picture (HUD tint)
+      private var mapPicHolder:Sprite; // the picture shown as it is (no bitmap to fill with)
+      private var mapPic:DisplayObject;
+      private var mapBase:Shape;      // the picture as a fill, or flat land (HUD tint)
       private var mapFills:Sprite;    // the ground's colours, a shape per side (own colours)
       private var mapProv:Shape;      // the ground's borders
       private var mapWater:Shape;     // the water again over the colours (HUD tint)
+      private var mapShore:Shape;     // the shore line (flat map only)
       private var mapLines:Shape;     // armies' and convoys' roads, the picked sector
       private var mapIcons:Sprite;    // markers and labels
       private var mapKey:Sprite;      // the colour key
@@ -699,10 +727,16 @@ package
          this.mapCross.visible = false;
          this.mapTip = this.MakeText(0, 0, 300, 26, false, 16);
          this.mapTip.visible = false;
+         this.mapPicHolder = new Sprite();
+         this.mapPicHolder.mouseEnabled = false;
+         this.mapPicHolder.mouseChildren = false;
+         this.mapView.addChild(this.mapPicHolder);
          this.mapView.addChild(this.mapBase);
          this.mapView.addChild(this.mapFills);
          this.mapView.addChild(this.mapProv);
          this.mapView.addChild(this.mapWater);
+         this.mapShore = new Shape();
+         this.mapView.addChild(this.mapShore);
          this.mapView.addChild(this.mapLines);
          this.mapView.addChild(this.mapIcons);
          this.mapView.addChild(this.mapKey);
@@ -723,53 +757,40 @@ package
          this.LoadIcons();
       }
 
-      // The picture: the bitmap put into this SWF; else the packaged DDS through a Loader.
-      // Without it the land and water are drawn as flat shapes (the water outlines).
+      // The picture: the Pip-Boy's own map texture, loaded from the game's archive by
+      // path, as the main menu loads its banners (img://Textures\Interface\...). Seen in
+      // game 2026-11-14: "img://WorldMap" is only there while the Pip-Boy is open, a
+      // packaged DDS loaded by file name failed, and a bitmap put into this SWF came out
+      // empty. Without the picture the land and water are flat shapes (the outlines).
       private function LoadPicture() : void
       {
          this.mapState |= 1;
-         try
-         {
-            var cls:Class = getDefinitionByName("DPLCWarMapImage") as Class;
-            if (cls != null)
-            {
-               this.mapState |= 2;
-               // the real size, as the game's own linked bitmaps do (seen in game
-               // 2026-11-14: (0, 0) gave an empty bitmap)
-               this.mapBmp = new cls(TEX, TEX) as BitmapData;
-               this.mapPicW = this.mapBmp == null ? -1 : this.mapBmp.width;
-               if (this.mapPicW < 16)
-               {
-                  this.mapState |= 256;
-               }
-            }
-         }
-         catch (err:Error)
-         {
-            this.mapBmp = null;
-            this.mapState |= 8;
-         }
-         if (this.mapBmp != null && this.mapBmp.width >= 16)
-         {
-            this.mapState |= 4;
-            this.mapSource = "embedded";
-            this.mapDirty = true;
-            return;
-         }
-         this.mapBmp = null;
-         var url:String = "DPLC/WorldMap.dds";
+         var url:String = "img://Textures\\Interface\\Pip-Boy\\WorldMap_d.dds";
          this.mapLoader = new Loader();
          var me:Workshop_CaravanMenu = this;
          this.mapLoader.contentLoaderInfo.addEventListener(Event.COMPLETE, function(e:Event):void {
             me.mapState |= 32;
-            var pic:Bitmap = me.mapLoader.content as Bitmap;
+            var content:DisplayObject = me.mapLoader.content;
+            var pic:Bitmap = content as Bitmap;
             if (pic != null && pic.bitmapData != null && pic.bitmapData.width >= 16)
             {
                me.mapState |= 64;
                me.mapBmp = pic.bitmapData;
-               me.mapSource = "file";
-               me.mapDirty = true;
+               me.mapPicW = me.mapBmp.width;
+               me.mapSource = "texture";
             }
+            else if (content != null && content.width >= 16)
+            {
+               // a picture to show, but no bitmap to fill shapes with: shown as it is,
+               // the view cut by its scroll rectangle
+               me.mapState |= 512;
+               me.mapPicW = int(content.width);
+               me.mapPic = me.mapLoader;
+               me.mapPicHolder.addChild(me.mapLoader);
+               me.mapView.scrollRect = new Rectangle(0, 0, MAP_W, MAP_H);
+               me.mapSource = "texture (shown as it is)";
+            }
+            me.mapDirty = true;
          });
          this.mapLoader.contentLoaderInfo.addEventListener(IOErrorEvent.IO_ERROR, function(e:Event):void { me.mapState |= 128; });
          try
@@ -777,7 +798,7 @@ package
             this.mapState |= 16;
             this.mapLoader.load(new URLRequest(url), new LoaderContext(false, ApplicationDomain.currentDomain));
          }
-         catch (err2:Error)
+         catch (err:Error)
          {
             this.mapState |= 128;
          }
@@ -1416,19 +1437,24 @@ package
          var ct:ColorTransform = m != null ? this.Tint(MAP_BRIGHT, MAP_HUE) : new ColorTransform();
          this.mapBase.transform.colorTransform = ct;
          this.mapWater.transform.colorTransform = ct;
-         var g:Graphics = this.mapBase.graphics;
-         g.clear();
+         if (this.mapPic != null)  // the picture shown as it is, under everything
+         {
+            this.mapPicHolder.x = this.offX;
+            this.mapPicHolder.y = this.offY;
+            this.mapPicHolder.scaleX = this.mapPicHolder.scaleY = s * TEX / this.mapPicW;
+            this.mapPicHolder.transform.colorTransform = this.Tint(MAP_BRIGHT, MAP_HUE);
+         }
+         this.mapBase.graphics.clear();
+         var g:Graphics;
          var x0:Number = Math.max(0, this.offX);
          var y0:Number = Math.max(0, this.offY);
          var x1:Number = Math.min(MAP_W, this.offX + TEX * s);
          var y1:Number = Math.min(MAP_H, this.offY + TEX * s);
-         if (x1 > x0 && y1 > y0)
+         if (x1 > x0 && y1 > y0 && this.mapPic == null)
          {
-            FillPaths(g, [[x0, y0, x1, y0, x1, y1, x0, y1]], Mix(LAND, this.hud, 0.08), 1, this.mapBmp, m);
+            FillShape(this.mapBase, [[x0, y0, x1, y0, x1, y1, x0, y1]], Mix(LAND, this.hud, 0.08), 1, this.mapBmp, m);
          }
-         // the coloured ground, one shape per side (seen in game 2026-11-14: a second
-         // fill in the same shape still drew a wedge from the corner; the first fill of
-         // a cleared shape, like the water's, does not), then the borders
+         // the coloured ground, one shape per side, then the borders
          while (this.mapFills.numChildren > this.regions.length)
          {
             this.mapFills.removeChildAt(this.mapFills.numChildren - 1);
@@ -1443,8 +1469,6 @@ package
          while (r < this.regions.length)
          {
             var reg:Object = this.regions[r];
-            var rg:Graphics = (this.mapFills.getChildAt(r) as Shape).graphics;
-            rg.clear();
             var polys:Array = [];
             var c:int = 0;
             while (c < reg.cycles.length)
@@ -1456,7 +1480,7 @@ package
                }
                c++;
             }
-            FillPaths(rg, polys, uint(reg.colour), FILL_ALPHA, null, null);
+            FillShape(this.mapFills.getChildAt(r) as Shape, polys, uint(reg.colour), FILL_ALPHA, null, null);
             r++;
          }
          var pass:int = 0;
@@ -1489,8 +1513,6 @@ package
             pass++;
          }
          // the water again, so the colours stop at the shore
-         g = this.mapWater.graphics;
-         g.clear();
          this.water = s >= 0.9 && this.waterFine.length > 0 ? this.waterFine : this.waterLight;
          var wet:Array = [];
          var w:int = 0;
@@ -1503,7 +1525,9 @@ package
             }
             w++;
          }
-         FillPaths(g, wet, Mix(SEA, this.hud, 0.12), 1, this.mapBmp, m);
+         FillShape(this.mapWater, wet, Mix(SEA, this.hud, 0.12), 1, this.mapBmp, m);
+         g = this.mapShore.graphics;
+         g.clear();
          if (m == null)  // the shore line
          {
             g.lineStyle(1, Mix(SHORE, this.hud, 0.45), 0.9, false, "none");
@@ -1629,6 +1653,49 @@ package
          param1.endFill();
       }
 
+      // Fills outlines (flat view xy lists) in a shape of their own whose origin is the
+      // first point. Seen in game 2026-11-14, three times: whatever the drawing calls
+      // said, the game's Scaleform ran fills from the shape's corner, so every province
+      // drew a wedge from the view's corner. With the corner on the first point any such
+      // line is zero long. The shape is cleared and moved; the outlines are drawn relative.
+      private static function FillShape(param1:Shape, param2:Array, param3:uint, param4:Number, param5:BitmapData, param6:Matrix) : void
+      {
+         var g:Graphics = param1.graphics;
+         g.clear();
+         if (param2.length == 0)
+         {
+            return;
+         }
+         var a:Array = param2[0];
+         var ox:Number = a[0];
+         var oy:Number = a[1];
+         param1.x = ox;
+         param1.y = oy;
+         var rel:Array = [];
+         var i:int = 0;
+         while (i < param2.length)
+         {
+            var p:Array = param2[i];
+            var q:Array = new Array(p.length);
+            var k:int = 0;
+            while (k + 1 < p.length)
+            {
+               q[k] = p[k] - ox;
+               q[k + 1] = p[k + 1] - oy;
+               k += 2;
+            }
+            rel.push(q);
+            i++;
+         }
+         var mm:Matrix = null;
+         if (param5 != null && param6 != null)
+         {
+            mm = param6.clone();
+            mm.translate(-ox, -oy);
+         }
+         FillPaths(g, rel, param3, param4, param5, mm);
+      }
+
       // An outline (texture xy) in view space, cut to the view (Sutherland-Hodgman);
       // null when none of it shows.
       private function ViewPoly(param1:Array, param2:Array) : Array
@@ -1639,12 +1706,23 @@ package
             return null;
          }
          var s:Number = this.mapScale;
-         var p:Array = new Array(param1.length);
+         var p:Array = [];
          var k:int = 0;
-         while (k < param1.length)
+         while (k + 1 < param1.length)
          {
-            p[k] = this.offX + param1[k] * s;
-            p[k + 1] = this.offY + param1[k + 1] * s;
+            var x:Number = Number(param1[k]);
+            var y:Number = Number(param1[k + 1]);
+            // A point that is not a number: Ruffle leaves it out, the game's Scaleform
+            // draws it at the corner (0, 0). Wedges from the corner to the provinces
+            // were seen in game 2026-11-14; such points are left out here and counted.
+            if (isNaN(x) || isNaN(y) || !isFinite(x) || !isFinite(y))
+            {
+               this.mapBad++;
+            }
+            else
+            {
+               p.push(this.offX + x * s, this.offY + y * s);
+            }
             k += 2;
          }
          if (seen == 1)
@@ -2095,7 +2173,8 @@ package
             var c:Sprite = n.clip as Sprite;
             var x0:Number = c.x - n.w / 2;
             var y0:Number = c.y - 9 + n.dy;
-            var free:Boolean = true;
+            // the whole name inside the view
+            var free:Boolean = x0 >= 0 && y0 >= 0 && x0 + n.w <= MAP_W && y0 + 18 <= MAP_H;
             var j:int = 0;
             while (j < taken.length && free)
             {
@@ -2300,6 +2379,14 @@ package
                              "LTrigger": "L2", "RTrigger": "R2", "L3": "L3", "R3": "R3", "Left": "LEFT", "Right": "RIGHT",
                              "StrafeLeft": "LEFT", "StrafeRight": "RIGHT", "Back": "SELECT", "Forward": "START"};
          if (!names.hasOwnProperty(param1))
+         {
+            return false;
+         }
+         // Seen in game 2026-11-14 (no controller plugged in): the game sends these for
+         // keys too (E is Accept, A and D strafe...), so the window switched to
+         // controller hints and keys acted twice (here and in onKey). Only once a real
+         // controller button came in (Pad, F4SE codes 266-281) do they count.
+         if (!this.onPad)
          {
             return false;
          }

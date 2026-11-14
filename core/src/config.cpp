@@ -326,6 +326,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "maxHoldHours", out.maxHoldHours, report, 0.01);
     readNumber(j, "cargoLossOnWin", out.cargoLossOnWin, report);
     readNumber(j, "sosRunSpeed", out.sosRunSpeed, report, 1.0);
+    readNumber(j, "sosWalkSpeed", out.sosWalkSpeed, report, 0.0);
     readNumber(j, "sosPathFactor", out.sosPathFactor, report, 1.0);
     readNumber(j, "sosHoldMargin", out.sosHoldMargin, report, 0.01);
     readNumber(j, "sosUnknownTravelHours", out.sosUnknownTravelHours, report, 0.0);

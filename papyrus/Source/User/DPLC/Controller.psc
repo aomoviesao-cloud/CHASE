@@ -1333,6 +1333,103 @@ Function ShowLosses3D(float afOursLost, float afEnemyLost)
     endif
 EndFunction
 
+; Orders to a battle (the window, the holotape). Seen in game 2026-11-14: fighting in
+; the battle himself, the player still had to wait for the radio, and reinforcements
+; were refused. In the 3D fight they now take effect on the field at once.
+string Function SendBattlePlan(int aiBattle, int aiPlan)
+    if aiBattle <= 0 || !DPLC:Plugin.OrderPlan(aiBattle, aiPlan)
+        return ""
+    endif
+    if aiBattle == Battle3DId
+        Plan3DNow(aiPlan)
+        return "New plan: " + DPLC:Plugin.PlanName(aiPlan) + ". The men change at once."
+    endif
+    return "New plan sent by radio: " + DPLC:Plugin.PlanName(aiPlan) + "."
+EndFunction
+
+string Function SendRetreat(int aiBattle)
+    if aiBattle <= 0 || !DPLC:Plugin.OrderRetreat(aiBattle)
+        return ""
+    endif
+    if aiBattle == Battle3DId
+        Retreat3DNow()
+        return "Retreat! The men fall back."
+    endif
+    return "Retreat ordered by radio."
+EndFunction
+
+string Function SendReinforcements(int aiBattle)
+    float went = 0.0
+    if aiBattle > 0
+        went = DPLC:Plugin.ReinforceBattle(aiBattle, 5.0)
+    endif
+    if went <= 0.0
+        return "No reinforcements: the reserve is empty, or this battle takes none."
+    endif
+    if aiBattle == Battle3DId
+        Reinforce3DNow(went)
+        return (went as int) + " more Minutemen join the fight."
+    endif
+    return (went as int) + " more Minutemen join the battle."
+EndFunction
+
+; The new plan from now on: the held-back group joins, the plan's timing starts again.
+Function Plan3DNow(int aiPlan)
+    Battle3DPlan = aiPlan
+    if Battle3DPlan == PLAN_NIGHT && !IsNight()
+        Battle3DPlan = PLAN_FRONTAL
+    endif
+    Battle3DPhase = 0
+    Battle3DStartTime = Utility.GetCurrentRealTime()
+    AddAll(Our3D, Reserve3D)
+    Reserve3D = new Actor[0]
+    if Battle3DPlan != PLAN_SIEGE && Battle3DPlan != PLAN_AMBUSH
+        StartFighting(Our3D, Enemy3D)
+    endif
+    Debug.Notification("Battle #" + Battle3DId + ": new plan, " + DPLC:Plugin.PlanName(aiPlan) + ".")
+EndFunction
+
+; Our men fall back now; the simulation's rounds take over the retreat.
+Function Retreat3DNow()
+    if Battle3DId == 0
+        return
+    endif
+    AddAll(Our3D, Reserve3D)
+    Reserve3D = new Actor[0]
+    float oursLost = 0.0
+    float enemyLost = 0.0
+    if Our3D.Length > 0
+        oursLost = Battle3DOurs * (DeadIn(Our3D) as float / Our3D.Length as float)
+    endif
+    if Enemy3D.Length > 0
+        enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
+    endif
+    FallBack(Our3D, Battle3DOurSide, 4500.0)
+    Debug.Notification("Battle #" + Battle3DId + ": our men fall back.")
+    DPLC:Plugin.ResolveBattle3D(Battle3DId, oursLost - Battle3DOursShown, enemyLost - Battle3DEnemyShown, 0)
+    EndBattle3D()
+EndFunction
+
+; Fresh men from the reserve come in from our side (as many as the fight may hold).
+Function Reinforce3DNow(float afMen)
+    int cap = DPLC:Plugin.Battle3DMax()
+    if cap < 4
+        cap = BATTLE3D_MAX
+    endif
+    int alive = StillFighting(Our3D, Battle3DMarker, Our3DBroken, FLEE_OURS3D)
+    int n = Math.Ceiling(afMen)
+    if alive + n > cap
+        n = cap - alive
+    endif
+    Battle3DOurs += afMen
+    if n > 0
+        Actor[] fresh = SpawnOurs(n, Battle3DOurSide, 25.0, 1800.0, 2500.0)
+        AddAll(Our3D, fresh)
+        StartFighting(fresh, Enemy3D)
+        Debug.Notification("Battle #" + Battle3DId + ": " + n + " more Minutemen come in.")
+    endif
+EndFunction
+
 Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     Battle3DMarker = SetMarker(Battle3DMarker)
     if !Battle3DMarker || !DPLC:Plugin.TakeBattle3D(aiBattle)
@@ -4635,24 +4732,15 @@ bool Function WindowButton(int aiIndex)
     if WindowScreen == WINDOW_BATTLES
         int battle = OrderBattle()
         if aiIndex == 0
-            if battle > 0 && DPLC:Plugin.OrderPlan(battle, OrderBattlePlan)
-                WindowNote = "New plan sent by radio: " + DPLC:Plugin.PlanName(OrderBattlePlan) + "."
-            endif
+            WindowNote = SendBattlePlan(battle, OrderBattlePlan)
         elseif aiIndex == 1
             if battle > 0
-                float went = DPLC:Plugin.ReinforceBattle(battle, 5.0)
-                if went > 0.0
-                    WindowNote = (went as int) + " more Minutemen join the battle."
-                else
-                    WindowNote = "No reinforcements: the reserve is empty, or this battle takes none."
-                endif
+                WindowNote = SendReinforcements(battle)
             endif
         elseif aiIndex == 2
             HoloNextCommander()
         elseif aiIndex == 3
-            if battle > 0 && DPLC:Plugin.OrderRetreat(battle)
-                WindowNote = "Retreat ordered by radio."
-            endif
+            WindowNote = SendRetreat(battle)
         elseif aiIndex == 4
             WindowScreen = WINDOW_ORDER
         elseif aiIndex == 5
@@ -4751,7 +4839,7 @@ Function RenderMap()
     ; the window read back as None)
     int drawn = UI.Get(WINDOW_MENU, "root1.mapState") as int
     int coloured = UI.Get(WINDOW_MENU, "root1.mapRegions") as int
-    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide), provinces " + provinces.Length + " lines, " + coloured + " coloured, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
+    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide, " + (UI.Get(WINDOW_MENU, "root1.mapBad") as int) + " bad points), provinces " + provinces.Length + " lines, " + coloured + " coloured, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
     if source != MapLoggedSource
         MapLoggedSource = source
         DPLC:Plugin.NoteDiagnostic("War map: " + source)
@@ -4939,22 +5027,13 @@ Function HoloBattlePage(int aiItem)
         int[] anyPlan  ; None: every plan
         OrderBattlePlan = StepInList(anyPlan, OrderBattlePlan, aiItem * 2 - 7, PLAN_COUNT)
     elseif aiItem == 5
-        if DPLC:Plugin.OrderPlan(battle, OrderBattlePlan)
-            note = "New plan sent by radio: " + DPLC:Plugin.PlanName(OrderBattlePlan) + "."
-        endif
+        note = SendBattlePlan(battle, OrderBattlePlan)
     elseif aiItem == 6
-        float went = DPLC:Plugin.ReinforceBattle(battle, 5.0)
-        if went > 0.0
-            note = (went as int) + " more Minutemen join the battle."
-        else
-            note = "No reinforcements: the reserve is empty, or this battle takes none."
-        endif
+        note = SendReinforcements(battle)
     elseif aiItem == 7
         HoloNextCommander()
     elseif aiItem == 8
-        if DPLC:Plugin.OrderRetreat(battle)
-            note = "Retreat ordered by radio."
-        endif
+        note = SendRetreat(battle)
     endif
     ShowBattle(battle, note)
 EndFunction
@@ -7441,20 +7520,22 @@ EndFunction
 
 Function HoloSendBattlePlan()
     int battle = OrderBattle()
-    if battle <= 0 || !DPLC:Plugin.OrderPlan(battle, OrderBattlePlan)
+    string note = SendBattlePlan(battle, OrderBattlePlan)
+    if note == ""
         Debug.MessageBox("C.H.A.S.E.: no battle under way.")
         return
     endif
-    ShowBattle(battle, "Orders sent by radio.")
+    ShowBattle(battle, note)
 EndFunction
 
 Function HoloRetreat()
     int battle = OrderBattle()
-    if battle <= 0 || !DPLC:Plugin.OrderRetreat(battle)
+    string note = SendRetreat(battle)
+    if note == ""
         Debug.MessageBox("C.H.A.S.E.: no battle under way.")
         return
     endif
-    ShowBattle(battle, "Retreat ordered by radio.")
+    ShowBattle(battle, note)
 EndFunction
 
 ; Recruits per day follow the settlements the player owns and Minutemen progress.

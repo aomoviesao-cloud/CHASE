@@ -85,10 +85,6 @@ task("dplc-package")
         local swf = path.join(repo, "out", "ui", "DPLCMenu.swf")
         if os.isfile(swf) then
             os.cp(swf, path.join(stage, "Interface") .. "/")
-            local map = path.join(repo, "out", "ui", "DPLC", "WorldMap.dds")
-            if os.isfile(map) then
-                os.cp(map, path.join(stage, "Interface", "DPLC") .. "/")
-            end
             table.insert(roots, "Interface")
         else
             cprint("${yellow}no command window${clear} (run `xmake dplc-ui` first)")
@@ -202,28 +198,11 @@ task("dplc-ui")
         end
         local out = path.join(repo, "out", "ui")
         os.mkdir(out)
-        local compiled = path.join(out, "DPLCMenu.code.swf")
         os.execv("java", { "-jar", path.join(ffdec, "ffdec-cli.jar"), "-importScript", base,
-                           compiled, path.join(repo, "ui", "vanilla") })
-        -- The war map's picture: the game's own "img://WorldMap" is only there while
-        -- the Pip-Boy is open, so the Pip-Boy's map texture is taken out of the game's
-        -- archive and put into the SWF as the bitmap class DPLCWarMapImage.
-        local map = path.join(out, "DPLC", "WorldMap.dds")
-        if not os.isfile(map) then
-            os.mkdir(path.join(out, "DPLC"))
-            os.execv("python", { "-I", path.join(repo, "tools", "esm", "ba2_dds.py"),
-                                 path.join(game, "Data", "Fallout4 - Textures6.ba2"), path.join(out, "DPLC"), "pip-boy\\worldmap" })
-            local got = path.join(out, "DPLC", "WorldMap_d.DDS")
-            if os.isfile(got) then
-                os.mv(got, map)
-            end
-        end
-        -- (the water outlines in Workshop_CaravanMenu.as come from the same texture:
-        -- tools/map/worldmap.py <dds> <png> ui/vanilla/scripts/Workshop_CaravanMenu.as)
-        local png = path.join(out, "worldmap.png")
-        os.execv("python", { "-I", path.join(repo, "tools", "map", "worldmap.py"), map, png })
-        os.execv("python", { "-I", path.join(repo, "tools", "map", "swf_embed.py"), compiled,
-                             path.join(out, "DPLCMenu.swf"), png, "DPLCWarMapImage" })
-        os.rm(compiled)
+                           path.join(out, "DPLCMenu.swf"), path.join(repo, "ui", "vanilla") })
+        -- The war map loads the Pip-Boy's own map texture from the game's archive at run
+        -- time ("img://Textures\..." as the main menu loads its banners). The water
+        -- outlines in Workshop_CaravanMenu.as come from the same texture, taken out with
+        -- tools/esm/ba2_dds.py: tools/map/worldmap.py <dds> <png> <the .as file>.
         cprint("${bright green}built${clear} -> %s", path.join(out, "DPLCMenu.swf"))
     end)

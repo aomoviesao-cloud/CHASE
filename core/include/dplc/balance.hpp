@@ -116,15 +116,17 @@ struct Balance {
     // Combat abstraction for Phase 1.
     double attackPerStrength = 10.0;  // enemy power per point of zone strength
     double baseHoldHours = 1.0;       // how long an evenly matched caravan holds out
-    double minHoldHours = 0.25;
-    double maxHoldHours = 6.0;
+    double minHoldHours = 0.5;
+    double maxHoldHours = 12.0;
     double cargoLossOnWin = 0.10;     // fraction lost even when the ambush is repelled
 
     // SOS hold once the game layer knows how far the player is (see sosHoldHours):
-    // time for the player to run there x margin x (2 x win chance).
+    // time for the player to get there (running, or fast travel) x margin x
+    // (1 + win chance).
     double sosRunSpeed = 373.0;         // world units per real second (Player_Default_MT run)
+    double sosWalkSpeed = 92.6;         // fast travel passes time as walking (Player_Default_MT walk)
     double sosPathFactor = 1.4;         // roads, hills and detours vs a straight line
-    double sosHoldMargin = 1.25;        // slack on top of the bare travel time
+    double sosHoldMargin = 1.1;         // slack on top of the bare travel time
     double sosUnknownTravelHours = 2.0; // player in another worldspace (e.g. indoors)
 
     // Route planning: cost multiplier per point of threat (0 = ignore danger).
