@@ -1206,6 +1206,7 @@ Function CheckBattle3D()
     Actor player = Me()
     bool outdoors = TickOutdoors
     CheckLingering(player)
+    TidyFleeCrowd()
     if Battle3DId == 0
         ClearDead3D(player)
         CheckCaptives(player)
@@ -1722,6 +1723,76 @@ Function CloseIn(Actor[] akGroup)
     endwhile
 EndFunction
 
+; ---------------------------------------------------------------- running off (2026-11-14)
+; Seen in game 2026-11-14: men breaking or falling back took long to get away, ours
+; and theirs. A walk order (PathToReference) loses to the game's combat AI: it pulls
+; them back into the fight until the next tick gives the order again. With CK part Q
+; the ref collection alias Fleeing (ID 22) holds them on a package that runs to their
+; linked reference and ignores combat (its combat override list holds it there too);
+; without it, the old walk orders. Either way they run faster (SpeedMult).
+int FLEEING_ALIAS = 22 Const
+float FLEE_SPEED = 135.0 Const
+
+RefCollectionAlias Function FleeCrowd()
+    return GetAlias(FLEEING_ALIAS) as RefCollectionAlias
+EndFunction
+
+; Sends akWho running to akGoal, out of the fight; false without the package (CK part Q).
+bool Function RunOff(Actor akWho, ObjectReference akGoal)
+    if !akWho || akWho.IsDead()
+        return false
+    endif
+    akWho.SetValue(SpeedMultAV(), FLEE_SPEED)
+    RefCollectionAlias crowd = FleeCrowd()
+    if !crowd || !akGoal
+        return false
+    endif
+    akWho.SetLinkedRef(akGoal)
+    if crowd.Find(akWho) < 0
+        crowd.AddRef(akWho)
+    endif
+    akWho.StopCombat()
+    akWho.EvaluatePackage()
+    return true
+EndFunction
+
+; Back to their own packages (a feint turning on the chasers, a new plan).
+Function StopRunning(Actor akWho)
+    if !akWho
+        return
+    endif
+    RefCollectionAlias crowd = FleeCrowd()
+    if crowd && crowd.Find(akWho) >= 0
+        crowd.RemoveRef(akWho)
+        akWho.SetLinkedRef(None)
+        akWho.EvaluatePackage()
+    endif
+EndFunction
+
+; The dead, the deleted and those taken off leave the collection (once a tick).
+Function TidyFleeCrowd()
+    RefCollectionAlias crowd = FleeCrowd()
+    if !crowd
+        return
+    endif
+    int k = crowd.GetCount()
+    while k > 0
+        k -= 1
+        Actor a = crowd.GetAt(k) as Actor
+        if !a || a.IsDead() || a.IsDisabled()
+            crowd.RemoveRef(crowd.GetAt(k))
+        endif
+    endwhile
+EndFunction
+
+ActorValue SpeedMultCache
+ActorValue Function SpeedMultAV()
+    if !SpeedMultCache
+        SpeedMultCache = Game.GetFormFromFile(0x000002DA, "Fallout4.esm") as ActorValue  ; SpeedMult
+    endif
+    return SpeedMultCache
+EndFunction
+
 Function StartFighting(Actor[] akWho, Actor[] akAgainst)
     if akAgainst.Length == 0
         return
@@ -1731,6 +1802,7 @@ Function StartFighting(Actor[] akWho, Actor[] akAgainst)
     while k < akWho.Length
         Actor a = akWho[k]
         if a && !a.IsDead()
+            StopRunning(a)
             if a.GetValue(temper) < 1.0
                 a.SetValue(temper, 1.0)  ; back from a feigned or ordered fall-back
                 if a.GetValue(Game.GetConfidenceAV()) < 1.0
@@ -1909,9 +1981,11 @@ Function WalkBack(Actor[] akGroup)
         if a && !a.IsDead()
             a.SetValue(Game.GetAggressionAV(), 0.0)
             a.SetValue(Game.GetConfidenceAV(), 0.0)
-            a.StopCombat()
-            if FallBackGoal
-                a.CallFunctionNoWait("PathToReference", args)
+            if !RunOff(a, FallBackGoal)
+                a.StopCombat()
+                if FallBackGoal
+                    a.CallFunctionNoWait("PathToReference", args)
+                endif
             endif
         endif
         k += 1
@@ -2294,8 +2368,8 @@ EndFunction
 ; place), so the fight never ended. Now the broken stop fighting and walk off toward
 ; a point on their side (afSide); one that has not got away after FLEE_GIVE_UP real
 ; seconds slips away once the player cannot see it, after FLEE_FORCE in any case.
-float FLEE_GIVE_UP = 45.0 Const
-float FLEE_FORCE = 120.0 Const
+float FLEE_GIVE_UP = 20.0 Const  ; 45 until 2026-11-14 (seen in play: they took too long to get away)
+float FLEE_FORCE = 60.0 Const    ; 120 until 2026-11-14
 int FLEE_SOS = 0 Const
 int FLEE_ESCORT = 1 Const
 int FLEE_DEFENSE = 2 Const
@@ -2349,7 +2423,10 @@ Function BreakGroup(Actor[] akGroup, int aiSlot, ObjectReference akCenter, float
                 a.SetValue(temper, 0.0)
             endif
             if abOrderly
-                ; walking off already, fighting as they go
+                ; walking off already, fighting as they go (a little faster)
+                a.SetValue(SpeedMultAV(), FLEE_SPEED)
+            elseif RunOff(a, goal)
+                ; the package runs them off, out of the fight (CK part Q)
             elseif goal
                 a.StopCombat()
                 a.CallFunctionNoWait("PathToReference", args)
