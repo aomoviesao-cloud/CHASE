@@ -1407,15 +1407,36 @@ package
       private static const PLACE_SPAN:int = 1024;  // labels: (side + 1) * PLACE_SPAN + place + 1
       public var mapStatTiny:int = 0;
 
+      // An array copied element by element (concat misbehaves in the game's Scaleform).
+      private static function CopyOf(param1:Array) : Array
+      {
+         var out:Array = new Array();
+         var i:int = 0;
+         while (i < param1.length)
+         {
+            out.push(param1[i]);
+            i++;
+         }
+         return out;
+      }
+
       private static function SortByArea(param1:Array) : Array  // a new array, the largest first (merge sort)
       {
          if (param1.length <= 1)
          {
-            return param1.concat();
+            return CopyOf(param1);
          }
          var mid:int = param1.length / 2;
-         var a:Array = SortByArea(param1.slice(0, mid));
-         var b:Array = SortByArea(param1.slice(mid));
+         var left:Array = [];
+         var right:Array = [];
+         var h:int = 0;
+         while (h < param1.length)
+         {
+            (h < mid ? left : right).push(param1[h]);
+            h++;
+         }
+         var a:Array = SortByArea(left);
+         var b:Array = SortByArea(right);
          var out:Array = [];
          var i:int = 0;
          var j:int = 0;
@@ -1728,9 +1749,19 @@ package
             {
                var a0:Point = corner(start);
                var a1:Point = corner(int(verts[verts.length - 1]));
-               pts = [a0.x, a0.y].concat(mids, [a1.x, a1.y]);
+               // Seen in game 2026-11-15: concat with arrays made a garbled line in the
+               // game's Scaleform (short, with points that are not numbers), so every
+               // open border came out as shards. Copied by hand.
+               pts = [a0.x, a0.y];
+               var mi:int = 0;
+               while (mi < mids.length)
+               {
+                  pts.push(mids[mi]);
+                  mi++;
+               }
+               pts.push(a1.x, a1.y);
             }
-            out.push({"p": Smooth(pts, closed), "a": edgeA[first], "b": edgeB[first], "v0": start, "v1": closed ? start : int(verts[verts.length - 1]), "closed": closed});
+            out.push({"p": Thin(Smooth(pts, closed), closed), "a": edgeA[first], "b": edgeB[first], "v0": start, "v1": closed ? start : int(verts[verts.length - 1]), "closed": closed});
          };
          var v:int = 0;
          while (v < vw * vw)
@@ -1761,6 +1792,103 @@ package
             e++;
          }
          return out;
+      }
+
+      // Seen in game 2026-11-15: the map stuttered. Corner cutting makes eight points
+      // of each one (300 places, some 400 points each, cut and filled on every drawing);
+      // points that add less than THIN texture pixels to the line are dropped
+      // (Douglas-Peucker; an open line keeps its ends, a ring its first point).
+      private static const THIN:Number = 0.35;
+
+      private static function Thin(param1:Array, param2:Boolean) : Array
+      {
+         var n:int = int(param1.length / 2);
+         if (n < 4)
+         {
+            return param1;
+         }
+         var keep:Array = new Array(n);
+         keep[0] = true;
+         var last:int = n - 1;
+         if (param2)
+         {
+            // a ring: split at the point farthest from the first
+            var far:int = 0;
+            var farD:Number = -1;
+            var k:int = 1;
+            while (k < n)
+            {
+               var fx:Number = Number(param1[k * 2]) - Number(param1[0]);
+               var fy:Number = Number(param1[k * 2 + 1]) - Number(param1[1]);
+               if (fx * fx + fy * fy > farD)
+               {
+                  farD = fx * fx + fy * fy;
+                  far = k;
+               }
+               k++;
+            }
+            keep[far] = true;
+            ThinRun(param1, keep, 0, far);
+            ThinRun(param1, keep, far, n);  // n stands for point 0 again
+         }
+         else
+         {
+            keep[last] = true;
+            ThinRun(param1, keep, 0, last);
+         }
+         var out:Array = [];
+         var i:int = 0;
+         while (i < n)
+         {
+            if (keep[i] == true)
+            {
+               out.push(param1[i * 2], param1[i * 2 + 1]);
+            }
+            i++;
+         }
+         return out;
+      }
+
+      private static function ThinRun(param1:Array, param2:Array, param3:int, param4:int) : void
+      {
+         var n:int = int(param1.length / 2);
+         var stack:Array = [param3, param4];
+         while (stack.length > 0)
+         {
+            var b:int = int(stack.pop());
+            var a:int = int(stack.pop());
+            if (b - a < 2)
+            {
+               continue;
+            }
+            var ax:Number = Number(param1[a * 2]);
+            var ay:Number = Number(param1[a * 2 + 1]);
+            var bx:Number = Number(param1[(b % n) * 2]);
+            var by:Number = Number(param1[(b % n) * 2 + 1]);
+            var dx:Number = bx - ax;
+            var dy:Number = by - ay;
+            var len:Number = Math.sqrt(dx * dx + dy * dy);
+            var best:int = -1;
+            var bestD:Number = THIN;
+            var i:int = a + 1;
+            while (i < b)
+            {
+               var px:Number = Number(param1[i * 2]) - ax;
+               var py:Number = Number(param1[i * 2 + 1]) - ay;
+               var d:Number = len > 0 ? Math.abs(dx * py - dy * px) / len : Math.sqrt(px * px + py * py);
+               if (d > bestD)
+               {
+                  bestD = d;
+                  best = i;
+               }
+               i++;
+            }
+            if (best >= 0)
+            {
+               param2[best] = true;
+               stack.push(a, best, best, b);
+            }
+         }
       }
 
       // Corner cutting (Chaikin): open chains keep their ends.
@@ -1837,7 +1965,7 @@ package
                out.push({"p": start.p, "b": Box(start.p)});
                continue;
             }
-            var p:Array = start.p.concat();
+            var p:Array = CopyOf(start.p);
             var cur:int = start.v1;
             var guard:int = 0;
             while (cur != start.v0 && guard < 10000)
@@ -2845,7 +2973,13 @@ package
       private function PlaceMarks() : void
       {
          var names:Array = [];
-         var all:Array = this.marks.concat(this.siteMarks);
+         var all:Array = CopyOf(this.marks);
+         var sm:int = 0;
+         while (sm < this.siteMarks.length)
+         {
+            all.push(this.siteMarks[sm]);
+            sm++;
+         }
          var k:int = 0;
          while (k < all.length)
          {
