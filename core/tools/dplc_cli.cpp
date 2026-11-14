@@ -171,12 +171,55 @@ int main(int argc, char** argv) {
         loadBalance(text, balance, br);
         errors += printReport("balance.json", br);
     }
+    std::vector<Site> sites;
     if (readFile(dir + "/sites.json", text)) {  // 2026-11-12
-        std::vector<Site> sites;
         ConfigReport sr;
         loadSites(text, sites, sr);
         errors += printReport("sites.json", sr);
-        std::printf("%zu sites\n", sites.size());
+        if (argc < 3 || std::string(argv[2]) != "--provinces") std::printf("%zu sites\n", sites.size());
+    }
+    // dplc_cli <data-dir> --provinces > grid.txt: the war map's province grid as the
+    // DLL's MapProvinces gives it to the window (a fresh game: no sector held).
+    if (argc >= 3 && std::string(argv[2]) == "--provinces") {
+        LogisticsSim sim(graph, balance, 2077);
+        sim.threat().zones() = zones;
+        sim.threat().rebuild();
+        sim.sites() = sites;
+        sim.ensureProvinces();
+        const auto& cells = sim.provinces();
+        const auto& cs = sim.provinceSites();
+        const int side = sim.provinceSide();
+        std::vector<std::string> factions{"minutemen"};
+        auto fi = [&](const std::string& f) {
+            for (std::size_t k = 0; k < factions.size(); ++k)
+                if (factions[k] == f) return static_cast<int>(k);
+            factions.push_back(f);
+            return static_cast<int>(factions.size() - 1);
+        };
+        std::vector<std::string> rows;
+        for (int y = 0; y < side; ++y) {
+            std::string row;
+            for (int x = 0; x < side; ++x) {
+                const auto c = static_cast<std::size_t>(y * side + x);
+                const int o = cells[c];
+                const int s = c < cs.size() ? cs[c] : -1;
+                if (x > 0) row += ' ';
+                if (o < 0) {
+                    row += s < 0 ? std::string("-") : "-1.-1." + std::to_string(s);
+                    continue;
+                }
+                const int f = o > 0 ? fi(sim.threat().zones()[static_cast<std::size_t>(o - 1)].faction) : 0;
+                row += std::to_string(f) + "." + std::to_string(o > 0 ? o - 1 : -1) + "." + std::to_string(s);
+            }
+            rows.push_back(row);
+        }
+        const Vec2 lo = sim.provinceMin(), hi = sim.provinceMax();
+        std::printf("%d|%.0f|%.0f|%.0f|%.0f\n", side, lo.x, lo.y, hi.x, hi.y);
+        std::string names;
+        for (std::size_t k = 0; k < factions.size(); ++k) names += (k ? "," : "") + factions[k];
+        std::printf("%s\n", names.c_str());
+        for (const auto& r : rows) std::printf("%s\n", r.c_str());
+        return 0;
     }
     // dplc_cli <data-dir> --set <node> <tier> [building] > set.svg: the 3D checkpoint
     // set planned from Fallout4.esm alone (site_refs.json), drawn from above.

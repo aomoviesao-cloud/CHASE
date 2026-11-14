@@ -1485,7 +1485,7 @@ Function Retreat3DNow()
     if Enemy3D.Length > 0
         enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
     endif
-    Withdraw(Our3D, Battle3DOurSide, 4500.0)
+    Withdraw(Our3D, Battle3DOurSide, RETREAT_DISTANCE)
     DPLC:Plugin.NoteDiagnostic("Battle #" + Battle3DId + " 3D: retreat, " + Withdrawing.Length + " men fall back (package: " + (FleeCrowd() != None) + ")")
     Debug.Notification("Battle #" + Battle3DId + ": our men fall back.")
     ; Seen in game 2026-11-14: right after the retreat the same battle was taken into
@@ -2158,11 +2158,12 @@ EndFunction
 ; An ordered retreat (2026-11-14): unlike a rout or a feint they keep their nerve. Seen
 ; in game 2026-11-14: given as walk orders, the game's combat AI kept them fighting where
 ; they stood. Now they move back on the running-off package (combat cannot hold them)
-; at a steady pace until they are there (or WITHDRAW_MAX real seconds); there they are
-; let go and fight whoever follows.
+; at a steady pace, well away (RETREAT_DISTANCE), and stay out of it there until they
+; are out of the player's sight and taken off the map.
 float WITHDRAW_MAX = 90.0 Const
 float WITHDRAW_SPEED = 115.0 Const
 int WITHDRAW_FIRE = 0 Const  ; every n-th tick let go to fire back; 0 never
+float RETREAT_DISTANCE = 9000.0 Const  ; from the fight, toward our side (off the field)
 Actor[] Withdrawing
 Actor[] WithdrawDone  ; there or dead (from the threads), taken off the list each tick
 ObjectReference WithdrawGoal
@@ -2202,11 +2203,7 @@ Function KeepWithdrawing()
     endif
     int k = Withdrawing.Length
     if !WithdrawGoal || Utility.GetCurrentRealTime() - WithdrawSince > WITHDRAW_MAX
-        while k > 0
-            k -= 1
-            StopRunning(Withdrawing[k])
-        endwhile
-        Withdrawing = new Actor[0]
+        Withdrawing = new Actor[0]  ; those still short of it run on (the package holds them)
         return
     endif
     while k > 0
@@ -2232,8 +2229,10 @@ EndFunction
 
 ; One man of an ordered retreat, each tick (a thread of its own).
 Function WithdrawStep(Actor akWho, bool abFire)
+    ; Seen in game 2026-11-14: let go at the fall-back point, they went back into the
+    ; fight and back again. They stay on the running package there (it holds them at the
+    ; point, out of the fight) until they are out of sight and taken off (Linger).
     if !akWho || akWho.IsDead() || akWho.IsDisabled() || akWho.GetDistance(WithdrawGoal) < 500.0
-        StopRunning(akWho)
         if WithdrawDone
             WithdrawDone.Add(akWho)
         endif
@@ -5241,7 +5240,7 @@ Function RenderMap()
     ; the window read back as None)
     int drawn = UI.Get(WINDOW_MENU, "root1.mapState") as int
     int coloured = UI.Get(WINDOW_MENU, "root1.mapRegions") as int
-    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide from path " + (UI.Get(WINDOW_MENU, "root1.mapTry") as int) + ", " + (UI.Get(WINDOW_MENU, "root1.mapBad") as int) + " bad points), provinces " + provinces.Length + " lines, " + coloured + " coloured (" + (UI.Get(WINDOW_MENU, "root1.mapParseMs") as int) + " ms; places " + (UI.Get(WINDOW_MENU, "root1.mapStatPlaces") as int) + ", outlines " + (UI.Get(WINDOW_MENU, "root1.mapStatRings") as int) + ", holes " + (UI.Get(WINDOW_MENU, "root1.mapStatHoles") as int) + ", chains " + (UI.Get(WINDOW_MENU, "root1.mapStatChains") as int) + "), " + (UI.Get(WINDOW_MENU, "root1.mapStatSites") as int) + " places shown, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
+    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide from path " + (UI.Get(WINDOW_MENU, "root1.mapTry") as int) + ", " + (UI.Get(WINDOW_MENU, "root1.mapBad") as int) + " bad points), provinces " + provinces.Length + " lines, " + coloured + " coloured (" + (UI.Get(WINDOW_MENU, "root1.mapParseMs") as int) + " ms; places " + (UI.Get(WINDOW_MENU, "root1.mapStatPlaces") as int) + ", outlines " + (UI.Get(WINDOW_MENU, "root1.mapStatRings") as int) + ", holes " + (UI.Get(WINDOW_MENU, "root1.mapStatHoles") as int) + ", tiny " + (UI.Get(WINDOW_MENU, "root1.mapStatTiny") as int) + ", chains " + (UI.Get(WINDOW_MENU, "root1.mapStatChains") as int) + "), " + (UI.Get(WINDOW_MENU, "root1.mapStatSites") as int) + " places shown, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
     if source != MapLoggedSource
         MapLoggedSource = source
         DPLC:Plugin.NoteDiagnostic("War map: " + source)
