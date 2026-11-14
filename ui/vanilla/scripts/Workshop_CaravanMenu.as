@@ -624,10 +624,60 @@ package
          return function():void { me.Send(0, param1); };
       }
 
+      // Seen in game 2026-11-14: E (the game's Accept key) also comes as Enter, so
+      // "Troops +5" sent the order too. An Enter is held back a moment and dropped
+      // when another key comes with it, before or after.
+      private static const ENTER_PAIR:int = 150;  // ms
+      private var enterAt:int = -1;
+      private var otherKeyAt:int = -1000;
+      private var enterWatch:Boolean = false;
+
+      private function HoldEnter() : void
+      {
+         this.enterAt = getTimer();
+         if (this.enterWatch)
+         {
+            return;
+         }
+         this.enterWatch = true;
+         var me:Workshop_CaravanMenu = this;
+         this.addEventListener(Event.ENTER_FRAME, function(e:Event):void {
+            if (me.enterAt >= 0 && getTimer() - me.enterAt >= ENTER_PAIR)
+            {
+               me.enterAt = -1;
+               me.KeyAction("ENTER");
+            }
+         });
+      }
+
+      private function KeyAction(param1:String) : void
+      {
+         var i:int = this.keys.indexOf(param1);
+         if (i >= 0)
+         {
+            this.Send(0, i);
+         }
+         else if (param1 == "TAB")
+         {
+            this.Send(-2, 0);
+         }
+      }
+
       private function onKey(param1:KeyboardEvent) : void
       {
          var name:String = "";
          var code:uint = param1.keyCode;
+         if (code == 13)
+         {
+            if (getTimer() - this.otherKeyAt >= ENTER_PAIR)
+            {
+               this.UsePad(false);
+               this.HoldEnter();
+            }
+            return;
+         }
+         this.otherKeyAt = getTimer();
+         this.enterAt = -1;  // an Enter just before belongs to this key
          if (this.mapMode && code >= 37 && code <= 40)
          {
             this.lastNative = getTimer();
@@ -653,11 +703,7 @@ package
             return;
          }
          this.UsePad(false);
-         if (code == 13)
-         {
-            name = "ENTER";
-         }
-         else if (code == 9)
+         if (code == 9)
          {
             name = "TAB";
          }
@@ -670,15 +716,7 @@ package
          {
             name = String.fromCharCode(code);
          }
-         var i:int = this.keys.indexOf(name);
-         if (i >= 0)
-         {
-            this.Send(0, i);
-         }
-         else if (name == "TAB")
-         {
-            this.Send(-2, 0);
-         }
+         this.KeyAction(name);
       }
 
       // ---- war map
