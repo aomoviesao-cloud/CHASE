@@ -15,6 +15,7 @@ package
    import flash.geom.ColorTransform;
    import flash.text.TextField;
    import flash.text.TextFormat;
+   import flash.utils.getTimer;
 
    // The C.H.A.S.E. command window, built on the game's own Workshop supply line
    // menu (Interface/Workshop_CaravanMenu.swf from Fallout4 - Interface.ba2): its
@@ -24,9 +25,15 @@ package
    //   root1.SetColor(0xRRGGBB)
    //   root1.Show(title, info, t1, a1, s1, t2, a2, s2, t3, a3, s3, buttons)
    //     t = list title ("" hides the list), a = rows, s = picked row (-1 none),
-   //     buttons = "Key|Label" (Key: Enter, Tab, or a letter)
+   //     buttons = "Key|Pad|Label" (Key: Enter, Tab, or a letter; Pad: the game's
+   //     controller button name without its prefix: A B X Y L1 R1 L2 R2 L3 R3 Select
+   //     Start, or empty)
+   //   root1.Pad(code): a controller button from Papyrus (F4SE key codes 266-281),
+   //     used when the game does not hand the menu its own controller events
    //   f4se.SendExternalEvent("DPLC_Menu", list, index)
    //     list 1..3 = a row, 0 = a button, -1 = the window is ready, -2 = close
+   // Controller: up/down move in the column in focus, left/right or LB/RB change
+   // column, A picks, B closes, the other buttons as their hints show.
    public class Workshop_CaravanMenu extends IMenu
    {
       public var BGSCodeObj:Object;
@@ -53,7 +60,11 @@ package
       private var frames:Shape;
       private var backdrop:Shape;
       private var keys:Array;
+      private var pads:Array;
       private var sentReady:Boolean;
+      private var focusList:int = 1;     // the column the controller moves in
+      private var lastNative:int = -1000;  // getTimer() of the game's own last pad/arrow input
+      private var onPad:Boolean = false;   // button hints show controller buttons
 
       public function Workshop_CaravanMenu()
       {
@@ -63,6 +74,7 @@ package
          this.heads = [];
          this.picks = [-1, -1, -1];
          this.keys = [];
+         this.pads = [];
          this.sentReady = false;
          this.backdrop = new Shape();
          this.backdrop.graphics.beginFill(0, 0.72);
@@ -183,7 +195,9 @@ package
          super.onStageInit(param1);
          this.SetPlatform(PlatformChangeEvent.PLATFORM_PC_KB_MOUSE, false);
          stage.addEventListener(KeyboardEvent.KEY_DOWN, this.onKey);
-         stage.focus = this.lists[1];
+         var me:Workshop_CaravanMenu = this;
+         stage.addEventListener(MouseEvent.MOUSE_MOVE, function(e:Event):void { me.UsePad(false); });
+         this.SetFocus(1);
       }
 
       // "ready" as soon as F4SE has put its object on the root (it may come a few
@@ -269,6 +283,14 @@ package
          this.Fill(0, param3, param4, int(param5));
          this.Fill(1, param6, param7, int(param8));
          this.Fill(2, param9, param10, int(param11));
+         if (!(this.lists[this.focusList] as BSScrollingList).visible)
+         {
+            this.SetFocus(1);
+         }
+         else
+         {
+            this.SetFocus(this.focusList);  // headings: the one in focus lit
+         }
          this.DrawFrames();
          this.SetButtons(param12);
       }
@@ -403,25 +425,30 @@ package
       private function OnRowPress(param1:int) : void
       {
          var list:BSScrollingList = this.lists[param1] as BSScrollingList;
+         this.SetFocus(param1);  // keys and the controller carry on from the clicked column
          if (list.selectedIndex >= 0)
          {
             this.Send(param1 + 1, list.selectedIndex);
          }
       }
 
-      // The game's button bar: "Key|Label" from Papyrus; a click or the key sends it.
+      // The game's button bar: "Key|Pad|Label" from Papyrus; a click, the key or the
+      // controller button sends it.
       private function SetButtons(param1:Array) : void
       {
          var data:Vector.<BSButtonHintData> = new Vector.<BSButtonHintData>();
          this.keys = [];
+         this.pads = [];
          var k:int = 0;
          while (param1 != null && k < param1.length)
          {
             var parts:Array = Str(param1[k]).split("|");
             var key:String = parts.length > 1 ? parts[0] : "";
-            var label:String = parts.length > 1 ? parts[1] : parts[0];
-            data.push(new BSButtonHintData(label, key, "", "", 1, this.ButtonCallback(k)));
+            var pad:String = parts.length > 2 ? parts[1] : "";
+            var label:String = parts[parts.length - 1];
+            data.push(new BSButtonHintData(label, key, pad != "" ? "PSN_" + pad : "", pad != "" ? "Xenon_" + pad : "", 1, this.ButtonCallback(k)));
             this.keys.push(key.toUpperCase());
+            this.pads.push(pad.toUpperCase());
             k++;
          }
          this.ButtonHintBar_mc.SetButtonHintData(data);
@@ -436,22 +463,35 @@ package
       private function onKey(param1:KeyboardEvent) : void
       {
          var name:String = "";
-         if (param1.keyCode == 13)
+         var code:uint = param1.keyCode;
+         if (code == 38 || code == 40)
+         {
+            this.lastNative = getTimer();  // the list in focus moves by itself
+            return;
+         }
+         if (code == 37 || code == 39)
+         {
+            this.lastNative = getTimer();
+            this.FocusStep(code == 37 ? -1 : 1);
+            return;
+         }
+         this.UsePad(false);
+         if (code == 13)
          {
             name = "ENTER";
          }
-         else if (param1.keyCode == 9)
+         else if (code == 9)
          {
             name = "TAB";
          }
-         else if (param1.keyCode == 27)
+         else if (code == 27)
          {
             this.Send(-2, 0);
             return;
          }
-         else if (param1.keyCode >= 65 && param1.keyCode <= 90)
+         else if (code >= 65 && code <= 90)
          {
-            name = String.fromCharCode(param1.keyCode);
+            name = String.fromCharCode(code);
          }
          var i:int = this.keys.indexOf(name);
          if (i >= 0)
@@ -461,6 +501,127 @@ package
          else if (name == "TAB")
          {
             this.Send(-2, 0);
+         }
+      }
+
+      // ---- controller
+
+      // The game's own controller events (as its menus get them), if it hands them on.
+      public function ProcessUserEvent(param1:String, param2:Boolean) : Boolean
+      {
+         if (param2)
+         {
+            return false;  // act on release, as the game's menus do
+         }
+         var names:Object = {"Accept": "A", "Cancel": "B", "XButton": "X", "YButton": "Y", "LShoulder": "L1", "RShoulder": "R1",
+                             "LTrigger": "L2", "RTrigger": "R2", "L3": "L3", "R3": "R3", "Left": "LEFT", "Right": "RIGHT",
+                             "StrafeLeft": "LEFT", "StrafeRight": "RIGHT", "Back": "SELECT", "Forward": "START"};
+         if (!names.hasOwnProperty(param1))
+         {
+            return false;
+         }
+         this.lastNative = getTimer();
+         this.PadAction(String(names[param1]));
+         return true;
+      }
+
+      // From Papyrus (F4SE key codes); skipped when the game just sent the same press.
+      public function Pad(param1:Number) : void
+      {
+         if (getTimer() - this.lastNative < 200)
+         {
+            return;
+         }
+         var names:Array = ["UP", "DOWN", "LEFT", "RIGHT", "START", "SELECT", "L3", "R3", "L1", "R1", "A", "B", "X", "Y", "L2", "R2"];
+         var i:int = int(param1) - 266;
+         if (i >= 0 && i < names.length)
+         {
+            this.PadAction(names[i]);
+         }
+      }
+
+      private function PadAction(param1:String) : void
+      {
+         this.UsePad(true);
+         var list:BSScrollingList = this.lists[this.focusList] as BSScrollingList;
+         if (param1 == "UP" || param1 == "DOWN")
+         {
+            if (param1 == "UP")
+            {
+               list.moveSelectionUp();
+            }
+            else
+            {
+               list.moveSelectionDown();
+            }
+            return;
+         }
+         if (param1 == "LEFT" || param1 == "L1" || param1 == "RIGHT" || param1 == "R1")
+         {
+            this.FocusStep(param1 == "LEFT" || param1 == "L1" ? -1 : 1);
+            return;
+         }
+         if (param1 == "A")
+         {
+            if (list.selectedIndex >= 0)
+            {
+               this.Send(this.focusList + 1, list.selectedIndex);
+            }
+            return;
+         }
+         var i:int = this.pads.indexOf(param1);
+         if (i >= 0)
+         {
+            this.Send(0, i);
+         }
+         else if (param1 == "B")
+         {
+            this.Send(-2, 0);
+         }
+      }
+
+      // The column in focus: its heading lit, the others dimmed; the one it leaves
+      // shows its picked row again.
+      private function FocusStep(param1:int) : void
+      {
+         var next:int = this.focusList;
+         var tries:int = 0;
+         do
+         {
+            next = (next + param1 + 3) % 3;
+            tries++;
+         }
+         while (!(this.lists[next] as BSScrollingList).visible && tries < 3);
+         this.SetFocus(next);
+      }
+
+      private function SetFocus(param1:int) : void
+      {
+         if (param1 != this.focusList)
+         {
+            this.RestorePick(this.focusList);
+         }
+         this.focusList = param1;
+         var i:int = 0;
+         while (i < 3)
+         {
+            (this.heads[i] as TextField).alpha = i == param1 ? 1 : GlobalFunc.DIMMED_ALPHA;
+            i++;
+         }
+         if (stage != null)
+         {
+            stage.focus = this.lists[param1];
+         }
+      }
+
+      // Controller button hints while the controller is used, keys after the mouse
+      // or keyboard.
+      private function UsePad(param1:Boolean) : void
+      {
+         if (param1 != this.onPad)
+         {
+            this.onPad = param1;
+            this.SetPlatform(param1 ? PlatformChangeEvent.PLATFORM_PC_GAMEPAD : PlatformChangeEvent.PLATFORM_PC_KB_MOUSE, false);
          }
       }
    }

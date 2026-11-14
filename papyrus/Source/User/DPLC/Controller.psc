@@ -4206,6 +4206,8 @@ Function WindowSetup()
         data.extendedFlags = 2  ; F4SE: gamepad check; not the inherited colour (1): SetColor tints it once
         UI.RegisterCustomMenu(WINDOW_MENU, WINDOW_MENU, "root1", data)
     endif
+    PadKeysOn = true
+    PadKeys(false)  ; never left listening to the controller after a load
     RegisterForExternalEvent("DPLC_Menu", "OnDplcMenu")
     RegisterForExternalEvent("DPLC_MenuError", "OnDplcMenuError")
     if WindowKey > 0
@@ -4217,7 +4219,40 @@ Function WindowSetup()
     endif
 EndFunction
 
+; Controller buttons (F4SE key codes 266-281: d-pad, Start, Back, sticks, shoulders,
+; A B X Y, triggers) are listened to only while the window is open and handed to it
+; (root1.Pad); it skips a press the game already gave it itself.
+int PAD_FIRST = 266 Const
+int PAD_LAST = 281 Const
+bool PadKeysOn = false
+
+Function PadKeys(bool abOn)
+    if abOn == PadKeysOn
+        return
+    endif
+    PadKeysOn = abOn
+    int k = PAD_FIRST
+    while k <= PAD_LAST
+        if abOn
+            RegisterForKey(k)
+        else
+            UnregisterForKey(k)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
 Event OnKeyDown(int aiKeyCode)
+    if aiKeyCode >= PAD_FIRST && aiKeyCode <= PAD_LAST
+        if UI.IsMenuOpen(WINDOW_MENU)
+            Var[] args = new Var[1]
+            args[0] = aiKeyCode as float
+            UI.Invoke(WINDOW_MENU, "root1.Pad", args)
+        else
+            PadKeys(false)
+        endif
+        return
+    endif
     if aiKeyCode != WindowKey || WindowKey <= 0
         return
     endif
@@ -4286,6 +4321,7 @@ EndFunction
 ; The window is up: colour, then the page.
 Function WindowReadyNow()
     WindowReady = true
+    PadKeys(true)
     Var[] color = new Var[1]
     color[0] = DPLC:Plugin.HudColor() as float  ; the player's HUD colour, like the Pip-Boy
     UI.Invoke(WINDOW_MENU, "root1.SetColor", color)
@@ -4308,6 +4344,7 @@ EndFunction
 
 Function CloseWindow()
     WindowReady = false
+    PadKeys(false)
     UI.CloseMenu(WINDOW_MENU)
 EndFunction
 
@@ -4413,14 +4450,14 @@ Function RenderOrder()
         pick = OrderIndex
     endif
     string[] b = new string[0]
-    b.Add("Q|Troops -5")
-    b.Add("E|Troops +5")
-    b.Add("R|All troops")
-    b.Add("C|Commander")
-    b.Add("Enter|Send order")
-    b.Add("X|Clear marker")
-    b.Add("B|Battles")
-    b.Add("Tab|Close")
+    b.Add("Q|L2|Troops -5")
+    b.Add("E|R2|Troops +5")
+    b.Add("R|L3|All troops")
+    b.Add("C|R3|Commander")
+    b.Add("Enter|X|Send order")
+    b.Add("X|Select|Clear marker")
+    b.Add("B|Y|Battles")
+    b.Add("Tab|B|Close")
     string title = "C.H.A.S.E. Orders"
     WindowShow(title, OrderInfo(), "Order", OrderKindNames(), OrderKind, "Target", targets, pick, "Plan", plans, planIds.Find(OrderPlan), b)
 EndFunction
@@ -4533,12 +4570,12 @@ Function RenderBattles()
         planTitle = "New plan"
     endif
     string[] b = new string[0]
-    b.Add("Enter|Send plan")
-    b.Add("E|Reinforce +5")
-    b.Add("C|Commander")
-    b.Add("R|Retreat")
-    b.Add("B|Orders")
-    b.Add("Tab|Close")
+    b.Add("Enter|X|Send plan")
+    b.Add("E|R2|Reinforce +5")
+    b.Add("C|R3|Commander")
+    b.Add("R|Select|Retreat")
+    b.Add("B|Y|Orders")
+    b.Add("Tab|B|Close")
     string[] empty = new string[0]
     string title = "C.H.A.S.E. Battles"
     WindowShow(title, info, listTitle, rows, pick, planTitle, plans, OrderBattlePlan, "", empty, -1, b)
