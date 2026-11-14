@@ -455,6 +455,7 @@ void LogisticsSim::stepFronts(double dt) {
 void LogisticsSim::initProvinces() {
     provinceSide_ = std::clamp(balance_.provinceSide, 4, 64);
     provinces_.assign(static_cast<std::size_t>(provinceSide_ * provinceSide_), -1);
+    provincesFresh_ = true;
     if (graph_.nodeCount() == 0) return;
     Vec2 lo = graph_.node(0).pos, hi = lo;
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
@@ -495,8 +496,8 @@ void LogisticsSim::stepProvinces(double dt) {
     const auto& zones = threat_.zones();
     const int side = provinceSide_;
     const double cw = (provinceMax_.x - provinceMin_.x) / side, ch = (provinceMax_.y - provinceMin_.y) / side;
-    // Who should hold each cell now: the strongest sector covering it (ours if we hold
-    // it), else ours near one of our settlements, else nobody.
+    // Who should hold each cell now: a sector we hold covering it, else the strongest
+    // enemy sector covering it, else ours near one of our settlements, else nobody.
     auto desired = [&](int cell) -> std::int16_t {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
         int best = -1;
@@ -504,13 +505,21 @@ void LogisticsSim::stepProvinces(double dt) {
             const auto& z = zones[i];
             if (z.skipped || (!z.playerHeld && z.activity <= 0.0)) continue;
             if (distance(z.center, c) > z.radius) continue;
-            if (best < 0 || z.strength > zones[static_cast<std::size_t>(best)].strength) best = static_cast<int>(i);
+            const auto* b = best < 0 ? nullptr : &zones[static_cast<std::size_t>(best)];
+            if (!b || (z.playerHeld && !b->playerHeld) || (z.playerHeld == b->playerHeld && z.strength > b->strength))
+                best = static_cast<int>(i);
         }
         if (best >= 0) return zones[static_cast<std::size_t>(best)].playerHeld ? 0 : static_cast<std::int16_t>(1 + best);
         for (const NodeIndex n : ownedSettlements_)
             if (n < graph_.nodeCount() && distance(graph_.node(n).pos, c) <= 8000.0) return 0;
         return -1;
     };
+    // A new grid (new game, or its size changed) is drawn at once.
+    if (provincesFresh_) {
+        provincesFresh_ = false;
+        for (int cell = 0; cell < side * side; ++cell) provinces_[static_cast<std::size_t>(cell)] = desired(cell);
+        return;
+    }
     // A cell changes hands only next to one already held by the new owner (the line
     // creeps), or where nobody stands; a few cells an hour.
     int budget = std::max(1, static_cast<int>(dt * side * 2.0));
@@ -694,6 +703,7 @@ bool LogisticsSim::loadV18(ByteReader& r) {
     if (static_cast<int>(side) == std::clamp(balance_.provinceSide, 4, 64) && n == side * side) {
         initProvinces();
         provinces_ = std::move(cells);
+        provincesFresh_ = false;
     }
     return true;
 }

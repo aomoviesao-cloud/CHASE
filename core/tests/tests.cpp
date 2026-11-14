@@ -3189,6 +3189,35 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     sim.advance(48.0);
     CHECK(sim.provinceShareOurs() > 0.0);
     CHECK(sim.provinceAt(raiderZone().center) >= 0);
+    CHECK(sim.provinceMax().x > sim.provinceMin().x && sim.provinceMax().y > sim.provinceMin().y);
+
+    // A new grid is drawn at once (no creeping over an empty map); later changes creep.
+    LogisticsSim fresh(g, b, 84);
+    fresh.threat().zones().push_back(raiderZone());
+    fresh.threat().rebuild();
+    fresh.advance(0.1);
+    int enemyCells = 0;
+    for (const auto o : fresh.provinces()) enemyCells += o == 1 ? 1 : 0;
+    CHECK(enemyCells > std::max(1, static_cast<int>(0.1 * b.provinceSide * 2.0)));
+    CHECK(fresh.provinces()[static_cast<std::size_t>(fresh.provinceAt(raiderZone().center))] == 1);
+    fresh.threat().zones()[0].playerHeld = true;
+    fresh.advance(0.1);
+    int oursNow = 0;
+    for (const auto o : fresh.provinces()) oursNow += o == 0 ? 1 : 0;
+    CHECK(oursNow > 0 && oursNow < enemyCells);
+
+    // A small sector we hold inside a stronger enemy one is ours on the map.
+    LogisticsSim inside(g, b, 85);
+    InfluenceZone held = raiderZone();
+    held.id = "held_bridge";
+    held.radius = 5000;
+    held.strength = 1.0;
+    held.playerHeld = true;
+    inside.threat().zones().push_back(raiderZone());
+    inside.threat().zones().push_back(held);
+    inside.threat().rebuild();
+    inside.advance(0.1);
+    CHECK(inside.provinces()[static_cast<std::size_t>(inside.provinceAt(held.center))] == 0);
 
     // Front commander: attack stance sends an army on his own.
     LogisticsSim front(g, b, 83);

@@ -193,6 +193,7 @@ string[] Function MapData(int aiKind) global native  ; war map layers: 0 sectors
 string Function MapInfo(int aiKind, int aiIndex) global native  ; the card of one map item ("Label: value" lines)
 string[] Function MapAction(int aiKind, int aiIndex) global native  ; [action, target]: assault, hold, liberate, post, battle; "" none
 string Function MapSummary() global native  ; the Commonwealth at a glance
+string[] Function MapProvinces() global native  ; who holds the ground: grid, faction names, one row per line
 int Function HudColor() global native  ; the player's HUD colour 0xRRGGBB (Fallout4Prefs.ini)
 int Function MenuKey() global native  ; balance.json menuKey: the key that opens the command window, 0 none
 float Function ForecastOrder(int aiKind, string asTarget, float afMinutemen, float afSynths, int aiPlan) global native  ; 0..1, -1 refused

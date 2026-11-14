@@ -537,6 +537,9 @@ public:
     // owner: -1 nobody, 0 us, 1 + zone index of the enemy sector holding it.
     int provinceSide() const { return provinceSide_; }
     const std::vector<std::int16_t>& provinces() const { return provinces_; }
+    // The grid's corners in world units (row 0 is the southern edge, min.y).
+    Vec2 provinceMin() const { return provinceMin_; }
+    Vec2 provinceMax() const { return provinceMax_; }
     int provinceAt(Vec2 p) const;
     double provinceShareOurs() const;  // share of the claimed cells that are ours
     double recruitBonus() const { return recruitBonus_; }
@@ -897,6 +900,7 @@ private:
     int provinceSide_ = 0;
     std::vector<std::int16_t> provinces_;
     Vec2 provinceMin_, provinceMax_;
+    bool provincesFresh_ = false;  // not saved: a loaded grid is never fresh
     // v19 (war3.cpp)
     struct ReliefArmy {
         std::uint32_t battle = 0;

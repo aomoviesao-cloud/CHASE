@@ -254,8 +254,8 @@ struct Balance {
     std::array<double, 6> spyBase{0.75, 0.5, 0.6, 0.55, 0.3, 0.6};
     double spyPerRank = 0.08;
     double intelDays = 3.0;
-    // The War Map's provinces: provinceSide x provinceSide cells (32 = 1024).
-    int provinceSide = 32;
+    // The War Map's provinces: provinceSide x provinceSide cells (64 = 4096, the most).
+    int provinceSide = 64;
     // Front commander: one order every frontOrderHours at most, with frontShare of
     // the reserve; automatic garrisons keep garrisonFront per frontline sector.
     double frontOrderHours = 12.0;

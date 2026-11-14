@@ -4688,9 +4688,9 @@ bool Function WindowButton(int aiIndex)
 EndFunction
 
 ; ---------------------------------------------------------------- war map (2026-11-14)
-; The window's Map page: the Pip-Boy's own map with every sector (ours filled, the
-; enemy's outlined, no man's land dashed, the front, attacks pulsing), settlements,
-; battles, armies and convoys on the roads with where they go, posts, and the player.
+; The window's Map page: the Pip-Boy's own map with the ground coloured by who holds
+; it (DPLC:Plugin.MapProvinces), the front, attacks pulsing, settlements, battles,
+; armies and convoys on the roads with where they go, posts, and the player.
 ; Picking one shows its card (DPLC:Plugin.MapInfo) and, where there is one, the order
 ; to give there (MapAction): it opens the Orders page with that target, or the
 ; Battles page on that battle.
@@ -4732,7 +4732,7 @@ Function RenderMap()
     b.Add("O|Y|Orders")
     b.Add("B|Select|Battles")
     b.Add("Tab|B|Close")
-    Var[] args = new Var[11]
+    Var[] args = new Var[12]
     args[0] = "C.H.A.S.E. War Map"
     args[1] = info
     args[2] = Rows(DPLC:Plugin.MapData(0))
@@ -4744,6 +4744,7 @@ Function RenderMap()
     args[8] = TickX
     args[9] = TickY
     args[10] = sel
+    args[11] = Rows(DPLC:Plugin.MapProvinces())
     UI.Invoke(WINDOW_MENU, "root1.ShowMap", args)
     ; which map picture and markers loaded (they load while the page is open)
     string source = (UI.Get(WINDOW_MENU, "root1.mapSource") as string) + " / " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)

@@ -1948,6 +1948,66 @@ std::vector<RE::BSFixedString> MapAction(std::monostate, std::int32_t a_kind, st
     return {a.substr(0, bar).c_str(), a.substr(bar + 1).c_str()};
 }
 
+// Who holds the ground, for the war map's coloured provinces:
+//   [0] "side|minX|minY|maxX|maxY" (world units; row 0 is the southern edge)
+//   [1] faction names "minutemen,raiders,..." (index 0 is always us)
+//   [2 + row] one token per cell, west to east, space separated: "faction.item"
+//       (faction index in [1], item = the sector's index in MapData(0)), "-" nobody
+std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    const auto& cells = sim.provinces();
+    const int side = sim.provinceSide();
+    if (side <= 0 || cells.size() != static_cast<std::size_t>(side * side)) return out;
+    // the sector's place in MapData(0), as MapItems lists them
+    const auto& zones = sim.threat().zones();
+    std::vector<int> item(zones.size(), -1);
+    int listed = 0;
+    for (std::size_t i = 0; i < zones.size() && listed < 120; ++i) {
+        const auto& z = zones[i];
+        if (z.skipped || (z.activity <= 0.0 && !z.playerHeld && !z.vacant)) continue;
+        item[i] = listed++;
+    }
+    std::vector<std::string> factions{"minutemen"};
+    auto factionIndex = [&](const std::string& f) {
+        for (std::size_t k = 0; k < factions.size(); ++k)
+            if (factions[k] == f) return static_cast<int>(k);
+        factions.push_back(f);
+        return static_cast<int>(factions.size() - 1);
+    };
+    std::vector<std::string> rows;
+    rows.reserve(static_cast<std::size_t>(side));
+    for (int y = 0; y < side; ++y) {
+        std::string row;
+        for (int x = 0; x < side; ++x) {
+            const int owner = cells[static_cast<std::size_t>(y * side + x)];
+            if (x > 0) row += ' ';
+            if (owner < 0) {
+                row += '-';
+                continue;
+            }
+            int f = 0, it = -1;
+            if (owner > 0 && static_cast<std::size_t>(owner - 1) < zones.size()) {
+                const auto zi = static_cast<std::size_t>(owner - 1);
+                f = factionIndex(zones[zi].faction);
+                it = item[zi];
+            }
+            row += std::to_string(f) + "." + std::to_string(it);
+        }
+        rows.push_back(std::move(row));
+    }
+    const Vec2 lo = sim.provinceMin(), hi = sim.provinceMax();
+    out.emplace_back((std::to_string(side) + "|" + Num(lo.x) + "|" + Num(lo.y) + "|" + Num(hi.x) + "|" + Num(hi.y)).c_str());
+    std::string names;
+    for (std::size_t k = 0; k < factions.size(); ++k) names += (k ? "," : "") + factions[k];
+    out.emplace_back(names.c_str());
+    for (const auto& r : rows) out.emplace_back(r.c_str());
+    return out;
+}
+
 // The Commonwealth at a glance, when nothing is picked.
 RE::BSFixedString MapSummary(std::monostate) {
     auto& rt = Runtime::Get();
@@ -1970,9 +2030,9 @@ RE::BSFixedString MapSummary(std::monostate) {
                              "\nNo man's land: " + std::to_string(vacant) + "\nUnder attack: " + std::to_string(attacked) +
                              "\nBattles: " + std::to_string(sim.battleIds().size()) + "\nArmies marching: " + std::to_string(armies) +
                              "\nConvoys: " + std::to_string(convoys) + "\nOccupied settlements: " + std::to_string(occupied) +
-                             "\nReserve: " + Num(sim.manpower()) + " men\n\nFilled ring = ours, plain = theirs, dashed = no man's land, "
-                             "thick = the front, blinking = fighting. A cross is a battle, a dashed line an army or convoy on its way.\n"
-                             "Pick a sector or a marker to see it.";
+                             "\nReserve: " + Num(sim.manpower()) + " men\n\nThe ground is coloured by who holds it (key on the map). "
+                             "The bright line is the front. A dashed line is an army or convoy on its way.\n"
+                             "Pick ground or a marker to see it.";
     return text.c_str();
 }
 // The key that opens the command window (balance.json menuKey), 0 none.
@@ -3456,6 +3516,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapInfo);
     BIND(MapAction);
     BIND(MapSummary);
+    BIND(MapProvinces);
     BIND(PerfStart);
     BIND(PerfMark);
     BIND(PerfEnd);

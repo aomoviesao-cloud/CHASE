@@ -202,10 +202,12 @@ task("dplc-ui")
         end
         local out = path.join(repo, "out", "ui")
         os.mkdir(out)
+        local compiled = path.join(out, "DPLCMenu.code.swf")
         os.execv("java", { "-jar", path.join(ffdec, "ffdec-cli.jar"), "-importScript", base,
-                           path.join(out, "DPLCMenu.swf"), path.join(repo, "ui", "vanilla") })
-        -- The war map's picture, in case the game's own "img://WorldMap" is only there
-        -- for the Pip-Boy: the Pip-Boy's map texture, taken out of the game's archive.
+                           compiled, path.join(repo, "ui", "vanilla") })
+        -- The war map's picture: the game's own "img://WorldMap" is only there while
+        -- the Pip-Boy is open, so the Pip-Boy's map texture is taken out of the game's
+        -- archive and put into the SWF as the bitmap class DPLCWarMapImage.
         local map = path.join(out, "DPLC", "WorldMap.dds")
         if not os.isfile(map) then
             os.mkdir(path.join(out, "DPLC"))
@@ -216,5 +218,12 @@ task("dplc-ui")
                 os.mv(got, map)
             end
         end
+        -- (the water outlines in Workshop_CaravanMenu.as come from the same texture:
+        -- tools/map/worldmap.py <dds> <jpg> ui/vanilla/scripts/Workshop_CaravanMenu.as)
+        local jpg = path.join(out, "worldmap.jpg")
+        os.execv("python", { "-I", path.join(repo, "tools", "map", "worldmap.py"), map, jpg })
+        os.execv("python", { "-I", path.join(repo, "tools", "map", "swf_embed.py"), compiled,
+                             path.join(out, "DPLCMenu.swf"), jpg, "DPLCWarMapImage" })
+        os.rm(compiled)
         cprint("${bright green}built${clear} -> %s", path.join(out, "DPLCMenu.swf"))
     end)
