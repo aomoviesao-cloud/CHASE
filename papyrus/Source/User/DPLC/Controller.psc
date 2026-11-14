@@ -62,7 +62,7 @@ int DEST_CHOSEN_ALIAS = 10 Const
 ; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
 ; quest never picks those up, so an older save restarts the quest once on load
 ; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
-int Property QUEST_VERSION = 8 AutoReadOnly  ; 8: CK part P (DPLC_CheckpointMenu property); 7: CK part M (BarricadeSpot 20, Barricaders 21 with DPLC_HoldBarricade); 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
+int Property QUEST_VERSION = 9 AutoReadOnly  ; 9: CK part Q (Fleeing 22 with DPLC_RunOff); 8: CK part P (DPLC_CheckpointMenu property); 7: CK part M (BarricadeSpot 20, Barricaders 21 with DPLC_HoldBarricade); 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
 int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
 
 int EVENT_AMBUSH = 1 Const
@@ -1207,6 +1207,7 @@ Function CheckBattle3D()
     bool outdoors = TickOutdoors
     CheckLingering(player)
     TidyFleeCrowd()
+    KeepWithdrawing()
     if Battle3DId == 0
         ClearDead3D(player)
         CheckCaptives(player)
@@ -1269,8 +1270,13 @@ Function CheckBattle3D()
     if !Enemy3DBroken && !trapped && GroupShouldBreak(Enemy3D, Battle3DFaction, Battle3DFaction == "gunners")
         Enemy3DBroken = true
         TakeCaptives(false, false)  ; those close by give up, the rest run
-        BreakGroup(Enemy3D, FLEE_ENEMY3D, Battle3DMarker, SideOfHome(Battle3DMarker, Battle3DFaction), Battle3DFaction == "gunners")
-        AnnounceBreak(Battle3DFaction, Battle3DFaction == "gunners" && Enemy3D[0] && Enemy3D[0].IsDead())
+        bool orderly = Battle3DFaction == "gunners" && !GunnersRout()
+        BreakGroup(Enemy3D, FLEE_ENEMY3D, Battle3DMarker, SideOfHome(Battle3DMarker, Battle3DFaction), orderly)
+        if Battle3DFaction == "gunners" && !orderly
+            Debug.Notification("The Gunners' line falls apart. They scatter!")
+        else
+            AnnounceBreak(Battle3DFaction, Battle3DFaction == "gunners" && Enemy3D[0] && Enemy3D[0].IsDead())
+        endif
     endif
     if !Our3DBroken && Our3D.Length > 0 && DeadIn(Our3D) * 2 >= Our3D.Length && now3D[5] < ESCORT_BREAK_MORALE
         Our3DBroken = true
@@ -1333,6 +1339,34 @@ Function ShowLosses3D(float afOursLost, float afEnemyLost)
         Battle3DOursShown += ours
         Battle3DEnemyShown += theirs
     endif
+EndFunction
+
+; Gunners fall back in order (lore), but a crushing attack can still break them into a
+; rout (2026-11-14): more likely the more of them have fallen than of ours, with their
+; leader down, and when our plan caught them unready (flank, ambush, night raid,
+; encircle).
+bool Function GunnersRout()
+    float theirs = 0.0
+    float ours = 0.0
+    if Enemy3D.Length > 0
+        theirs = DeadIn(Enemy3D) as float / Enemy3D.Length as float
+    endif
+    if Our3D.Length > 0
+        ours = DeadIn(Our3D) as float / Our3D.Length as float
+    endif
+    float chance = 0.1 + 0.8 * (theirs - ours)
+    if Enemy3D.Length > 0 && Enemy3D[0] && Enemy3D[0].IsDead()
+        chance += 0.2  ; the leader is down
+    endif
+    if !Battle3DReady && (Battle3DPlan == PLAN_FLANK || Battle3DPlan == PLAN_AMBUSH || Battle3DPlan == PLAN_NIGHT || Battle3DPlan == PLAN_ENCIRCLE)
+        chance += 0.15
+    endif
+    if chance > 0.75
+        chance = 0.75
+    elseif chance < 0.05
+        chance = 0.05
+    endif
+    return Utility.RandomFloat(0.0, 1.0) < chance
 EndFunction
 
 ; Orders to a battle (the window, the holotape). Seen in game 2026-11-14: fighting in
@@ -1406,8 +1440,8 @@ Function Retreat3DNow()
     if Enemy3D.Length > 0
         enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
     endif
-    FallBack(Our3D, Battle3DOurSide, 4500.0)
-    Debug.Notification("Battle #" + Battle3DId + ": our men fall back.")
+    Withdraw(Our3D, Battle3DOurSide, 4500.0)
+    Debug.Notification("Battle #" + Battle3DId + ": our men fall back, firing as they go.")
     ; Seen in game 2026-11-14: right after the retreat the same battle was taken into
     ; 3D again (the player still there), with fresh men who did not run and the plan's
     ; opening line again. A battle we pulled out of is not taken again.
@@ -1989,6 +2023,64 @@ Function WalkBack(Actor[] akGroup)
             endif
         endif
         k += 1
+    endwhile
+EndFunction
+
+; An ordered retreat (2026-11-14): unlike a rout or a feint they do not just run. They
+; keep their nerve and weapons, walk back toward our side and shoot back when shot at;
+; each tick (also after the fight is handed back) those not yet there are sent on,
+; unless the enemy is on top of them, for WITHDRAW_MAX real seconds.
+float WITHDRAW_MAX = 90.0 Const
+Actor[] Withdrawing
+ObjectReference WithdrawGoal
+float WithdrawSince = 0.0
+
+Function Withdraw(Actor[] akGroup, float afSide, float afDistance)
+    WithdrawGoal = SetMarker(WithdrawGoal)
+    if !WithdrawGoal || !Battle3DMarker
+        return
+    endif
+    WithdrawGoal.SetPosition(Battle3DMarker.GetPositionX() + afDistance * Math.Sin(afSide), Battle3DMarker.GetPositionY() + afDistance * Math.Cos(afSide), Battle3DMarker.GetPositionZ())
+    WithdrawGoal.MoveToNearestNavmeshLocation()
+    WithdrawSince = Utility.GetCurrentRealTime()
+    Withdrawing = new Actor[0]
+    Var[] args = new Var[2]
+    args[0] = WithdrawGoal
+    args[1] = 1.0
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !a.IsDead()
+            StopRunning(a)
+            a.SetValue(Game.GetConfidenceAV(), 2.0)  ; steady: they do not break into a run
+            a.SetValue(SpeedMultAV(), FLEE_SPEED)
+            a.CallFunctionNoWait("PathToReference", args)
+            Withdrawing.Add(a)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function KeepWithdrawing()
+    if !Withdrawing || Withdrawing.Length == 0
+        return
+    endif
+    if !WithdrawGoal || Utility.GetCurrentRealTime() - WithdrawSince > WITHDRAW_MAX
+        Withdrawing = new Actor[0]
+        return
+    endif
+    Var[] args = new Var[2]
+    args[0] = WithdrawGoal
+    args[1] = 1.0
+    int k = Withdrawing.Length
+    while k > 0
+        k -= 1
+        Actor a = Withdrawing[k]
+        if !a || a.IsDead() || a.IsDisabled() || a.GetDistance(WithdrawGoal) < 500.0
+            Withdrawing.Remove(k)
+        else
+            a.CallFunctionNoWait("PathToReference", args)  ; on, between the shots
+        endif
     endwhile
 EndFunction
 
