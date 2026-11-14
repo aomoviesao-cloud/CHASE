@@ -1441,7 +1441,8 @@ Function Retreat3DNow()
         enemyLost = Battle3DEnemy * (DeadIn(Enemy3D) as float / Enemy3D.Length as float)
     endif
     Withdraw(Our3D, Battle3DOurSide, 4500.0)
-    Debug.Notification("Battle #" + Battle3DId + ": our men fall back, firing as they go.")
+    DPLC:Plugin.NoteDiagnostic("Battle #" + Battle3DId + " 3D: retreat, " + Withdrawing.Length + " men fall back (package: " + (FleeCrowd() != None) + ")")
+    Debug.Notification("Battle #" + Battle3DId + ": our men fall back.")
     ; Seen in game 2026-11-14: right after the retreat the same battle was taken into
     ; 3D again (the player still there), with fresh men who did not run and the plan's
     ; opening line again. A battle we pulled out of is not taken again.
@@ -1512,6 +1513,7 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     if Battle3DPlan == PLAN_NIGHT && !IsNight()
         Battle3DPlan = PLAN_FRONTAL  ; no dark to hide in
     endif
+    DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: plan " + DPLC:Plugin.PlanName(Battle3DPlan) + ", they were ready: " + Battle3DReady)
     Battle3DPhase = 0
     Battle3DStartTime = Utility.GetCurrentRealTime()
     Battle3DLastSally = Battle3DStartTime
@@ -2020,6 +2022,7 @@ bool Function RunPlan3D(Actor akPlayer)
         ; point was 2600 out, about where they had started (1800-2500): it is now well
         ; behind the second line (2800-3300), so the chasers run into it.
         FallBack(Our3D, Battle3DOurSide, FEINT_RUN)
+        DPLC:Plugin.NoteDiagnostic("Battle #" + Battle3DId + " 3D: feint falls back, " + Our3D.Length + " men, " + Reserve3D.Length + " held back, they were ready: " + Battle3DReady)
         if Battle3DReady
             StopFighting(Enemy3D)
             Debug.Notification("We fall back. They do not take the bait.")
@@ -2037,6 +2040,7 @@ bool Function RunPlan3D(Actor akPlayer)
             endwhile
         endif
         if turn
+            DPLC:Plugin.NoteDiagnostic("Battle #" + Battle3DId + " 3D: feint turns on them")
             Battle3DPhase = 2
             AddAll(Our3D, Reserve3D)
             Reserve3D = new Actor[0]
@@ -2109,11 +2113,11 @@ EndFunction
 ; An ordered retreat (2026-11-14): unlike a rout or a feint they keep their nerve. Seen
 ; in game 2026-11-14: given as walk orders, the game's combat AI kept them fighting where
 ; they stood. Now they move back on the running-off package (combat cannot hold them)
-; at a steady pace, and every WITHDRAW_FIRE-th tick they are let go for one tick to turn
-; and fire at whoever presses them; for WITHDRAW_MAX real seconds or until there.
+; at a steady pace until they are there (or WITHDRAW_MAX real seconds); there they are
+; let go and fight whoever follows.
 float WITHDRAW_MAX = 90.0 Const
 float WITHDRAW_SPEED = 115.0 Const
-int WITHDRAW_FIRE = 3 Const
+int WITHDRAW_FIRE = 0 Const  ; every n-th tick let go to fire back; 0 never
 Actor[] Withdrawing
 Actor[] WithdrawDone  ; there or dead (from the threads), taken off the list each tick
 ObjectReference WithdrawGoal
@@ -2168,7 +2172,9 @@ Function KeepWithdrawing()
     endwhile
     WithdrawDone = new Actor[0]
     WithdrawTicks += 1
-    bool fire = WithdrawTicks % WITHDRAW_FIRE == 0
+    ; Seen in game 2026-11-14: let go every third tick to fire back, they ran back into
+    ; the fight and then off again. They now keep going until they are there.
+    bool fire = WITHDRAW_FIRE > 0 && WithdrawTicks % WITHDRAW_FIRE == 0
     k = 0
     while k < Withdrawing.Length
         Var[] args = new Var[2]  ; one each: the thread reads it later
@@ -4827,6 +4833,9 @@ int Function HandleClick(int aiList, int aiIndex)
 EndFunction
 
 Var Function Rows(string[] asRows)
+    if !asRows
+        return Utility.VarArrayToVar(new Var[0])  ; a native that gave none
+    endif
     Var[] v = new Var[asRows.Length]
     int k = 0
     while k < asRows.Length

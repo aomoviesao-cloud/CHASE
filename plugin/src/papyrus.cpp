@@ -2040,9 +2040,12 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     return out;
 }
 
-// The places on the war map (the game's map markers), one line each:
-//   "name|x|y|kind|holder|role|stage" (kind = the marker type, its Pip-Boy icon;
-//   holder = "minutemen", an enemy faction or "" for nobody, from the provinces)
+// The places on the war map (the game's map markers), each "name|x|y|kind|holder|role|stage"
+// (kind = the marker type, its Pip-Boy icon; holder = "minutemen", an enemy faction or ""
+// for nobody, from the provinces), kSitesPerLine of them per string joined by ';'.
+// Seen in game 2026-11-14: one string each (310) came to Papyrus as None, past the 128
+// elements a Papyrus array may hold.
+constexpr std::size_t kSitesPerLine = 25;
 std::vector<RE::BSFixedString> MapSites(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2052,6 +2055,8 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
     const auto& sim = rt.Sim();
     const auto& cells = sim.provinces();
     const auto& zones = sim.threat().zones();
+    std::string line;
+    std::size_t inLine = 0;
     for (const auto& s : sim.sites()) {
         if (s.skipped) continue;
         std::string holder;
@@ -2065,10 +2070,17 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
         }
         std::string name = s.name;
         std::replace(name.begin(), name.end(), '|', '/');
-        out.emplace_back((name + "|" + Num(s.pos.x) + "|" + Num(s.pos.y) + "|" + std::to_string(s.kind) + "|" + holder +
-                          "|" + siteRoleName(s.role) + "|" + std::to_string(static_cast<int>(std::floor(s.stage))))
-                             .c_str());
+        std::replace(name.begin(), name.end(), ';', ',');
+        if (inLine > 0) line += ';';
+        line += name + "|" + Num(s.pos.x) + "|" + Num(s.pos.y) + "|" + std::to_string(s.kind) + "|" + holder + "|" +
+                siteRoleName(s.role) + "|" + std::to_string(static_cast<int>(std::floor(s.stage)));
+        if (++inLine == kSitesPerLine) {
+            out.emplace_back(line.c_str());
+            line.clear();
+            inLine = 0;
+        }
     }
+    if (inLine > 0) out.emplace_back(line.c_str());
     return out;
 }
 
