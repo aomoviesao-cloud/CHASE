@@ -1061,7 +1061,8 @@ float FLANK_DELAY = 30.0 Const
 float AMBUSH_SPRING = 20.0 Const
 float HITRUN_TIME = 60.0 Const
 float FEINT_BACK = 20.0 Const
-float FEINT_TURN = 25.0 Const
+float FEINT_TURN = 40.0 Const   ; at the latest; sooner when the chasers reach the second line
+float FEINT_RUN = 5200.0 Const  ; how far out the feint falls back (the second line waits at 2800-3300)
 float SIEGE_SALLY = 60.0 Const
 int Battle3DPlan = 0
 int Battle3DShells = 0  ; Barrage: shells still to fall before our men go in
@@ -1827,7 +1828,10 @@ bool Function RunPlan3D(Actor akPlayer)
         return true
     elseif Battle3DPlan == PLAN_FEINT && Battle3DPhase == 0 && since > FEINT_BACK
         Battle3DPhase = 1
-        FallBack(Our3D, Battle3DOurSide, 2600.0)
+        ; Seen in game 2026-11-14: they ran a few steps and went back in. The fall-back
+        ; point was 2600 out, about where they had started (1800-2500): it is now well
+        ; behind the second line (2800-3300), so the chasers run into it.
+        FallBack(Our3D, Battle3DOurSide, FEINT_RUN)
         if Battle3DReady
             StopFighting(Enemy3D)
             Debug.Notification("We fall back. They do not take the bait.")
@@ -1914,13 +1918,14 @@ Function WalkBack(Actor[] akGroup)
     endwhile
 EndFunction
 
-; Those of akGroup caught in a fight on the way back walk on.
+; Those of akGroup not yet at the fall-back point walk on (seen 2026-11-14: the walk was
+; given again only to those caught in a fight, and the others stopped short).
 Function KeepFallingBack(Actor[] akGroup)
     Actor[] caught = new Actor[0]
     int k = 0
     while k < akGroup.Length
         Actor a = akGroup[k]
-        if a && !a.IsDead() && a.IsInCombat()
+        if a && !a.IsDead() && (a.IsInCombat() || (FallBackGoal && a.GetDistance(FallBackGoal) > 500.0))
             caught.Add(a)
         endif
         k += 1
