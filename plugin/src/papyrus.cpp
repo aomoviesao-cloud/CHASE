@@ -2046,6 +2046,48 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
 // Seen in game 2026-11-14: one string each (310) came to Papyrus as None, past the 128
 // elements a Papyrus array may hold.
 constexpr std::size_t kSitesPerLine = 25;
+
+// Which places the Pip-Boy shows (their map marker visible and enabled), by site index;
+// set by Papyrus (SetSitesSeen) as it looks them over after a load. Not saved: -1 not
+// looked at yet (shown), 0 hidden, 1 shown.
+std::vector<std::int8_t> g_siteSeen;
+constexpr std::int32_t kSiteBatch = 100;  // a Papyrus array holds at most 128
+
+std::int32_t SiteCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<std::int32_t>(rt.Sim().sites().size()) : 0;
+}
+
+// The map marker form IDs (in Fallout4.esm) of sites a_start.. (kSiteBatch at most);
+// 0 for a site with none there (it is not looked at: shown).
+std::vector<std::int32_t> SiteMarkerIds(std::monostate, std::int32_t a_start) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded() || a_start < 0) return out;
+    const auto& sites = rt.Sim().sites();
+    for (std::size_t i = static_cast<std::size_t>(a_start); i < sites.size() && out.size() < kSiteBatch; ++i) {
+        std::int32_t id = 0;
+        const std::string& m = sites[i].marker;
+        const auto bar = m.find('|');
+        if (bar != std::string::npos && _stricmp(m.substr(0, bar).c_str(), "Fallout4.esm") == 0)
+            id = static_cast<std::int32_t>(std::strtoul(m.c_str() + bar + 1, nullptr, 16));
+        out.push_back(id);
+    }
+    return out;
+}
+
+void SetSitesSeen(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_seen) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_start < 0) return;
+    const std::size_t n = rt.Sim().sites().size();
+    if (g_siteSeen.size() != n) g_siteSeen.assign(n, -1);
+    for (std::size_t k = 0; k < a_seen.size() && static_cast<std::size_t>(a_start) + k < n; ++k)
+        g_siteSeen[static_cast<std::size_t>(a_start) + k] = a_seen[k] != 0 ? 1 : 0;
+}
+
 std::vector<RE::BSFixedString> MapSites(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2057,8 +2099,13 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
     const auto& zones = sim.threat().zones();
     std::string line;
     std::size_t inLine = 0;
-    for (const auto& s : sim.sites()) {
+    const auto& all = sim.sites();
+    for (std::size_t si = 0; si < all.size(); ++si) {
+        const auto& s = all[si];
         if (s.skipped) continue;
+        // as the Pip-Boy: not found yet, destroyed (the Prydwen), or a marker that moved
+        // on (the USS Constitution has three) is not on the map
+        if (si < g_siteSeen.size() && g_siteSeen[si] == 0) continue;
         std::string holder;
         const int cell = sim.provinceAt(s.pos);
         if (cell >= 0 && static_cast<std::size_t>(cell) < cells.size()) {
@@ -3627,6 +3674,9 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapSummary);
     BIND(MapProvinces);
     BIND(MapSites);
+    BIND(SiteCount);
+    BIND(SiteMarkerIds);
+    BIND(SetSitesSeen);
     BIND(TargetNames);
     BIND(PlanNames);
     BIND(PerfStart);

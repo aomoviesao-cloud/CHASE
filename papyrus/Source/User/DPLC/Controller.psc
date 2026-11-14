@@ -191,12 +191,57 @@ Function RestartForUpdate()
     endif
 EndFunction
 
+; The war map shows the places the Pip-Boy shows (seen in game 2026-11-14: the Prydwen
+; and the Institute after they were destroyed, three USS Constitutions, places never
+; found). Their map markers are looked over in a thread of its own after a load and
+; when the map page opens; until then all are shown.
+bool ScanningMarkers = false
+
+float LastMarkerScan = -1000.0
+
+Function ScanMapMarkers()
+    if !ScanningMarkers
+        ScanningMarkers = true
+        LastMarkerScan = Utility.GetCurrentRealTime()
+        CallFunctionNoWait("ScanMapMarkersNow", new Var[0])
+    endif
+EndFunction
+
+Function ScanMapMarkersNow()
+    int n = DPLC:Plugin.SiteCount()
+    int start = 0
+    while start < n
+        int[] ids = DPLC:Plugin.SiteMarkerIds(start)
+        if ids.Length == 0
+            start = n
+        else
+            int[] seen = new int[ids.Length]
+            int k = 0
+            while k < ids.Length
+                seen[k] = 1
+                if ids[k] != 0
+                    ObjectReference m = Game.GetFormFromFile(ids[k], "Fallout4.esm") as ObjectReference
+                    if m && (m.IsDisabled() || !m.IsMapMarkerVisible())
+                        seen[k] = 0
+                    endif
+                endif
+                k += 1
+            endwhile
+            DPLC:Plugin.SetSitesSeen(start, seen)
+            start += ids.Length
+        endif
+    endwhile
+    ScanningMarkers = false
+EndFunction
+
 Function Boot()
     if !DPLC:Plugin.Initialize()
         Debug.Trace("DPLC: C.H.A.S.E. failed to initialize. See F4SE/DPLC.log")
         return
     endif
     RegisterForRemoteEvent(Me(), "OnLocationChange")  ; lairs, see below
+    ScanningMarkers = false  ; a scan saved half done
+    ScanMapMarkers()
     NoteMods()
     CheckModGates()
     RefreshOccupied()  ; map marker names are not saved by the game
@@ -5140,6 +5185,10 @@ string MapActionKind = ""
 string MapActionTarget = ""
 
 Function RenderMap()
+    float sinceScan = Utility.GetCurrentRealTime() - LastMarkerScan
+    if sinceScan > 60.0 || sinceScan < 0.0
+        ScanMapMarkers()  ; places found or lost since
+    endif
     string info = DPLC:Plugin.MapSummary()
     string sel = ""
     MapActionKind = ""
@@ -5192,7 +5241,7 @@ Function RenderMap()
     ; the window read back as None)
     int drawn = UI.Get(WINDOW_MENU, "root1.mapState") as int
     int coloured = UI.Get(WINDOW_MENU, "root1.mapRegions") as int
-    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide from path " + (UI.Get(WINDOW_MENU, "root1.mapTry") as int) + ", " + (UI.Get(WINDOW_MENU, "root1.mapBad") as int) + " bad points), provinces " + provinces.Length + " lines, " + coloured + " coloured (" + (UI.Get(WINDOW_MENU, "root1.mapParseMs") as int) + " ms), markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
+    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide from path " + (UI.Get(WINDOW_MENU, "root1.mapTry") as int) + ", " + (UI.Get(WINDOW_MENU, "root1.mapBad") as int) + " bad points), provinces " + provinces.Length + " lines, " + coloured + " coloured (" + (UI.Get(WINDOW_MENU, "root1.mapParseMs") as int) + " ms; places " + (UI.Get(WINDOW_MENU, "root1.mapStatPlaces") as int) + ", outlines " + (UI.Get(WINDOW_MENU, "root1.mapStatRings") as int) + ", holes " + (UI.Get(WINDOW_MENU, "root1.mapStatHoles") as int) + ", chains " + (UI.Get(WINDOW_MENU, "root1.mapStatChains") as int) + "), " + (UI.Get(WINDOW_MENU, "root1.mapStatSites") as int) + " places shown, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
     if source != MapLoggedSource
         MapLoggedSource = source
         DPLC:Plugin.NoteDiagnostic("War map: " + source)

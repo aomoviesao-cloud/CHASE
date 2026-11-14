@@ -195,6 +195,9 @@ string[] Function MapAction(int aiKind, int aiIndex) global native  ; [action, t
 string Function MapSummary() global native  ; the Commonwealth at a glance
 string[] Function MapProvinces() global native  ; who holds the ground: grid, faction names, one row per line
 string[] Function MapSites() global native  ; the game's places: "name|x|y|kind|holder|role|stage", 25 a string joined by ';'
+int Function SiteCount() global native
+int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
+Function SetSitesSeen(int aiStart, int[] aiSeen) global native  ; 1 the Pip-Boy shows it, 0 not
 string[] Function TargetNames(int aiMode, string[] asIds) global native  ; 0 sectors, 1 nodes, 2 enemy posts "Name (faction)"
 string[] Function PlanNames(int[] aiPlans) global native
 int Function HudColor() global native  ; the player's HUD colour 0xRRGGBB (Fallout4Prefs.ini)

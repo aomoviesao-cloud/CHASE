@@ -174,6 +174,7 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
         site.z = s.value("z", 0.0);
         site.role = siteRoleFromName(s.value("role", std::string("none")));
         if (s.contains("kind") && s["kind"].is_number_integer()) site.kind = s["kind"].get<int>();
+        if (s.contains("marker") && s["marker"].is_string()) site.marker = s["marker"].get<std::string>();
         if (s.contains("location") && s["location"].is_string()) site.location = s["location"].get<std::string>();
         if (s.contains("skipWith") && s["skipWith"].is_string()) site.skipWith = s["skipWith"].get<std::string>();
         if (s.contains("pieces") && s["pieces"].is_array())
