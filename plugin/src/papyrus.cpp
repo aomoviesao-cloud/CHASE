@@ -1969,8 +1969,10 @@ std::vector<RE::BSFixedString> MapAction(std::monostate, std::int32_t a_kind, st
 // Who holds the ground, for the war map's coloured provinces:
 //   [0] "side|minX|minY|maxX|maxY" (world units; row 0 is the southern edge)
 //   [1] faction names "minutemen,raiders,..." (index 0 is always us)
-//   [2 + row] one token per cell, west to east, space separated: "faction.item"
-//       (faction index in [1], item = the sector's index in MapData(0)), "-" nobody
+//   [2 + row] one token per cell, west to east, space separated: "faction.item.site"
+//       (faction index in [1], item = the sector's index in MapData(0), site = the
+//       place whose ground it is, as MapSites lists them, -1 none), "-" nobody and no
+//       place ("-1.-1.site" nobody's, a place's ground)
 std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1997,15 +1999,26 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
         factions.push_back(f);
         return static_cast<int>(factions.size() - 1);
     };
+    // the site's place in MapSites (the skipped ones are left out there)
+    const auto& sites = sim.sites();
+    std::vector<int> siteItem(sites.size(), -1);
+    int listedSites = 0;
+    for (std::size_t s = 0; s < sites.size(); ++s)
+        if (!sites[s].skipped) siteItem[s] = listedSites++;
+    const auto& cellSites = sim.provinceSites();
     std::vector<std::string> rows;
     rows.reserve(static_cast<std::size_t>(side));
     for (int y = 0; y < side; ++y) {
         std::string row;
         for (int x = 0; x < side; ++x) {
-            const int owner = cells[static_cast<std::size_t>(y * side + x)];
+            const auto cell = static_cast<std::size_t>(y * side + x);
+            const int owner = cells[cell];
             if (x > 0) row += ' ';
+            int site = -1;
+            if (cell < cellSites.size() && cellSites[cell] >= 0 && static_cast<std::size_t>(cellSites[cell]) < siteItem.size())
+                site = siteItem[static_cast<std::size_t>(cellSites[cell])];
             if (owner < 0) {
-                row += '-';
+                row += site < 0 ? std::string("-") : "-1.-1." + std::to_string(site);  // nobody's, a place's ground
                 continue;
             }
             int f = 0, it = -1;
@@ -2014,7 +2027,7 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
                 f = factionIndex(zones[zi].faction);
                 it = item[zi];
             }
-            row += std::to_string(f) + "." + std::to_string(it);
+            row += std::to_string(f) + "." + std::to_string(it) + "." + std::to_string(site);
         }
         rows.push_back(std::move(row));
     }
@@ -2024,6 +2037,38 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     for (std::size_t k = 0; k < factions.size(); ++k) names += (k ? "," : "") + factions[k];
     out.emplace_back(names.c_str());
     for (const auto& r : rows) out.emplace_back(r.c_str());
+    return out;
+}
+
+// The places on the war map (the game's map markers), one line each:
+//   "name|x|y|kind|holder|role|stage" (kind = the marker type, its Pip-Boy icon;
+//   holder = "minutemen", an enemy faction or "" for nobody, from the provinces)
+std::vector<RE::BSFixedString> MapSites(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    rt.Sim().ensureProvinces();
+    const auto& sim = rt.Sim();
+    const auto& cells = sim.provinces();
+    const auto& zones = sim.threat().zones();
+    for (const auto& s : sim.sites()) {
+        if (s.skipped) continue;
+        std::string holder;
+        const int cell = sim.provinceAt(s.pos);
+        if (cell >= 0 && static_cast<std::size_t>(cell) < cells.size()) {
+            const int o = cells[static_cast<std::size_t>(cell)];
+            if (o == 0)
+                holder = "minutemen";
+            else if (o > 0 && static_cast<std::size_t>(o - 1) < zones.size())
+                holder = zones[static_cast<std::size_t>(o - 1)].faction;
+        }
+        std::string name = s.name;
+        std::replace(name.begin(), name.end(), '|', '/');
+        out.emplace_back((name + "|" + Num(s.pos.x) + "|" + Num(s.pos.y) + "|" + std::to_string(s.kind) + "|" + holder +
+                          "|" + siteRoleName(s.role) + "|" + std::to_string(static_cast<int>(std::floor(s.stage))))
+                             .c_str());
+    }
     return out;
 }
 
@@ -3569,6 +3614,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapAction);
     BIND(MapSummary);
     BIND(MapProvinces);
+    BIND(MapSites);
     BIND(TargetNames);
     BIND(PlanNames);
     BIND(PerfStart);

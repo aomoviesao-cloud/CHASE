@@ -545,6 +545,9 @@ public:
     Vec2 provinceMax() const { return provinceMax_; }
     int provinceAt(Vec2 p) const;
     double provinceShareOurs() const;  // share of the claimed cells that are ours
+    // The site (index in sites()) whose ground each cell is, -1 none: the map's
+    // provinces inside a sector.
+    const std::vector<int>& provinceSites() const { return provinceSites_; }
     double recruitBonus() const { return recruitBonus_; }
     // Institute synths: a separate pool, produced at Balance::synthPerDay once the
     // player is the Institute's Director.
@@ -904,6 +907,10 @@ private:
     std::vector<std::int16_t> provinces_;
     Vec2 provinceMin_, provinceMax_;
     bool provincesFresh_ = false;  // not saved: a loaded grid is never fresh
+    // not saved, worked out again when the grid or the sites change
+    std::vector<int> provinceSites_;  // per cell: the nearest site, -1 none
+    std::size_t provinceSitesKey_ = 0;
+    void mapProvinceSites();
     // v19 (war3.cpp)
     struct ReliefArmy {
         std::uint32_t battle = 0;

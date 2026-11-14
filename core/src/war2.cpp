@@ -453,7 +453,8 @@ void LogisticsSim::stepFronts(double dt) {
 // ---------------------------------------------------------------- provinces
 
 void LogisticsSim::initProvinces() {
-    provinceSide_ = std::clamp(balance_.provinceSide, 4, 64);
+    provinceSide_ = std::clamp(balance_.provinceSide, 4, 128);
+    provinceSitesKey_ = 0;
     provinces_.assign(static_cast<std::size_t>(provinceSide_ * provinceSide_), -1);
     provincesFresh_ = true;
     if (graph_.nodeCount() == 0) return;
@@ -478,6 +479,37 @@ int LogisticsSim::provinceAt(Vec2 p) const {
     return static_cast<int>(fy * provinceSide_) * provinceSide_ + static_cast<int>(fx * provinceSide_);
 }
 
+// Each cell's nearest site (within provinceSiteReach): worked out once, again only when
+// the grid or the sites change (a plugin that leaves some out).
+void LogisticsSim::mapProvinceSites() {
+    const std::size_t cells = static_cast<std::size_t>(provinceSide_ * provinceSide_);
+    std::size_t key = sites_.size() * 131 + cells;
+    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0);
+    if (key == provinceSitesKey_ && provinceSites_.size() == cells) return;
+    provinceSitesKey_ = key;
+    provinceSites_.assign(cells, -1);
+    if (sites_.empty() || provinceSide_ <= 0) return;
+    const int side = provinceSide_;
+    const double cw = (provinceMax_.x - provinceMin_.x) / side, ch = (provinceMax_.y - provinceMin_.y) / side;
+    const double reach2 = balance_.provinceSiteReach * balance_.provinceSiteReach;
+    for (std::size_t cell = 0; cell < cells; ++cell) {
+        const double cx = provinceMin_.x + (static_cast<double>(cell % static_cast<std::size_t>(side)) + 0.5) * cw;
+        const double cy = provinceMin_.y + (static_cast<double>(cell / static_cast<std::size_t>(side)) + 0.5) * ch;
+        double best = reach2;
+        int pick = -1;
+        for (std::size_t s = 0; s < sites_.size(); ++s) {
+            if (sites_[s].skipped) continue;
+            const double dx = sites_[s].pos.x - cx, dy = sites_[s].pos.y - cy;
+            const double d2 = dx * dx + dy * dy;
+            if (d2 < best) {
+                best = d2;
+                pick = static_cast<int>(s);
+            }
+        }
+        provinceSites_[cell] = pick;
+    }
+}
+
 void LogisticsSim::ensureProvinces() {
     if (provinceSide_ <= 0 || provinces_.size() != static_cast<std::size_t>(provinceSide_ * provinceSide_)) initProvinces();
     if (provincesFresh_) stepProvinces(0.0);
@@ -498,13 +530,51 @@ void LogisticsSim::stepProvinces(double dt) {
         initProvinces();
         if (provinceSide_ <= 0) return;
     }
+    mapProvinceSites();
     const auto& zones = threat_.zones();
     const int side = provinceSide_;
     const double cw = (provinceMax_.x - provinceMin_.x) / side, ch = (provinceMax_.y - provinceMin_.y) / side;
-    // Who should hold each cell now: a sector we hold covering it, else the strongest
-    // enemy sector covering it, else ours near one of our settlements, else nobody.
+    // Who holds each site's ground: the sector or settlement of ours nearest it for its
+    // size (a sector by its radius, a settlement as if 6000 across); -2 when none.
+    std::vector<std::int16_t> siteHolder(sites_.size(), -2);
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (sites_[s].skipped) continue;
+        const Vec2 p = sites_[s].pos;
+        double best = 1e18;
+        int zone = -1;
+        bool settlement = false;
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            if (zones[i].skipped) continue;
+            const double d = distance(zones[i].center, p) / std::max(1000.0, zones[i].radius);
+            if (d < best) {
+                best = d;
+                zone = static_cast<int>(i);
+            }
+        }
+        for (const NodeIndex n : ownedSettlements_) {
+            if (n >= graph_.nodeCount()) continue;
+            const double d = distance(graph_.node(n).pos, p) / 6000.0;
+            if (d < best) {
+                best = d;
+                settlement = true;
+            }
+        }
+        if (settlement) {
+            siteHolder[s] = 0;
+        } else if (zone >= 0) {
+            const auto& z = zones[static_cast<std::size_t>(zone)];
+            siteHolder[s] = z.playerHeld ? 0 : z.activity > 0.0 ? static_cast<std::int16_t>(1 + zone) : -1;
+        }
+    }
+    // Who should hold each cell now: a sector we hold covering it, else its site's
+    // holder (all the land, as the sites cover it), else the strongest enemy sector
+    // covering it, else ours near one of our settlements, else nobody.
     auto desired = [&](int cell) -> std::int16_t {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
+        for (const auto& z : zones)
+            if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
+        const int site = static_cast<std::size_t>(cell) < provinceSites_.size() ? provinceSites_[static_cast<std::size_t>(cell)] : -1;
+        if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) return siteHolder[static_cast<std::size_t>(site)];
         int best = -1;
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& z = zones[i];
@@ -697,7 +767,7 @@ bool LogisticsSim::loadV18(ByteReader& r) {
             }
     }
     std::uint32_t side = 0;
-    if (!r.u32(side) || !r.count(n, 64 * 64)) return false;
+    if (!r.u32(side) || !r.count(n, 128 * 128)) return false;
     std::vector<std::int16_t> cells(n);
     for (auto& c : cells) {
         std::uint8_t v = 0;
@@ -705,7 +775,7 @@ bool LogisticsSim::loadV18(ByteReader& r) {
         c = static_cast<std::int16_t>(static_cast<int>(v) - 1);
     }
     // The grid is rebuilt when its size changed (balance.json provinceSide).
-    if (static_cast<int>(side) == std::clamp(balance_.provinceSide, 4, 64) && n == side * side) {
+    if (static_cast<int>(side) == std::clamp(balance_.provinceSide, 4, 128) && n == side * side) {
         initProvinces();
         provinces_ = std::move(cells);
         provincesFresh_ = false;

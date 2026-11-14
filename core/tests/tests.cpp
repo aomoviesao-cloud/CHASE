@@ -3237,6 +3237,27 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     inside.advance(0.1);
     CHECK(inside.provinces()[static_cast<std::size_t>(inside.provinceAt(held.center))] == 0);
 
+    // Sites carry a sector's colour past its own reach: the ground of a site goes with
+    // the sector nearest it, so the map is covered.
+    LogisticsSim wide(g, b, 87);
+    wide.threat().zones().push_back(raiderZone());
+    wide.threat().rebuild();
+    Site far;
+    far.id = "far_site";
+    far.pos = {40000, 19000};  // outside the raiders' 15000
+    wide.sites().push_back(far);
+    wide.ensureProvinces();
+    const int farCell = wide.provinceAt(far.pos);
+    CHECK(farCell >= 0);
+    CHECK(wide.provinceSites().size() == wide.provinces().size());
+    CHECK(wide.provinceSites()[static_cast<std::size_t>(farCell)] == 0);
+    CHECK(wide.provinces()[static_cast<std::size_t>(farCell)] == 1);
+    LogisticsSim bare(g, b, 87);  // the same without the site: nobody's
+    bare.threat().zones().push_back(raiderZone());
+    bare.threat().rebuild();
+    bare.ensureProvinces();
+    CHECK(bare.provinces()[static_cast<std::size_t>(bare.provinceAt(far.pos))] == -1);
+
     // Front commander: attack stance sends an army on his own.
     LogisticsSim front(g, b, 83);
     front.threat().zones().push_back(raiderZone());

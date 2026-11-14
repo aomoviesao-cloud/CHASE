@@ -1767,54 +1767,136 @@ EndFunction
 int FLEEING_ALIAS = 22 Const
 float FLEE_SPEED = 135.0 Const
 
+RefCollectionAlias CrowdCache
 RefCollectionAlias Function FleeCrowd()
-    return GetAlias(FLEEING_ALIAS) as RefCollectionAlias
+    if !CrowdCache
+        CrowdCache = GetAlias(FLEEING_ALIAS) as RefCollectionAlias
+    endif
+    return CrowdCache
 EndFunction
 
+; Seen in game 2026-11-14 (a feint, a retreat): some men ran, some stayed. Each order
+; to a man is several calls that wait a frame each; given to one man after another,
+; and again to every man each tick, a tick took seconds and each walk was started over
+; on every tick. Now each man's order runs in a thread of its own (all at once), and a
+; man already running to the same goal is left alone (Runners, kept here).
+Actor[] Runners
+ObjectReference[] RunnerGoals
+
 ; Sends akWho running to akGoal, out of the fight; false without the package (CK part Q).
-bool Function RunOff(Actor akWho, ObjectReference akGoal)
+; abCowed: unaggressive and cowardly too (a rout, a feint), else nerve kept (a retreat).
+bool Function RunOff(Actor akWho, ObjectReference akGoal, float afSpeed = 135.0, bool abCowed = false)
+    if !akWho || !akGoal || !FleeCrowd()
+        return false
+    endif
+    if !Runners
+        Runners = new Actor[0]
+        RunnerGoals = new ObjectReference[0]
+    endif
+    int i = Runners.Find(akWho)
+    if i >= 0 && RunnerGoals[i] == akGoal
+        return true  ; on its way already
+    endif
+    if i >= 0
+        RunnerGoals[i] = akGoal
+    elseif Runners.Length < 120
+        Runners.Add(akWho)
+        RunnerGoals.Add(akGoal)
+    endif
+    Var[] args = new Var[4]
+    args[0] = akWho
+    args[1] = akGoal
+    args[2] = afSpeed
+    args[3] = abCowed
+    CallFunctionNoWait("RunOffNow", args)
+    return true
+EndFunction
+
+Function RunOffNow(Actor akWho, ObjectReference akGoal, float afSpeed, bool abCowed)
     if !akWho || akWho.IsDead()
-        return false
+        return
     endif
-    akWho.SetValue(SpeedMultAV(), FLEE_SPEED)
-    RefCollectionAlias crowd = FleeCrowd()
-    if !crowd || !akGoal
-        return false
+    if abCowed
+        akWho.SetValue(Game.GetAggressionAV(), 0.0)
+        akWho.SetValue(Game.GetConfidenceAV(), 0.0)
     endif
+    akWho.SetValue(SpeedMultAV(), afSpeed)
     akWho.SetLinkedRef(akGoal)
+    RefCollectionAlias crowd = FleeCrowd()
     if crowd.Find(akWho) < 0
         crowd.AddRef(akWho)
     endif
     akWho.StopCombat()
     akWho.EvaluatePackage()
-    return true
 EndFunction
 
 ; Back to their own packages (a feint turning on the chasers, a new plan).
 Function StopRunning(Actor akWho)
+    if !akWho || !Runners
+        return
+    endif
+    int i = Runners.Find(akWho)
+    if i < 0
+        return
+    endif
+    Runners.Remove(i)
+    RunnerGoals.Remove(i)
+    Var[] args = new Var[1]
+    args[0] = akWho
+    CallFunctionNoWait("StopRunningNow", args)
+EndFunction
+
+Function StopRunningNow(Actor akWho)
     if !akWho
         return
     endif
     RefCollectionAlias crowd = FleeCrowd()
     if crowd && crowd.Find(akWho) >= 0
         crowd.RemoveRef(akWho)
+    endif
+    if !akWho.IsDead()
         akWho.SetLinkedRef(None)
+        akWho.SetValue(SpeedMultAV(), 100.0)
         akWho.EvaluatePackage()
     endif
 EndFunction
 
-; The dead, the deleted and those taken off leave the collection (once a tick).
+; The dead, the deleted and those taken off leave the collection (every few ticks, in
+; a thread of its own: a deleted actor stays while the alias holds it).
+int TidyTicks = 0
 Function TidyFleeCrowd()
-    RefCollectionAlias crowd = FleeCrowd()
-    if !crowd
-        return
+    if Runners
+        int k = Runners.Length
+        while k > 0
+            k -= 1
+            if !Runners[k]
+                Runners.Remove(k)
+                RunnerGoals.Remove(k)
+            endif
+        endwhile
     endif
+    TidyTicks += 1
+    if TidyTicks >= 6 && FleeCrowd()
+        TidyTicks = 0
+        CallFunctionNoWait("TidyFleeCrowdNow", new Var[0])
+    endif
+EndFunction
+
+Function TidyFleeCrowdNow()
+    RefCollectionAlias crowd = FleeCrowd()
     int k = crowd.GetCount()
     while k > 0
         k -= 1
         Actor a = crowd.GetAt(k) as Actor
         if !a || a.IsDead() || a.IsDisabled()
             crowd.RemoveRef(crowd.GetAt(k))
+            if a && Runners
+                int i = Runners.Find(a)
+                if i >= 0
+                    Runners.Remove(i)
+                    RunnerGoals.Remove(i)
+                endif
+            endif
         endif
     endwhile
 EndFunction
@@ -2012,28 +2094,31 @@ Function WalkBack(Actor[] akGroup)
     int k = 0
     while k < akGroup.Length
         Actor a = akGroup[k]
-        if a && !a.IsDead()
+        if a && !RunOff(a, FallBackGoal, FLEE_SPEED, true) && !a.IsDead()
             a.SetValue(Game.GetAggressionAV(), 0.0)
             a.SetValue(Game.GetConfidenceAV(), 0.0)
-            if !RunOff(a, FallBackGoal)
-                a.StopCombat()
-                if FallBackGoal
-                    a.CallFunctionNoWait("PathToReference", args)
-                endif
+            a.StopCombat()
+            if FallBackGoal
+                a.CallFunctionNoWait("PathToReference", args)
             endif
         endif
         k += 1
     endwhile
 EndFunction
 
-; An ordered retreat (2026-11-14): unlike a rout or a feint they do not just run. They
-; keep their nerve and weapons, walk back toward our side and shoot back when shot at;
-; each tick (also after the fight is handed back) those not yet there are sent on,
-; unless the enemy is on top of them, for WITHDRAW_MAX real seconds.
+; An ordered retreat (2026-11-14): unlike a rout or a feint they keep their nerve. Seen
+; in game 2026-11-14: given as walk orders, the game's combat AI kept them fighting where
+; they stood. Now they move back on the running-off package (combat cannot hold them)
+; at a steady pace, and every WITHDRAW_FIRE-th tick they are let go for one tick to turn
+; and fire at whoever presses them; for WITHDRAW_MAX real seconds or until there.
 float WITHDRAW_MAX = 90.0 Const
+float WITHDRAW_SPEED = 115.0 Const
+int WITHDRAW_FIRE = 3 Const
 Actor[] Withdrawing
+Actor[] WithdrawDone  ; there or dead (from the threads), taken off the list each tick
 ObjectReference WithdrawGoal
 float WithdrawSince = 0.0
+int WithdrawTicks = 0
 
 Function Withdraw(Actor[] akGroup, float afSide, float afDistance)
     WithdrawGoal = SetMarker(WithdrawGoal)
@@ -2043,18 +2128,19 @@ Function Withdraw(Actor[] akGroup, float afSide, float afDistance)
     WithdrawGoal.SetPosition(Battle3DMarker.GetPositionX() + afDistance * Math.Sin(afSide), Battle3DMarker.GetPositionY() + afDistance * Math.Cos(afSide), Battle3DMarker.GetPositionZ())
     WithdrawGoal.MoveToNearestNavmeshLocation()
     WithdrawSince = Utility.GetCurrentRealTime()
+    WithdrawTicks = 0
     Withdrawing = new Actor[0]
+    WithdrawDone = new Actor[0]
     Var[] args = new Var[2]
     args[0] = WithdrawGoal
     args[1] = 1.0
     int k = 0
     while k < akGroup.Length
         Actor a = akGroup[k]
-        if a && !a.IsDead()
-            StopRunning(a)
-            a.SetValue(Game.GetConfidenceAV(), 2.0)  ; steady: they do not break into a run
-            a.SetValue(SpeedMultAV(), FLEE_SPEED)
-            a.CallFunctionNoWait("PathToReference", args)
+        if a
+            if !RunOff(a, WithdrawGoal, WITHDRAW_SPEED, false)
+                a.CallFunctionNoWait("PathToReference", args)  ; without CK part Q
+            endif
             Withdrawing.Add(a)
         endif
         k += 1
@@ -2065,34 +2151,68 @@ Function KeepWithdrawing()
     if !Withdrawing || Withdrawing.Length == 0
         return
     endif
+    int k = Withdrawing.Length
     if !WithdrawGoal || Utility.GetCurrentRealTime() - WithdrawSince > WITHDRAW_MAX
+        while k > 0
+            k -= 1
+            StopRunning(Withdrawing[k])
+        endwhile
         Withdrawing = new Actor[0]
         return
     endif
-    Var[] args = new Var[2]
-    args[0] = WithdrawGoal
-    args[1] = 1.0
-    int k = Withdrawing.Length
     while k > 0
         k -= 1
-        Actor a = Withdrawing[k]
-        if !a || a.IsDead() || a.IsDisabled() || a.GetDistance(WithdrawGoal) < 500.0
+        if !Withdrawing[k] || (WithdrawDone && WithdrawDone.Find(Withdrawing[k]) >= 0)
             Withdrawing.Remove(k)
-        else
-            a.CallFunctionNoWait("PathToReference", args)  ; on, between the shots
         endif
+    endwhile
+    WithdrawDone = new Actor[0]
+    WithdrawTicks += 1
+    bool fire = WithdrawTicks % WITHDRAW_FIRE == 0
+    k = 0
+    while k < Withdrawing.Length
+        Var[] args = new Var[2]  ; one each: the thread reads it later
+        args[0] = Withdrawing[k]
+        args[1] = fire
+        CallFunctionNoWait("WithdrawStep", args)
+        k += 1
     endwhile
 EndFunction
 
-; Those of akGroup not yet at the fall-back point walk on (seen 2026-11-14: the walk was
-; given again only to those caught in a fight, and the others stopped short).
+; One man of an ordered retreat, each tick (a thread of its own).
+Function WithdrawStep(Actor akWho, bool abFire)
+    if !akWho || akWho.IsDead() || akWho.IsDisabled() || akWho.GetDistance(WithdrawGoal) < 500.0
+        StopRunning(akWho)
+        if WithdrawDone
+            WithdrawDone.Add(akWho)
+        endif
+        return
+    endif
+    if abFire
+        StopRunning(akWho)  ; turn and fire for a tick
+    elseif !RunOff(akWho, WithdrawGoal, WITHDRAW_SPEED, false)
+        Var[] args = new Var[2]
+        args[0] = WithdrawGoal
+        args[1] = 1.0
+        akWho.CallFunctionNoWait("PathToReference", args)
+    endif
+EndFunction
+
+; Those of akGroup not yet on their way to the fall-back point are sent (seen
+; 2026-11-14: some stopped short). With the package, a man already running there is
+; left alone; without it, the walk is given again to those fighting or short of it.
 Function KeepFallingBack(Actor[] akGroup)
     Actor[] caught = new Actor[0]
+    bool onPackage = FleeCrowd() != None
     int k = 0
     while k < akGroup.Length
         Actor a = akGroup[k]
-        if a && !a.IsDead() && (a.IsInCombat() || (FallBackGoal && a.GetDistance(FallBackGoal) > 500.0))
-            caught.Add(a)
+        if a
+            if onPackage
+                caught.Add(a)  ; RunOff skips those on their way
+            elseif !a.IsDead() && (a.IsInCombat() || (FallBackGoal && a.GetDistance(FallBackGoal) > 500.0))
+                caught.Add(a)
+            endif
         endif
         k += 1
     endwhile
@@ -2231,6 +2351,7 @@ Function CheckLingering(Actor akPlayer)
             KeepOrDelete(a)
             go = true
         elseif go && a
+            StopRunning(a)  ; the alias would keep it
             a.Disable()
             a.Delete()
         endif
@@ -5042,7 +5163,7 @@ Function RenderMap()
     b.Add("O|Y|Orders")
     b.Add("B|Select|Battles")
     b.Add("Tab|B|Close")
-    Var[] args = new Var[12]
+    Var[] args = new Var[13]
     args[0] = "C.H.A.S.E. War Map"
     args[1] = info
     args[2] = Rows(DPLC:Plugin.MapData(0))
@@ -5056,12 +5177,13 @@ Function RenderMap()
     args[10] = sel
     string[] provinces = DPLC:Plugin.MapProvinces()
     args[11] = Rows(provinces)
+    args[12] = Rows(DPLC:Plugin.MapSites())  ; the game's places, with their Pip-Boy icons
     UI.Invoke(WINDOW_MENU, "root1.ShowMap", args)
     ; how the page drew (numbers: seen in game 2026-11-14, strings made at run time in
     ; the window read back as None)
     int drawn = UI.Get(WINDOW_MENU, "root1.mapState") as int
     int coloured = UI.Get(WINDOW_MENU, "root1.mapRegions") as int
-    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide, " + (UI.Get(WINDOW_MENU, "root1.mapBad") as int) + " bad points), provinces " + provinces.Length + " lines, " + coloured + " coloured, markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
+    string source = "state " + drawn + " (picture " + (UI.Get(WINDOW_MENU, "root1.mapPicW") as int) + " wide from path " + (UI.Get(WINDOW_MENU, "root1.mapTry") as int) + ", " + (UI.Get(WINDOW_MENU, "root1.mapBad") as int) + " bad points), provinces " + provinces.Length + " lines, " + coloured + " coloured (" + (UI.Get(WINDOW_MENU, "root1.mapParseMs") as int) + " ms), markers " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
     if source != MapLoggedSource
         MapLoggedSource = source
         DPLC:Plugin.NoteDiagnostic("War map: " + source)

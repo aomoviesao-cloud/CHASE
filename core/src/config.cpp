@@ -173,6 +173,7 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
         site.name = s.value("name", site.id);
         site.z = s.value("z", 0.0);
         site.role = siteRoleFromName(s.value("role", std::string("none")));
+        if (s.contains("kind") && s["kind"].is_number_integer()) site.kind = s["kind"].get<int>();
         if (s.contains("location") && s["location"].is_string()) site.location = s["location"].get<std::string>();
         if (s.contains("skipWith") && s["skipWith"].is_string()) site.skipWith = s["skipWith"].get<std::string>();
         if (s.contains("pieces") && s["pieces"].is_array())
@@ -368,7 +369,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "frontShare", out.frontShare, report);
     readNumber(j, "garrisonFront", out.garrisonFront, report);
     if (j.contains("provinceSide") && j["provinceSide"].is_number_integer())
-        out.provinceSide = std::clamp(j["provinceSide"].get<int>(), 4, 64);
+        out.provinceSide = std::clamp(j["provinceSide"].get<int>(), 4, 128);
+    readNumber(j, "provinceSiteReach", out.provinceSiteReach, report);
     readNumber(j, "enemyGrowth", out.enemyGrowth, report);
     readNumber(j, "enemyGrowthMax", out.enemyGrowthMax, report);
     if (j.contains("reliefAfterRounds") && j["reliefAfterRounds"].is_number_integer())
