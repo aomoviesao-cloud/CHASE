@@ -42,6 +42,8 @@ struct Site {
     SiteRole role = SiteRole::None;
     int kind = -1;                  // the map marker's type (its Pip-Boy icon), -1 unknown
     std::string marker;             // "Fallout4.esm|0xID" the map marker reference, optional
+    std::string native;             // its own people ("raiders", "brotherhood", ...), "" none
+    bool clearedInGame = false;     // runtime, from the game (its Location cleared), not saved
     std::string location;         // "Fallout4.esm|0xID" LCTN, optional
     std::string skipWith;           // left out while this plugin is loaded (as zones)
     std::vector<SitePiece> pieces;  // curated layout; empty = laid out by the game layer

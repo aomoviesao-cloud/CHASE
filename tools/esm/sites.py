@@ -25,6 +25,10 @@ def subs(buf):
         i += 6 + n
 
 markers = []
+# The two cities with worldspaces of their own: their map marker (by its kind) stands
+# there. Goodneighbor's world shares the Commonwealth's coordinates; Diamond City's does
+# not, so it is put where its gate door opens in the Commonwealth (XTEL of 0xC4486).
+CITY_WORLDS = {0xF94: (2, (-13832.0, -29680.0, 1352.0)), 0x54BD5: (29, None)}
 loc_of_marker = {}  # map marker REFR -> the LCTN that names it (LCTN MNAM)
 cell_loc = {}       # exterior cell grid -> its LCTN (XLCN), for markers no LCTN names
 def walk(start, end, world):
@@ -54,7 +58,7 @@ def walk(start, end, world):
                 elif t == b'XLCN': loc = struct.unpack_from('<I', v)[0]
             if grid and loc:
                 cell_loc[grid] = loc
-        if typ == b'REFR' and world == 0x3C:
+        if typ == b'REFR' and (world == 0x3C or world in CITY_WORLDS):
             b = data[p+24:p+24+size]
             if flags & 0x40000:
                 b = zlib.decompress(b[4:])
@@ -64,7 +68,9 @@ def walk(start, end, world):
                 elif t == b'FULL' and len(v) == 4: full = struct.unpack_from('<I', v)[0]
                 elif t == b'TNAM' and len(v) >= 1: mtype = v[0]
                 elif t == b'DATA': pos = struct.unpack_from('<fff', v)
-            if base_ == 0x10 and pos:
+            if base_ == 0x10 and pos and (world == 0x3C or mtype == CITY_WORLDS[world][0]):
+                if world != 0x3C and CITY_WORLDS[world][1]:
+                    pos = CITY_WORLDS[world][1]  # where its gate opens in the Commonwealth
                 markers.append((names.get(full, ''), fid, pos, mtype))
         p += 24 + size
 walk(24 + struct.unpack_from('<I', data, 4)[0], len(data), None)

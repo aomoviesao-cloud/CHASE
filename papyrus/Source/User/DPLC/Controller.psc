@@ -193,8 +193,9 @@ EndFunction
 
 ; The war map shows the places the Pip-Boy shows (seen in game 2026-11-14: the Prydwen
 ; and the Institute after they were destroyed, three USS Constitutions, places never
-; found). Their map markers are looked over in a thread of its own after a load and
-; when the map page opens; until then all are shown.
+; found), and those the game has cleared as nobody's. Their map markers and Locations
+; are looked over in a thread of its own after a load and when the map page opens;
+; until then all are shown, as their own people hold them.
 bool ScanningMarkers = false
 
 float LastMarkerScan = -1000.0
@@ -228,6 +229,21 @@ Function ScanMapMarkersNow()
                 k += 1
             endwhile
             DPLC:Plugin.SetSitesSeen(start, seen)
+            ; Seen in game 2026-11-15: ArcJet, Fort Hagen and Weston were cleared and still
+            ; showed their old holders. The game's cleared flag of each place's Location.
+            int[] locs = DPLC:Plugin.SiteLocationIds(start)
+            int[] cleared = new int[locs.Length]
+            k = 0
+            while k < locs.Length
+                if locs[k] != 0
+                    Location place = Game.GetFormFromFile(locs[k], "Fallout4.esm") as Location
+                    if place && place.IsCleared()
+                        cleared[k] = 1
+                    endif
+                endif
+                k += 1
+            endwhile
+            DPLC:Plugin.SetSitesCleared(start, cleared)
             start += ids.Length
         endif
     endwhile

@@ -4,6 +4,7 @@
 // Saved as version 18 (saveV18 / loadV18, appended after everything else).
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #include "dplc/battle.hpp"
@@ -479,15 +480,73 @@ int LogisticsSim::provinceAt(Vec2 p) const {
     return static_cast<int>(fy * provinceSide_) * provinceSide_ + static_cast<int>(fx * provinceSide_);
 }
 
+std::string LogisticsSim::provinceOwnerName(int owner) const {
+    if (owner == 0) return "minutemen";
+    if (owner >= kNativeBase) {
+        const auto k = static_cast<std::size_t>(owner - kNativeBase);
+        return k < nativeNames_.size() ? nativeNames_[k] : std::string();
+    }
+    const auto& zones = threat_.zones();
+    if (owner >= 1 && static_cast<std::size_t>(owner - 1) < zones.size()) return zones[static_cast<std::size_t>(owner - 1)].faction;
+    return std::string();
+}
+
+bool LogisticsSim::friendlyNative(const std::string& faction) {
+    static const char* const kFriendly[] = {"brotherhood", "railroad", "diamondcity", "goodneighbor", "settlers",
+                                            "vault81",     "covenant", "atomcats",    "bunkerhill",   "minutemen"};
+    for (const char* f : kFriendly)
+        if (sameId(faction, f)) return true;
+    return false;
+}
+
 // Each cell's nearest site (within provinceSiteReach): worked out once, again only when
 // the grid or the sites change (a plugin that leaves some out).
 void LogisticsSim::mapProvinceSites() {
     const std::size_t cells = static_cast<std::size_t>(provinceSide_ * provinceSide_);
-    std::size_t key = sites_.size() * 131 + cells;
+    const auto& zones = threat_.zones();
+    std::size_t key = sites_.size() * 131 + cells + zones.size() * 7919;
     for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0);
     if (key == provinceSitesKey_ && provinceSites_.size() == cells) return;
     provinceSitesKey_ = key;
     provinceSites_.assign(cells, -1);
+    // Each site's own people, and the sector it is the place of (the same Location or
+    // name, else a sector centred on it): that place goes with the sector in the war.
+    nativeNames_.clear();
+    siteNative_.assign(sites_.size(), -1);
+    siteZone_.assign(sites_.size(), -1);
+    auto plain = [](const std::string& s) {
+        std::string out;
+        for (const char c : s)
+            if (std::isalnum(static_cast<unsigned char>(c))) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    };
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        const Site& site = sites_[s];
+        if (!site.native.empty()) {
+            auto it = std::find(nativeNames_.begin(), nativeNames_.end(), site.native);
+            if (it == nativeNames_.end()) {
+                nativeNames_.push_back(site.native);
+                it = nativeNames_.end() - 1;
+            }
+            siteNative_[s] = static_cast<int>(it - nativeNames_.begin());
+        }
+        const std::string name = plain(site.name);
+        double nearest = 1e18;
+        for (std::size_t z = 0; z < zones.size(); ++z) {
+            const auto& zone = zones[z];
+            if (zone.skipped) continue;
+            const bool same = (!site.location.empty() && sameId(site.location, zone.location)) ||
+                              (!name.empty() && (plain(zone.name) == name || plain(zone.id) == name));
+            const double d = distance(zone.center, site.pos);
+            if (same || d <= std::min(3000.0, zone.radius * 0.5)) {
+                const double rank = same ? -1.0 / (1.0 + d) : d;  // a name or Location match first
+                if (rank < nearest) {
+                    nearest = rank;
+                    siteZone_[s] = static_cast<int>(z);
+                }
+            }
+        }
+    }
     if (sites_.empty() || provinceSide_ <= 0) return;
     const int side = provinceSide_;
     const double cw = (provinceMax_.x - provinceMin_.x) / side, ch = (provinceMax_.y - provinceMin_.y) / side;
@@ -534,36 +593,34 @@ void LogisticsSim::stepProvinces(double dt) {
     const auto& zones = threat_.zones();
     const int side = provinceSide_;
     const double cw = (provinceMax_.x - provinceMin_.x) / side, ch = (provinceMax_.y - provinceMin_.y) / side;
-    // Who holds each site's ground: the sector or settlement of ours nearest it for its
-    // size (a sector by its radius, a settlement as if 6000 across); -2 when none.
+    // Who holds each site's ground (seen in game 2026-11-15: places took the faction of
+    // the nearest sector, and our settlements pulled in everything 6000 round, so a raider
+    // gallery showed as ours, mirelurks as Gunners, cleared places still held):
+    //   ours: in a sector we hold, or one of our settlements (within kOwnSettlement);
+    //   nobody: cleared in the game, or the sector it is the place of is cleared;
+    //   the sector's holder: the place of a sector (it goes with the sector in the war);
+    //   its own people (natives, from Fallout4.esm: who the game puts there);
+    //   -2: none of these (the old reach of the sectors decides).
+    constexpr double kOwnSettlement = 2500.0;
     std::vector<std::int16_t> siteHolder(sites_.size(), -2);
     for (std::size_t s = 0; s < sites_.size(); ++s) {
-        if (sites_[s].skipped) continue;
-        const Vec2 p = sites_[s].pos;
-        double best = 1e18;
-        int zone = -1;
-        bool settlement = false;
-        for (std::size_t i = 0; i < zones.size(); ++i) {
-            if (zones[i].skipped) continue;
-            const double d = distance(zones[i].center, p) / std::max(1000.0, zones[i].radius);
-            if (d < best) {
-                best = d;
-                zone = static_cast<int>(i);
-            }
-        }
-        for (const NodeIndex n : ownedSettlements_) {
-            if (n >= graph_.nodeCount()) continue;
-            const double d = distance(graph_.node(n).pos, p) / 6000.0;
-            if (d < best) {
-                best = d;
-                settlement = true;
-            }
-        }
-        if (settlement) {
+        const Site& site = sites_[s];
+        if (site.skipped) continue;
+        bool ours = false;
+        for (const NodeIndex n : ownedSettlements_)
+            ours |= n < graph_.nodeCount() && distance(graph_.node(n).pos, site.pos) <= kOwnSettlement;
+        for (const auto& z : zones)
+            ours |= z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius;
+        const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
+        if (ours) {
             siteHolder[s] = 0;
-        } else if (zone >= 0) {
-            const auto& z = zones[static_cast<std::size_t>(zone)];
-            siteHolder[s] = z.playerHeld ? 0 : z.activity > 0.0 ? static_cast<std::int16_t>(1 + zone) : -1;
+        } else if (site.clearedInGame) {
+            siteHolder[s] = -1;
+        } else if (zi >= 0) {
+            const auto& z = zones[static_cast<std::size_t>(zi)];
+            siteHolder[s] = z.playerHeld ? 0 : (z.vacant || z.activity <= 0.0) ? -1 : static_cast<std::int16_t>(1 + zi);
+        } else if (s < siteNative_.size() && siteNative_[s] >= 0) {
+            siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
         }
     }
     // Who should hold each cell now: a sector we hold covering it, else its site's
@@ -778,7 +835,9 @@ bool LogisticsSim::loadV18(ByteReader& r) {
     if (static_cast<int>(side) == std::clamp(balance_.provinceSide, 4, 128) && n == side * side) {
         initProvinces();
         provinces_ = std::move(cells);
-        provincesFresh_ = false;
+        // drawn afresh at the first step: the rules of who holds a place may have changed
+        // since the save, and what the game says of the places comes after the load
+        provincesFresh_ = true;
     }
     return true;
 }

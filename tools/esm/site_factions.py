@@ -1,0 +1,191 @@
+"""Adds each site's own people ("native") to data/DPLC/sites.json: who Fallout4.esm
+places there. Every actor placed in the site's location cells (interiors) or outside
+within NEAR units of its map marker is counted by its factions (its NPC record's, or
+those of its template or levelled list); wildlife is not counted; the biggest group is
+the site's. OVERRIDES below win where the lore says more than the head count.
+usage: site_factions.py <Fallout4.esm> <sites.json>   (rewrites sites.json in place)"""
+import collections, json, math, re, struct, sys, zlib
+
+esm, sites_path = sys.argv[1:]
+data = open(esm, 'rb').read()
+NEAR = 2500.0
+
+# faction EditorID words -> our faction names, the first match wins (order matters)
+SIDES = [
+    ('triggerm', 'triggermen'), ('forged', 'forged'), ('childrenofatom', 'cultists'),
+    ('supermutant', 'supermutants'), ('mutanthound', 'supermutants'), ('mirelurk', 'mirelurks'),
+    ('feralghoul', 'ghouls'), ('deathclaw', 'deathclaws'), ('gunner', 'gunners'), ('raider', 'raiders'),
+    ('brotherhood', 'brotherhood'), ('bos', 'brotherhood'), ('railroad', 'railroad'),
+    ('institute', 'synths'), ('synth', 'synths'), ('minutem', 'minutemen'),
+    ('diamondcity', 'diamondcity'), ('dmnd', 'diamondcity'), ('goodneighbor', 'goodneighbor'),
+    ('vault81', 'vault81'), ('covenant', 'covenant'), ('atomcat', 'atomcats'),
+    ('bunkerhill', 'bunkerhill'), ('workshopnpc', 'settlers'), ('settler', 'settlers'),
+]
+# places where the head count is not the story (the owner's word, the lore)
+OVERRIDES = {
+    'wrvr_broadcast_station': 'diamondcity',  # Travis's station (Diamond City Radio)
+    'diamond_city': 'diamondcity',            # their people stand in worldspaces of their own
+    'goodneighbor': 'goodneighbor',
+    # checked against game guides 2026-11-15 where the head count looked wrong
+    'liberitalia': 'raiders',                 # a raider shanty town on the boats
+    'back_alley_camp': 'raiders',             # the Fens raider camp
+    'charles_view_amphitheater': '',          # the Pillars of the Community, a neutral cult
+    'greater_mass_blood_clinic': '',          # bloatflies and bloodbugs only
+    'uss_constitution': '',                   # Ironsides and his robots
+    'uss_constitution_2': '',
+    'uss_constitution_2_2': '',
+    # no source found and the count is a quest's few: left to nobody rather than guessed
+    'weatherby_savings_loan': '',
+    'fort_hagen_filling_station': '',
+    'hesters_consumer_robotics': '',
+}
+
+
+def subs(buf):
+    i = 0
+    while i + 6 <= len(buf):
+        t = buf[i:i + 4]
+        n = struct.unpack_from('<H', buf, i + 4)[0]
+        yield t, buf[i + 6:i + 6 + n]
+        i += 6 + n
+
+
+def body(p, size, flags):
+    b = data[p + 24:p + 24 + size]
+    return zlib.decompress(b[4:]) if flags & 0x40000 else b
+
+
+fac_edid = {}        # FACT fid -> EditorID
+npc = {}             # NPC_ fid -> (edid, [faction fids], template fid)
+lvln = {}            # LVLN fid -> (edid, [entry fids])
+cell_loc = {}        # CELL fid -> XLCN location fid
+actors = []          # (base fid, cell fid, world, x, y)
+
+
+def walk(start, end, world, cell):
+    p = start
+    while p < end:
+        typ = data[p:p + 4]
+        size = struct.unpack_from('<I', data, p + 4)[0]
+        if typ == b'GRUP':
+            label, gtype = struct.unpack_from('<Ii', data, p + 8)
+            walk(p + 24, p + size, label if gtype == 1 else world, label if gtype == 6 else cell)
+            p += size
+            continue
+        flags, fid = struct.unpack_from('<II', data, p + 8)
+        if typ == b'FACT':
+            for t, v in subs(body(p, size, flags)):
+                if t == b'EDID':
+                    fac_edid[fid] = v.rstrip(b'\0').decode('latin1')
+        elif typ == b'NPC_':
+            edid, facs, tpl = '', [], 0
+            for t, v in subs(body(p, size, flags)):
+                if t == b'EDID':
+                    edid = v.rstrip(b'\0').decode('latin1')
+                elif t == b'SNAM' and len(v) >= 4:
+                    facs.append(struct.unpack_from('<I', v)[0])
+                elif t == b'TPLT' and len(v) >= 4:
+                    tpl = struct.unpack_from('<I', v)[0]
+            npc[fid] = (edid, facs, tpl)
+        elif typ == b'LVLN':
+            edid, entries = '', []
+            for t, v in subs(body(p, size, flags)):
+                if t == b'EDID':
+                    edid = v.rstrip(b'\0').decode('latin1')
+                elif t == b'LVLO' and len(v) >= 8:
+                    entries.append(struct.unpack_from('<I', v, 4)[0])
+            lvln[fid] = (edid, entries)
+        elif typ == b'CELL':
+            for t, v in subs(body(p, size, flags)):
+                if t == b'XLCN' and len(v) >= 4:
+                    cell_loc[fid] = struct.unpack_from('<I', v)[0]
+        elif typ == b'ACHR' and not flags & 0x800:  # initially disabled: quest people who come later
+            name = pos = None
+            for t, v in subs(body(p, size, flags)):
+                if t == b'NAME':
+                    name = struct.unpack_from('<I', v)[0]
+                elif t == b'DATA':
+                    pos = struct.unpack_from('<6f', v)
+            if name and pos:
+                actors.append((name, cell, world, pos[0], pos[1]))
+        p += 24 + size
+
+
+walk(24 + struct.unpack_from('<I', data, 4)[0], len(data), None, None)
+
+
+def side_of_words(text):
+    t = text.lower()
+    for word, side in SIDES:
+        if word in t:
+            return side
+    return ''
+
+
+memo = {}
+
+
+def side_of(fid, depth=0):
+    """Our faction name for an actor base (NPC_ or LVLN), '' unknown or wildlife."""
+    if fid in memo or depth > 6:
+        return memo.get(fid, '')
+    side = ''
+    if fid in npc:
+        edid, facs, tpl = npc[fid]
+        for f in facs:
+            side = side_of_words(fac_edid.get(f, ''))
+            if side:
+                break
+        if not side and tpl:
+            side = side_of(tpl, depth + 1)
+        if not side:
+            side = side_of_words(edid)
+    elif fid in lvln:
+        edid, entries = lvln[fid]
+        side = side_of_words(edid)
+        if not side:
+            votes = collections.Counter(s for s in (side_of(e, depth + 1) for e in entries) if s)
+            side = votes.most_common(1)[0][0] if votes else ''
+    memo[fid] = side
+    return side
+
+
+lines = open(sites_path, encoding='utf-8').read().split('\n')
+site_re = re.compile(r'^\s*\{"id": "([^"]+)".*"pos": \[(-?\d+), (-?\d+)\]')
+loc_re = re.compile(r'"location": "Fallout4\.esm\|0x([0-9A-Fa-f]+)"')
+sites = []
+for i, l in enumerate(lines):
+    m = site_re.match(l)
+    if m:
+        lm = loc_re.search(l)
+        sites.append((i, m.group(1), float(m.group(2)), float(m.group(3)), int(lm.group(1), 16) if lm else 0))
+
+# actors by where they stand: interior location, or the exterior grid (for NEAR)
+by_loc = collections.defaultdict(list)
+grid = collections.defaultdict(list)
+for base, cell, world, x, y in actors:
+    side = side_of(base)
+    if not side:
+        continue
+    if world == 0x3C:
+        grid[(int(x // NEAR), int(y // NEAR))].append((x, y, side))
+    elif cell in cell_loc:
+        by_loc[cell_loc[cell]].append(side)
+
+counts = collections.Counter()
+for i, sid, x, y, loc in sites:
+    votes = collections.Counter(by_loc.get(loc, []))
+    gx, gy = int(x // NEAR), int(y // NEAR)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for ax, ay, side in grid.get((gx + dx, gy + dy), []):
+                if math.hypot(ax - x, ay - y) <= NEAR:
+                    votes[side] += 1
+    native = OVERRIDES.get(sid, votes.most_common(1)[0][0] if votes else '')
+    counts[native or '(none)'] += 1
+    l = re.sub(r', "native": "[^"]*"', '', lines[i])
+    if native:
+        l = re.sub(r'\}(,?)\s*$', ', "native": "%s"}\\1' % native, l)
+    lines[i] = l
+open(sites_path, 'w', encoding='utf-8', newline='').write('\n'.join(lines))
+print(len(sites), 'sites:', ', '.join('%s %d' % kv for kv in counts.most_common()), file=sys.stderr)

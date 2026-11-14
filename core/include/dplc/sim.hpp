@@ -548,6 +548,17 @@ public:
     // The site (index in sites()) whose ground each cell is, -1 none: the map's
     // provinces inside a sector.
     const std::vector<int>& provinceSites() const { return provinceSites_; }
+    // A province owner: -1 nobody, 0 us, 1 + zone index (a sector's holder), or
+    // kNativeBase + k for a place held by its own people (nativeNames()[k]).
+    static constexpr int kNativeBase = 100;
+    const std::vector<std::string>& nativeNames() const { return nativeNames_; }
+    std::string provinceOwnerName(int owner) const;  // "minutemen", a faction, or ""
+    // Draws the grid afresh at the next step (no creeping): when what the game says of
+    // the places changed (cleared, found), not the war.
+    void markProvincesStale() { provincesFresh_ = true; }
+    // Friendly or neutral people (the Brotherhood, Diamond City, settlers...): they hold
+    // their places on the map but are no enemy of ours.
+    static bool friendlyNative(const std::string& faction);
     double recruitBonus() const { return recruitBonus_; }
     // Institute synths: a separate pool, produced at Balance::synthPerDay once the
     // player is the Institute's Director.
@@ -909,6 +920,9 @@ private:
     bool provincesFresh_ = false;  // not saved: a loaded grid is never fresh
     // not saved, worked out again when the grid or the sites change
     std::vector<int> provinceSites_;  // per cell: the nearest site, -1 none
+    std::vector<int> siteZone_;       // per site: the sector it is the place of, -1 none
+    std::vector<int> siteNative_;     // per site: index in nativeNames_, -1 none
+    std::vector<std::string> nativeNames_;
     std::size_t provinceSitesKey_ = 0;
     void mapProvinceSites();
     // v19 (war3.cpp)

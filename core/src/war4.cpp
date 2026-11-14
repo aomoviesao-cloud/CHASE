@@ -403,11 +403,10 @@ std::string LogisticsSim::siteOwnerAt(Vec2 p) const {
     if (cell < 0 || static_cast<std::size_t>(cell) >= provinces_.size()) return std::string();
     const int o = provinces_[static_cast<std::size_t>(cell)];
     if (o == 0) return kUs;
-    const auto& zones = threat_.zones();
-    if (o < 1 || static_cast<std::size_t>(o - 1) >= zones.size()) return std::string();
-    const auto& z = zones[static_cast<std::size_t>(o - 1)];
-    if (balance_.doctrine(z.faction).infestation > 0.0) return std::string();  // creatures build nothing
-    return z.faction;
+    const std::string faction = provinceOwnerName(o);
+    if (faction.empty() || friendlyNative(faction)) return std::string();  // friends build for no one against us
+    if (balance_.doctrine(faction).infestation > 0.0) return std::string();  // creatures build nothing
+    return faction;
 }
 
 double LogisticsSim::siteStaff() const {

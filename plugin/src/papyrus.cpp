@@ -2022,7 +2022,9 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
                 continue;
             }
             int f = 0, it = -1;
-            if (owner > 0 && static_cast<std::size_t>(owner - 1) < zones.size()) {
+            if (owner >= LogisticsSim::kNativeBase) {
+                f = factionIndex(sim.provinceOwnerName(owner));  // a place held by its own people
+            } else if (owner > 0 && static_cast<std::size_t>(owner - 1) < zones.size()) {
                 const auto zi = static_cast<std::size_t>(owner - 1);
                 f = factionIndex(zones[zi].faction);
                 it = item[zi];
@@ -2078,6 +2080,41 @@ std::vector<std::int32_t> SiteMarkerIds(std::monostate, std::int32_t a_start) {
     return out;
 }
 
+// The Location form IDs (in Fallout4.esm) of sites a_start.. (kSiteBatch at most), 0 none.
+std::vector<std::int32_t> SiteLocationIds(std::monostate, std::int32_t a_start) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded() || a_start < 0) return out;
+    const auto& sites = rt.Sim().sites();
+    for (std::size_t i = static_cast<std::size_t>(a_start); i < sites.size() && out.size() < kSiteBatch; ++i) {
+        std::int32_t id = 0;
+        const std::string& m = sites[i].location;
+        const auto bar = m.find('|');
+        if (bar != std::string::npos && _stricmp(m.substr(0, bar).c_str(), "Fallout4.esm") == 0)
+            id = static_cast<std::int32_t>(std::strtoul(m.c_str() + bar + 1, nullptr, 16));
+        out.push_back(id);
+    }
+    return out;
+}
+
+// Which sites the game has cleared (their Location), from Papyrus after a load; a change
+// draws the war map's ground afresh.
+void SetSitesCleared(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_cleared) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_start < 0) return;
+    auto& sites = rt.Sim().sites();
+    bool changed = false;
+    for (std::size_t k = 0; k < a_cleared.size() && static_cast<std::size_t>(a_start) + k < sites.size(); ++k) {
+        const bool c = a_cleared[k] != 0;
+        auto& s = sites[static_cast<std::size_t>(a_start) + k];
+        changed |= s.clearedInGame != c;
+        s.clearedInGame = c;
+    }
+    if (changed) rt.Sim().markProvincesStale();
+}
+
 void SetSitesSeen(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_seen) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2096,7 +2133,6 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
     rt.Sim().ensureProvinces();
     const auto& sim = rt.Sim();
     const auto& cells = sim.provinces();
-    const auto& zones = sim.threat().zones();
     std::string line;
     std::size_t inLine = 0;
     const auto& all = sim.sites();
@@ -2109,11 +2145,7 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
         std::string holder;
         const int cell = sim.provinceAt(s.pos);
         if (cell >= 0 && static_cast<std::size_t>(cell) < cells.size()) {
-            const int o = cells[static_cast<std::size_t>(cell)];
-            if (o == 0)
-                holder = "minutemen";
-            else if (o > 0 && static_cast<std::size_t>(o - 1) < zones.size())
-                holder = zones[static_cast<std::size_t>(o - 1)].faction;
+            holder = sim.provinceOwnerName(cells[static_cast<std::size_t>(cell)]);
         }
         std::string name = s.name;
         std::replace(name.begin(), name.end(), '|', '/');
@@ -3677,6 +3709,8 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SiteCount);
     BIND(SiteMarkerIds);
     BIND(SetSitesSeen);
+    BIND(SiteLocationIds);
+    BIND(SetSitesCleared);
     BIND(TargetNames);
     BIND(PlanNames);
     BIND(PerfStart);

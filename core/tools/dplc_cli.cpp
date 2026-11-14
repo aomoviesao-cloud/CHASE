@@ -208,8 +208,9 @@ int main(int argc, char** argv) {
                     row += s < 0 ? std::string("-") : "-1.-1." + std::to_string(s);
                     continue;
                 }
-                const int f = o > 0 ? fi(sim.threat().zones()[static_cast<std::size_t>(o - 1)].faction) : 0;
-                row += std::to_string(f) + "." + std::to_string(o > 0 ? o - 1 : -1) + "." + std::to_string(s);
+                const bool sector = o > 0 && o < LogisticsSim::kNativeBase;
+                const int f = o > 0 ? fi(sim.provinceOwnerName(o)) : 0;
+                row += std::to_string(f) + "." + std::to_string(sector ? o - 1 : -1) + "." + std::to_string(s);
             }
             rows.push_back(row);
         }

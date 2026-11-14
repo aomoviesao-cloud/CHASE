@@ -3237,26 +3237,50 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     inside.advance(0.1);
     CHECK(inside.provinces()[static_cast<std::size_t>(inside.provinceAt(held.center))] == 0);
 
-    // Sites carry a sector's colour past its own reach: the ground of a site goes with
-    // the sector nearest it, so the map is covered.
+    // Sites hold their ground for their own people past the sectors' reach (the map is
+    // covered): a mirelurk pond stays the mirelurks' though raiders hold the sector next
+    // door; the Brotherhood's place is theirs and no enemy of ours.
     LogisticsSim wide(g, b, 87);
     wide.threat().zones().push_back(raiderZone());
     wide.threat().rebuild();
     Site far;
     far.id = "far_site";
     far.pos = {40000, 19000};  // outside the raiders' 15000
+    far.native = "mirelurks";
     wide.sites().push_back(far);
     wide.ensureProvinces();
     const int farCell = wide.provinceAt(far.pos);
     CHECK(farCell >= 0);
     CHECK(wide.provinceSites().size() == wide.provinces().size());
     CHECK(wide.provinceSites()[static_cast<std::size_t>(farCell)] == 0);
-    CHECK(wide.provinces()[static_cast<std::size_t>(farCell)] == 1);
+    const int farOwner = wide.provinces()[static_cast<std::size_t>(farCell)];
+    CHECK(farOwner >= LogisticsSim::kNativeBase && wide.provinceOwnerName(farOwner) == "mirelurks");
+    CHECK(LogisticsSim::friendlyNative("brotherhood") && !LogisticsSim::friendlyNative("raiders"));
     LogisticsSim bare(g, b, 87);  // the same without the site: nobody's
     bare.threat().zones().push_back(raiderZone());
     bare.threat().rebuild();
     bare.ensureProvinces();
     CHECK(bare.provinces()[static_cast<std::size_t>(bare.provinceAt(far.pos))] == -1);
+    // The place of a sector goes with the sector (named alike), and is nobody's once the
+    // sector is cleared; a place cleared in the game is nobody's whoever lives there.
+    LogisticsSim placed(g, b, 88);
+    InfluenceZone named = raiderZone();
+    named.name = "Old Bridge Camp";
+    placed.threat().zones().push_back(named);
+    placed.threat().rebuild();
+    Site camp;
+    camp.id = "old_bridge_camp";
+    camp.name = "Old Bridge Camp";
+    camp.pos = {40000, 2000};
+    camp.native = "gunners";  // the sector's holder wins over the head count
+    Site cleared = far;
+    cleared.id = "cleared_pond";
+    cleared.clearedInGame = true;
+    placed.sites().push_back(camp);
+    placed.sites().push_back(cleared);
+    placed.ensureProvinces();
+    CHECK(placed.provinces()[static_cast<std::size_t>(placed.provinceAt(camp.pos))] == 1);
+    CHECK(placed.provinces()[static_cast<std::size_t>(placed.provinceAt(far.pos))] == -1);
 
     // Front commander: attack stance sends an army on his own.
     LogisticsSim front(g, b, 83);

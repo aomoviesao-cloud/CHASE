@@ -198,6 +198,8 @@ string[] Function MapSites() global native  ; the game's places: "name|x|y|kind|
 int Function SiteCount() global native
 int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
 Function SetSitesSeen(int aiStart, int[] aiSeen) global native  ; 1 the Pip-Boy shows it, 0 not
+int[] Function SiteLocationIds(int aiStart) global native  ; Location form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
+Function SetSitesCleared(int aiStart, int[] aiCleared) global native  ; 1 the game has cleared its Location
 string[] Function TargetNames(int aiMode, string[] asIds) global native  ; 0 sectors, 1 nodes, 2 enemy posts "Name (faction)"
 string[] Function PlanNames(int[] aiPlans) global native
 int Function HudColor() global native  ; the player's HUD colour 0xRRGGBB (Fallout4Prefs.ini)
