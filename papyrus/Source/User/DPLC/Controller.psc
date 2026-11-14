@@ -4745,7 +4745,15 @@ Function RenderMap()
     args[9] = TickY
     args[10] = sel
     UI.Invoke(WINDOW_MENU, "root1.ShowMap", args)
+    ; which map picture and markers loaded (they load while the page is open)
+    string source = (UI.Get(WINDOW_MENU, "root1.mapSource") as string) + " / " + (UI.Get(WINDOW_MENU, "root1.iconSource") as string)
+    if source != MapLoggedSource
+        MapLoggedSource = source
+        DPLC:Plugin.NoteDiagnostic("War map picture / markers: " + source)
+    endif
 EndFunction
+
+string MapLoggedSource = ""
 
 string Function MapActionLabel()
     if MapActionKind == "assault"
