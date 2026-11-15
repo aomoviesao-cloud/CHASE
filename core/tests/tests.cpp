@@ -3690,12 +3690,23 @@ TEST(influence_encirclement_and_empty_places_taken) {
     ruin.name = "Old Ruin";
     ruin.pos = {20000, 16000};  // 4000 from home: not ours by being next to it
     ruin.clearedInGame = true;
-    sim.sites() = {ruin};
-    // Influence: ours round home, theirs round their camps.
+    Site den = ruin;  // raiders who stay home: their ground is only round the place
+    den.id = "den";
+    den.name = "Den";
+    den.pos = {55000, 15000};
+    den.clearedInGame = false;
+    den.native = "raiders";
+    sim.sites() = {ruin, den};
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({55000, 15000}))] == LogisticsSim::kNativeBase);
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({55000, 9000}))] != LogisticsSim::kNativeBase);
+    // Influence: ours round home, theirs round their camps; none from the den.
     const auto& inf = sim.influence();
     CHECK(inf[static_cast<std::size_t>(sim.provinceAt({20000, 19000}))] == 0);
     CHECK(inf[static_cast<std::size_t>(sim.provinceAt({500, 0}))] == 1);  // 1 + west's index
+    CHECK(inf[static_cast<std::size_t>(sim.provinceAt({55000, 15000}))] != LogisticsSim::kNativeBase);
     CHECK(sim.roadState(g.edgesAt(g.find("home"))[0]) == 0);              // our road home is safe
+    CHECK(sim.ourRoadCells()[static_cast<std::size_t>(sim.provinceAt({20000, 10000}))] == 1);  // and ours on the map
     // Both camps are cut from each other by our sector in the middle; ours is not.
     std::vector<SimEvent> events;
     sim.advance(2.0);
@@ -3719,7 +3730,7 @@ TEST(influence_encirclement_and_empty_places_taken) {
     RoadGraph g2 = build();
     LogisticsSim back(g2, b, 142);
     back.threat().zones() = sim.threat().zones();
-    back.sites() = {ruin};
+    back.sites() = {ruin, den};
     ByteReader r(w.data());
     CHECK(back.load(r) && r.atEnd());
     CHECK(back.siteTakenBy(0) == "minutemen");

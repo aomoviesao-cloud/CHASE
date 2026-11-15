@@ -567,6 +567,12 @@ public:
     // Influence per cell (owner codes as provinces(), -1 none): the War Map's pale layer
     // under the held ground. Worked out again at most once a game hour.
     const std::vector<std::int16_t>& influence();
+    // Cells one of our quiet roads crosses (influence() first): the map shows them ours
+    // over ground a place's own people hold (they stay home) or nobody holds.
+    const std::vector<char>& ourRoadCells() const { return ourRoads_; }
+    // A cell of no man's land: round a place nobody holds since it was cleared (in the
+    // game or its sector emptied, not taken since), within Balance::nativeReach.
+    bool noMansLand(int cell) const;
     // A road as the War Map shows it: 0 ours (our influence, quiet), 1..3 dangerous
     // (by its Threat Index), -1 nothing to show. influence() first.
     int roadState(EdgeIndex e) const;
@@ -896,6 +902,7 @@ private:
     bool siteEmpty(std::size_t s) const;  // nobody holds it (cleared, or its sector empty)
     bool cutOff(int zone) const { return encircledDays(zone) > 0.0; }
     std::vector<std::int16_t> influence_;   // not saved
+    std::vector<char> ourRoads_;            // per cell: one of our quiet roads crosses it (not saved)
     GameHours influenceAt_ = -1e18;         // not saved
     struct SiteHold {
         GameHours emptySince = -1.0;

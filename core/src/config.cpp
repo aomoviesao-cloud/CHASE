@@ -376,7 +376,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "influenceSettlement", out.influenceSettlement, report);
     readNumber(j, "influencePost", out.influencePost, report);
     readNumber(j, "influenceSector", out.influenceSector, report);
-    readNumber(j, "influenceNative", out.influenceNative, report);
+    readNumber(j, "nativeReach", out.nativeReach, report);
     readNumber(j, "influenceStep", out.influenceStep, report, 100.0);
     readNumber(j, "influenceOffRoad", out.influenceOffRoad, report, 0.1);
     readNumber(j, "siteRetakeDays", out.siteRetakeDays, report);

@@ -1989,6 +1989,7 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     rt.Sim().ensureProvinces();
     const std::vector<std::int16_t> infl = rt.Sim().influence();
     const auto& sim = rt.Sim();
+    const auto& roads = sim.ourRoadCells();
     const auto& cells = sim.provinces();
     const int side = sim.provinceSide();
     if (side <= 0 || cells.size() != static_cast<std::size_t>(side * side)) return out;
@@ -2021,12 +2022,15 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
         std::string row;
         for (int x = 0; x < side; ++x) {
             const auto cell = static_cast<std::size_t>(y * side + x);
-            const int owner = cells[cell];
+            int owner = cells[cell];
+            // our quiet road over a place's own people (they stay home) or nobody's ground
+            if (cell < roads.size() && roads[cell] && (owner < 0 || owner >= LogisticsSim::kNativeBase)) owner = -1;
             if (x > 0) row += ' ';
             int site = -1;
             if (cell < cellSites.size() && cellSites[cell] >= 0 && static_cast<std::size_t>(cellSites[cell]) < siteItem.size())
                 site = siteItem[static_cast<std::size_t>(cellSites[cell])];
-            if (owner < 0) {  // nobody's: a place's ground, and whose influence it is under
+            if (owner < 0) {  // nobody's: no man's land (grey) round a cleared place, and whose influence it is under
+                if (!sim.noMansLand(static_cast<int>(cell))) site = -1;  // unclaimed land: bare, or pale under influence
                 const int in = cell < infl.size() ? infl[cell] : -1;
                 const std::string who = in > 0 ? sim.provinceOwnerName(in) : std::string();
                 const int inf = in == 0 ? 0 : who.empty() ? -1 : factionIndex(who);

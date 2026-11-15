@@ -274,11 +274,13 @@ struct Balance {
     // Influence (war5.cpp; the War Map's pale layer, display only): every cell goes to
     // the side strongest nearby. A source has these points at its place and loses one
     // per influenceStep world units along the roads (influenceStep / influenceOffRoad
-    // off them). Sectors: x their strength, at most x1.5. An idle post: half.
+    // off them). Sectors: x their strength, at most x1.5, half for a rabble (raiders,
+    // mutants: only armies patrol far). An idle post: half. A place's own people stay
+    // home: no influence, and their ground reaches only nativeReach from the place.
     double influenceSettlement = 10.0;
     double influencePost = 7.0;
     double influenceSector = 8.0;
-    double influenceNative = 4.0;
+    double nativeReach = 4000.0;
     double influenceStep = 2500.0;
     double influenceOffRoad = 1.5;
     // Empty places: a place nobody holds (cleared in the game, or its sector empty)

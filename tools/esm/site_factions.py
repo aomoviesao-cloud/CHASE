@@ -6,7 +6,8 @@ the site's. OVERRIDES below win where the lore says more than the head count.
 usage: site_factions.py <Fallout4.esm> <sites.json>   (rewrites sites.json in place)"""
 import collections, json, math, re, struct, sys, zlib
 
-esm, sites_path = sys.argv[1:]
+esm, sites_path = sys.argv[1:3]
+SHOW = set(sys.argv[3:])  # site ids whose head count is printed
 data = open(esm, 'rb').read()
 NEAR = 2500.0
 
@@ -31,9 +32,11 @@ OVERRIDES = {
     'back_alley_camp': 'raiders',             # the Fens raider camp
     'charles_view_amphitheater': '',          # the Pillars of the Community, a neutral cult
     'greater_mass_blood_clinic': '',          # bloatflies and bloodbugs only
-    'uss_constitution': '',                   # Ironsides and his robots
-    'uss_constitution_2': '',
-    'uss_constitution_2_2': '',
+    'uss_constitution': 'ironsides',          # Ironsides and his robot crew (friendly)
+    'uss_constitution_2': 'ironsides',
+    'uss_constitution_2_2': 'ironsides',
+    'swan_s_pond': 'supermutants',            # Swan, the behemoth in the pond (not placed in the open)
+    'museum_of_witchcraft': 'deathclaws',     # the deathclaw (not placed: an encounter); the Gunners are its dead
     # no source found and the count is a quest's few: left to nobody rather than guessed
     'weatherby_savings_loan': '',
     'fort_hagen_filling_station': '',
@@ -99,7 +102,9 @@ def walk(start, end, world, cell):
             for t, v in subs(body(p, size, flags)):
                 if t == b'XLCN' and len(v) >= 4:
                     cell_loc[fid] = struct.unpack_from('<I', v)[0]
-        elif typ == b'ACHR' and not flags & 0x800:  # initially disabled: quest people who come later
+        # initially disabled (0x800): quest people who come later; starts dead (0x200):
+        # bodies laid out for a story (the Gunners the Museum of Witchcraft's deathclaw killed)
+        elif typ == b'ACHR' and not flags & 0x800 and not flags & 0x200:
             name = pos = None
             for t, v in subs(body(p, size, flags)):
                 if t == b'NAME':
@@ -182,6 +187,8 @@ for i, sid, x, y, loc in sites:
                 if math.hypot(ax - x, ay - y) <= NEAR:
                     votes[side] += 1
     native = OVERRIDES.get(sid, votes.most_common(1)[0][0] if votes else '')
+    if sid in SHOW:
+        print(sid, dict(votes), '->', native or '(none)', file=sys.stderr)
     counts[native or '(none)'] += 1
     l = re.sub(r', "native": "[^"]*"', '', lines[i])
     if native:

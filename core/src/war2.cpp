@@ -493,7 +493,8 @@ std::string LogisticsSim::provinceOwnerName(int owner) const {
 
 bool LogisticsSim::friendlyNative(const std::string& faction) {
     static const char* const kFriendly[] = {"brotherhood", "railroad", "diamondcity", "goodneighbor", "settlers",
-                                            "vault81",     "covenant", "atomcats",    "bunkerhill",   "minutemen"};
+                                            "vault81",     "covenant", "atomcats",    "bunkerhill",   "minutemen",
+                                            "ironsides"};
     for (const char* f : kFriendly)
         if (sameId(faction, f)) return true;
     return false;
@@ -603,6 +604,9 @@ void LogisticsSim::stepProvinces(double dt) {
     //   -2: none of these (the old reach of the sectors decides).
     constexpr double kOwnSettlement = 2500.0;
     std::vector<std::int16_t> siteHolder(sites_.size(), -2);
+    // held by its own people (or taken while empty): only round the place itself, as
+    // they stay home (seen in game 2026-11-15: a raider brewery coloured the roads round it)
+    std::vector<char> siteLocal(sites_.size(), 0);
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         const Site& site = sites_[s];
         if (site.skipped) continue;
@@ -621,11 +625,15 @@ void LogisticsSim::stepProvinces(double dt) {
             siteHolder[s] = z.playerHeld ? 0 : (z.vacant || z.activity <= 0.0) ? -1 : static_cast<std::int16_t>(1 + zi);
         } else if (s < siteNative_.size() && siteNative_[s] >= 0) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
+            siteLocal[s] = 1;
         }
         // an empty place someone took since (war5.cpp)
         if (siteHolder[s] == -1 && s < siteHold_.size() && !siteHold_[s].takenBy.empty()) {
             const int code = ownerCode(siteHold_[s].takenBy);
-            if (code >= 0) siteHolder[s] = static_cast<std::int16_t>(code);
+            if (code >= 0) {
+                siteHolder[s] = static_cast<std::int16_t>(code);
+                siteLocal[s] = code != 0;
+            }
         }
     }
     // Who should hold each cell now: a sector we hold covering it, else its site's
@@ -636,7 +644,11 @@ void LogisticsSim::stepProvinces(double dt) {
         for (const auto& z : zones)
             if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
         const int site = static_cast<std::size_t>(cell) < provinceSites_.size() ? provinceSites_[static_cast<std::size_t>(cell)] : -1;
-        if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) return siteHolder[static_cast<std::size_t>(site)];
+        if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) {
+            const auto si = static_cast<std::size_t>(site);
+            if (!siteLocal[si] || distance(sites_[si].pos, c) <= balance_.nativeReach) return siteHolder[si];
+            // beyond: as ground no place holds (a sector's reach, else nobody)
+        }
         int best = -1;
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& z = zones[i];

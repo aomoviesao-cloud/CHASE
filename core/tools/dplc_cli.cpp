@@ -210,8 +210,11 @@ int main(int argc, char** argv) {
             std::string row;
             for (int x = 0; x < side; ++x) {
                 const auto c = static_cast<std::size_t>(y * side + x);
-                const int o = cells[c];
-                const int s = c < cs.size() ? cs[c] : -1;
+                int o = cells[c];
+                const auto& roads = sim.ourRoadCells();
+                if (c < roads.size() && roads[c] && (o < 0 || o >= LogisticsSim::kNativeBase)) o = -1;
+                int s = c < cs.size() ? cs[c] : -1;
+                if (o < 0 && !sim.noMansLand(static_cast<int>(c))) s = -1;  // as MapProvinces
                 if (x > 0) row += ' ';
                 if (o < 0) {  // nobody's: whose influence it is under, if anyone's
                     const int in = c < infl.size() ? infl[c] : -1;

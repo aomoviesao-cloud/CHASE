@@ -30,6 +30,7 @@ std::string niceFaction(const std::string& f) {
 
 void LogisticsSim::resetV23() {
     influence_.clear();
+    ourRoads_.clear();
     influenceAt_ = -1e18;
     siteHold_.clear();
     encircledSince_.clear();
@@ -101,6 +102,15 @@ int LogisticsSim::ownerCode(const std::string& faction) const {
     return -1;
 }
 
+bool LogisticsSim::noMansLand(int cell) const {
+    if (cell < 0 || static_cast<std::size_t>(cell) >= provinceSites_.size() || provinceSide_ <= 0) return false;
+    const int s = provinceSites_[static_cast<std::size_t>(cell)];
+    if (s < 0 || !siteEmpty(static_cast<std::size_t>(s)) || !siteTakenBy(static_cast<std::size_t>(s)).empty()) return false;
+    const double cw = (provinceMax_.x - provinceMin_.x) / provinceSide_, ch = (provinceMax_.y - provinceMin_.y) / provinceSide_;
+    const Vec2 c{provinceMin_.x + (cell % provinceSide_ + 0.5) * cw, provinceMin_.y + (cell / provinceSide_ + 0.5) * ch};
+    return distance(c, sites_[static_cast<std::size_t>(s)].pos) <= balance_.nativeReach;
+}
+
 std::string LogisticsSim::siteTakenBy(std::size_t site) const {
     return site < siteHold_.size() ? siteHold_[site].takenBy : std::string();
 }
@@ -166,22 +176,11 @@ void LogisticsSim::computeInfluence() {
             src.push_back({z.center, balance_.influenceSector * std::clamp(0.5 + z.garrison / 10.0, 0.5, 1.5), 0});
         } else if (!z.vacant && z.activity > 0.0) {
             const double strength = z.strength * z.modifier * z.activity * (1.0 - z.suppression);
-            src.push_back({z.center, balance_.influenceSector * std::clamp(strength / 3.0, 0.3, 1.5), 1 + static_cast<int>(i)});
+            const double reach = balance_.doctrine(z.faction).encircles > 0.0 ? 1.0 : 0.5;  // only armies patrol far
+            src.push_back({z.center, balance_.influenceSector * reach * std::clamp(strength / 3.0, 0.3, 1.5), 1 + static_cast<int>(i)});
         }
     }
-    for (std::size_t s = 0; s < sites_.size(); ++s) {  // places of their own people, and empty places taken
-        const Site& site = sites_[s];
-        if (site.skipped) continue;
-        const std::string taken = siteTakenBy(s);
-        if (!taken.empty() && siteEmpty(s)) {
-            const int o = ownerCode(taken);
-            if (o >= 0) src.push_back({site.pos, balance_.influenceNative, o});
-            continue;
-        }
-        if (site.clearedInGame || (s < siteZone_.size() && siteZone_[s] >= 0)) continue;  // the sector speaks for it
-        if (s < siteNative_.size() && siteNative_[s] >= 0)
-            src.push_back({site.pos, balance_.influenceNative, kNativeBase + siteNative_[s]});
-    }
+    // A place's own people stay home (seen in game 2026-11-15): no influence of theirs.
     // Along the roads: the most points left at each node, and whose (one search for all
     // sources, since all lose a point per step).
     std::vector<double> best(nodes, 0.0);
@@ -246,6 +245,23 @@ void LogisticsSim::computeInfluence() {
                     influence_[cell] = static_cast<std::int16_t>(p.owner);
                 }
             }
+    }
+    // Our quiet roads are ours on the map, cell by cell (seen in game 2026-11-15: the
+    // safe road between two of our settlements showed a raider brewery's colour).
+    std::vector<EdgeIndex> quiet;
+    for (EdgeIndex e = 0; e < graph_.edgeCount(); ++e)
+        if (roadState(e) == 0) quiet.push_back(e);
+    ourRoads_.assign(influence_.size(), 0);
+    const double along = std::max(1.0, std::min(cw, ch) * 0.5);
+    for (const EdgeIndex e : quiet) {
+        const Vec2 a = graph_.node(graph_.edge(e).a).pos, b = graph_.node(graph_.edge(e).b).pos;
+        const int parts = std::max(1, static_cast<int>(distance(a, b) / along));
+        for (int k = 0; k <= parts; ++k) {
+            const int cell = provinceAt(lerp(a, b, static_cast<double>(k) / parts));
+            if (cell < 0 || static_cast<std::size_t>(cell) >= influence_.size()) continue;
+            influence_[static_cast<std::size_t>(cell)] = 0;
+            ourRoads_[static_cast<std::size_t>(cell)] = 1;
+        }
     }
 }
 
