@@ -683,6 +683,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "encircles", doc.encircles, report);
             readNumber(d, "cutLoss", doc.cutLoss, report);
             readNumber(d, "cutSurrender", doc.cutSurrender, report);
+            readNumber(d, "unitPower", doc.unitPower, report, 0.1);
             if (d.contains("cutBreakout") && d["cutBreakout"].is_number_integer())
                 doc.cutBreakout = std::clamp(d["cutBreakout"].get<int>(), 0, 2);
             if (d.contains("plans") && d["plans"].is_array() && d["plans"].size() == doc.planWeights.size())

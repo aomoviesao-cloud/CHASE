@@ -73,6 +73,9 @@ struct Doctrine {
     double cutLoss = 1.0;
     double cutSurrender = 0.0;
     int cutBreakout = 1;
+    // One of their fighters against one Minuteman (battles in rounds and forecasts): a
+    // super mutant hits harder and takes more killing than a raider.
+    double unitPower = 1.0;
 };
 
 // What a checkpoint costs and gives, by the danger of its site.
@@ -277,9 +280,11 @@ struct Balance {
     // off them). Sectors: x their strength, at most x1.5, half for a rabble (raiders,
     // mutants: only armies patrol far). An idle post: half. A place's own people stay
     // home: no influence, and their ground reaches only nativeReach from the place.
-    double influenceSettlement = 10.0;
-    double influencePost = 7.0;
-    double influenceSector = 8.0;
+    // (10 / 7 / 8 at 2500 until 2026-11-15: our pale blue reached raider dens and the
+    // Institute's crater, "like you are making fun of it")
+    double influenceSettlement = 6.0;
+    double influencePost = 4.0;
+    double influenceSector = 6.0;
     double nativeReach = 4000.0;
     // A sector of a rabble (raiders, super mutants: Doctrine::encircles 0) holds ground
     // only this far from its centre and its places, however far its threat reaches;
@@ -290,7 +295,7 @@ struct Balance {
     double footholdReach = 3000.0;
     // A manned post of ours holds the ground this far round it, as a camp does.
     double postReach = 2500.0;
-    double influenceStep = 2500.0;
+    double influenceStep = 2000.0;
     double influenceOffRoad = 1.5;
     // Empty places: a place nobody holds (cleared in the game, or its sector empty)
     // stays nobody's for siteRetakeDays, then the side with influence there takes it
@@ -511,6 +516,15 @@ struct Balance {
     // raiders and the Forged melt away (the camp scatters); super mutants and the
     // Children of Atom never give up and hit back (slow to starve, the mutants most).
     static std::vector<Doctrine> encirclementRules(std::vector<Doctrine> v) {
+        // one of theirs against one Minuteman (seen 2026-11-15: 15 Minutemen took Faneuil
+        // Hall's mutants for certain on paper and were beaten in person)
+        const std::pair<const char*, double> kUnit[] = {
+            {"raiders", 0.9},   {"gunners", 1.2}, {"supermutants", 2.5}, {"cultists", 1.0}, {"synths", 1.4},
+            {"brotherhood", 2.0}, {"institute", 1.4}, {"ghouls", 0.7}, {"mirelurks", 1.5}, {"deathclaws", 6.0},
+            {"forged", 1.0}};
+        for (auto& d : v)
+            for (const auto& u : kUnit)
+                if (d.faction == u.first) d.unitPower = u.second;
         for (auto& d : v) {
             const std::string& f = d.faction;
             if (f == "gunners" || f == "brotherhood" || f == "institute" || f == "synths") {

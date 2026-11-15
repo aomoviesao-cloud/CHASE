@@ -506,7 +506,7 @@ void LogisticsSim::mapProvinceSites() {
     const std::size_t cells = static_cast<std::size_t>(provinceSide_ * provinceSide_);
     const auto& zones = threat_.zones();
     std::size_t key = sites_.size() * 131 + cells + zones.size() * 7919;
-    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0);
+    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.gone ? 2 : 0);
     if (key == provinceSitesKey_ && provinceSites_.size() == cells) return;
     provinceSitesKey_ = key;
     provinceSites_.assign(cells, -1);
@@ -558,7 +558,7 @@ void LogisticsSim::mapProvinceSites() {
         double best = reach2;
         int pick = -1;
         for (std::size_t s = 0; s < sites_.size(); ++s) {
-            if (sites_[s].skipped) continue;
+            if (sites_[s].skipped || sites_[s].gone) continue;  // gone: its marker is off (moved on, destroyed)
             const double dx = sites_[s].pos.x - cx, dy = sites_[s].pos.y - cy;
             const double d2 = dx * dx + dy * dy;
             if (d2 < best) {
@@ -622,7 +622,7 @@ void LogisticsSim::stepProvinces(double dt) {
         if (siteZone_[s] >= 0 && static_cast<std::size_t>(siteZone_[s]) < zones.size()) zoneHasSite[static_cast<std::size_t>(siteZone_[s])] = 1;
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         const Site& site = sites_[s];
-        if (site.skipped) continue;
+        if (site.skipped || site.gone) continue;
         bool ours = false;
         for (const NodeIndex n : ownedSettlements_)  // close by, or the same place (seen 2026-11-15: Jamaica
             ours |= n < graph_.nodeCount() &&     // Plain's marker stands 3082 from its workbench)

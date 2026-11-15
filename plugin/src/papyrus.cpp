@@ -2198,6 +2198,23 @@ void SetFootholdsActive(std::monostate, std::int32_t a_start, std::vector<std::i
     }
 }
 
+// Which sites' map markers are off in the game (a ship that moved on, a place destroyed):
+// they hold no ground. A change draws the war map's ground afresh.
+void SetSitesGone(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_gone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_start < 0) return;
+    auto& sites = rt.Sim().sites();
+    bool changed = false;
+    for (std::size_t k = 0; k < a_gone.size() && static_cast<std::size_t>(a_start) + k < sites.size(); ++k) {
+        const bool g = a_gone[k] != 0;
+        auto& s = sites[static_cast<std::size_t>(a_start) + k];
+        changed |= s.gone != g;
+        s.gone = g;
+    }
+    if (changed) rt.Sim().markProvincesStale();
+}
+
 void SetSitesSeen(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_seen) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -3901,6 +3918,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(BreakOut);
     BIND(MapDanger);
     BIND(SettlementBattle);
+    BIND(SetSitesGone);
     BIND(FootholdCount);
     BIND(FootholdEnableIds);
     BIND(FootholdPlugin);

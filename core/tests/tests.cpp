@@ -1402,7 +1402,7 @@ TEST(fallen_settlement_is_occupied_and_cut_off) {
     CHECK(sim.orderLiberation("depot", 30, 0, BattlePlan::Flank).has_value());
     sim.advance(12.0);
     CHECK(!sim.isOccupied(depot));
-    CHECK(sim.settlement("depot")->garrison > 20.0);
+    CHECK(sim.settlement("depot")->garrison > 15.0);  // fighters count by their strength (unitPower) since 2026-11-15
     bool liberated = false;
     for (const auto& e : sim.drainEvents()) liberated |= e.type == EventType::SettlementLiberated && e.node == depot;
     CHECK(liberated);
@@ -3860,6 +3860,43 @@ TEST(post_ground_place_reach_and_cleared_place_empties_its_sector) {
     sim.sites()[0].clearedInGame = true;
     sim.advance(2.0);
     CHECK(sim.threat().zones()[0].vacant);
+}
+
+// One super mutant is worth several Minutemen: the same order against them is a far
+// worse bet than against raiders; a place whose marker is off holds no ground.
+TEST(fighters_count_by_strength_and_gone_places_hold_nothing) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim raiders(g, b, 181);
+    raiders.threat().zones() = {raiderZone()};
+    raiders.threat().rebuild();
+    raiders.returnTroops(15.0);
+    RoadGraph g2 = makeGraph();
+    LogisticsSim mutants(g2, b, 182);
+    InfluenceZone m = raiderZone();
+    m.faction = "supermutants";
+    mutants.threat().zones() = {m};
+    mutants.threat().rebuild();
+    mutants.returnTroops(15.0);
+    const double vsRaiders = raiders.forecastOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 15.0, 0.0, BattlePlan::Frontal);
+    const double vsMutants = mutants.forecastOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 15.0, 0.0, BattlePlan::Frontal);
+    CHECK(vsMutants < vsRaiders);
+    CHECK(vsMutants < 0.6);
+    // gone
+    Site ship;
+    ship.id = "ship";
+    ship.name = "Ship";
+    ship.pos = {60000, 20000};
+    ship.native = "ironsides";
+    raiders.sites() = {ship};
+    raiders.ensureProvinces();
+    const auto at = static_cast<std::size_t>(raiders.provinceAt({60000, 20000}));
+    CHECK(raiders.provinces()[at] == LogisticsSim::kNativeBase);
+    raiders.sites()[0].gone = true;
+    raiders.markProvincesStale();
+    raiders.ensureProvinces();
+    CHECK(raiders.provinces()[at] != LogisticsSim::kNativeBase);
 }
 
 // Only an army can ring us (raiders cannot); our men hold while the General is there,

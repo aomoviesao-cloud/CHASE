@@ -190,11 +190,13 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
     const bool defending = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense ||
                            b.kind == BattleKind::SettlementDefense;
     const auto enemyPlan = static_cast<EnemyPlan>(std::min<std::uint8_t>(b.enemyPlan, 4));
-    const double theirs = b.enemy * bal.troopPower * moraleMult(b.enemyMorale) *
+    // one of theirs against one of ours: hits that much harder and takes that much more killing
+    const double unit = std::max(0.1, bal.doctrine(b.faction).unitPower);
+    const double theirs = b.enemy * unit * bal.troopPower * moraleMult(b.enemyMorale) *
                           (defending ? enemyPlanEdge(enemyPlan, b.plan, b.enemyKnown) : 1.0);
     if (defending && enemyPlan == EnemyPlan::Siege && b.hasPeople()) b.morale -= 3.0;  // hunger, nerves
 
-    const double enemyLoss = std::min(b.enemy, ours * bal.battleLethality);
+    const double enemyLoss = std::min(b.enemy, ours * bal.battleLethality / unit);
     const double ourLoss = std::min(b.ours(), theirs * bal.battleLethality * spec.losses);
     const double ourTotal = b.ours();
     if (ourTotal > 0.0) {  // losses split between people and synths by their share

@@ -45,6 +45,7 @@ struct Site {
     std::string native;             // its own people ("raiders", "brotherhood", ...), "" none
     double reach = 0.0;             // how far round it they stand outdoors (its ground), 0 unknown
     bool clearedInGame = false;     // runtime, from the game (its Location cleared), not saved
+    bool gone = false;              // runtime: its map marker is off in the game (the ship moved on), not saved
     std::string location;         // "Fallout4.esm|0xID" LCTN, optional
     std::string skipWith;           // left out while this plugin is loaded (as zones)
     std::vector<SitePiece> pieces;  // curated layout; empty = laid out by the game layer

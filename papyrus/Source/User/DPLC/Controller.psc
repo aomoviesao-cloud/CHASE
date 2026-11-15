@@ -219,18 +219,23 @@ Function ScanMapMarkersNow()
             start = n
         else
             int[] seen = new int[ids.Length]
+            int[] gone = new int[ids.Length]  ; off: the place moved on or is gone (holds no ground)
             int k = 0
             while k < ids.Length
                 seen[k] = 1
                 if ids[k] != 0
                     ObjectReference m = Game.GetFormFromFile(ids[k], "Fallout4.esm") as ObjectReference
-                    if m && (m.IsDisabled() || !m.IsMapMarkerVisible())
+                    if m && m.IsDisabled()
                         seen[k] = 0
+                        gone[k] = 1
+                    elseif m && !m.IsMapMarkerVisible()
+                        seen[k] = 0  ; not found yet: hidden, but its people are there
                     endif
                 endif
                 k += 1
             endwhile
             DPLC:Plugin.SetSitesSeen(start, seen)
+            DPLC:Plugin.SetSitesGone(start, gone)
             ; Seen in game 2026-11-15: ArcJet, Fort Hagen and Weston were cleared and still
             ; showed their old holders. The game's cleared flag of each place's Location.
             int[] locs = DPLC:Plugin.SiteLocationIds(start)
@@ -1591,10 +1596,28 @@ Function StartBattle3D(int aiBattle, float[] afState, Actor akPlayer)
     if ourCount > cap
         ourCount = cap
     endif
+    ; Seen 2026-11-15 at Faneuil Hall: the game's own mutants there fought too, on top of
+    ; the ones spawned for the battle. Those already there count: only the rest come.
+    Faction home = Game.GetFormFromFile(FactionFormOf(Battle3DFaction), "Fallout4.esm") as Faction
+    int already = 0
+    if home
+        Actor[] there = ActorsOf(DPLC:Plugin.SweepTargetsNear(afState[0], afState[1], 3000.0, home))
+        int t = 0
+        while t < there.Length
+            if there[t] && !there[t].IsDead()
+                already += 1
+            endif
+            t += 1
+        endwhile
+    endif
+    theirCount -= already
     if theirCount > cap + 1
         theirCount = cap + 1
-    elseif theirCount < 3
-        theirCount = 3
+    elseif theirCount < 2
+        theirCount = 2
+    endif
+    if already > 0
+        DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: " + already + " of theirs already there, " + theirCount + " come")
     endif
     ; The plan, and whether this enemy has learned to meet it.
     float[] info = DPLC:Plugin.BattlePlanInfo(aiBattle)

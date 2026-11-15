@@ -148,7 +148,7 @@ std::string LogisticsSim::siteTakenBy(std::size_t site) const {
 }
 
 bool LogisticsSim::siteEmpty(std::size_t s) const {
-    if (s >= sites_.size() || sites_[s].skipped) return false;
+    if (s >= sites_.size() || sites_[s].skipped || sites_[s].gone) return false;
     const Site& site = sites_[s];
     for (const NodeIndex n : ownedSettlements_)
         if (n < graph_.nodeCount() && (distance(graph_.node(n).pos, site.pos) <= kOwnSettlementReach ||
@@ -284,6 +284,32 @@ void LogisticsSim::computeInfluence() {
                 }
             }
     }
+    // Influence stops short of ground the other side holds (seen 2026-11-15: our pale blue
+    // ran right up into raider dens): a cell next to held ground of an opposed side is
+    // nobody's influence.
+    auto friendlyCode = [&](int o) { return o >= 0 && o != 0 && friendlyNative(provinceOwnerName(o)); };
+    auto opposed = [&](int a, int b) {
+        if (a < 0 || b < 0 || a == b) return false;
+        if ((a == 0 && friendlyCode(b)) || (b == 0 && friendlyCode(a))) return false;
+        if (friendlyCode(a) && friendlyCode(b)) return false;
+        return provinceOwnerName(a) != provinceOwnerName(b);
+    };
+    const std::vector<std::int16_t> was = influence_;
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x) {
+            const auto cell = static_cast<std::size_t>(y * side + x);
+            const int o = was[cell];
+            if (o < 0 || (cell < provinces_.size() && provinces_[cell] >= 0)) continue;
+            bool contested = false;
+            for (int dy = -1; dy <= 1 && !contested; ++dy)
+                for (int dx = -1; dx <= 1 && !contested; ++dx) {
+                    const int nx = x + dx, ny = y + dy;
+                    if (nx < 0 || ny < 0 || nx >= side || ny >= side) continue;
+                    const auto n = static_cast<std::size_t>(ny * side + nx);
+                    contested = n < provinces_.size() && opposed(o, provinces_[n]);
+                }
+            if (contested) influence_[cell] = -1;
+        }
     // Our quiet roads are ours on the map, cell by cell (seen in game 2026-11-15: the
     // safe road between two of our settlements showed a raider brewery's colour).
     std::vector<EdgeIndex> quiet;
