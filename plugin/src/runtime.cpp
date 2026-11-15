@@ -107,6 +107,12 @@ bool Runtime::LoadData() {
     } else {
         Log("sites.json missing: places do not develop");
     }
+    std::vector<RoadPath> roadPaths;  // the roads as they run on the map
+    if (ReadFile(DataDir() / "road_paths.json", text)) {
+        ConfigReport pathsRep;
+        loadRoadPaths(text, roadPaths, pathsRep);
+        LogReport("road_paths.json", pathsRep);
+    }
     std::vector<Foothold> footholds;  // camps another mod gives the Minutemen (You and What Army 2)
     if (ReadFile(DataDir() / "footholds.json", text)) {
         ConfigReport campsRep;
@@ -156,6 +162,7 @@ bool Runtime::LoadData() {
     sim_->threat().zones() = zones_;
     sim_->sites() = std::move(sites);
     sim_->footholds() = std::move(footholds);  // on as the game says (Papyrus ScanFootholds)
+    sim_->setRoadPaths(std::move(roadPaths));
     sim_->updateZoneActivity();  // quest-faction zones start inactive
     sim_->threat().rebuild();
     if (!snapshot.empty()) Load(snapshot);

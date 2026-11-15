@@ -598,6 +598,11 @@ public:
     const std::vector<Foothold>& footholds() const { return footholds_; }
     // An active camp of ours within reach of p.
     bool footholdNear(Vec2 p, double reach) const;
+    // Roads as they run on the map (road_paths.json), set by the game layer at load.
+    void setRoadPaths(std::vector<RoadPath> paths) { roadPaths_ = std::move(paths); }
+    // The way an edge runs, from its node a to b: the map's path if known, else the
+    // straight line.
+    std::vector<Vec2> edgePath(EdgeIndex e) const;
     // Our men cut off in a sector break out by order: half come home, the sector is lost.
     // False if it is not ours or not cut off.
     bool breakOut(int zone);
@@ -899,6 +904,7 @@ private:
     bool loadV24(ByteReader& r);
     std::vector<std::pair<std::string, double>> prisoners_;  // enemy zone id -> our men held there
     std::vector<Foothold> footholds_;  // from footholds.json; active from the game (not saved)
+    std::vector<RoadPath> roadPaths_;  // from road_paths.json (not saved)
     Vec2 playerSpot_;
     bool playerOutdoors_ = false;
     GameHours nextRingOrder_ = 0.0;  // the front commander's answer to a ring (not saved)

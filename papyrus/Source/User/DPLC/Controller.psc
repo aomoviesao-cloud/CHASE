@@ -2795,9 +2795,22 @@ int Function StillFighting(Actor[] akGroup, ObjectReference akCenter, bool abBro
     while k < akGroup.Length
         Actor a = akGroup[k]
         if a && !a.IsDead() && !a.IsDisabled() && (!abBroken || a.GetDistance(akCenter) < FLED_DISTANCE)
-            if abBroken && (since >= FLEE_FORCE || (since >= FLEE_GIVE_UP && !player.HasDetectionLOS(a)))
+            if abBroken && since >= FLEE_GIVE_UP && !player.HasDetectionLOS(a)
                 a.Disable(true)
                 DPLC:Plugin.NoteDiagnostic("A broken fighter stuck " + (since as int) + " s was taken off")
+            elseif abBroken && since >= FLEE_FORCE
+                ; Seen 2026-11-15 at Hangman's Alley: cornered in the alley they stood still,
+                ; then vanished in front of the player. Cornered in view: they give up.
+                if !CaptivesReady
+                    CaptivesOurs = new Actor[0]
+                    CaptivesVanilla = new Actor[0]
+                    CaptivesReady = true
+                endif
+                if GiveUp(a, true)
+                    akGroup[k] = None
+                    CaptivesAt = akCenter
+                    DPLC:Plugin.NoteDiagnostic("A broken fighter cornered " + (since as int) + " s gave up")
+                endif
             elseif abBroken && since < FLEE_GIVE_UP
                 KeepRetreating(a, aiSlot, player)
                 n += 1
@@ -4445,7 +4458,10 @@ EndFunction
 ; Location, else around their centre (generic enemies of their faction), once the
 ; player is in the sector; done after SWEEP_DONE_DAYS with nobody left to kill.
 float[] ZoneSweepLastKill  ; by zone index, game day of the last kill (0 = not started)
-float ZONE_SWEEP_NEAR = 3000.0 Const  ; swept while the player is this far outside the sector or closer
+float ZONE_SWEEP_NEAR = 3000.0 Const  ; the sweep is counted done only this close (it saw the place)
+; Seen 2026-11-15: the sweep still waited for the player to walk up. It kills whoever is
+; loaded as soon as the place's cells load (about two cells round the player), out of sight.
+float ZONE_SWEEP_LOADED = 12000.0 Const
 
 Function CheckZoneSweeps()
     int[] zones = DPLC:Plugin.SweepZones()
@@ -4461,7 +4477,11 @@ Function CheckZoneSweeps()
     while i < zones.Length
         int zone = zones[i]
         float[] area = DPLC:Plugin.ZoneArea(zone)
-        if area.Length >= 3 && zone < 128 && PlayerDist(area[0], area[1]) <= area[2] + ZONE_SWEEP_NEAR
+        float away = 1000000000.0
+        if area.Length >= 3
+            away = PlayerDist(area[0], area[1]) - area[2]
+        endif
+        if area.Length >= 3 && zone < 128 && away <= ZONE_SWEEP_LOADED
             ; Its faction around the centre (seen 2026-11-12 at Back Street Apparel: by the
             ; Location alone the raiders outside it were never swept), plus whatever
             ; hostile stands in its Location (turrets).
@@ -4477,6 +4497,8 @@ Function CheckZoneSweeps()
                     DPLC:Plugin.NoteDiagnostic("Sweep started: zone " + DPLC:Plugin.ZoneName(zone))
                 endif
                 ZoneSweepLastKill[zone] = today
+            elseif away > ZONE_SWEEP_NEAR
+                ; loaded from afar: kills only; done is decided close by (all of it loaded)
             elseif ZoneSweepLastKill[zone] > 0.0 && today - ZoneSweepLastKill[zone] >= SWEEP_DONE_DAYS
                 DPLC:Plugin.ZoneSwept(zone)
                 ZoneSweepLastKill[zone] = 0.0
@@ -5269,7 +5291,7 @@ Function RenderMap()
     b.Add("O|Y|Orders")
     b.Add("B|Select|Battles")
     b.Add("Tab|B|Close")
-    Var[] args = new Var[14]
+    Var[] args = new Var[15]
     args[0] = "C.H.A.S.E. War Map"
     args[1] = info
     args[2] = Rows(DPLC:Plugin.MapData(0))
@@ -5284,7 +5306,8 @@ Function RenderMap()
     string[] provinces = DPLC:Plugin.MapProvinces()
     args[11] = Rows(provinces)
     args[12] = Rows(DPLC:Plugin.MapSites())  ; the game's places, with their Pip-Boy icons
-    args[13] = Rows(DPLC:Plugin.MapLines())  ; roads by safety, march arrows, watch rings
+    args[13] = Rows(DPLC:Plugin.MapLines())  ; march arrows, watch rings
+    args[14] = Rows(DPLC:Plugin.MapDanger())  ; how dangerous each cell is: every road on the map coloured by it
     UI.Invoke(WINDOW_MENU, "root1.ShowMap", args)
     ; how the page drew (numbers: seen in game 2026-11-14, strings made at run time in
     ; the window read back as None)
@@ -7498,7 +7521,20 @@ EndFunction
 ; Where an order target is: a sector by its lair's Location, a node by its own.
 Location Function OrderTargetLocation(string asTarget)
     if OrderOnNode()
-        return NodeLocation(asTarget)
+        Location own = NodeLocation(asTarget)
+        if own
+            return own
+        endif
+        ; Seen 2026-11-15: a post on a road ("Road near Quincy") has no Location, so the
+        ; objective read "C.H.A.S.E. target: [...]": the nearest place names it.
+        float[] at = DPLC:Plugin.NodePosition(asTarget)
+        if at.Length >= 2
+            int id = DPLC:Plugin.SiteLocationNear(at[0], at[1], 12000.0)
+            if id != 0
+                return Game.GetFormFromFile(id, "Fallout4.esm") as Location
+            endif
+        endif
+        return None
     endif
     return ZoneNameLocation(DPLC:Plugin.FindZone(asTarget))
 EndFunction
@@ -7853,13 +7889,21 @@ Function ShowMarker(ObjectReference akRef, Location akLoc)
         return
     endif
     target.ForceRefTo(akRef)
-    ; Shown once: cycling targets only moves the marker (the order's message box names
-    ; the target), so "C.H.A.S.E. target" does not pop up again and again.
+    ; Shown once per place: the marker waits for the window to close (MarkOrderTarget),
+    ; so this pops up once. Seen 2026-11-15: picking another post moved the marker while
+    ; the quest list kept the old name (it keeps the text from when it was shown), so a
+    ; new place shows the objective again.
     if !IsObjectiveDisplayed(ORDER_OBJECTIVE)
         SetObjectiveCompleted(ORDER_OBJECTIVE, false)
         SetObjectiveDisplayed(ORDER_OBJECTIVE, true, true)
+    elseif akLoc != ShownTargetLocation
+        SetObjectiveDisplayed(ORDER_OBJECTIVE, false)
+        SetObjectiveDisplayed(ORDER_OBJECTIVE, true, true)
     endif
+    ShownTargetLocation = akLoc
 EndFunction
+
+Location ShownTargetLocation  ; the place the objective's text names now
 
 ; Seen in game 2026-11-08: the Pip-Boy quest list kept "C.H.A.S.E. target: Sanctuary
 ; Hills" (an earlier checkpoint) while the map said Kendall Hospital: the quest list

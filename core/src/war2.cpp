@@ -606,7 +606,8 @@ void LogisticsSim::stepProvinces(double dt) {
     std::vector<std::int16_t> siteHolder(sites_.size(), -2);
     // held by its own people (or taken while empty): only round the place itself, as
     // they stay home (seen in game 2026-11-15: a raider brewery coloured the roads round it)
-    std::vector<char> siteLocal(sites_.size(), 0);
+    std::vector<double> siteLocal(sites_.size(), 0.0);  // how far round it, 0 all its ground
+    auto rabble = [&](const InfluenceZone& z) { return balance_.doctrine(z.faction).encircles <= 0.0; };
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         const Site& site = sites_[s];
         if (site.skipped) continue;
@@ -626,16 +627,17 @@ void LogisticsSim::stepProvinces(double dt) {
         } else if (zi >= 0) {
             const auto& z = zones[static_cast<std::size_t>(zi)];
             siteHolder[s] = z.playerHeld ? 0 : (z.vacant || z.activity <= 0.0) ? -1 : static_cast<std::int16_t>(1 + zi);
+            if (siteHolder[s] > 0 && rabble(z)) siteLocal[s] = balance_.rabbleReach;  // raiders hold their camp, not the land
         } else if (s < siteNative_.size() && siteNative_[s] >= 0) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
-            siteLocal[s] = 1;
+            siteLocal[s] = balance_.nativeReach;
         }
         // an empty place someone took since (war5.cpp)
         if (siteHolder[s] == -1 && s < siteHold_.size() && !siteHold_[s].takenBy.empty()) {
             const int code = ownerCode(siteHold_[s].takenBy);
             if (code >= 0) {
                 siteHolder[s] = static_cast<std::int16_t>(code);
-                siteLocal[s] = code != 0;
+                siteLocal[s] = code != 0 ? balance_.nativeReach : 0.0;
             }
         }
     }
@@ -650,14 +652,17 @@ void LogisticsSim::stepProvinces(double dt) {
         const int site = static_cast<std::size_t>(cell) < provinceSites_.size() ? provinceSites_[static_cast<std::size_t>(cell)] : -1;
         if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) {
             const auto si = static_cast<std::size_t>(site);
-            if (!siteLocal[si] || distance(sites_[si].pos, c) <= balance_.nativeReach) return siteHolder[si];
+            if (siteLocal[si] <= 0.0 || distance(sites_[si].pos, c) <= siteLocal[si]) return siteHolder[si];
             // beyond: as ground no place holds (a sector's reach, else nobody)
         }
         int best = -1;
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& z = zones[i];
             if (z.skipped || (!z.playerHeld && z.activity <= 0.0)) continue;
-            if (distance(z.center, c) > z.radius) continue;
+            // a rabble holds only round its camp (seen 2026-11-15: Poseidon Energy's raiders
+            // coloured a whole district)
+            const double reach = !z.playerHeld && rabble(z) ? std::min(z.radius, balance_.rabbleReach) : z.radius;
+            if (distance(z.center, c) > reach) continue;
             const auto* b = best < 0 ? nullptr : &zones[static_cast<std::size_t>(best)];
             if (!b || (z.playerHeld && !b->playerHeld) || (z.playerHeld == b->playerHeld && z.strength > b->strength))
                 best = static_cast<int>(i);

@@ -2031,8 +2031,11 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
         for (int x = 0; x < side; ++x) {
             const auto cell = static_cast<std::size_t>(y * side + x);
             int owner = cells[cell];
-            // our quiet road over a place's own people (they stay home) or nobody's ground
-            if (cell < roads.size() && roads[cell] && (owner < 0 || owner >= LogisticsSim::kNativeBase)) owner = -1;
+            // our quiet road over a place's own people (they stay home), a rabble's sector
+            // (raiders hold no roads) or nobody's ground; an army's ground stays theirs
+            const bool rabble = owner > 0 && owner < LogisticsSim::kNativeBase && static_cast<std::size_t>(owner - 1) < zones.size() &&
+                                sim.balance().doctrine(zones[static_cast<std::size_t>(owner - 1)].faction).encircles <= 0.0;
+            if (cell < roads.size() && roads[cell] && (owner < 0 || owner >= LogisticsSim::kNativeBase || rabble)) owner = -1;
             if (x > 0) row += ' ';
             int site = -1;
             if (cell < cellSites.size() && cellSites[cell] >= 0 && static_cast<std::size_t>(cellSites[cell]) < siteItem.size())
@@ -2254,6 +2257,33 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
     return out;
 }
 
+// How dangerous each cell of the province grid is, for colouring every road on the map
+// (seen 2026-11-15: the network's 84 roads are a few of the map's many): one string per
+// row (as MapProvinces, row 0 the southern edge), a digit per cell: 0 quiet (Threat Index
+// under 2), 1..3 dangerous.
+std::vector<RE::BSFixedString> MapDanger(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    rt.Sim().ensureProvinces();
+    const auto& sim = rt.Sim();
+    const int side = sim.provinceSide();
+    if (side <= 0) return out;
+    const Vec2 lo = sim.provinceMin(), hi = sim.provinceMax();
+    const double cw = (hi.x - lo.x) / side, ch = (hi.y - lo.y) / side;
+    for (int y = 0; y < side; ++y) {
+        std::string row(static_cast<std::size_t>(side), '0');
+        for (int x = 0; x < side; ++x) {
+            const double v = sim.threat().samplePoint({lo.x + (x + 0.5) * cw, lo.y + (y + 0.5) * ch}).value;
+            const int level = v < 2.0 ? 0 : v < 3.0 ? 1 : v < 4.0 ? 2 : 3;
+            row[static_cast<std::size_t>(x)] = static_cast<char>('0' + level);
+        }
+        out.emplace_back(row.c_str());
+    }
+    return out;
+}
+
 bool BreakOut(std::monostate, RE::BSFixedString a_zone) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2278,14 +2308,8 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
     rt.Sim().influence();
     const auto& sim = rt.Sim();
     const auto& g = rt.Graph();
-    std::vector<std::string> items;
-    for (EdgeIndex e = 0; e < g.edgeCount(); ++e) {
-        const int state = sim.roadState(e);
-        if (state < 0) continue;
-        const auto& ed = g.edge(e);
-        const Vec2 a = g.node(ed.a).pos, b = g.node(ed.b).pos;
-        items.push_back("r|" + Num(a.x) + "|" + Num(a.y) + "|" + Num(b.x) + "|" + Num(b.y) + "|" + std::to_string(state));
-    }
+    std::vector<std::string> items;  // the roads themselves are coloured from MapDanger and the influence
+    (void)g;
     for (const auto& arrow : sim.mapArrows()) {
         const std::string who = arrow.owner == 0 ? std::string("minutemen") : MapSide(sim, sim.provinceOwnerName(arrow.owner));
         if (who.empty()) continue;
@@ -3860,6 +3884,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapSites);
     BIND(MapLines);
     BIND(BreakOut);
+    BIND(MapDanger);
     BIND(FootholdCount);
     BIND(FootholdEnableIds);
     BIND(FootholdPlugin);

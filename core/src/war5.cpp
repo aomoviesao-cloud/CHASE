@@ -15,6 +15,20 @@ namespace dplc {
 namespace {
 constexpr double kOwnSettlementReach = 2500.0;  // as stepProvinces: a place this close to our settlement is ours
 
+// The point a share t (0..1) of the way along a line of points.
+Vec2 pointAlong(const std::vector<Vec2>& way, double t) {
+    if (way.empty()) return {};
+    double total = 0.0;
+    for (std::size_t i = 0; i + 1 < way.size(); ++i) total += distance(way[i], way[i + 1]);
+    double left = std::clamp(t, 0.0, 1.0) * total;
+    for (std::size_t i = 0; i + 1 < way.size(); ++i) {
+        const double d = distance(way[i], way[i + 1]);
+        if (left <= d && d > 0.0) return lerp(way[i], way[i + 1], left / d);
+        left -= d;
+    }
+    return way.back();
+}
+
 std::string niceFaction(const std::string& f) {
     static const std::pair<const char*, const char*> kNames[] = {
         {"supermutants", "Super mutants"},  {"cultists", "The Children of Atom"}, {"forged", "The Forged"},
@@ -100,6 +114,18 @@ int LogisticsSim::ownerCode(const std::string& faction) const {
     for (std::size_t i = 0; i < zones.size(); ++i)
         if (sameId(zones[i].faction, faction)) return 1 + static_cast<int>(i);
     return -1;
+}
+
+std::vector<Vec2> LogisticsSim::edgePath(EdgeIndex e) const {
+    if (e >= graph_.edgeCount()) return {};
+    const RoadEdge& ed = graph_.edge(e);
+    const std::string& a = graph_.node(ed.a).id;
+    const std::string& b = graph_.node(ed.b).id;
+    for (const auto& p : roadPaths_) {
+        if (sameId(p.a, a) && sameId(p.b, b)) return p.points;
+        if (sameId(p.a, b) && sameId(p.b, a)) return {p.points.rbegin(), p.points.rend()};
+    }
+    return {graph_.node(ed.a).pos, graph_.node(ed.b).pos};
 }
 
 bool LogisticsSim::footholdNear(Vec2 p, double reach) const {
@@ -228,13 +254,14 @@ void LogisticsSim::computeInfluence() {
         const RoadEdge& ed = graph_.edge(e);
         if (ed.a >= nodes || ed.b >= nodes || (owner[ed.a] < 0 && owner[ed.b] < 0)) continue;
         const int parts = static_cast<int>(ed.length / step);
+        const auto way = edgePath(e);  // along the road as it runs on the map
         for (int k = 1; k < parts; ++k) {
             const double t = static_cast<double>(k) / parts;
             const double va = owner[ed.a] >= 0 ? best[ed.a] - t * ed.length / step : 0.0;
             const double vb = owner[ed.b] >= 0 ? best[ed.b] - (1.0 - t) * ed.length / step : 0.0;
             const double v = std::max(va, vb);
             if (v <= 0.0) continue;
-            pts.push_back({lerp(graph_.node(ed.a).pos, graph_.node(ed.b).pos, t), v, va >= vb ? owner[ed.a] : owner[ed.b]});
+            pts.push_back({pointAlong(way, t), v, va >= vb ? owner[ed.a] : owner[ed.b]});
         }
     }
     const double cw = (provinceMax_.x - provinceMin_.x) / side, ch = (provinceMax_.y - provinceMin_.y) / side;
@@ -265,13 +292,16 @@ void LogisticsSim::computeInfluence() {
     ourRoads_.assign(influence_.size(), 0);
     const double along = std::max(1.0, std::min(cw, ch) * 0.5);
     for (const EdgeIndex e : quiet) {
-        const Vec2 a = graph_.node(graph_.edge(e).a).pos, b = graph_.node(graph_.edge(e).b).pos;
-        const int parts = std::max(1, static_cast<int>(distance(a, b) / along));
-        for (int k = 0; k <= parts; ++k) {
-            const int cell = provinceAt(lerp(a, b, static_cast<double>(k) / parts));
-            if (cell < 0 || static_cast<std::size_t>(cell) >= influence_.size()) continue;
-            influence_[static_cast<std::size_t>(cell)] = 0;
-            ourRoads_[static_cast<std::size_t>(cell)] = 1;
+        const auto way = edgePath(e);  // the cells the road really crosses (seen 2026-11-15: a straight line cut corners)
+        for (std::size_t i = 0; i + 1 < way.size(); ++i) {
+            const Vec2 a = way[i], b = way[i + 1];
+            const int parts = std::max(1, static_cast<int>(distance(a, b) / along));
+            for (int k = 0; k <= parts; ++k) {
+                const int cell = provinceAt(lerp(a, b, static_cast<double>(k) / parts));
+                if (cell < 0 || static_cast<std::size_t>(cell) >= influence_.size()) continue;
+                influence_[static_cast<std::size_t>(cell)] = 0;
+                ourRoads_[static_cast<std::size_t>(cell)] = 1;
+            }
         }
     }
 }
@@ -280,8 +310,7 @@ int LogisticsSim::roadState(EdgeIndex e) const {
     if (e >= graph_.edgeCount()) return -1;
     const int danger = threat_.edgeIndex(e);
     if (danger >= 2) return std::min(3, danger - 1);
-    const RoadEdge& ed = graph_.edge(e);
-    const int cell = provinceAt(lerp(graph_.node(ed.a).pos, graph_.node(ed.b).pos, 0.5));
+    const int cell = provinceAt(pointAlong(edgePath(e), 0.5));
     if (cell < 0) return -1;
     const auto c = static_cast<std::size_t>(cell);
     const bool ours = (c < influence_.size() && influence_[c] == 0) || (c < provinces_.size() && provinces_[c] == 0);

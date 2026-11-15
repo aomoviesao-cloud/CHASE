@@ -196,6 +196,7 @@ string Function MapSummary() global native  ; the Commonwealth at a glance
 string[] Function MapProvinces() global native  ; who holds the ground: grid, faction names, one row per line
 string[] Function MapSites() global native  ; the game's places: "name|x|y|kind|holder|role|stage", 25 a string joined by ';'
 bool Function BreakOut(string asZoneId) global native  ; our men cut off there break out: half come home, the sector is lost
+string[] Function MapDanger() global native  ; per province row a digit per cell: 0 quiet, 1..3 dangerous (every road is coloured by it)
 string[] Function MapLines() global native  ; roads by safety, march arrows, watch rings, 30 a string joined by ';'
 int Function SiteCount() global native
 int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none

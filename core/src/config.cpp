@@ -194,6 +194,29 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
     return true;
 }
 
+bool loadRoadPaths(const std::string& text, std::vector<RoadPath>& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "road_paths.json")) return false;
+    if (!j.is_object() || !j.contains("paths") || !j["paths"].is_array()) {
+        report.errors.push_back("road_paths.json: expected an object with a 'paths' array");
+        return false;
+    }
+    for (const auto& p : j["paths"]) {
+        RoadPath path;
+        if (!p.is_object() || !p.contains("a") || !p["a"].is_string() || !p.contains("b") || !p["b"].is_string() ||
+            !p.contains("points") || !p["points"].is_array())
+            continue;
+        path.a = p["a"].get<std::string>();
+        path.b = p["b"].get<std::string>();
+        for (const auto& pt : p["points"]) {
+            Vec2 v;
+            if (readVec2(pt, v)) path.points.push_back(v);
+        }
+        if (path.points.size() >= 2) out.push_back(std::move(path));
+    }
+    return true;
+}
+
 bool loadFootholds(const std::string& text, std::vector<Foothold>& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "footholds.json")) return false;
@@ -402,6 +425,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "influenceSector", out.influenceSector, report);
     readNumber(j, "nativeReach", out.nativeReach, report);
     readNumber(j, "footholdReach", out.footholdReach, report);
+    readNumber(j, "rabbleReach", out.rabbleReach, report);
     readNumber(j, "influenceStep", out.influenceStep, report, 100.0);
     readNumber(j, "influenceOffRoad", out.influenceOffRoad, report, 0.1);
     readNumber(j, "siteRetakeDays", out.siteRetakeDays, report);

@@ -838,6 +838,12 @@ package
       // the roads, traced from the Pip-Boy map texture (tools/map/worldmap.py)
       private var roadsMajor:Array;
       private var roadsMinor:Array;
+      // every road on the map in runs by what is there (seen 2026-11-15: the network's few
+      // roads were drawn as straight lines): {p, b, s: 0 plain, 1 ours, 2..4 dangerous, major}
+      private var roadRuns:Array = [];
+      private var roadsColoured:Boolean = false;
+      private var dangerCells:Array = [];  // MapDanger: 0 quiet, 1..3 dangerous, per province cell
+      private var dangerKey:String = "";
       private var mapRoads:Shape;
       // the land's shading, traced from the Pip-Boy map texture: open high ground lighter,
       // the ground stepping down to the water darker (as the Pip-Boy shows it)
@@ -1138,7 +1144,7 @@ package
          }
       }
 
-      public function ShowMap(param1:String, param2:String, param3:Array, param4:Array, param5:Array, param6:Array, param7:Array, param8:Array, param9:Number, param10:Number, param11:String, param12:Array = null, param13:Array = null, param14:Array = null) : void
+      public function ShowMap(param1:String, param2:String, param3:Array, param4:Array, param5:Array, param6:Array, param7:Array, param8:Array, param9:Number, param10:Number, param11:String, param12:Array = null, param13:Array = null, param14:Array = null, param15:Array = null) : void
       {
          this.shownOnce = true;
          var first:Boolean = !this.mapMode;
@@ -1163,6 +1169,10 @@ package
          this.playerY = param10;
          var sel:String = param11 == null ? "" : param11;
          var newGround:Boolean = this.ParseProvinces(param12);
+         if (this.ParseDanger(param15) || newGround)
+         {
+            this.BuildRoadRuns();
+         }
          if (newGround || sel != this.selected)
          {
             this.selected = sel;
@@ -1221,7 +1231,132 @@ package
          return b;
       }
 
-      // ---- what moves: roads by safety, march arrows, watch rings (MapLines; entries
+      // ---- every road by what is there: ours (our ground or influence) blue, dangerous
+      // red dashes (MapDanger per cell), else as the Pip-Boy draws it
+
+      private function ParseDanger(param1:Array) : Boolean
+      {
+         var rows:Array = [];
+         var k:int = 0;
+         while (param1 != null && k < param1.length)
+         {
+            rows.push(Str(param1[k]));
+            k++;
+         }
+         var key:String = rows.join("|");
+         if (key == this.dangerKey)
+         {
+            return false;
+         }
+         this.dangerKey = key;
+         this.dangerCells = [];
+         var y:int = 0;
+         while (y < rows.length)
+         {
+            var row:String = String(rows[y]);
+            var x:int = 0;
+            while (x < row.length)
+            {
+               this.dangerCells.push(row.charCodeAt(x) - 48);
+               x++;
+            }
+            y++;
+         }
+         return true;
+      }
+
+      private function RoadStateAt(param1:Number, param2:Number) : int
+      {
+         if (this.provSide <= 0)
+         {
+            return 0;
+         }
+         var w:Point = this.T2W(param1, param2);
+         var cx:int = int(Math.floor((w.x - this.provMin.x) / (this.provMax.x - this.provMin.x) * this.provSide));
+         var cy:int = int(Math.floor((w.y - this.provMin.y) / (this.provMax.y - this.provMin.y) * this.provSide));
+         if (cx < 0 || cy < 0 || cx >= this.provSide || cy >= this.provSide)
+         {
+            return 0;
+         }
+         var k:int = cy * this.provSide + cx;
+         var d:int = k < this.dangerCells.length ? int(this.dangerCells[k]) : 0;
+         if (d > 0)
+         {
+            return 1 + d;
+         }
+         if ((k < this.provLab.length && int(this.provLab[k]) == 0) || (k < this.provInfl.length && int(this.provInfl[k]) == 0))
+         {
+            return 1;
+         }
+         return 0;
+      }
+
+      private function BuildRoadRuns() : void
+      {
+         this.roadRuns = [];
+         this.roadsColoured = false;
+         var sets:Array = [this.roadsMajor, this.roadsMinor];
+         var si:int = 0;
+         while (si < 2)
+         {
+            var lines:Array = sets[si];
+            var li:int = 0;
+            while (lines != null && li < lines.length)
+            {
+               var p:Array = lines[li].p;
+               li++;
+               if (p.length < 4)
+               {
+                  continue;
+               }
+               var cur:Array = [p[0], p[1]];
+               var curS:int = this.RoadStateAt((p[0] + p[2]) / 2, (p[1] + p[3]) / 2);
+               var i:int = 2;
+               while (i + 1 < p.length)
+               {
+                  var s:int = this.RoadStateAt((p[i - 2] + p[i]) / 2, (p[i - 1] + p[i + 1]) / 2);
+                  if (s != curS)
+                  {
+                     this.AddRun(cur, curS, si == 0);
+                     cur = [p[i - 2], p[i - 1]];
+                     curS = s;
+                  }
+                  cur.push(p[i], p[i + 1]);
+                  i += 2;
+               }
+               this.AddRun(cur, curS, si == 0);
+            }
+            si++;
+         }
+      }
+
+      private function AddRun(param1:Array, param2:int, param3:Boolean) : void
+      {
+         if (param1.length < 4)
+         {
+            return;
+         }
+         this.roadRuns.push({"p": param1, "b": Box(param1), "s": param2, "major": param3});
+         if (param2 > 0)
+         {
+            this.roadsColoured = true;
+         }
+      }
+
+      // A road line in dashes (dangerous), each dash clipped to the view.
+      private function StrokeDashed(param1:Graphics, param2:Array, param3:Number) : void
+      {
+         var k:int = 2;
+         while (k + 1 < param2.length)
+         {
+            var a:Point = this.ToView(new Point(param2[k - 2], param2[k - 1]));
+            var b:Point = this.ToView(new Point(param2[k], param2[k + 1]));
+            this.DashedLine(param1, a.x, a.y, b.x, b.y, param3);
+            k += 2;
+         }
+      }
+
+      // ---- what moves: march arrows, watch rings (MapLines; entries
       // joined by ';', 30 a string, as the places)
 
       private function ParseLines(param1:Array) : void
@@ -2319,22 +2454,62 @@ package
          g = this.mapRoads.graphics;
          g.clear();
          var roadColour:uint = Mix(0xC8C8BE, this.hud, 0.25);
-         if (s >= ROADS_MINOR_FROM)  // also while dragged (seen 2026-11-14: roads vanished)
+         var runs:Array = this.roadRuns.length > 0 ? this.roadRuns : [];
+         if (runs.length == 0)  // nothing from the war yet: the roads as they are
          {
-            g.lineStyle(1, roadColour, 0.55, false, "none");
+            w = 0;
+            while (w < this.roadsMajor.length)
+            {
+               runs.push({"p": this.roadsMajor[w].p, "b": this.roadsMajor[w].b, "s": 0, "major": true});
+               w++;
+            }
             w = 0;
             while (w < this.roadsMinor.length)
             {
-               this.StrokeLine(g, this.roadsMinor[w].p, this.roadsMinor[w].b, false);
+               runs.push({"p": this.roadsMinor[w].p, "b": this.roadsMinor[w].b, "s": 0, "major": false});
                w++;
             }
          }
-         g.lineStyle(s >= 0.6 ? 2.5 : 1.8, roadColour, 0.85, false, "none");
-         w = 0;
-         while (w < this.roadsMajor.length)
+         // plain first, then ours, then the dangerous on top; small roads only closer
+         // (also while dragged: seen 2026-11-14, roads vanished)
+         var rpass:int = 0;
+         while (rpass < 3)
          {
-            this.StrokeLine(g, this.roadsMajor[w].p, this.roadsMajor[w].b, false);
-            w++;
+            w = 0;
+            while (w < runs.length)
+            {
+               var rrun:Object = runs[w];
+               w++;
+               var rstate:int = int(rrun.s);
+               if ((rpass == 0 && rstate != 0) || (rpass == 1 && rstate != 1) || (rpass == 2 && rstate < 2) || (!rrun.major && s < ROADS_MINOR_FROM))
+               {
+                  continue;
+               }
+               var rwide:Number = rrun.major ? (s >= 0.6 ? 2.5 : 1.8) : 1;
+               if (rstate == 0)
+               {
+                  g.lineStyle(rwide, roadColour, rrun.major ? 0.85 : 0.55, false, "none");
+                  this.StrokeLine(g, rrun.p, rrun.b, false);
+               }
+               else if (rstate == 1)
+               {
+                  g.lineStyle(rwide + 1, ROAD_OURS, 0.95, false, "none");
+                  this.StrokeLine(g, rrun.p, rrun.b, false);
+               }
+               else if (this.BoxSeen(rrun.b) > 0)
+               {
+                  g.lineStyle(rwide + (rstate - 2) * 0.7, ROAD_DANGER, 0.7 + (rstate - 2) * 0.1, false, "none");
+                  if (param1)
+                  {
+                     this.StrokeLine(g, rrun.p, rrun.b, false);  // dashes after the drag stops
+                  }
+                  else
+                  {
+                     this.StrokeDashed(g, rrun.p, 12);
+                  }
+               }
+            }
+            rpass++;
          }
          g.lineStyle();
          this.DrawLines();
@@ -2836,7 +3011,7 @@ package
          }
          rows.sort(Array.NUMERIC);
          var drawn:String = (this.keyOpen ? "open:" : "shut:") + rows.join(",") + ":" + this.factions.join(",") + ":" +
-                            this.lineRoads.length + ":" + this.borders.length;
+                            this.roadsColoured + ":" + this.borders.length;
          if (drawn == this.keyDrawn)
          {
             return;  // the same rows: no new text fields (it is drawn after every move)
@@ -2883,7 +3058,7 @@ package
          var extra:Array = [];  // rows after the sides
          if (hasFront) extra.push("front");
          if (hasPale) extra.push("pale");
-         if (this.lineRoads.length > 0) extra.push("roads");
+         if (this.roadsColoured) extra.push("roads");
          var lineH:Number = 20;
          var count:int = rows.length + extra.length;
          // two columns past ten rows (the Commonwealth's own people make many sides)
@@ -2992,8 +3167,13 @@ package
          i = 0;
          while (i < p.length)
          {
-            var ours:Boolean = String(p[i][4]) == "";
-            this.AddMark(4, i, Number(p[i][2]), Number(p[i][3]), ours ? "MilitaryBaseMarker" : "EncampmentMarker", String(p[i][1]) + (ours ? "" : " (" + String(p[i][4]) + ")"), 0.6, false);
+            // ours under the Minutemen's own icon (as You and What Army 2's camps), theirs
+            // by who they are (the Pip-Boy has no Gunner icon: a military base); seen in
+            // game 2026-11-15: the small icons read as a dot
+            var who:String = String(p[i][4]);
+            var ours:Boolean = who == "";
+            var icon:String = ours ? "MinutemenMarker" : who == "gunners" ? "MilitaryBaseMarker" : who == "raiders" || who == "forged" ? "RaiderSettlementMarker" : "EncampmentMarker";
+            this.AddMark(4, i, Number(p[i][2]), Number(p[i][3]), icon, String(p[i][1]) + (ours ? "" : " (" + this.NiceFaction(who) + ")"), SITE_ICON, false);
             i++;
          }
          var r:Array = this.layers[3];

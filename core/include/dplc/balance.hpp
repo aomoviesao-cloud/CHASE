@@ -281,6 +281,10 @@ struct Balance {
     double influencePost = 7.0;
     double influenceSector = 8.0;
     double nativeReach = 4000.0;
+    // A sector of a rabble (raiders, super mutants: Doctrine::encircles 0) holds ground
+    // only this far from its centre and its places, however far its threat reaches;
+    // armies (Gunners, the Brotherhood) hold their whole sector.
+    double rabbleReach = 6000.0;
     // A camp another mod gives the Minutemen (footholds.json, while on in the game): our
     // ground this far round it, and a source of our influence like a post.
     double footholdReach = 3000.0;

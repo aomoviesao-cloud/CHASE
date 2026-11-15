@@ -27,6 +27,8 @@ bool loadRoads(const std::string& jsonText, RoadGraph& out, ConfigReport& report
 bool loadZones(const std::string& jsonText, std::vector<InfluenceZone>& out, ConfigReport& report);
 // sites.json (tools/esm/sites.py): every outdoor place with its role.
 bool loadSites(const std::string& jsonText, std::vector<Site>& out, ConfigReport& report);
+// road_paths.json: each road as it runs on the Pip-Boy map.
+bool loadRoadPaths(const std::string& jsonText, std::vector<RoadPath>& out, ConfigReport& report);
 // footholds.json: camps another mod gives the Minutemen (You and What Army 2).
 bool loadFootholds(const std::string& jsonText, std::vector<Foothold>& out, ConfigReport& report);
 bool loadBalance(const std::string& jsonText, Balance& out, ConfigReport& report);

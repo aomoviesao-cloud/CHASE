@@ -309,12 +309,10 @@ def simplify_open(pts, eps):
     return [tuple(p) for p in a[keep]]
 
 
-def roads(img, wet):
-    """The roads as lines (texture pixels), split where they meet; wide ones are major.
-    Returns (major, minor), each "x y x y ...;x y ..."."""
+def road_mask(img, wet):
+    """The road pixels: lighter than the land round it (the west of the map is light all
+    over), inside the frame (outside it the texture is filler), across the faint grid lines."""
     lum = np.asarray(img.convert('L'), dtype=np.float32)
-    # lighter than the land round it (the west of the map is light all over), inside the
-    # frame (outside it the texture is filler), across the faint grid lines
     mask = (lum >= ROAD_LUM) & (lum - box_mean(lum, ROAD_AROUND) >= ROAD_CONTRAST) & ~wet
     inside = np.zeros_like(mask)
     x0, y0, x1, y1 = ROADS_AREA
@@ -324,7 +322,13 @@ def roads(img, wet):
         inside[:, max(0, x - 12):x + 10] = False
     for y in (fy0, fy1):
         inside[max(0, y - 12):y + 10, :] = False
-    mask = close_lines(mask & inside, LINE_GAP) & inside & ~wet
+    return close_lines(mask & inside, LINE_GAP) & inside & ~wet
+
+
+def roads(img, wet):
+    """The roads as lines (texture pixels), split where they meet; wide ones are major.
+    Returns (major, minor), each "x y x y ...;x y ..."."""
+    mask = road_mask(img, wet)
     # wide roads: what is left after two erosions, grown back over the road
     major_area = dilate(dilate(dilate(erode(erode(mask))))) & mask
     sk = thin(mask)

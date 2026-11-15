@@ -44,6 +44,13 @@ struct RouteStep {
     NodeIndex to = kInvalidNode;
 };
 
+// A road as it runs on the map (road_paths.json, tools/map/road_paths.py): the points
+// from node a to node b, world units. The graph itself keeps the straight line.
+struct RoadPath {
+    std::string a, b;
+    std::vector<Vec2> points;
+};
+
 struct Route {
     std::vector<RouteStep> steps;
     double totalLength = 0.0;

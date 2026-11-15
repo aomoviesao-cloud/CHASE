@@ -1,4 +1,4 @@
-#include <algorithm>
+﻿#include <algorithm>
 #include <cstdio>
 #include <set>
 
@@ -14,10 +14,10 @@ namespace {
 
 // Test map (world units):
 //
-//   N1 (20000,20000) ─────────────── N2 (60000,20000)      safe northern detour
-//   │                                 │
-//   S (0,0) ── A (20000,0) ── B bridge (40000,0) ── C (60000,0) ── D (80000,0)
-//                              │
+//   N1 (20000,20000) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ N2 (60000,20000)      safe northern detour
+//   â”‚                                 â”‚
+//   S (0,0) â”€â”€ A (20000,0) â”€â”€ B bridge (40000,0) â”€â”€ C (60000,0) â”€â”€ D (80000,0)
+//                              â”‚
 //                         lair (40000,-10000)   raiders zone centred on B
 RoadGraph makeGraph() {
     RoadGraph g;
@@ -3795,8 +3795,10 @@ TEST(front_moves_during_an_assault_and_our_settlement_by_location) {
     const double enemy = sim.battle(*id)->enemy;
     CHECK(sim.battle3DLosses(*id, 0.0, enemy * 0.6));
     sim.advance(0.5);  // at once, not creeping
-    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({33000, 10000}))] == 0);  // our side of it
-    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({47000, 10000}))] == 1);  // still theirs
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({35500, 10000}))] == 0);  // our side of it
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({44500, 10000}))] == 1);  // still theirs
+    // raiders hold only round their camp, however far their sector reaches
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({48000, 10000}))] != 1);
     // A camp another mod gives us (You and What Army 2): ours only while it is on.
     Foothold camp;
     camp.id = "yawa2_1";
@@ -3817,6 +3819,15 @@ TEST(front_moves_during_an_assault_and_our_settlement_by_location) {
     CHECK(loadFootholds(R"({"footholds": [{"id": "c", "name": "Camp", "pos": [1, 2], "plugin": "YouAndWhatArmy2.esm", "enable": "0x0008A1"}]})",
                         read, rep));
     CHECK(read.size() == 1 && read[0].enable == 0x8A1 && !read[0].active);
+    // A road as it runs on the map (either way round), else the straight line.
+    std::vector<RoadPath> paths;
+    CHECK(loadRoadPaths(R"({"paths": [{"a": "j", "b": "home", "points": [[20000, 10000], [10000, 14000], [0, 10000]]}]})", paths, rep));
+    sim.setRoadPaths(paths);
+    const EdgeIndex homeRoad = g.edgesAt(g.find("home"))[0];  // home - j
+    const auto way = sim.edgePath(homeRoad);
+    CHECK(way.size() == 3 && way.front().x == 0.0 && way[1].y == 14000.0);
+    const auto straightWay = sim.edgePath(g.edgesAt(g.find("n"))[0]);
+    CHECK(straightWay.size() == 2);
 }
 
 // Only an army can ring us (raiders cannot); our men hold while the General is there,
