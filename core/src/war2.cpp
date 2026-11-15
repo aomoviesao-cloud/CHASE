@@ -494,7 +494,7 @@ std::string LogisticsSim::provinceOwnerName(int owner) const {
 bool LogisticsSim::friendlyNative(const std::string& faction) {
     static const char* const kFriendly[] = {"brotherhood", "railroad", "diamondcity", "goodneighbor", "settlers",
                                             "vault81",     "covenant", "atomcats",    "bunkerhill",   "minutemen",
-                                            "ironsides"};
+                                            "ironsides", "robots"};
     for (const char* f : kFriendly)
         if (sameId(faction, f)) return true;
     return false;

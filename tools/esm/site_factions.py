@@ -35,6 +35,7 @@ OVERRIDES = {
     'uss_constitution': 'ironsides',          # Ironsides and his robot crew (friendly)
     'uss_constitution_2': 'ironsides',
     'uss_constitution_2_2': 'ironsides',
+    'general_atomics_galleria': 'robots',     # the Galleria's shop robots, friendly unless the Director turns them
     'swan_s_pond': 'supermutants',            # Swan, the behemoth in the pond (not placed in the open)
     'museum_of_witchcraft': 'deathclaws',     # the deathclaw (not placed: an encounter); the Gunners are its dead
     # no source found and the count is a quest's few: left to nobody rather than guessed

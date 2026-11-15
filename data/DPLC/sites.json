@@ -109,7 +109,7 @@
     {"id": "freeway_pileup", "name": "Freeway Pileup", "pos": [13384, -33878], "z": 552, "role": "watch", "marker": "Fallout4.esm|0x16CA06", "kind": 19, "native": "raiders"},
     {"id": "garden_terrace", "name": "Garden Terrace", "pos": [24279, -4064], "z": 2438, "role": "watch", "marker": "Fallout4.esm|0x06F322", "kind": 54, "native": "raiders"},
     {"id": "general_atomics_factory", "name": "General Atomics Factory", "pos": [37859, -35456], "z": 696, "role": "factory", "marker": "Fallout4.esm|0x0F75E9", "kind": 33, "location": "Fallout4.esm|0x000428E2"},
-    {"id": "general_atomics_galleria", "name": "General Atomics Galleria", "pos": [6244, 82260], "z": 1706, "role": "depot", "marker": "Fallout4.esm|0x0EAE52", "kind": 9, "location": "Fallout4.esm|0x00039D8E"},
+    {"id": "general_atomics_galleria", "name": "General Atomics Galleria", "pos": [6244, 82260], "z": 1706, "role": "depot", "marker": "Fallout4.esm|0x0EAE52", "kind": 9, "location": "Fallout4.esm|0x00039D8E", "native": "robots"},
     {"id": "gibson_point_pier", "name": "Gibson Point Pier", "pos": [65373, 41444], "z": 913, "role": "depot", "marker": "Fallout4.esm|0x02BFC3", "kind": 38, "location": "Fallout4.esm|0x000D948F", "native": "mirelurks"},
     {"id": "goodneighbor", "name": "Goodneighbor", "pos": [20826, -11904], "z": 763, "role": "none", "marker": "Fallout4.esm|0x022628", "kind": 29, "native": "goodneighbor"},
     {"id": "gorski_cabin", "name": "Gorski Cabin", "pos": [-63735, 58183], "z": 5672, "role": "none", "marker": "Fallout4.esm|0x024F9D", "kind": 3, "location": "Fallout4.esm|0x00024FA9", "native": "ghouls"},

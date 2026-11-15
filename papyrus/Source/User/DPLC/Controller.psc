@@ -4811,8 +4811,8 @@ Function OpenWindow(int aiScreen)
     ; F4SE's object is there (clicks need it) goes to DPLC.log.
     float waited = 0.0
     while !WindowReady && waited < WINDOW_WAIT
-        Utility.WaitMenuMode(0.5)
-        waited += 0.5
+        Utility.WaitMenuMode(0.1)  ; 0.5 until 2026-11-15 (the window sat empty for it)
+        waited += 0.1
         if !WindowReady && UI.IsMenuOpen(WINDOW_MENU) && (UI.Get(WINDOW_MENU, "root1.alive") as bool)
             DPLC:Plugin.NoteDiagnostic("Command window up (asked), f4se seen: " + (UI.Get(WINDOW_MENU, "root1.f4seSeen") as bool))
             WindowReadyNow()
@@ -5255,7 +5255,8 @@ string MapActionKind = ""
 string MapActionTarget = ""
 
 Function RenderMap()
-    float sinceScan = Utility.GetCurrentRealTime() - LastMarkerScan
+    float renderStart = Utility.GetCurrentRealTime()
+    float sinceScan = renderStart - LastMarkerScan
     if sinceScan > 60.0 || sinceScan < 0.0
         ScanMapMarkers()  ; places found or lost since
     endif
@@ -5308,7 +5309,14 @@ Function RenderMap()
     args[12] = Rows(DPLC:Plugin.MapSites())  ; the game's places, with their Pip-Boy icons
     args[13] = Rows(DPLC:Plugin.MapLines())  ; march arrows, watch rings
     args[14] = Rows(DPLC:Plugin.MapDanger())  ; how dangerous each cell is: every road on the map coloured by it
+    float gathered = Utility.GetCurrentRealTime() - renderStart
     UI.Invoke(WINDOW_MENU, "root1.ShowMap", args)
+    ; where the time goes (seen 2026-11-15: slow to open, stutters): logged when slow
+    int showMs = UI.Get(WINDOW_MENU, "root1.mapShowMs") as int
+    int lightMs = UI.Get(WINDOW_MENU, "root1.mapLightMs") as int
+    if gathered >= 0.2 || showMs >= 200 || lightMs >= 40
+        DPLC:Plugin.NoteDiagnostic("War map timing: Papyrus " + ((gathered * 1000.0) as int) + " ms, window " + showMs + " ms (markers " + (UI.Get(WINDOW_MENU, "root1.mapMarksMs") as int) + ", full drawing " + (UI.Get(WINDOW_MENU, "root1.mapRedrawMs") as int) + "), slowest drawing while dragged " + lightMs + " ms")
+    endif
     ; how the page drew (numbers: seen in game 2026-11-14, strings made at run time in
     ; the window read back as None)
     int drawn = UI.Get(WINDOW_MENU, "root1.mapState") as int
