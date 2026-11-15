@@ -2215,6 +2215,12 @@ void SetSitesGone(std::monostate, std::int32_t a_start, std::vector<std::int32_t
     if (changed) rt.Sim().markProvincesStale();
 }
 
+void SetNativeGone(std::monostate, RE::BSFixedString a_native, bool a_gone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setNativeGone(a_native.c_str(), a_gone);
+}
+
 void SetSitesSeen(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_seen) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -3919,6 +3925,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapDanger);
     BIND(SettlementBattle);
     BIND(SetSitesGone);
+    BIND(SetNativeGone);
     BIND(FootholdCount);
     BIND(FootholdEnableIds);
     BIND(FootholdPlugin);

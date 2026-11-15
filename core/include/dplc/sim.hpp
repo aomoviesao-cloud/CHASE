@@ -609,6 +609,9 @@ public:
     // Our men who gave up while cut off: prisoners at an enemy sector (by index), freed
     // when we take it or it is left empty.
     double prisonersAt(int zone) const;
+    // A place's own people the game has done away with (Ironsides dead: the player sided
+    // with the scavengers): their places hold nothing. Runtime, sent after each load.
+    void setNativeGone(const std::string& native, bool gone);
     // Where the player is (the game layer, every tick): the General in a sector cut off
     // keeps its men going. Not saved.
     void setPlayerSpot(Vec2 p, bool outdoors) {
@@ -905,6 +908,7 @@ private:
     std::vector<std::pair<std::string, double>> prisoners_;  // enemy zone id -> our men held there
     std::vector<Foothold> footholds_;  // from footholds.json; active from the game (not saved)
     std::vector<RoadPath> roadPaths_;  // from road_paths.json (not saved)
+    std::vector<std::string> nativesGone_;  // setNativeGone (not saved)
     Vec2 playerSpot_;
     bool playerOutdoors_ = false;
     GameHours nextRingOrder_ = 0.0;  // the front commander's answer to a ring (not saved)

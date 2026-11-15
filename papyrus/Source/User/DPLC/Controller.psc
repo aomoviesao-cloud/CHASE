@@ -255,6 +255,9 @@ Function ScanMapMarkersNow()
         endif
     endwhile
     ScanFootholds()
+    ; Ironsides (IronsidesREF) dead: the player sided with the scavengers, his crew is gone
+    Actor ironsides = Game.GetFormFromFile(0x099601, "Fallout4.esm") as Actor
+    DPLC:Plugin.SetNativeGone("ironsides", ironsides && ironsides.IsDead())
     ScanningMarkers = false
 EndFunction
 

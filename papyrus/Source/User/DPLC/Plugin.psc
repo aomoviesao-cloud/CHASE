@@ -204,6 +204,7 @@ Function SetSitesSeen(int aiStart, int[] aiSeen) global native  ; 1 the Pip-Boy 
 int[] Function SiteLocationIds(int aiStart) global native  ; Location form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
 Function SetSitesCleared(int aiStart, int[] aiCleared) global native  ; 1 the game has cleared its Location
 Function SetSitesGone(int aiStart, int[] aiGone) global native  ; 1 its map marker is off (moved on, destroyed): no ground
+Function SetNativeGone(string asNative, bool abGone) global native  ; a place's people done away with (Ironsides dead): their places hold nothing
 int Function FootholdCount() global native  ; camps another mod gives the Minutemen (footholds.json)
 int[] Function FootholdEnableIds(int aiStart) global native  ; their enable markers' form IDs in their plugin (100 at most)
 string Function FootholdPlugin(int aiIndex) global native

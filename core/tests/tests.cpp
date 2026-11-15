@@ -3897,6 +3897,14 @@ TEST(fighters_count_by_strength_and_gone_places_hold_nothing) {
     raiders.markProvincesStale();
     raiders.ensureProvinces();
     CHECK(raiders.provinces()[at] != LogisticsSim::kNativeBase);
+    // the ship is there again, but its crew is dead (the player sided with the scavengers)
+    raiders.sites()[0].gone = false;
+    raiders.setNativeGone("ironsides", true);
+    raiders.ensureProvinces();
+    CHECK(raiders.provinces()[at] != LogisticsSim::kNativeBase);
+    raiders.setNativeGone("ironsides", false);
+    raiders.ensureProvinces();
+    CHECK(raiders.provinces()[at] == LogisticsSim::kNativeBase);
 }
 
 // Only an army can ring us (raiders cannot); our men hold while the General is there,

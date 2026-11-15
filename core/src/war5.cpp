@@ -128,6 +128,16 @@ std::vector<Vec2> LogisticsSim::edgePath(EdgeIndex e) const {
     return {graph_.node(ed.a).pos, graph_.node(ed.b).pos};
 }
 
+void LogisticsSim::setNativeGone(const std::string& native, bool gone) {
+    const auto it = std::find_if(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, native); });
+    if (gone == (it != nativesGone_.end())) return;
+    if (gone)
+        nativesGone_.push_back(native);
+    else
+        nativesGone_.erase(it);
+    markProvincesStale();
+}
+
 bool LogisticsSim::footholdNear(Vec2 p, double reach) const {
     for (const auto& f : footholds_)
         if (f.active && distance(f.pos, p) <= reach) return true;

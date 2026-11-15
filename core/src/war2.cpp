@@ -643,7 +643,8 @@ void LogisticsSim::stepProvinces(double dt) {
             const auto& z = zones[static_cast<std::size_t>(zi)];
             siteHolder[s] = z.playerHeld ? 0 : (z.vacant || z.activity <= 0.0) ? -1 : static_cast<std::int16_t>(1 + zi);
             if (siteHolder[s] > 0 && rabble(z)) siteLocal[s] = ownReach(site, balance_.rabbleReach);  // raiders hold their camp, not the land
-        } else if (s < siteNative_.size() && siteNative_[s] >= 0) {
+        } else if (s < siteNative_.size() && siteNative_[s] >= 0 &&
+                   std::none_of(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, site.native); })) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
             siteLocal[s] = ownReach(site, balance_.nativeReach);
         }
