@@ -15,6 +15,7 @@ add_library(dplc_core STATIC
     src/war2.cpp
     src/war3.cpp
     src/war4.cpp
+    src/war5.cpp
 )
 target_compile_features(dplc_core PUBLIC cxx_std_20)
 target_include_directories(dplc_core

@@ -117,6 +117,8 @@ int EVENT_ENEMY_RELIEF = 41 Const     ; relief armies, feints (2026-11-11)
 int EVENT_FEINT_REVEALED = 42 Const
 int EVENT_SITE_GREW = 43 Const        ; sites (2026-11-12)
 int EVENT_SITE_LOST = 44 Const
+int EVENT_SITE_TAKEN = 45 Const       ; empty places taken, encirclement (2026-11-15)
+int EVENT_ENCIRCLEMENT = 46 Const
 
 int WAR_SECTOR_ALIAS = 11 Const  ; location alias the attack menu prints
 int OCCUPIED_ALIAS = 12 Const          ; ref collection: workshops of occupied settlements
@@ -484,6 +486,8 @@ Function ProcessEvents()
             OnPostEvent(i, type)
         elseif type == EVENT_ZONE_REINFESTED
             Debug.Notification(DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i)) + ": the " + DPLC:Plugin.EventFaction(i) + " are back.")
+        elseif type == EVENT_SITE_TAKEN || type == EVENT_ENCIRCLEMENT
+            Debug.Notification(DPLC:Plugin.EventNote(i))
         elseif type >= EVENT_SOLDIER_PROMOTED && type <= EVENT_SITE_LOST
             OnWar2Event(i, type)
         elseif type == EVENT_MARCH_ARRIVED
@@ -5236,7 +5240,7 @@ Function RenderMap()
     b.Add("O|Y|Orders")
     b.Add("B|Select|Battles")
     b.Add("Tab|B|Close")
-    Var[] args = new Var[13]
+    Var[] args = new Var[14]
     args[0] = "C.H.A.S.E. War Map"
     args[1] = info
     args[2] = Rows(DPLC:Plugin.MapData(0))
@@ -5251,6 +5255,7 @@ Function RenderMap()
     string[] provinces = DPLC:Plugin.MapProvinces()
     args[11] = Rows(provinces)
     args[12] = Rows(DPLC:Plugin.MapSites())  ; the game's places, with their Pip-Boy icons
+    args[13] = Rows(DPLC:Plugin.MapLines())  ; roads by safety, march arrows, watch rings
     UI.Invoke(WINDOW_MENU, "root1.ShowMap", args)
     ; how the page drew (numbers: seen in game 2026-11-14, strings made at run time in
     ; the window read back as None)

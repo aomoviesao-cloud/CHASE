@@ -622,6 +622,11 @@ void LogisticsSim::stepProvinces(double dt) {
         } else if (s < siteNative_.size() && siteNative_[s] >= 0) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
         }
+        // an empty place someone took since (war5.cpp)
+        if (siteHolder[s] == -1 && s < siteHold_.size() && !siteHold_[s].takenBy.empty()) {
+            const int code = ownerCode(siteHold_[s].takenBy);
+            if (code >= 0) siteHolder[s] = static_cast<std::int16_t>(code);
+        }
     }
     // Who should hold each cell now: a sector we hold covering it, else its site's
     // holder (all the land, as the sites cover it), else the strongest enemy sector

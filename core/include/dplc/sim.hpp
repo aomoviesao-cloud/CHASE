@@ -180,6 +180,9 @@ enum class EventType : std::uint8_t {
     // 2026-11-12 (save v20, war4.cpp)
     SiteGrew,             // a site reached a new stage: note, round = stage, flag = ours, faction
     SiteLost,             // a developed site changed hands: note, flag = it was ours
+    // 2026-11-15 (save v23, war5.cpp)
+    SiteTaken,            // an empty place was taken: note, faction, flag = by us
+    Encirclement,         // a sector cut off, freed, given up or broken out: zone, note, flag = ours
 };
 
 // Ranks: notable soldiers rise by surviving and winning.
@@ -559,6 +562,31 @@ public:
     // Friendly or neutral people (the Brotherhood, Diamond City, settlers...): they hold
     // their places on the map but are no enemy of ours.
     static bool friendlyNative(const std::string& faction);
+
+    // ----- influence, supply roads, encirclement (war5.cpp, save v23) -----
+    // Influence per cell (owner codes as provinces(), -1 none): the War Map's pale layer
+    // under the held ground. Worked out again at most once a game hour.
+    const std::vector<std::int16_t>& influence();
+    // A road as the War Map shows it: 0 ours (our influence, quiet), 1..3 dangerous
+    // (by its Threat Index), -1 nothing to show. influence() first.
+    int roadState(EdgeIndex e) const;
+    // Days a sector has been cut off by roads (0: it is not).
+    double encircledDays(int zone) const;
+    // Who took an empty place (Site index): "", "minutemen" or a faction.
+    std::string siteTakenBy(std::size_t site) const;
+    // March arrows: our armies along the road still ahead; enemy relief armies and
+    // attacks on us only when known (seen on the way, or intel on where they come from).
+    struct MapArrow {
+        int owner = 0;  // as provinces(): 0 us, 1 + zone index
+        double men = 0.0;
+        std::vector<Vec2> path;
+    };
+    std::vector<MapArrow> mapArrows() const;
+    // Where our manned posts watch: centre and Balance::intelRange.
+    std::vector<std::pair<Vec2, double>> intelRings() const;
+    // The owner code of a faction name: 0 us, 1 + a zone of it, kNativeBase + k, -1 none.
+    int ownerCode(const std::string& faction) const;
+
     double recruitBonus() const { return recruitBonus_; }
     // Institute synths: a separate pool, produced at Balance::synthPerDay once the
     // player is the Institute's Director.
@@ -767,7 +795,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 22;  // 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 23;  // 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -840,6 +868,26 @@ private:
     void saveV22(ByteWriter& w) const;  // no man's land
     bool loadV22(ByteReader& r);
     std::vector<std::string> peaceful_;  // runtime: factions not set against the player
+    // war5.cpp
+    void saveV23(ByteWriter& w) const;
+    bool loadV23(ByteReader& r);
+    void resetV23();
+    void stepV23(double dt);           // empty places taken, encirclement
+    void computeInfluence();
+    void checkEncirclement();
+    bool siteEmpty(std::size_t s) const;  // nobody holds it (cleared, or its sector empty)
+    bool cutOff(int zone) const { return encircledDays(zone) > 0.0; }
+    std::vector<std::int16_t> influence_;   // not saved
+    GameHours influenceAt_ = -1e18;         // not saved
+    struct SiteHold {
+        GameHours emptySince = -1.0;
+        std::string takenBy;
+    };
+    std::vector<SiteHold> siteHold_;         // per site (saved by id)
+    std::vector<GameHours> encircledSince_;  // per zone, -1 not (saved by id)
+    std::vector<char> brokeOut_;             // per zone: broke out once while cut off (not saved)
+    GameHours nextEncircleCheck_ = 0.0;      // not saved
+    GameHours nextRetakeCheck_ = 0.0;        // not saved
     void resetV20();
     void stepSites(double dt);
     void battleStartedV20(Battle& b);      // a base nearby steadies the men

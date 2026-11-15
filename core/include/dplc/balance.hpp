@@ -261,6 +261,31 @@ struct Balance {
     // a site goes with the sector (or our settlement) nearest it for its size.
     int provinceSide = 96;
     double provinceSiteReach = 15000.0;
+    // Influence (war5.cpp; the War Map's pale layer, display only): every cell goes to
+    // the side strongest nearby. A source has these points at its place and loses one
+    // per influenceStep world units along the roads (influenceStep / influenceOffRoad
+    // off them). Sectors: x their strength, at most x1.5. An idle post: half.
+    double influenceSettlement = 10.0;
+    double influencePost = 7.0;
+    double influenceSector = 8.0;
+    double influenceNative = 4.0;
+    double influenceStep = 2500.0;
+    double influenceOffRoad = 1.5;
+    // Empty places: a place nobody holds (cleared in the game, or its sector empty)
+    // stays nobody's for siteRetakeDays, then the side with influence there takes it
+    // (ours first when ours is there at all; friends take nothing).
+    double siteRetakeDays = 3.0;
+    // Encirclement by roads: every road from a sector to its faction's other sectors
+    // (ours: to our settlements) crosses the other side's held ground or posts. No help
+    // comes in; it loses encircleLossPerDay of its strength a day (creatures do not
+    // starve); after encircleSurrenderDays it may give up (encircleSurrenderPerDay a
+    // day) or break out (encircleBreakoutPerDay: half its men reach their nearest
+    // sector, the place is left empty).
+    double encircleLossPerDay = 0.05;
+    double encircleSurrenderDays = 3.0;
+    double encircleSurrenderPerDay = 0.2;
+    double encircleBreakoutPerDay = 0.1;
+    double intelRange = 8000.0;  // how far a post of ours watches (the ring on the map)
     // Front commander: one order every frontOrderHours at most, with frontShare of
     // the reserve; automatic garrisons keep garrisonFront per frontline sector.
     double frontOrderHours = 12.0;

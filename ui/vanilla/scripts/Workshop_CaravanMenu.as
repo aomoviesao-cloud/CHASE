@@ -755,6 +755,9 @@ package
       private static const MAP_BRIGHT:Number = 1.6;    // the grey picture
       private static const MAP_HUE:Number = 0.3;       // how much HUD colour it takes
       private static const FILL_ALPHA:Number = 0.5;    // the coloured ground over the picture
+      private static const PALE_ALPHA:Number = 0.2;    // ground only under a side's influence
+      private static const ROAD_OURS:uint = 0x4A9BFF;  // supply roads: ours, quiet
+      private static const ROAD_DANGER:uint = 0xE8443A;  // dangerous, dashed
       private static const SMOOTH:int = 3;           // corner cutting passes on province borders
       private static const MAX_SCALE:Number = 2.5;
       // flat map colours (without the picture), each mixed with some of the HUD colour
@@ -850,6 +853,11 @@ package
       private var provMin:Point = new Point();
       private var provMax:Point = new Point();
       private var provLab:Array = [];    // faction index per cell, -1 nobody
+      private var provInfl:Array = [];   // nobody's cells: whose influence (faction index), -1 none
+      private var lineRoads:Array = [];  // MapLines: roads by safety {a, b (texture points), s}
+      private var lineArrows:Array = []; // march arrows {colour, men, p (texture points)}
+      private var lineRings:Array = [];  // watch rings {c (texture point), r (texture units)}
+      private var linesKey:String = "";
       private var provItem:Array = [];   // sector (MapData(0) index) per cell, -1 none
       private var factions:Array = [];
       private var regions:Array = [];    // {colour, cycles: [{p, b}]}
@@ -1118,7 +1126,7 @@ package
          }
       }
 
-      public function ShowMap(param1:String, param2:String, param3:Array, param4:Array, param5:Array, param6:Array, param7:Array, param8:Array, param9:Number, param10:Number, param11:String, param12:Array = null, param13:Array = null) : void
+      public function ShowMap(param1:String, param2:String, param3:Array, param4:Array, param5:Array, param6:Array, param7:Array, param8:Array, param9:Number, param10:Number, param11:String, param12:Array = null, param13:Array = null, param14:Array = null) : void
       {
          this.shownOnce = true;
          var first:Boolean = !this.mapMode;
@@ -1153,6 +1161,7 @@ package
             this.MapCentre();
          }
          this.BuildSites(param13);
+         this.ParseLines(param14);
          this.DrawMarks();
          this.DrawKey();
          this.Redraw();
@@ -1201,6 +1210,63 @@ package
          return b;
       }
 
+      // ---- what moves: roads by safety, march arrows, watch rings (MapLines; entries
+      // joined by ';', 30 a string, as the places)
+
+      private function ParseLines(param1:Array) : void
+      {
+         var parts:Array = [];
+         var k:int = 0;
+         while (param1 != null && k < param1.length)
+         {
+            parts.push(Str(param1[k]));
+            k++;
+         }
+         var key:String = parts.join(";");
+         if (key == this.linesKey)
+         {
+            return;
+         }
+         this.linesKey = key;
+         this.lineRoads = [];
+         this.lineArrows = [];
+         this.lineRings = [];
+         var items:Array = key.length > 0 ? key.split(";") : [];
+         var i:int = 0;
+         while (i < items.length)
+         {
+            var f:Array = String(items[i]).split("|");
+            i++;
+            if (f[0] == "r" && f.length >= 6)
+            {
+               this.lineRoads.push({"a": this.W2T(Number(f[1]), Number(f[2])), "b": this.W2T(Number(f[3]), Number(f[4])), "s": int(f[5])});
+            }
+            else if (f[0] == "a" && f.length >= 4)
+            {
+               var xy:Array = String(f[3]).split(",");
+               var p:Array = [];
+               var n:int = 0;
+               while (n + 1 < xy.length)
+               {
+                  p.push(this.W2T(Number(xy[n]), Number(xy[n + 1])));
+                  n += 2;
+               }
+               var name:String = String(f[1]);
+               var colour:uint = COLOURS.hasOwnProperty(name) ? uint(COLOURS[name]) : 0xFFFFFF;
+               if (p.length >= 2)
+               {
+                  this.lineArrows.push({"colour": colour, "men": Number(f[2]), "p": p});
+               }
+            }
+            else if (f[0] == "c" && f.length >= 4)
+            {
+               var c:Point = this.W2T(Number(f[1]), Number(f[2]));
+               var edge:Point = this.W2T(Number(f[1]) + Number(f[3]), Number(f[2]));
+               this.lineRings.push({"c": c, "r": Math.abs(edge.x - c.x)});
+            }
+         }
+      }
+
       // ---- provinces: the grid from Papyrus, outlined and rounded once per change
 
       private function ParseProvinces(param1:Array) : Boolean
@@ -1238,6 +1304,7 @@ package
          this.provLab = [];
          this.provItem = [];
          this.provSite = [];
+         this.provInfl = [];
          this.factions = [];
          this.regions = [];
          this.borders = [];
@@ -1270,12 +1337,14 @@ package
                   this.provLab.push(-1);
                   this.provItem.push(-1);
                   this.provSite.push(-1);
+                  this.provInfl.push(-1);
                }
                else
                {
                   this.provLab.push(int(parts[0]));
                   this.provItem.push(int(parts[1]));
                   this.provSite.push(parts.length > 2 ? int(parts[2]) : -1);
+                  this.provInfl.push(parts.length > 3 ? int(parts[3]) : -1);  // nobody's, under their influence
                }
                x++;
             }
@@ -1287,7 +1356,9 @@ package
          var k:int = 0;
          while (k < comb.length)
          {
-            comb[k] = (int(this.provLab[k]) + 1) * PLACE_SPAN + int(this.provSite[k]) + 1;
+            // influence is a side of its own (PALE + faction): drawn pale under the held ground
+            var cside:int = int(this.provLab[k]) >= 0 ? int(this.provLab[k]) : int(this.provInfl[k]) >= 0 ? PALE + int(this.provInfl[k]) : -1;
+            comb[k] = (cside + 1) * PLACE_SPAN + int(this.provSite[k]) + 1;
             k++;
          }
          var chains:Array = this.Chains(comb);
@@ -1301,20 +1372,22 @@ package
             var ch:Object = chains[c];
             var fa:int = SideOf(ch.a);
             var fb:int = SideOf(ch.b);
+            var ha:int = fa >= PALE ? -1 : fa;  // held ground only (influence holds nothing)
+            var hb:int = fb >= PALE ? -1 : fb;
             var kind:int;
-            if (fa == fb)
+            if (fa == fb || (ha < 0 && hb < 0))
             {
-               kind = 3;  // two places of one side (or of nobody's ground)
+               kind = 3;  // two places of one side, of nobody's ground, or influence (soft)
             }
             else
             {
                // the front between us and an enemy, a thin line between enemies, the
-               // outline of held ground against nobody's
-               kind = (fa == 0 && fb > 0) || (fb == 0 && fa > 0) ? 2 : fa >= 0 && fb >= 0 ? 0 : 1;
+               // outline of held ground against nobody's (or mere influence)
+               kind = (ha == 0 && hb > 0) || (hb == 0 && ha > 0) ? 2 : ha >= 0 && hb >= 0 ? 0 : 1;
             }
             if (kind != 3 || (ch.a % PLACE_SPAN > 0 && ch.b % PLACE_SPAN > 0))
             {
-               this.borders.push({"p": ch.p, "b": Box(ch.p), "kind": kind, "colour": this.FactionColour(fa >= 0 ? fa : fb), "closed": ch.closed});
+               this.borders.push({"p": ch.p, "b": Box(ch.p), "kind": kind, "colour": this.FactionColour(ha >= 0 ? ha : hb), "closed": ch.closed});
             }
             var la:String = "L" + ch.a;
             var lb:String = "L" + ch.b;
@@ -1392,7 +1465,8 @@ package
                }
                else if (r == biggest || this.IsOuter(ring, area, comb, label))
                {
-                  this.regions.push({"colour": this.FactionColour(who), "faction": who, "p": ring, "b": rb, "area": bw * bh});
+                  var base:int = who >= PALE ? who - PALE : who;
+                  this.regions.push({"colour": this.FactionColour(base), "faction": base, "pale": who >= PALE, "p": ring, "b": rb, "area": bw * bh});
                   drawn++;
                }
                else
@@ -1430,6 +1504,7 @@ package
       }
 
       private static const PLACE_SPAN:int = 1024;  // labels: (side + 1) * PLACE_SPAN + place + 1
+      private static const PALE:int = 64;          // side PALE + f: nobody's ground under f's influence
       public var mapStatTiny:int = 0;
 
       // An array copied element by element (concat misbehaves in the game's Scaleform).
@@ -1544,7 +1619,8 @@ package
                var a:Point = this.W2T(this.provMin.x + x0 * cw, this.provMin.y + y * ch);
                var b:Point = this.W2T(this.provMin.x + x * cw, this.provMin.y + (y + 1) * ch);
                var p:Array = [a.x, a.y, b.x, a.y, b.x, b.y, a.x, b.y];
-               this.regions.push({"colour": this.FactionColour(param3), "faction": param3, "p": p, "b": Box(p),
+               var base:int = param3 >= PALE ? param3 - PALE : param3;
+               this.regions.push({"colour": this.FactionColour(base), "faction": base, "pale": param3 >= PALE, "p": p, "b": Box(p),
                                   "area": Math.abs((b.x - a.x) * (b.y - a.y))});
                this.mapStrips++;
             }
@@ -2158,8 +2234,9 @@ package
          {
             var reg:Object = this.regions[r];
             var vp:Array = this.ViewPoly(reg.p, reg.b);
-            FillShape(this.mapFills.getChildAt(r) as Shape, vp != null ? [vp] : [], solid ? Mix(land, uint(reg.colour), FILL_ALPHA) : uint(reg.colour),
-                      solid ? 1 : FILL_ALPHA, null, null);
+            var fa:Number = reg.pale ? PALE_ALPHA : FILL_ALPHA;  // influence only: pale
+            FillShape(this.mapFills.getChildAt(r) as Shape, vp != null ? [vp] : [], solid ? Mix(land, uint(reg.colour), fa) : uint(reg.colour),
+                      solid ? 1 : fa, null, null);
             r++;
          }
          // the land's shading over the colours (not while dragged: it is drawn again after)
@@ -2259,17 +2336,74 @@ package
       {
          var g:Graphics = this.mapLines.graphics;
          g.clear();
-         var road:Array = this.layers[3];
+         // the roads by safety: ours solid blue, dangerous red dashes (bolder the worse)
          var i:int = 0;
+         while (i < this.lineRoads.length)
+         {
+            var rd:Object = this.lineRoads[i];
+            var ra:Point = this.ToView(rd.a);
+            var rb:Point = this.ToView(rd.b);
+            if (int(rd.s) == 0)
+            {
+               g.lineStyle(2.5, ROAD_OURS, 0.85, false, "none");
+               var seg:Array = ClipSeg(ra.x, ra.y, rb.x, rb.y);
+               if (seg != null)
+               {
+                  g.moveTo(seg[0], seg[1]);
+                  g.lineTo(seg[2], seg[3]);
+               }
+            }
+            else
+            {
+               g.lineStyle(1 + int(rd.s) * 0.7, ROAD_DANGER, 0.55 + int(rd.s) * 0.12, false, "none");
+               this.DashedLine(g, ra.x, ra.y, rb.x, rb.y, 12);
+            }
+            i++;
+         }
+         // how far our posts watch: a faint dashed ring
+         g.lineStyle(1, this.hud, 0.4, false, "none");
+         i = 0;
+         while (i < this.lineRings.length)
+         {
+            var rc:Point = this.ToView(this.lineRings[i].c);
+            var rr:Number = Number(this.lineRings[i].r) * this.mapScale;
+            var q:int = 0;
+            while (q < 48)
+            {
+               var a0:Number = q / 48 * Math.PI * 2;
+               var a1:Number = (q + 0.6) / 48 * Math.PI * 2;
+               var rs:Array = ClipSeg(rc.x + Math.cos(a0) * rr, rc.y + Math.sin(a0) * rr, rc.x + Math.cos(a1) * rr, rc.y + Math.sin(a1) * rr);
+               if (rs != null)
+               {
+                  g.moveTo(rs[0], rs[1]);
+                  g.lineTo(rs[2], rs[3]);
+               }
+               q++;
+            }
+            i++;
+         }
+         // convoys: a dashed line to where they go (armies are arrows, below)
+         var road:Array = this.layers[3];
+         i = 0;
          while (i < road.length)
          {
             var row:Array = road[i];
-            var army:Boolean = int(row[6]) == 1;
+            i++;
+            if (int(row[6]) == 1 && this.lineArrows.length > 0)
+            {
+               continue;
+            }
             var from:Point = this.ToView(this.W2T(Number(row[1]), Number(row[2])));
             var to:Point = this.ToView(this.W2T(Number(row[3]), Number(row[4])));
-            g.lineStyle(army ? 2 : 1.5, 0xFFFFFF, army ? 0.95 : 0.6, false, "none");
-            this.DashedLine(g, from.x, from.y, to.x, to.y, army ? 9 : 14);
+            g.lineStyle(1.5, 0xFFFFFF, 0.6, false, "none");
+            this.DashedLine(g, from.x, from.y, to.x, to.y, 14);
             this.Ring(g, to.x, to.y, 4);
+         }
+         // march arrows along the road ahead, as wide as the army is big
+         i = 0;
+         while (i < this.lineArrows.length)
+         {
+            this.Arrow(g, this.lineArrows[i]);
             i++;
          }
          if (this.selBorders.length > 0)
@@ -2288,6 +2422,66 @@ package
                this.StrokeLine(g, this.selBorders[k].p, this.selBorders[k].b, this.selBorders[k].closed);
                k++;
             }
+         }
+      }
+
+      // A march arrow: a dark edge, the side's colour, a head at the end (two strokes:
+      // no fill, see FillPaths).
+      private function Arrow(param1:Graphics, param2:Object) : void
+      {
+         var p:Array = param2.p;
+         var w:Number = Math.max(2, Math.min(9, 2 + Number(param2.men) / 8));
+         var v:Array = [];
+         var k:int = 0;
+         while (k < p.length)
+         {
+            v.push(this.ToView(p[k]));
+            k++;
+         }
+         var pass:int = 0;
+         while (pass < 2)
+         {
+            param1.lineStyle(pass == 0 ? w + 3 : w, pass == 0 ? 0 : uint(param2.colour), pass == 0 ? 0.55 : 0.95, false, "none");
+            k = 1;
+            while (k < v.length)
+            {
+               var seg:Array = ClipSeg(v[k - 1].x, v[k - 1].y, v[k].x, v[k].y);
+               if (seg != null)
+               {
+                  param1.moveTo(seg[0], seg[1]);
+                  param1.lineTo(seg[2], seg[3]);
+               }
+               k++;
+            }
+            // the head, along the last piece long enough to point
+            var tip:Point = v[v.length - 1];
+            var back:int = v.length - 2;
+            while (back > 0 && Point.distance(v[back], tip) < 4)
+            {
+               back--;
+            }
+            var dx:Number = tip.x - v[back].x;
+            var dy:Number = tip.y - v[back].y;
+            var len:Number = Math.sqrt(dx * dx + dy * dy);
+            if (len > 0.5)
+            {
+               var h:Number = 6 + w * 1.5;
+               var ux:Number = dx / len;
+               var uy:Number = dy / len;
+               var l:Array = ClipSeg(tip.x, tip.y, tip.x - ux * h - uy * h * 0.6, tip.y - uy * h + ux * h * 0.6);
+               var r:Array = ClipSeg(tip.x, tip.y, tip.x - ux * h + uy * h * 0.6, tip.y - uy * h - ux * h * 0.6);
+               if (l != null)
+               {
+                  param1.moveTo(l[0], l[1]);
+                  param1.lineTo(l[2], l[3]);
+               }
+               if (r != null)
+               {
+                  param1.moveTo(r[0], r[1]);
+                  param1.lineTo(r[2], r[3]);
+               }
+            }
+            pass++;
          }
       }
 
@@ -2640,8 +2834,19 @@ package
             hasFront = this.borders[b].kind == 2;
             b++;
          }
+         var hasPale:Boolean = false;
+         r = 0;
+         while (r < this.regions.length && !hasPale)
+         {
+            hasPale = this.regions[r].pale == true;
+            r++;
+         }
+         var extra:Array = [];  // rows after the sides
+         if (hasFront) extra.push("front");
+         if (hasPale) extra.push("pale");
+         if (this.lineRoads.length > 0) extra.push("roads");
          var lineH:Number = 20;
-         var count:int = rows.length + (hasFront ? 1 : 0);
+         var count:int = rows.length + extra.length;
          // two columns past ten rows (the Commonwealth's own people make many sides)
          var colW:Number = 190;
          var cols:int = count > 10 ? 2 : 1;
@@ -2664,12 +2869,30 @@ package
                FillPaths(g, [[x0 + 8, y + 3, x0 + 22, y + 3, x0 + 22, y + 17, x0 + 8, y + 17]], this.FactionColour(f), FILL_ALPHA + 0.2, null, null);
                label = this.FactionName(f);
             }
-            else
+            else if (extra[i - rows.length] == "front")
             {
                g.lineStyle(2.5, this.hud, 1, false, "none");
                g.moveTo(x0 + 8, y + 10);
                g.lineTo(x0 + 22, y + 10);
                label = "The front";
+            }
+            else if (extra[i - rows.length] == "pale")
+            {
+               g.lineStyle(1, this.hud, 0.5, false, "none");
+               FillPaths(g, [[x0 + 8, y + 3, x0 + 22, y + 3, x0 + 22, y + 17, x0 + 8, y + 17]], this.hud, PALE_ALPHA, null, null);
+               label = "Pale: influence only";
+            }
+            else
+            {
+               g.lineStyle(2.5, ROAD_OURS, 1, false, "none");
+               g.moveTo(x0 + 6, y + 6);
+               g.lineTo(x0 + 24, y + 6);
+               g.lineStyle(2, ROAD_DANGER, 1, false, "none");
+               g.moveTo(x0 + 6, y + 14);
+               g.lineTo(x0 + 12, y + 14);
+               g.moveTo(x0 + 17, y + 14);
+               g.lineTo(x0 + 24, y + 14);
+               label = "Our roads / dangerous";
             }
             var t:TextField = this.MakeText(x0 + 30, y - 1, colW - 34, 22, false, 14);
             t.textColor = this.hud;

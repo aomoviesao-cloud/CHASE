@@ -4,6 +4,7 @@
 //   dplc_cli <data-dir> <from> <to> [hours]     also send a test convoy and simulate
 //   dplc_cli <data-dir> --set <node> <tier> [building] > set.svg   draw a checkpoint set
 
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -186,6 +187,14 @@ int main(int argc, char** argv) {
         sim.threat().rebuild();
         sim.sites() = sites;
         sim.ensureProvinces();
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto& infl = sim.influence();
+        const auto t1 = std::chrono::steady_clock::now();
+        sim.advance(1.0);  // one encirclement check
+        const auto t2 = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "influence %.1f ms, one hour (encirclement) %.1f ms\n",
+                     std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                     std::chrono::duration<double, std::milli>(t2 - t1).count());
         const auto& cells = sim.provinces();
         const auto& cs = sim.provinceSites();
         const int side = sim.provinceSide();
@@ -204,8 +213,13 @@ int main(int argc, char** argv) {
                 const int o = cells[c];
                 const int s = c < cs.size() ? cs[c] : -1;
                 if (x > 0) row += ' ';
-                if (o < 0) {
-                    row += s < 0 ? std::string("-") : "-1.-1." + std::to_string(s);
+                if (o < 0) {  // nobody's: whose influence it is under, if anyone's
+                    const int in = c < infl.size() ? infl[c] : -1;
+                    const int inf = in < 0 ? -1 : in == 0 ? 0 : fi(sim.provinceOwnerName(in));
+                    if (s < 0 && inf < 0)
+                        row += "-";
+                    else
+                        row += "-1.-1." + std::to_string(s) + (inf >= 0 ? "." + std::to_string(inf) : std::string());
                     continue;
                 }
                 const bool sector = o > 0 && o < LogisticsSim::kNativeBase;

@@ -1830,8 +1830,9 @@ std::vector<MapItem> MapItems(Runtime& rt, int a_kind) {
             bool fighting = false;
             for (const auto& b : sim.battles()) fighting |= b.zone == zi && b.outcome == BattleOutcome::Ongoing;
             const bool front = sim.isFrontline(zi);
+            const double cut = sim.encircledDays(zi);
             const int flags = (z.playerHeld ? 1 : 0) | (z.vacant ? 2 : 0) | (z.underAttack ? 4 : 0) | (front ? 8 : 0) |
-                              (z.suppression > 0.0 ? 16 : 0) | (z.sweepPending ? 32 : 0) | (fighting ? 64 : 0);
+                              (z.suppression > 0.0 ? 16 : 0) | (z.sweepPending ? 32 : 0) | (fighting ? 64 : 0) | (cut > 0.0 ? 128 : 0);
             const double strength = z.strength * z.modifier * z.activity * (1.0 - z.suppression);
             const std::string name = sim.zoneName(zi);
             MapItem it;
@@ -1848,6 +1849,9 @@ std::vector<MapItem> MapItems(Runtime& rt, int a_kind) {
                 it.action = "assault|" + z.id;
             }
             if (front) it.info += "Front: yes\n";
+            if (cut > 0.0)
+                it.info += std::string(z.playerHeld ? "Cut off: no road home is ours" : "Cut off: no help can reach them") + " (day " +
+                           std::to_string(static_cast<int>(cut) + 1) + ")\n";
             if (z.underAttack) it.info += "Under attack!\n";
             if (fighting && !z.underAttack) it.info += "Battle: under way\n";
             if (z.suppression > 0.0) it.info += "Raided: weakened for now\n";
@@ -1972,13 +1976,15 @@ std::vector<RE::BSFixedString> MapAction(std::monostate, std::int32_t a_kind, st
 //   [2 + row] one token per cell, west to east, space separated: "faction.item.site"
 //       (faction index in [1], item = the sector's index in MapData(0), site = the
 //       place whose ground it is, as MapSites lists them, -1 none), "-" nobody and no
-//       place ("-1.-1.site" nobody's, a place's ground)
+//       place ("-1.-1.site" nobody's, a place's ground; "-1.-1.site.f" nobody's under
+//       the influence of faction f, drawn pale)
 std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     std::vector<RE::BSFixedString> out;
     if (!rt.Loaded()) return out;
     rt.Sim().ensureProvinces();
+    const std::vector<std::int16_t> infl = rt.Sim().influence();
     const auto& sim = rt.Sim();
     const auto& cells = sim.provinces();
     const int side = sim.provinceSide();
@@ -2017,8 +2023,14 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
             int site = -1;
             if (cell < cellSites.size() && cellSites[cell] >= 0 && static_cast<std::size_t>(cellSites[cell]) < siteItem.size())
                 site = siteItem[static_cast<std::size_t>(cellSites[cell])];
-            if (owner < 0) {
-                row += site < 0 ? std::string("-") : "-1.-1." + std::to_string(site);  // nobody's, a place's ground
+            if (owner < 0) {  // nobody's: a place's ground, and whose influence it is under
+                const int in = cell < infl.size() ? infl[cell] : -1;
+                const std::string who = in > 0 ? sim.provinceOwnerName(in) : std::string();
+                const int inf = in == 0 ? 0 : who.empty() ? -1 : factionIndex(who);
+                if (site < 0 && inf < 0)
+                    row += "-";
+                else
+                    row += "-1.-1." + std::to_string(site) + (inf >= 0 ? "." + std::to_string(inf) : std::string());
                 continue;
             }
             int f = 0, it = -1;
@@ -2163,6 +2175,52 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
     return out;
 }
 
+// What moves on the war map, kLinesPerString entries per string joined by ';':
+//   "r|x1|y1|x2|y2|state"   a road: 0 ours and quiet (solid blue), 1..3 dangerous (red dashes)
+//   "a|faction|men|x,y,x,y" a march arrow along its road ("minutemen" ours; theirs only when known)
+//   "c|x|y|radius"          how far a post of ours watches
+constexpr std::size_t kLinesPerString = 30;
+
+std::vector<RE::BSFixedString> MapLines(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    rt.Sim().ensureProvinces();
+    rt.Sim().influence();
+    const auto& sim = rt.Sim();
+    const auto& g = rt.Graph();
+    std::vector<std::string> items;
+    for (EdgeIndex e = 0; e < g.edgeCount(); ++e) {
+        const int state = sim.roadState(e);
+        if (state < 0) continue;
+        const auto& ed = g.edge(e);
+        const Vec2 a = g.node(ed.a).pos, b = g.node(ed.b).pos;
+        items.push_back("r|" + Num(a.x) + "|" + Num(a.y) + "|" + Num(b.x) + "|" + Num(b.y) + "|" + std::to_string(state));
+    }
+    for (const auto& arrow : sim.mapArrows()) {
+        const std::string who = arrow.owner == 0 ? std::string("minutemen") : sim.provinceOwnerName(arrow.owner);
+        if (who.empty()) continue;
+        std::string pts;
+        for (const auto& p : arrow.path) pts += (pts.empty() ? "" : ",") + Num(p.x) + "," + Num(p.y);
+        items.push_back("a|" + who + "|" + Num(arrow.men) + "|" + pts);
+    }
+    for (const auto& [c, r] : sim.intelRings()) items.push_back("c|" + Num(c.x) + "|" + Num(c.y) + "|" + Num(r));
+    std::string line;
+    std::size_t inLine = 0;
+    for (const auto& it : items) {
+        if (inLine > 0) line += ';';
+        line += it;
+        if (++inLine == kLinesPerString) {
+            out.emplace_back(line.c_str());
+            line.clear();
+            inLine = 0;
+        }
+    }
+    if (inLine > 0) out.emplace_back(line.c_str());
+    return out;
+}
+
 // The Commonwealth at a glance, when nothing is picked.
 RE::BSFixedString MapSummary(std::monostate) {
     auto& rt = Runtime::Get();
@@ -2185,8 +2243,9 @@ RE::BSFixedString MapSummary(std::monostate) {
                              "\nNo man's land: " + std::to_string(vacant) + "\nUnder attack: " + std::to_string(attacked) +
                              "\nBattles: " + std::to_string(sim.battleIds().size()) + "\nArmies marching: " + std::to_string(armies) +
                              "\nConvoys: " + std::to_string(convoys) + "\nOccupied settlements: " + std::to_string(occupied) +
-                             "\nReserve: " + Num(sim.manpower()) + " men\n\nThe ground is coloured by who holds it (key on the map). "
-                             "The bright line is the front. A dashed line is an army or convoy on its way.\n"
+                             "\nReserve: " + Num(sim.manpower()) + " men\n\nThe ground is coloured by who holds it (key on the map); "
+                             "pale ground is only under their influence. The bright line is the front. Blue roads are ours, "
+                             "red dashed roads are dangerous. Arrows are armies on the march; a ring is how far a post watches.\n"
                              "Pick ground or a marker to see it.";
     return text.c_str();
 }
@@ -3706,6 +3765,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapSummary);
     BIND(MapProvinces);
     BIND(MapSites);
+    BIND(MapLines);
     BIND(SiteCount);
     BIND(SiteMarkerIds);
     BIND(SetSitesSeen);

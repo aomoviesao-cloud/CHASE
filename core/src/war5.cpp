@@ -1,0 +1,555 @@
+// The War Map's living layers: influence (every cell to the side strongest nearby,
+// spreading along the roads from settlements, posts, sectors and places), roads by
+// safety, march arrows and watch rings; empty places taken again by whoever has
+// influence there; encirclement by roads. Saved as version 23.
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <queue>
+
+#include "dplc/sim.hpp"
+
+namespace dplc {
+
+namespace {
+constexpr double kOwnSettlementReach = 2500.0;  // as stepProvinces: a place this close to our settlement is ours
+
+std::string niceFaction(const std::string& f) {
+    static const std::pair<const char*, const char*> kNames[] = {
+        {"supermutants", "Super mutants"},  {"cultists", "The Children of Atom"}, {"forged", "The Forged"},
+        {"brotherhood", "The Brotherhood"}, {"railroad", "The Railroad"},         {"diamondcity", "Diamond City"},
+    };
+    for (const auto& n : kNames)
+        if (sameId(f, n.first)) return n.second;
+    std::string s = f;
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+}  // namespace
+
+void LogisticsSim::resetV23() {
+    influence_.clear();
+    influenceAt_ = -1e18;
+    siteHold_.clear();
+    encircledSince_.clear();
+    brokeOut_.clear();
+    nextEncircleCheck_ = 0.0;
+    nextRetakeCheck_ = 0.0;
+}
+
+int LogisticsSim::ownerCode(const std::string& faction) const {
+    if (faction.empty()) return -1;
+    if (sameId(faction, "minutemen") || sameId(faction, "us")) return 0;
+    for (std::size_t k = 0; k < nativeNames_.size(); ++k)  // a place of theirs: no sector picked by a click
+        if (sameId(nativeNames_[k], faction)) return kNativeBase + static_cast<int>(k);
+    const auto& zones = threat_.zones();
+    for (std::size_t i = 0; i < zones.size(); ++i)
+        if (sameId(zones[i].faction, faction)) return 1 + static_cast<int>(i);
+    return -1;
+}
+
+std::string LogisticsSim::siteTakenBy(std::size_t site) const {
+    return site < siteHold_.size() ? siteHold_[site].takenBy : std::string();
+}
+
+bool LogisticsSim::siteEmpty(std::size_t s) const {
+    if (s >= sites_.size() || sites_[s].skipped) return false;
+    const Site& site = sites_[s];
+    for (const NodeIndex n : ownedSettlements_)
+        if (n < graph_.nodeCount() && distance(graph_.node(n).pos, site.pos) <= kOwnSettlementReach) return false;
+    const auto& zones = threat_.zones();
+    for (const auto& z : zones)
+        if (z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius) return false;
+    if (site.clearedInGame) return true;
+    const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
+    if (zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) return false;
+    const auto& z = zones[static_cast<std::size_t>(zi)];
+    return !z.playerHeld && (z.vacant || z.activity <= 0.0);
+}
+
+// ---------------------------------------------------------------- influence
+
+const std::vector<std::int16_t>& LogisticsSim::influence() {
+    if (provinceSide_ <= 0 || provinces_.size() != static_cast<std::size_t>(provinceSide_ * provinceSide_)) ensureProvinces();
+    if (influence_.size() != provinces_.size() || now_ - influenceAt_ >= 1.0 || now_ < influenceAt_) computeInfluence();
+    return influence_;
+}
+
+void LogisticsSim::computeInfluence() {
+    influenceAt_ = now_;
+    const int side = provinceSide_;
+    influence_.assign(provinces_.size(), -1);
+    const std::size_t nodes = graph_.nodeCount();
+    if (side <= 0 || nodes == 0) return;
+    mapProvinceSites();
+    const double step = std::max(100.0, balance_.influenceStep);
+    const double stepOff = step / std::max(0.1, balance_.influenceOffRoad);
+    struct Source {
+        Vec2 pos;
+        double points;
+        int owner;
+    };
+    std::vector<Source> src;
+    for (const NodeIndex n : ownedSettlements_)
+        if (n < nodes && !isOccupied(n)) src.push_back({graph_.node(n).pos, balance_.influenceSettlement, 0});
+    for (const auto& s : settlements_)  // the occupiers hold it now
+        if (s.occupied && s.node < nodes) {
+            const int o = ownerCode(s.attacker);
+            if (o > 0) src.push_back({graph_.node(s.node).pos, balance_.influencePost, o});
+        }
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.node < nodes && !cp.building)
+            src.push_back({graph_.node(cp.node).pos, balance_.influencePost * (cp.manned() ? 1.0 : 0.5), 0});
+    const auto& zones = threat_.zones();
+    for (const auto& cp : threat_.enemyPosts()) {
+        if (cp.node >= nodes) continue;
+        const int o = cp.zone >= 0 && static_cast<std::size_t>(cp.zone) < zones.size() ? 1 + cp.zone : ownerCode(cp.faction);
+        if (o > 0) src.push_back({graph_.node(cp.node).pos, balance_.influencePost * std::clamp(cp.strength, 0.25, 1.0), o});
+    }
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (z.skipped) continue;
+        if (z.playerHeld) {
+            src.push_back({z.center, balance_.influenceSector * std::clamp(0.5 + z.garrison / 10.0, 0.5, 1.5), 0});
+        } else if (!z.vacant && z.activity > 0.0) {
+            const double strength = z.strength * z.modifier * z.activity * (1.0 - z.suppression);
+            src.push_back({z.center, balance_.influenceSector * std::clamp(strength / 3.0, 0.3, 1.5), 1 + static_cast<int>(i)});
+        }
+    }
+    for (std::size_t s = 0; s < sites_.size(); ++s) {  // places of their own people, and empty places taken
+        const Site& site = sites_[s];
+        if (site.skipped) continue;
+        const std::string taken = siteTakenBy(s);
+        if (!taken.empty() && siteEmpty(s)) {
+            const int o = ownerCode(taken);
+            if (o >= 0) src.push_back({site.pos, balance_.influenceNative, o});
+            continue;
+        }
+        if (site.clearedInGame || (s < siteZone_.size() && siteZone_[s] >= 0)) continue;  // the sector speaks for it
+        if (s < siteNative_.size() && siteNative_[s] >= 0)
+            src.push_back({site.pos, balance_.influenceNative, kNativeBase + siteNative_[s]});
+    }
+    // Along the roads: the most points left at each node, and whose (one search for all
+    // sources, since all lose a point per step).
+    std::vector<double> best(nodes, 0.0);
+    std::vector<int> owner(nodes, -1);
+    using Item = std::pair<double, std::pair<NodeIndex, int>>;
+    std::priority_queue<Item> open;
+    for (const auto& s : src) {
+        const NodeIndex n = graph_.nearestNode(s.pos);
+        if (n == kInvalidNode) continue;
+        const double v = s.points - distance(graph_.node(n).pos, s.pos) / stepOff;
+        if (v > 0.0) open.push({v + (s.owner == 0 ? 1e-6 : 0.0), {n, s.owner}});  // ties go to us
+    }
+    std::vector<char> done(nodes, 0);
+    while (!open.empty()) {
+        const auto [v, at] = open.top();
+        open.pop();
+        const NodeIndex n = at.first;
+        if (done[n]) continue;
+        done[n] = 1;
+        best[n] = v;
+        owner[n] = at.second;
+        for (const EdgeIndex e : graph_.edgesAt(n)) {
+            const NodeIndex m = graph_.edge(e).other(n);
+            const double left = v - graph_.edge(e).length / step;
+            if (m < nodes && !done[m] && left > 0.0) open.push({left, {m, at.second}});
+        }
+    }
+    // Points that colour the cells round them: the sources, the nodes, and along each
+    // road every step (so a long road is not bare in the middle).
+    std::vector<Source> pts = src;
+    for (NodeIndex n = 0; n < nodes; ++n)
+        if (owner[n] >= 0) pts.push_back({graph_.node(n).pos, best[n], owner[n]});
+    for (EdgeIndex e = 0; e < graph_.edgeCount(); ++e) {
+        const RoadEdge& ed = graph_.edge(e);
+        if (ed.a >= nodes || ed.b >= nodes || (owner[ed.a] < 0 && owner[ed.b] < 0)) continue;
+        const int parts = static_cast<int>(ed.length / step);
+        for (int k = 1; k < parts; ++k) {
+            const double t = static_cast<double>(k) / parts;
+            const double va = owner[ed.a] >= 0 ? best[ed.a] - t * ed.length / step : 0.0;
+            const double vb = owner[ed.b] >= 0 ? best[ed.b] - (1.0 - t) * ed.length / step : 0.0;
+            const double v = std::max(va, vb);
+            if (v <= 0.0) continue;
+            pts.push_back({lerp(graph_.node(ed.a).pos, graph_.node(ed.b).pos, t), v, va >= vb ? owner[ed.a] : owner[ed.b]});
+        }
+    }
+    const double cw = (provinceMax_.x - provinceMin_.x) / side, ch = (provinceMax_.y - provinceMin_.y) / side;
+    std::vector<double> cellBest(influence_.size(), 0.0);
+    for (const auto& p : pts) {
+        const double reach = p.points * stepOff;
+        const int x0 = std::max(0, static_cast<int>((p.pos.x - reach - provinceMin_.x) / cw));
+        const int x1 = std::min(side - 1, static_cast<int>((p.pos.x + reach - provinceMin_.x) / cw));
+        const int y0 = std::max(0, static_cast<int>((p.pos.y - reach - provinceMin_.y) / ch));
+        const int y1 = std::min(side - 1, static_cast<int>((p.pos.y + reach - provinceMin_.y) / ch));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const Vec2 c{provinceMin_.x + (x + 0.5) * cw, provinceMin_.y + (y + 0.5) * ch};
+                const double v = p.points - distance(c, p.pos) / stepOff;
+                const auto cell = static_cast<std::size_t>(y * side + x);
+                if (v <= 0.0) continue;
+                if (v > cellBest[cell] || (v == cellBest[cell] && p.owner == 0)) {
+                    cellBest[cell] = v;
+                    influence_[cell] = static_cast<std::int16_t>(p.owner);
+                }
+            }
+    }
+}
+
+int LogisticsSim::roadState(EdgeIndex e) const {
+    if (e >= graph_.edgeCount()) return -1;
+    const int danger = threat_.edgeIndex(e);
+    if (danger >= 2) return std::min(3, danger - 1);
+    const RoadEdge& ed = graph_.edge(e);
+    const int cell = provinceAt(lerp(graph_.node(ed.a).pos, graph_.node(ed.b).pos, 0.5));
+    if (cell < 0) return -1;
+    const auto c = static_cast<std::size_t>(cell);
+    const bool ours = (c < influence_.size() && influence_[c] == 0) || (c < provinces_.size() && provinces_[c] == 0);
+    return ours ? 0 : -1;
+}
+
+// ---------------------------------------------------------------- arrows, rings
+
+std::vector<LogisticsSim::MapArrow> LogisticsSim::mapArrows() const {
+    std::vector<MapArrow> out;
+    const std::size_t nodes = graph_.nodeCount();
+    for (const auto& c : caravans_) {
+        if (!c.march) continue;
+        MapArrow a;
+        a.owner = 0;
+        a.men = c.escortTroops + c.escortSynths;
+        a.path.push_back(caravanPos(c));
+        for (std::size_t i = c.stepIndex; i < c.route.steps.size(); ++i)
+            if (c.route.steps[i].to < nodes) a.path.push_back(graph_.node(c.route.steps[i].to).pos);
+        if (a.path.size() >= 2) out.push_back(std::move(a));
+    }
+    // theirs along the road they would take
+    auto roadPath = [&](Vec2 from, Vec2 to) {
+        std::vector<Vec2> path{from};
+        const NodeIndex a = graph_.nearestNode(from), b = graph_.nearestNode(to);
+        if (a != kInvalidNode && b != kInvalidNode && a != b) {
+            const auto r = planRoute(graph_.node(a).id, graph_.node(b).id, CarrierKind::Brahmin);
+            if (r && !r->empty()) {
+                path.push_back(graph_.node(a).pos);
+                for (const auto& s : r->steps) path.push_back(graph_.node(s.to).pos);
+            }
+        }
+        path.push_back(to);
+        return path;
+    };
+    const auto& zones = threat_.zones();
+    auto zoneOk = [&](int z) { return z >= 0 && static_cast<std::size_t>(z) < zones.size(); };
+    for (const auto& r : reliefs_) {
+        if (r.arrived || !r.seen || !zoneOk(r.fromZone)) continue;
+        const Battle* b = battle(r.battle);
+        if (!b) continue;
+        out.push_back({1 + r.fromZone, r.troops, roadPath(zones[static_cast<std::size_t>(r.fromZone)].center, b->pos)});
+    }
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (!z.playerHeld || !z.underAttack) continue;
+        int from = -1;
+        for (std::size_t k = 0; k < zones.size(); ++k) {
+            const auto& o = zones[k];
+            if (o.playerHeld || o.skipped || o.vacant || o.activity <= 0.0 || !sameId(o.faction, z.faction)) continue;
+            if (from < 0 || distance(o.center, z.center) < distance(zones[static_cast<std::size_t>(from)].center, z.center))
+                from = static_cast<int>(k);
+        }
+        if (from >= 0 && intelOn(from))
+            out.push_back({1 + from, enemyTroops(z.attackPower), roadPath(zones[static_cast<std::size_t>(from)].center, z.center)});
+    }
+    for (const auto& s : settlements_) {
+        if (!s.underAttack || !zoneOk(s.attackerZone) || s.node >= nodes || !intelOn(s.attackerZone)) continue;
+        out.push_back({1 + s.attackerZone, enemyTroops(s.attackPower),
+                       roadPath(zones[static_cast<std::size_t>(s.attackerZone)].center, graph_.node(s.node).pos)});
+    }
+    return out;
+}
+
+std::vector<std::pair<Vec2, double>> LogisticsSim::intelRings() const {
+    std::vector<std::pair<Vec2, double>> out;
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.manned() && cp.node < graph_.nodeCount()) out.emplace_back(graph_.node(cp.node).pos, balance_.intelRange);
+    return out;
+}
+
+// ---------------------------------------------------------------- encirclement
+
+double LogisticsSim::encircledDays(int zone) const {
+    if (zone < 0 || static_cast<std::size_t>(zone) >= encircledSince_.size()) return 0.0;
+    const GameHours since = encircledSince_[static_cast<std::size_t>(zone)];
+    return since < 0.0 ? 0.0 : std::max(1e-6, (now_ - since) / 24.0);
+}
+
+void LogisticsSim::checkEncirclement() {
+    auto& zones = threat_.zones();
+    const std::size_t nodes = graph_.nodeCount();
+    encircledSince_.resize(zones.size(), -1.0);
+    if (nodes == 0) return;
+    // Ground each side holds: our held sectors and manned posts block them; their
+    // sectors (hostile, active) and posts block us.
+    std::vector<char> ours(nodes, 0), theirs(nodes, 0);
+    for (NodeIndex n = 0; n < nodes; ++n) {
+        const Vec2 p = graph_.node(n).pos;
+        for (const auto& z : zones) {
+            if (z.skipped || distance(z.center, p) > z.radius) continue;
+            if (z.playerHeld)
+                ours[n] = 1;
+            else if (!z.vacant && z.activity > 0.0 && balance_.doctrine(z.faction).roaming <= 0.0)
+                theirs[n] = 1;
+        }
+    }
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.manned() && cp.node < nodes) ours[cp.node] = 1;
+    for (const auto& cp : threat_.enemyPosts())
+        if (cp.node < nodes) theirs[cp.node] = 1;
+    auto reaches = [&](NodeIndex start, const std::vector<char>& target, const std::vector<char>* blocked) {
+        std::vector<char> seen(nodes, 0);
+        std::vector<NodeIndex> todo{start};
+        seen[start] = 1;
+        while (!todo.empty()) {
+            const NodeIndex n = todo.back();
+            todo.pop_back();
+            if (target[n] && n != start) return true;
+            for (const EdgeIndex e : graph_.edgesAt(n)) {
+                const NodeIndex m = graph_.edge(e).other(n);
+                if (m >= nodes || seen[m]) continue;
+                seen[m] = 1;
+                if (blocked && (*blocked)[m] && !target[m]) continue;
+                todo.push_back(m);
+            }
+        }
+        return false;
+    };
+    std::vector<char> homes(nodes, 0);
+    for (const NodeIndex n : ownedSettlements_)
+        if (n < nodes && !isOccupied(n)) homes[n] = 1;
+    std::vector<NodeIndex> startOf(zones.size(), kInvalidNode);  // where each sector meets the roads
+    for (std::size_t i = 0; i < zones.size(); ++i)
+        if (!zones[i].skipped && (zones[i].playerHeld || (!zones[i].vacant && zones[i].activity > 0.0)))
+            startOf[i] = orderTargetNode(OrderKind::Assault, zones[i].id);
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        auto& z = zones[i];
+        const int zi = static_cast<int>(i);
+        bool cut = false;
+        const bool enemy = !z.playerHeld && !z.vacant && z.activity > 0.0;
+        if (!z.skipped && (z.playerHeld || enemy) && balance_.doctrine(z.faction).roaming <= 0.0) {
+            const NodeIndex start = startOf[i];
+            if (start < nodes) {
+                std::vector<char> target(nodes, 0);
+                bool any = false;
+                if (z.playerHeld) {
+                    target = homes;
+                    any = std::find(target.begin(), target.end(), 1) != target.end();
+                } else {
+                    for (std::size_t k = 0; k < zones.size(); ++k) {
+                        const auto& o = zones[k];
+                        if (k == i || o.skipped || o.playerHeld || o.vacant || o.activity <= 0.0 || !sameId(o.faction, z.faction))
+                            continue;
+                        const NodeIndex t = startOf[k];
+                        if (t < nodes && t != start) {
+                            target[t] = 1;
+                            any = true;
+                        }
+                    }
+                }
+                // cut off only by the other side: a place no road leads from is not
+                cut = any && reaches(start, target, nullptr) && !reaches(start, target, z.playerHeld ? &theirs : &ours);
+            }
+        }
+        GameHours& since = encircledSince_[i];
+        if (cut == (since >= 0.0)) continue;
+        since = cut ? now_ : -1.0;
+        if (!cut && i < brokeOut_.size()) brokeOut_[i] = 0;
+        SimEvent e;
+        e.type = EventType::Encirclement;
+        e.time = now_;
+        e.zone = zi;
+        e.pos = z.center;
+        e.faction = z.faction;
+        e.flag = z.playerHeld;
+        const std::string name = zoneName(zi);
+        if (z.playerHeld)
+            e.note = cut ? "Our men at " + name + " are cut off: no road home is ours." : "The road to our men at " + name + " is open again.";
+        else
+            e.note = cut ? niceFaction(z.faction) + " at " + name + " are cut off: no help can reach them."
+                         : niceFaction(z.faction) + " at " + name + " are no longer cut off.";
+        emit(std::move(e));
+    }
+}
+
+// ---------------------------------------------------------------- the step
+
+void LogisticsSim::stepV23(double dt) {
+    auto& zones = threat_.zones();
+    if (encircledSince_.size() != zones.size()) encircledSince_.resize(zones.size(), -1.0);
+    if (brokeOut_.size() != zones.size()) brokeOut_.resize(zones.size(), 0);
+    const bool checked = now_ >= nextEncircleCheck_;  // once a game hour
+    if (checked) {
+        nextEncircleCheck_ = now_ + 1.0;
+        checkEncirclement();
+    }
+    const double perHour = dt / 24.0;
+    bool weakened = false;
+    auto note = [&](int zi, bool ours, const std::string& text) {
+        SimEvent e;
+        e.type = EventType::Encirclement;
+        e.time = now_;
+        e.zone = zi;
+        e.pos = zones[static_cast<std::size_t>(zi)].center;
+        e.faction = zones[static_cast<std::size_t>(zi)].faction;
+        e.flag = ours;
+        e.note = text;
+        emit(std::move(e));
+    };
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        if (encircledSince_[i] < 0.0) continue;
+        auto& z = zones[i];
+        const int zi = static_cast<int>(i);
+        const Doctrine& d = balance_.doctrine(z.faction);
+        const double days = (now_ - encircledSince_[i]) / 24.0;
+        const bool free = !z.underAttack && !zoneInBattle(zi) && days >= balance_.encircleSurrenderDays;
+        const std::string name = zoneName(zi);
+        if (z.playerHeld) {
+            z.garrison = std::max(0.0, z.garrison * (1.0 - balance_.encircleLossPerDay * perHour));
+            if (!free) continue;
+            if (rng_.chance(balance_.encircleSurrenderPerDay * perHour)) {
+                note(zi, true, "Our men at " + name + " gave up: cut off too long.");
+                encircledSince_[i] = -1.0;
+                loseZone(zi, false);
+            } else if (!brokeOut_[i] && rng_.chance(balance_.encircleBreakoutPerDay * perHour)) {
+                const double back = std::floor(z.garrison * 0.5);
+                z.garrison = 0.0;
+                returnTroops(back);
+                note(zi, true, "Our men at " + name + " broke out: " + std::to_string(static_cast<int>(back)) + " made it home.");
+                encircledSince_[i] = -1.0;
+                loseZone(zi, true);
+            }
+            continue;
+        }
+        if (d.infestation > 0.0) continue;  // creatures do not starve, nor give up
+        z.modifier = std::max(0.0, z.modifier * (1.0 - balance_.encircleLossPerDay * perHour));
+        weakened = true;
+        if (!free) continue;
+        if (rng_.chance(balance_.encircleSurrenderPerDay * perHour)) {
+            note(zi, false, niceFaction(z.faction) + " at " + name + " gave up: cut off too long.");
+            encircledSince_[i] = -1.0;
+            z.modifier = 0.0;  // nobody walks away to another sector
+            takeZone(zi, false);
+        } else if (!brokeOut_[i] && rng_.chance(balance_.encircleBreakoutPerDay * perHour)) {
+            int best = -1;
+            for (std::size_t k = 0; k < zones.size(); ++k) {
+                const auto& o = zones[k];
+                if (k == i || o.skipped || o.playerHeld || o.vacant || !sameId(o.faction, z.faction) || cutOff(static_cast<int>(k))) continue;
+                if (best < 0 || distance(o.center, z.center) < distance(zones[static_cast<std::size_t>(best)].center, z.center))
+                    best = static_cast<int>(k);
+            }
+            brokeOut_[i] = 1;
+            const double moved = 0.5 * z.strength * z.modifier;
+            z.modifier *= 0.5;
+            if (best >= 0) {
+                auto& o = zones[static_cast<std::size_t>(best)];
+                if (o.strength > 0.0) o.modifier = std::min(balance_.maxZoneModifier, o.modifier + moved / o.strength);
+                note(zi, false, niceFaction(z.faction) + " at " + name + " broke out: about half got through to " + zoneName(best) + ".");
+            } else {
+                note(zi, false, niceFaction(z.faction) + " at " + name + " broke out: about half got away.");
+            }
+        }
+    }
+    if (weakened && checked) threat_.rebuild();
+    // Empty places: after siteRetakeDays the side with influence there takes it.
+    if (now_ < nextRetakeCheck_ || sites_.empty()) return;
+    nextRetakeCheck_ = now_ + 1.0;
+    mapProvinceSites();
+    if (siteHold_.size() != sites_.size()) siteHold_.resize(sites_.size());
+    bool looked = false;
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        auto& h = siteHold_[s];
+        if (!siteEmpty(s)) {
+            h = SiteHold{};  // held, or its own people are back
+            continue;
+        }
+        if (h.emptySince < 0.0) {
+            h.emptySince = now_;
+            continue;
+        }
+        if (!h.takenBy.empty() || now_ - h.emptySince < balance_.siteRetakeDays * 24.0) continue;
+        if (!looked) {
+            influence();
+            looked = true;
+        }
+        const int cell = provinceAt(sites_[s].pos);
+        if (cell < 0 || static_cast<std::size_t>(cell) >= influence_.size()) continue;
+        const int code = influence_[static_cast<std::size_t>(cell)];
+        if (code < 0) continue;
+        const std::string who = code == 0 ? std::string("minutemen") : provinceOwnerName(code);
+        if (who.empty()) continue;
+        if (code != 0) {
+            if (friendlyNative(who)) continue;  // friends take nothing
+            if (std::any_of(peaceful_.begin(), peaceful_.end(), [&](const std::string& f) { return sameId(f, who); })) continue;
+        }
+        h.takenBy = who;
+        SimEvent e;
+        e.type = EventType::SiteTaken;
+        e.time = now_;
+        e.pos = sites_[s].pos;
+        e.faction = who;
+        e.flag = code == 0;
+        e.note = (code == 0 ? std::string("Our men took ") : niceFaction(who) + " took ") + sites_[s].name + ".";
+        emit(std::move(e));
+    }
+}
+
+// ---------------------------------------------------------------- save
+
+void LogisticsSim::saveV23(ByteWriter& w) const {
+    std::uint32_t n = 0;
+    for (std::size_t s = 0; s < siteHold_.size() && s < sites_.size(); ++s)
+        n += siteHold_[s].emptySince >= 0.0 ? 1u : 0u;
+    w.u32(n);
+    for (std::size_t s = 0; s < siteHold_.size() && s < sites_.size(); ++s) {
+        if (siteHold_[s].emptySince < 0.0) continue;
+        w.str(sites_[s].id);
+        w.f64(siteHold_[s].emptySince);
+        w.str(siteHold_[s].takenBy);
+    }
+    const auto& zones = threat_.zones();
+    n = 0;
+    for (std::size_t i = 0; i < encircledSince_.size() && i < zones.size(); ++i) n += encircledSince_[i] >= 0.0 ? 1u : 0u;
+    w.u32(n);
+    for (std::size_t i = 0; i < encircledSince_.size() && i < zones.size(); ++i) {
+        if (encircledSince_[i] < 0.0) continue;
+        w.str(zones[i].id);
+        w.f64(encircledSince_[i]);
+    }
+}
+
+bool LogisticsSim::loadV23(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 5000)) return false;
+    siteHold_.assign(sites_.size(), SiteHold{});
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id, by;
+        double since = -1.0;
+        if (!r.str(id, 128) || !r.f64(since) || !r.str(by, 64)) return false;
+        for (std::size_t s = 0; s < sites_.size(); ++s)
+            if (sites_[s].id == id) {
+                siteHold_[s].emptySince = since;
+                siteHold_[s].takenBy = by;
+                break;
+            }
+    }
+    if (!r.count(n, 1000)) return false;
+    encircledSince_.assign(threat_.zones().size(), -1.0);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id;
+        double since = -1.0;
+        if (!r.str(id, 128) || !r.f64(since)) return false;
+        const int zi = findZone(id);
+        if (zi >= 0) encircledSince_[static_cast<std::size_t>(zi)] = since;
+    }
+    return true;
+}
+
+}  // namespace dplc

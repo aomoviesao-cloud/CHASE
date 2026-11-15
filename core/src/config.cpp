@@ -373,6 +373,18 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     if (j.contains("provinceSide") && j["provinceSide"].is_number_integer())
         out.provinceSide = std::clamp(j["provinceSide"].get<int>(), 4, 128);
     readNumber(j, "provinceSiteReach", out.provinceSiteReach, report);
+    readNumber(j, "influenceSettlement", out.influenceSettlement, report);
+    readNumber(j, "influencePost", out.influencePost, report);
+    readNumber(j, "influenceSector", out.influenceSector, report);
+    readNumber(j, "influenceNative", out.influenceNative, report);
+    readNumber(j, "influenceStep", out.influenceStep, report, 100.0);
+    readNumber(j, "influenceOffRoad", out.influenceOffRoad, report, 0.1);
+    readNumber(j, "siteRetakeDays", out.siteRetakeDays, report);
+    readNumber(j, "encircleLossPerDay", out.encircleLossPerDay, report);
+    readNumber(j, "encircleSurrenderDays", out.encircleSurrenderDays, report);
+    readNumber(j, "encircleSurrenderPerDay", out.encircleSurrenderPerDay, report);
+    readNumber(j, "encircleBreakoutPerDay", out.encircleBreakoutPerDay, report);
+    readNumber(j, "intelRange", out.intelRange, report);
     readNumber(j, "enemyGrowth", out.enemyGrowth, report);
     readNumber(j, "enemyGrowthMax", out.enemyGrowthMax, report);
     if (j.contains("reliefAfterRounds") && j["reliefAfterRounds"].is_number_integer())

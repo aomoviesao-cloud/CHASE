@@ -53,7 +53,7 @@ void LogisticsSim::stepRelief(double dt) {
         if (d.relief <= 0.0) continue;
         int sent = 0;
         for (const auto& r : reliefs_) sent += r.battle == b.id ? 1 : 0;
-        if (sent >= balance_.reliefMax || !rng_.chance(Rng::hazard(d.relief, dt))) continue;
+        if (sent >= balance_.reliefMax || cutOff(b.zone) || !rng_.chance(Rng::hazard(d.relief, dt))) continue;  // war5.cpp: no way in
         // The nearest other sector of theirs in reach that can still spare men.
         int from = -1;
         double fromDist = 0.0;
@@ -61,7 +61,7 @@ void LogisticsSim::stepRelief(double dt) {
             const auto& z = zones[i];
             const int zi = static_cast<int>(i);
             if (zi == b.zone || z.playerHeld || z.skipped || z.activity <= 0.0 || z.faction != b.faction) continue;
-            if (zoneInBattle(zi) || reliefAway(zi) >= 0.5) continue;
+            if (zoneInBattle(zi) || reliefAway(zi) >= 0.5 || cutOff(zi)) continue;
             const double dist = distance(z.center, b.pos);
             if (dist > balance_.reliefRange) continue;
             if (from < 0 || dist < fromDist) {

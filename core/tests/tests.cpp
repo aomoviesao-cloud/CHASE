@@ -3647,6 +3647,103 @@ TEST(captives_work_and_raids_are_for_armies) {
     CHECK(sim.captivesIn(0) == 0.0);
 }
 
+// Influence spreads along the roads; a sector whose every road to its own crosses our
+// ground is cut off (no help, starves, gives up); empty places go to whoever has
+// influence there.
+TEST(influence_encirclement_and_empty_places_taken) {
+    auto build = [] {
+        RoadGraph g;
+        g.addNode({"b", "West Camp", NodeKind::Junction, {0, 0}, 0.0, "", ""});
+        g.addNode({"m", "Middle", NodeKind::Junction, {20000, 0}, 0.0, "", ""});
+        g.addNode({"a", "East Camp", NodeKind::Junction, {40000, 0}, 0.0, "", ""});
+        g.addNode({"far", "Far", NodeKind::Junction, {60000, 0}, 0.0, "", ""});
+        g.addNode({"home", "Home", NodeKind::Settlement, {20000, 20000}, 0.0, "", ""});
+        g.addEdge("b", "m", RoadKind::Street);
+        g.addEdge("m", "a", RoadKind::Street);
+        g.addEdge("a", "far", RoadKind::Street);
+        g.addEdge("m", "home", RoadKind::Street);
+        return g;
+    };
+    auto zone = [](const std::string& id, Vec2 c) {
+        InfluenceZone z = raiderZone();
+        z.id = id;
+        z.center = c;
+        z.radius = 5000;
+        z.strength = 3.0;
+        return z;
+    };
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.encircleSurrenderPerDay = 1e9;  // gives up as soon as it may
+    b.encircleSurrenderDays = 4.0;
+    b.encircleBreakoutPerDay = 0.0;
+    RoadGraph g = build();
+    LogisticsSim sim(g, b, 141);
+    InfluenceZone mid = zone("mid", {20000, 0});
+    mid.playerHeld = true;
+    mid.modifier = 0.0;
+    sim.threat().zones() = {zone("west", {0, 0}), mid, zone("east", {40000, 0})};
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"home"});
+    Site ruin;
+    ruin.id = "ruin";
+    ruin.name = "Old Ruin";
+    ruin.pos = {20000, 16000};  // 4000 from home: not ours by being next to it
+    ruin.clearedInGame = true;
+    sim.sites() = {ruin};
+    // Influence: ours round home, theirs round their camps.
+    const auto& inf = sim.influence();
+    CHECK(inf[static_cast<std::size_t>(sim.provinceAt({20000, 19000}))] == 0);
+    CHECK(inf[static_cast<std::size_t>(sim.provinceAt({500, 0}))] == 1);  // 1 + west's index
+    CHECK(sim.roadState(g.edgesAt(g.find("home"))[0]) == 0);              // our road home is safe
+    // Both camps are cut from each other by our sector in the middle; ours is not.
+    std::vector<SimEvent> events;
+    sim.advance(2.0);
+    for (auto& e : sim.drainEvents()) events.push_back(e);
+    CHECK(sim.encircledDays(0) > 0.0 && sim.encircledDays(2) > 0.0);
+    CHECK(sim.encircledDays(1) == 0.0);
+    CHECK(std::any_of(events.begin(), events.end(), [](const SimEvent& e) {
+        return e.type == EventType::Encirclement && !e.flag && e.note.find("cut off") != std::string::npos;
+    }));
+    sim.advance(46.0);
+    CHECK(sim.threat().zones()[2].modifier < 0.95 && sim.threat().zones()[2].modifier > 0.85);  // 5% a day
+    // The empty place has been nobody's for 2 days: still nobody's.
+    CHECK(sim.siteTakenBy(0).empty());
+    sim.advance(26.0);
+    bool taken = false;
+    for (auto& e : sim.drainEvents()) taken |= e.type == EventType::SiteTaken && e.flag;
+    CHECK(taken && sim.siteTakenBy(0) == "minutemen");
+    // Saved by id.
+    ByteWriter w;
+    sim.save(w);
+    RoadGraph g2 = build();
+    LogisticsSim back(g2, b, 142);
+    back.threat().zones() = sim.threat().zones();
+    back.sites() = {ruin};
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.siteTakenBy(0) == "minutemen");
+    CHECK(std::abs(back.encircledDays(2) - sim.encircledDays(2)) < 1e-6);
+    // Past the surrender days they give up: the sector is ours.
+    sim.advance(26.0);
+    CHECK(sim.threat().zones()[2].playerHeld && sim.threat().zones()[0].playerHeld);
+    // Creatures cut off do not starve.
+    Balance bc = b;
+    Doctrine nest;
+    nest.faction = "ghouls";
+    nest.infestation = 1.0;
+    bc.doctrines.push_back(nest);
+    RoadGraph g3 = build();
+    LogisticsSim cr(g3, bc, 143);
+    InfluenceZone w1 = zone("west", {0, 0}), e1 = zone("east", {40000, 0});
+    w1.faction = e1.faction = "ghouls";
+    cr.threat().zones() = {w1, mid, e1};
+    cr.threat().rebuild();
+    cr.setOwnedSettlements({"home"});
+    cr.advance(100.0);
+    CHECK(cr.encircledDays(2) > 3.0 && cr.threat().zones()[2].modifier >= 1.0 && !cr.threat().zones()[2].playerHeld);
+}
+
 int main() {
     int failedTests = 0;
     for (const auto& t : dplc_test::registry()) {

@@ -783,6 +783,7 @@ int LogisticsSim::enemyFled(const std::string& faction, Vec2 p, int men) {
     int best = -1;
     for (std::size_t i = 0; i < zones.size(); ++i) {
         if (zones[i].playerHeld || zones[i].skipped || zones[i].vacant || !sameId(zones[i].faction, faction)) continue;
+        if (cutOff(static_cast<int>(i))) continue;  // no way in (war5.cpp)
         if (best < 0 || distance(zones[i].center, p) < distance(zones[best].center, p)) best = static_cast<int>(i);
     }
     if (best < 0) return -1;
@@ -1022,6 +1023,7 @@ bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& o = zones[i];
             if (static_cast<int>(i) == zi || o.playerHeld || o.vacant || !sameId(o.faction, z.faction)) continue;
+            if (cutOff(static_cast<int>(i))) continue;  // no way in (war5.cpp)
             const double dist = distance(o.center, z.center);
             if (best < 0 || dist < bestDist) {
                 best = static_cast<int>(i);
@@ -1821,6 +1823,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepV18(dt);  // roster, spies, fronts, provinces, daily report (war2.cpp)
         stepV19(dt);  // relief armies, feints (war3.cpp)
         stepSites(dt);  // sites develop (war4.cpp)
+        stepV23(dt);    // empty places taken, encirclement (war5.cpp)
     }
 }
 
@@ -3196,6 +3199,7 @@ void LogisticsSim::reset() {
     lastSalvage_ = {};
     resetV18();
     resetV19();
+    resetV23();
     recruitSettlements_ = 0;
     recruitBonus_ = 0.0;
     synths_ = 0.0;
@@ -3526,6 +3530,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV20(w);
     saveV21(w);
     saveV22(w);
+    saveV23(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3957,6 +3962,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 20 && !loadV20(r)) return fail();
     if (version >= 21 && !loadV21(r)) return fail();
     if (version >= 22 && !loadV22(r)) return fail();
+    if (version >= 23 && !loadV23(r)) return fail();
     updateZoneActivity();  // vacant sectors carry no threat
 
     if (!r.ok()) return fail();
