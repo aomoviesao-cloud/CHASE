@@ -520,6 +520,10 @@ struct Balance {
         //  faction       resid retr rout  atk/d mult learn posts  infest drift night grow  glow  burn roam
         {"ghouls", 0.2, 0.0, 0.2, 0.0, 1.0, 0.0, 0, 0, 0, 1, 0.10, 2.0, 0.0, 0.15, 0.0, 0},
         {"mirelurks", 0.2, 0.0, 0.2, 0.0, 1.1, 0.0, 0, 0, 0, 1, 0.10, 1.0, 0.05, 0.0, 0.0, 0},
+        // wildlife that attacks (insects, molerats, wild dogs, yao guai): a place's people only
+        {"critters", 0.2, 0.0, 0.2, 0.0, 0.6, 0.0, 0, 0, 0, 1, 0.10, 1.0, 0.0, 0.0, 0.0, 0},
+        // hostile robots guarding a place (they stay, they never attack out)
+        {"machines", 0.0, 0.0, 0.0, 0.0, 1.2, 0.0},
         {"deathclaws", 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0, 0, 0, 1, 0.0, 1.5, 0.0, 0.0, 0.0, 1},
         {"forged", 0.3, 0.0, 0.3, 0.15, 1.3, 0.3, 0, 0, 0, 0, 0.0, 1.0, 0.0, 0.0, 0.5, 0},
     });
@@ -533,7 +537,7 @@ struct Balance {
         const std::pair<const char*, double> kUnit[] = {
             {"raiders", 0.9},   {"gunners", 1.2}, {"supermutants", 2.5}, {"cultists", 1.0}, {"synths", 1.4},
             {"brotherhood", 2.0}, {"institute", 1.4}, {"ghouls", 0.7}, {"mirelurks", 1.5}, {"deathclaws", 6.0},
-            {"forged", 1.0}};
+            {"forged", 1.0}, {"critters", 0.5}, {"machines", 1.2}};
         for (auto& d : v)
             for (const auto& u : kUnit)
                 if (d.faction == u.first) d.unitPower = u.second;

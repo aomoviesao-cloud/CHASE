@@ -1,8 +1,8 @@
 """Adds each site's own people ("native") to data/DPLC/sites.json: who Fallout4.esm
 places there. Every actor placed in the site's location cells (interiors) or outside
 within NEAR units of its map marker is counted by its factions (its NPC record's, or
-those of its template or levelled list); wildlife is not counted; the biggest group is
-the site's. OVERRIDES below win where the lore says more than the head count.
+those of its template or levelled list); generic hostile robots count as "machines" and
+the wildlife that attacks as "critters"; the strongest group is the site's. OVERRIDES below win where the lore says more than the head count.
 Also writes "people": where the site's people stand outdoors (see below).
 usage: site_factions.py <Fallout4.esm> <sites.json>   (rewrites sites.json in place)"""
 import collections, json, math, re, struct, sys, zlib
@@ -23,6 +23,27 @@ SIDES = [
     ('vault81', 'vault81'), ('covenant', 'covenant'), ('atomcat', 'atomcats'),
     ('bunkerhill', 'bunkerhill'), ('workshopnpc', 'settlers'), ('settler', 'settlers'),
 ]
+# Read from the actor's own EditorID before its factions (seen 2026-11-15: Listening Post
+# Bravo's hostile robots carry a Brotherhood quest's name and counted as the Brotherhood;
+# Milton General's robots and the insects round Lake Quannapowitt were not counted):
+# hostile robots ("machines") and the wildlife that attacks ("critters", wild on the map).
+BODY = [
+    ('protectron', 'machines'), ('mrgutsy', 'machines'), ('assaultron', 'machines'),
+    ('sentrybot', 'machines'), ('eyebot', 'machines'), ('mrhandy', 'machines'),
+    ('drhandy', 'machines'), ('robobrain', 'machines'),
+    ('bloatfly', 'critters'), ('bloodbug', 'critters'), ('stingwing', 'critters'),
+    ('radscorpion', 'critters'), ('molerat', 'critters'), ('radroach', 'critters'),
+    ('viciousdog', 'critters'), ('yaoguai', 'critters'),
+]
+TURRET_OWNERS = ('dmnd', 'diamondcity', 'raider', 'gunner', 'minutem', 'settler', 'workshop', 'triggerm',
+                 'goodneighbor', 'bunkerhill', 'covenant', 'vault81')
+# A place is its strongest people's, not its most numerous (seen 2026-11-15: a few
+# molerats outvoted Listening Post Bravo's robots, insects Lake Quannapowitt's mirelurks):
+# votes weigh by fighting strength (as Doctrine::unitPower in the sim).
+# (Not the armies and towns: a Brotherhood squad of a Railroad quest would outvote the
+# Railroad's own HQ.)
+POWER = {'raiders': 0.9, 'supermutants': 2.5, 'ghouls': 0.7, 'mirelurks': 1.5, 'deathclaws': 6.0,
+         'critters': 0.5, 'machines': 1.2}
 # places where the head count is not the story (the owner's word, the lore)
 OVERRIDES = {
     'wrvr_broadcast_station': 'diamondcity',  # Travis's station (Diamond City Radio)
@@ -32,7 +53,7 @@ OVERRIDES = {
     'liberitalia': 'raiders',                 # a raider shanty town on the boats
     'back_alley_camp': 'raiders',             # the Fens raider camp
     'charles_view_amphitheater': '',          # the Pillars of the Community, a neutral cult
-    'greater_mass_blood_clinic': '',          # bloatflies and bloodbugs only
+    'cabot_house': '',                        # the Cabots and their guards (a few roaches outside)
     'uss_constitution': 'ironsides',          # Ironsides and his robot crew (friendly)
     'uss_constitution_2': 'ironsides',
     'uss_constitution_2_2': 'ironsides',
@@ -134,9 +155,24 @@ memo = {}
 
 def side_of(fid, depth=0):
     """Our faction name for an actor base (NPC_ or LVLN), '' unknown or wildlife."""
-    if fid in memo or depth > 6:
-        return memo.get(fid, '')
+    if (fid, depth == 0) in memo or depth > 6:
+        return memo.get((fid, depth == 0), '')
     side = ''
+    own = (npc.get(fid) or lvln.get(fid) or ('',))[0].lower()
+    # generic ones only (levelled, "Defense", "Enc"): a named robot is a character
+    # (Graygarden's supervisors, the Cabots' sentry bot, Ironsides' crew)
+    generic = any(w in own for w in ('lvl', 'defense', 'enc'))
+    # only by the placed actor's own name: a named one (whose template is a generic
+    # robot) is not a machine, nor counted through its template
+    for word, s in BODY if depth == 0 else ():
+        if word in own and generic and 'corpse' not in own:
+            memo[(fid, depth == 0)] = s
+            return s
+    # a turret counts for its builders (raiders', Diamond City's...), else for nobody
+    # (the Peabodys' own turret, a quest's turrets)
+    if 'turret' in own and not any(w in own for w in TURRET_OWNERS):
+        memo[(fid, depth == 0)] = ''
+        return ''
     if fid in npc:
         edid, facs, tpl = npc[fid]
         for f in facs:
@@ -153,7 +189,7 @@ def side_of(fid, depth=0):
         if not side:
             votes = collections.Counter(s for s in (side_of(e, depth + 1) for e in entries) if s)
             side = votes.most_common(1)[0][0] if votes else ''
-    memo[fid] = side
+    memo[(fid, depth == 0)] = side
     return side
 
 
@@ -179,16 +215,26 @@ for base, cell, world, x, y in actors:
     elif cell in cell_loc:
         by_loc[cell_loc[cell]].append(side)
 
+# Who a place's people are: those inside its Location, and every outdoor actor whose
+# nearest place it is, within VOTE (seen 2026-11-15: a fixed 2500 round the marker missed
+# Forest Grove Marsh's ghouls, who stand 2500-4000 from it).
+VOTE = 4000.0
+outvotes = collections.defaultdict(collections.Counter)
+for cellpeople in grid.values():
+    for ax, ay, side in cellpeople:
+        best, bd = None, VOTE
+        for k, (i, sid, x, y, loc) in enumerate(sites):
+            d = math.hypot(ax - x, ay - y)
+            if d < bd:
+                best, bd = k, d
+        if best is not None:
+            outvotes[best][side] += 1
 natives = {}
 counts = collections.Counter()
 for k, (i, sid, x, y, loc) in enumerate(sites):
-    votes = collections.Counter(by_loc.get(loc, []))
-    gx, gy = int(x // NEAR), int(y // NEAR)
-    for dx in (-1, 0, 1):
-        for dy in (-1, 0, 1):
-            for ax, ay, side in grid.get((gx + dx, gy + dy), []):
-                if math.hypot(ax - x, ay - y) <= NEAR:
-                    votes[side] += 1
+    heads_here = collections.Counter(by_loc.get(loc, []))
+    heads_here.update(outvotes.get(k, {}))
+    votes = collections.Counter({s: n * POWER.get(s, 1.0) for s, n in heads_here.items()})
     native = OVERRIDES.get(sid, votes.most_common(1)[0][0] if votes else '')
     if sid in SHOW:
         print(sid, dict(votes), '->', native or '(none)', file=sys.stderr)

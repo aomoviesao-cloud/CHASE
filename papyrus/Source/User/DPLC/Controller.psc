@@ -259,6 +259,10 @@ Function ScanMapMarkersNow()
     Actor ironsides = Game.GetFormFromFile(0x099601, "Fallout4.esm") as Actor
     DPLC:Plugin.SetNativeGone("ironsides", ironsides && ironsides.IsDead())
     ScanningMarkers = false
+    ; the map open meanwhile was drawn from what was known before: again, now
+    if WindowScreen == WINDOW_MAP && UI.IsMenuOpen(WINDOW_MENU)
+        WindowRender()
+    endif
 EndFunction
 
 ; Camps another mod gives the Minutemen (You and What Army 2's waystations): ours while
@@ -5321,7 +5325,10 @@ Function RenderMap()
     float renderStart = Utility.GetCurrentRealTime()
     float sinceScan = renderStart - LastMarkerScan
     if sinceScan > 60.0 || sinceScan < 0.0
-        ScanMapMarkers()  ; places found or lost since
+        ; our camps first, here (30 markers, quick): seen in game 2026-11-15, the first
+        ; open of the map showed no You and What Army 2 camp until it was opened again
+        ScanFootholds()
+        ScanMapMarkers()  ; places found or lost since (a thread of its own, drawn again when done)
     endif
     string info = DPLC:Plugin.MapSummary()
     string sel = ""

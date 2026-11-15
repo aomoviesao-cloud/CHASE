@@ -753,6 +753,9 @@ void LogisticsSim::stepProvinces(double dt) {
             // creatures hold nothing beyond where they stand (owner's rule, 2026-11-15)
             const Doctrine& cd = balance_.doctrine(site.native);
             if (cd.infestation > 0.0 || cd.roaming > 0.0) continue;
+            // a town holds where its guards stand, not the land round it (seen 2026-11-15:
+            // Diamond City's green spread over the Mass Pike Tunnel)
+            if (friendlyNative(site.native)) continue;
             const double heads = site.folkOut + balance_.landInsideWeight * site.folkIn;
             if (heads <= 0.0) continue;
             const double land = std::min(balance_.landMax, balance_.landPerHead * std::sqrt(heads));
