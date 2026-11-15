@@ -199,7 +199,8 @@ def reach_of(k, side):
     ds = sorted(d for d, s in spread.get(k, []) if s == side)
     if len(ds) < 3:
         return 0
-    return int(min(FAR, max(1500.0, ds[int(0.9 * (len(ds) - 1))] + 800.0)))
+    # + 1500 (800 until 2026-11-15: places came out too small): their ground round where they stand
+    return int(min(FAR, max(2500.0, ds[int(0.9 * (len(ds) - 1))] + 1500.0)))
 
 
 counts = collections.Counter()

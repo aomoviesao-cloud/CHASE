@@ -3905,6 +3905,28 @@ TEST(fighters_count_by_strength_and_gone_places_hold_nothing) {
     raiders.setNativeGone("ironsides", false);
     raiders.ensureProvinces();
     CHECK(raiders.provinces()[at] == LogisticsSim::kNativeBase);
+    // raiders who stand outdoors by a road make it dangerous; ones who stay inside do not
+    Site yard = ship;
+    yard.id = "yard";
+    yard.name = "Yard";
+    yard.pos = {10000, 1000};
+    yard.native = "raiders";
+    yard.reach = 3000;
+    Site hall = yard;
+    hall.id = "hall";
+    hall.pos = {10000, -1000};
+    hall.reach = 0;  // all inside
+    raiders.sites() = {yard};
+    raiders.markProvincesStale();
+    raiders.ensureProvinces();
+    CHECK(raiders.placeDangerAt({10000, 0}) == 2);
+    const EdgeIndex road = g.edgesAt(g.find("sanctuary"))[0];  // sanctuary - a, past the yard
+    raiders.influence();
+    CHECK(raiders.roadState(road) >= 1);
+    raiders.sites() = {hall};
+    raiders.markProvincesStale();
+    raiders.ensureProvinces();
+    CHECK(raiders.placeDangerAt({10000, 0}) == 0);
 }
 
 // Only an army can ring us (raiders cannot); our men hold while the General is there,

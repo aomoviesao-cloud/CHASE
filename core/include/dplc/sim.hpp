@@ -573,6 +573,12 @@ public:
     // A cell of no man's land: round a place nobody holds since it was cleared (in the
     // game or its sector emptied, not taken since), within Balance::nativeReach.
     bool noMansLand(int cell) const;
+    // How dangerous a place's own people make the ground round p (0..3): hostile people
+    // who stand outdoors (sites.json reach), 3 for strong ones (super mutants), 1 just
+    // beyond their reach. Indoor-only places make nothing outside dangerous.
+    int placeDangerAt(Vec2 p) const;
+    // A sector whose own place the game says is cleared is empty (also hourly).
+    void syncClearedSectors();
     // A road as the War Map shows it: 0 ours (our influence, quiet), 1..3 dangerous
     // (by its Threat Index), -1 nothing to show. influence() first.
     int roadState(EdgeIndex e) const;

@@ -138,6 +138,40 @@ void LogisticsSim::setNativeGone(const std::string& native, bool gone) {
     markProvincesStale();
 }
 
+// A sector whose own place the game says is cleared is empty (seen 2026-11-15: Weston
+// was cleared, its place said nobody, its sector still coloured the land round it; then
+// it waited for a game hour: now also at once when the game layer sends the cleared flags).
+void LogisticsSim::syncClearedSectors() {
+    mapProvinceSites();
+    const auto& zones = threat_.zones();
+    for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s) {
+        const int zi = siteZone_[s];
+        if (!sites_[s].clearedInGame || zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) continue;
+        const auto& z = zones[static_cast<std::size_t>(zi)];
+        if (z.vacant || z.playerHeld || z.activity <= 0.0 || sites_[s].location.empty() || !sameId(sites_[s].location, z.location)) continue;
+        zoneEmptied(zi);
+    }
+}
+
+int LogisticsSim::placeDangerAt(Vec2 p) const {
+    int level = 0;
+    for (std::size_t s = 0; s < sites_.size() && level < 3; ++s) {
+        const Site& site = sites_[s];
+        if (site.skipped || site.gone || site.clearedInGame || site.reach <= 0.0 || site.native.empty()) continue;
+        const double d = distance(site.pos, p);  // the cheap test first (the danger grid asks per cell)
+        if (d > site.reach + 1500.0) continue;
+        if (friendlyNative(site.native) || siteEmpty(s)) continue;
+        if (std::any_of(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, site.native); })) continue;
+        if (std::any_of(peaceful_.begin(), peaceful_.end(), [&](const std::string& n) { return sameId(n, site.native); })) continue;
+        // ours now (a camp, post, held sector or settlement there): not theirs to make dangerous
+        const int cell = provinceAt(site.pos);
+        if (cell >= 0 && static_cast<std::size_t>(cell) < provinces_.size() && provinces_[static_cast<std::size_t>(cell)] == 0) continue;
+        const int here = d > site.reach ? 1 : balance_.doctrine(site.native).unitPower >= 2.0 ? 3 : 2;
+        level = std::max(level, here);
+    }
+    return level;
+}
+
 bool LogisticsSim::footholdNear(Vec2 p, double reach) const {
     for (const auto& f : footholds_)
         if (f.active && distance(f.pos, p) <= reach) return true;
@@ -222,6 +256,10 @@ void LogisticsSim::computeInfluence() {
         if (z.playerHeld) {
             src.push_back({z.center, balance_.influenceSector * std::clamp(0.5 + z.garrison / 10.0, 0.5, 1.5), 0});
         } else if (!z.vacant && z.activity > 0.0) {
+            // creatures claim nothing beyond their nest (seen 2026-11-15: their grey-green
+            // wash covered half the map)
+            const Doctrine& cd = balance_.doctrine(z.faction);
+            if (cd.infestation > 0.0 || cd.roaming > 0.0) continue;
             const double strength = z.strength * z.modifier * z.activity * (1.0 - z.suppression);
             const double reach = balance_.doctrine(z.faction).encircles > 0.0 ? 1.0 : 0.5;  // only armies patrol far
             src.push_back({z.center, balance_.influenceSector * reach * std::clamp(strength / 3.0, 0.3, 1.5), 1 + static_cast<int>(i)});
@@ -346,7 +384,13 @@ int LogisticsSim::roadState(EdgeIndex e) const {
     if (e >= graph_.edgeCount()) return -1;
     const int danger = threat_.edgeIndex(e);
     if (danger >= 2) return std::min(3, danger - 1);
-    const int cell = provinceAt(pointAlong(edgePath(e), 0.5));
+    // people of a place who stand outdoors along it (seen 2026-11-15: our "safe" road ran
+    // between Gwinnett's super mutants and South Boston High School's raiders)
+    int near = 0;
+    const auto way = edgePath(e);
+    for (int k = 0; k <= 8 && near < 3; ++k) near = std::max(near, placeDangerAt(pointAlong(way, k / 8.0)));
+    if (near >= 2) return near - 1;
+    const int cell = provinceAt(pointAlong(way, 0.5));
     if (cell < 0) return -1;
     const auto c = static_cast<std::size_t>(cell);
     const bool ours = (c < influence_.size() && influence_[c] == 0) || (c < provinces_.size() && provinces_[c] == 0);
@@ -674,15 +718,7 @@ void LogisticsSim::stepV23(double dt) {
     nextRetakeCheck_ = now_ + 1.0;
     mapProvinceSites();
     if (siteHold_.size() != sites_.size()) siteHold_.resize(sites_.size());
-    // A sector whose own place the game says is cleared is empty (seen 2026-11-15: Weston
-    // was cleared, its place said nobody, its sector still coloured the land round it).
-    for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s) {
-        const int zi = siteZone_[s];
-        if (!sites_[s].clearedInGame || zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) continue;
-        const auto& z = zones[static_cast<std::size_t>(zi)];
-        if (z.vacant || z.playerHeld || z.activity <= 0.0 || sites_[s].location.empty() || !sameId(sites_[s].location, z.location)) continue;
-        zoneEmptied(zi);
-    }
+    syncClearedSectors();
     bool looked = false;
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         auto& h = siteHold_[s];

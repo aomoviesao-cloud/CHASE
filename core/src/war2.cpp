@@ -607,7 +607,10 @@ void LogisticsSim::stepProvinces(double dt) {
     // held by its own people (or taken while empty): only round the place itself, as
     // they stay home (seen in game 2026-11-15: a raider brewery coloured the roads round it)
     std::vector<double> siteLocal(sites_.size(), 0.0);  // how far round it, 0 all its ground
-    auto rabble = [&](const InfluenceZone& z) { return balance_.doctrine(z.faction).encircles <= 0.0; };
+    // per sector, worked out once a pass (by name it cost the grid ~20 ms a pass)
+    std::vector<char> rabbleZone(zones.size(), 0);
+    for (std::size_t i = 0; i < zones.size(); ++i) rabbleZone[i] = balance_.doctrine(zones[i].faction).encircles <= 0.0;
+    auto rabble = [&](const InfluenceZone& z) { return rabbleZone[static_cast<std::size_t>(&z - zones.data())] != 0; };
     // a manned post of ours holds the ground round it, as a camp does (seen 2026-11-15:
     // the owner wanted our posts to look like You and What Army 2's camps)
     auto postNear = [&](Vec2 p) {

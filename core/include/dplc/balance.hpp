@@ -285,7 +285,10 @@ struct Balance {
     double influenceSettlement = 6.0;
     double influencePost = 4.0;
     double influenceSector = 6.0;
-    double nativeReach = 4000.0;
+    // A place whose people all stay inside (no sites.json reach: none stand outdoors)
+    // holds only its grounds; those who stand outside hold as far as they stand (reach)
+    // and make the roads there dangerous.
+    double nativeReach = 2000.0;
     // A sector of a rabble (raiders, super mutants: Doctrine::encircles 0) holds ground
     // only this far from its centre and its places, however far its threat reaches;
     // armies (Gunners, the Brotherhood) hold their whole sector.

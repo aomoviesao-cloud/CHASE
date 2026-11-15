@@ -192,9 +192,18 @@ int main(int argc, char** argv) {
         const auto t1 = std::chrono::steady_clock::now();
         sim.advance(1.0);  // one encirclement check
         const auto t2 = std::chrono::steady_clock::now();
-        std::fprintf(stderr, "influence %.1f ms, one hour (encirclement) %.1f ms\n",
-                     std::chrono::duration<double, std::milli>(t1 - t0).count(),
-                     std::chrono::duration<double, std::milli>(t2 - t1).count());
+        sim.markProvincesStale();
+        const auto t3 = std::chrono::steady_clock::now();
+        sim.ensureProvinces();  // the whole grid afresh
+        const auto t4 = std::chrono::steady_clock::now();
+        int roads = 0;
+        for (EdgeIndex e = 0; e < graph.edgeCount(); ++e) roads += sim.roadState(e) >= 0 ? 1 : 0;
+        const auto t5 = std::chrono::steady_clock::now();
+        sim.advance(1.0);
+        const auto t6 = std::chrono::steady_clock::now();
+        auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        std::fprintf(stderr, "influence %.1f ms, first hour %.1f ms, grid afresh %.1f ms, road states %.1f ms (%d shown), next hour %.1f ms\n",
+                     ms(t0, t1), ms(t1, t2), ms(t3, t4), ms(t4, t5), roads, ms(t5, t6));
         const auto& cells = sim.provinces();
         const auto& cs = sim.provinceSites();
         const int side = sim.provinceSide();

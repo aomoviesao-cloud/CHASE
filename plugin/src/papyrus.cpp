@@ -2142,7 +2142,11 @@ void SetSitesCleared(std::monostate, std::int32_t a_start, std::vector<std::int3
         changed |= s.clearedInGame != c;
         s.clearedInGame = c;
     }
-    if (changed) rt.Sim().markProvincesStale();
+    if (changed) {
+        rt.Sim().markProvincesStale();
+        rt.Sim().syncClearedSectors();  // their sectors empty at once, not after a game hour
+        for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    }
 }
 
 // Camps another mod gives the Minutemen (footholds.json): Papyrus asks the game whether
@@ -2298,8 +2302,11 @@ std::vector<RE::BSFixedString> MapDanger(std::monostate) {
     for (int y = 0; y < side; ++y) {
         std::string row(static_cast<std::size_t>(side), '0');
         for (int x = 0; x < side; ++x) {
-            const double v = sim.threat().samplePoint({lo.x + (x + 0.5) * cw, lo.y + (y + 0.5) * ch}).value;
-            const int level = v < 2.0 ? 0 : v < 3.0 ? 1 : v < 4.0 ? 2 : 3;
+            const Vec2 c{lo.x + (x + 0.5) * cw, lo.y + (y + 0.5) * ch};
+            const double v = sim.threat().samplePoint(c).value;
+            int level = v < 2.0 ? 0 : v < 3.0 ? 1 : v < 4.0 ? 2 : 3;
+            const int place = sim.placeDangerAt(c);  // people of a place who stand outdoors
+            if (place >= 2) level = std::max(level, place - 1);
             row[static_cast<std::size_t>(x)] = static_cast<char>('0' + level);
         }
         out.emplace_back(row.c_str());
