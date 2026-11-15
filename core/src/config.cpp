@@ -176,7 +176,11 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
         if (s.contains("kind") && s["kind"].is_number_integer()) site.kind = s["kind"].get<int>();
         if (s.contains("marker") && s["marker"].is_string()) site.marker = s["marker"].get<std::string>();
         if (s.contains("native") && s["native"].is_string()) site.native = s["native"].get<std::string>();
-        if (s.contains("reach") && s["reach"].is_number()) site.reach = std::max(0.0, s["reach"].get<double>());
+        if (s.contains("people") && s["people"].is_array())
+            for (const auto& p : s["people"]) {
+                Vec2 v;
+                if (readVec2(p, v)) site.people.push_back(v);
+            }
         if (s.contains("location") && s["location"].is_string()) site.location = s["location"].get<std::string>();
         if (s.contains("skipWith") && s["skipWith"].is_string()) site.skipWith = s["skipWith"].get<std::string>();
         if (s.contains("pieces") && s["pieces"].is_array())
@@ -425,6 +429,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "influencePost", out.influencePost, report);
     readNumber(j, "influenceSector", out.influenceSector, report);
     readNumber(j, "nativeReach", out.nativeReach, report);
+    readNumber(j, "peopleReach", out.peopleReach, report);
     readNumber(j, "footholdReach", out.footholdReach, report);
     readNumber(j, "rabbleReach", out.rabbleReach, report);
     readNumber(j, "postReach", out.postReach, report);

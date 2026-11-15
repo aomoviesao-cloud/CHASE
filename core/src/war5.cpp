@@ -157,16 +157,19 @@ int LogisticsSim::placeDangerAt(Vec2 p) const {
     int level = 0;
     for (std::size_t s = 0; s < sites_.size() && level < 3; ++s) {
         const Site& site = sites_[s];
-        if (site.skipped || site.gone || site.clearedInGame || site.reach <= 0.0 || site.native.empty()) continue;
-        const double d = distance(site.pos, p);  // the cheap test first (the danger grid asks per cell)
-        if (d > site.reach + 1500.0) continue;
+        if (site.skipped || site.gone || site.clearedInGame || site.people.empty() || site.native.empty()) continue;
+        // the cheap test first (the danger grid asks per cell): its people stand within 9000
+        if (distance(site.pos, p) > 9000.0 + balance_.peopleReach + 1500.0) continue;
+        double d = 1e18;
+        for (const Vec2& q : site.people) d = std::min(d, distance(q, p));
+        if (d > balance_.peopleReach + 1500.0) continue;
         if (friendlyNative(site.native) || siteEmpty(s)) continue;
         if (std::any_of(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, site.native); })) continue;
         if (std::any_of(peaceful_.begin(), peaceful_.end(), [&](const std::string& n) { return sameId(n, site.native); })) continue;
         // ours now (a camp, post, held sector or settlement there): not theirs to make dangerous
         const int cell = provinceAt(site.pos);
         if (cell >= 0 && static_cast<std::size_t>(cell) < provinces_.size() && provinces_[static_cast<std::size_t>(cell)] == 0) continue;
-        const int here = d > site.reach ? 1 : balance_.doctrine(site.native).unitPower >= 2.0 ? 3 : 2;
+        const int here = d > balance_.peopleReach ? 1 : balance_.doctrine(site.native).unitPower >= 2.0 ? 3 : 2;
         level = std::max(level, here);
     }
     return level;
@@ -260,9 +263,12 @@ void LogisticsSim::computeInfluence() {
             // wash covered half the map)
             const Doctrine& cd = balance_.doctrine(z.faction);
             if (cd.infestation > 0.0 || cd.roaming > 0.0) continue;
+            // nor does a rabble (raiders, super mutants): they stay at their camps, their
+            // ground is where their people stand (seen 2026-11-15: a pale wash round a
+            // brewery whose raiders all stay inside); only armies patrol
+            if (cd.encircles <= 0.0) continue;
             const double strength = z.strength * z.modifier * z.activity * (1.0 - z.suppression);
-            const double reach = balance_.doctrine(z.faction).encircles > 0.0 ? 1.0 : 0.5;  // only armies patrol far
-            src.push_back({z.center, balance_.influenceSector * reach * std::clamp(strength / 3.0, 0.3, 1.5), 1 + static_cast<int>(i)});
+            src.push_back({z.center, balance_.influenceSector * std::clamp(strength / 3.0, 0.3, 1.5), 1 + static_cast<int>(i)});
         }
     }
     // A place's own people stay home (seen in game 2026-11-15): no influence of theirs.

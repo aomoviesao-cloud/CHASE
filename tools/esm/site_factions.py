@@ -3,6 +3,7 @@ places there. Every actor placed in the site's location cells (interiors) or out
 within NEAR units of its map marker is counted by its factions (its NPC record's, or
 those of its template or levelled list); wildlife is not counted; the biggest group is
 the site's. OVERRIDES below win where the lore says more than the head count.
+Also writes "people": where the site's people stand outdoors (see below).
 usage: site_factions.py <Fallout4.esm> <sites.json>   (rewrites sites.json in place)"""
 import collections, json, math, re, struct, sys, zlib
 
@@ -178,31 +179,7 @@ for base, cell, world, x, y in actors:
     elif cell in cell_loc:
         by_loc[cell_loc[cell]].append(side)
 
-# How far each place's people stand from it outdoors ("reach": its ground on the war map;
-# seen 2026-11-15, Libertalia's boats and Fort Strong were cut short by a fixed reach):
-# every outdoor actor goes to its nearest place within FAR; a place's reach covers 90%
-# of its own side's people there, plus a margin.
-FAR = 9000.0
-spread = collections.defaultdict(list)  # site index -> [(distance, side)]
-outdoor = [(ax, ay, side) for cellpeople in grid.values() for ax, ay, side in cellpeople]
-for ax, ay, side in outdoor:
-    best, bd = None, FAR
-    for k, (i, sid, x, y, loc) in enumerate(sites):
-        d = math.hypot(ax - x, ay - y)
-        if d < bd:
-            best, bd = k, d
-    if best is not None:
-        spread[best].append((bd, side))
-
-
-def reach_of(k, side):
-    ds = sorted(d for d, s in spread.get(k, []) if s == side)
-    if len(ds) < 3:
-        return 0
-    # + 1500 (800 until 2026-11-15: places came out too small): their ground round where they stand
-    return int(min(FAR, max(2500.0, ds[int(0.9 * (len(ds) - 1))] + 1500.0)))
-
-
+natives = {}
 counts = collections.Counter()
 for k, (i, sid, x, y, loc) in enumerate(sites):
     votes = collections.Counter(by_loc.get(loc, []))
@@ -216,15 +193,45 @@ for k, (i, sid, x, y, loc) in enumerate(sites):
     if sid in SHOW:
         print(sid, dict(votes), '->', native or '(none)', file=sys.stderr)
     counts[native or '(none)'] += 1
-    reach = reach_of(k, native) if native else 0
+    natives[k] = native
+
+# Where each place's people stand outdoors ("people": its ground on the war map, seen
+# 2026-11-15: a circle round the place left downtown Boston empty though its streets are
+# full of raiders, super mutants and ghouls, and drew a raider brewery whose people stay
+# inside as a wide camp): every outdoor actor goes to the nearest place of its own side
+# within FAR; one with no such place is a wanderer (small groups in the wilds) and holds
+# nothing. Points are snapped to SNAP units and merged.
+FAR = 9000.0
+SNAP = 250.0
+people = collections.defaultdict(set)  # site index -> {(x, y)} snapped
+lost = collections.Counter()
+outdoor = [(ax, ay, side) for cellpeople in grid.values() for ax, ay, side in cellpeople]
+for ax, ay, side in outdoor:
+    best, bd = None, FAR
+    for k, (i, sid, x, y, loc) in enumerate(sites):
+        if natives.get(k) != side:
+            continue
+        d = math.hypot(ax - x, ay - y)
+        if d < bd:
+            best, bd = k, d
+    if best is None:
+        lost[side] += 1
+        continue
+    people[best].add((int(round(ax / SNAP) * SNAP), int(round(ay / SNAP) * SNAP)))
+print('outdoor people with no place of their side within %d:' % FAR, dict(lost), file=sys.stderr)
+
+for k, (i, sid, x, y, loc) in enumerate(sites):
+    native = natives[k]
+    pts = sorted(people.get(k, ())) if native else []
     if sid in SHOW:
-        print(sid, 'reach', reach, file=sys.stderr)
+        print(sid, 'people', len(pts), file=sys.stderr)
     l = re.sub(r', "native": "[^"]*"', '', lines[i])
     l = re.sub(r', "reach": \d+', '', l)
+    l = re.sub(r', "people": \[\[.*?\]\]', '', l)
     if native:
         l = re.sub(r'\}(,?)\s*$', ', "native": "%s"}\\1' % native, l)
-    if reach:
-        l = re.sub(r'\}(,?)\s*$', ', "reach": %d}\\1' % reach, l)
+    if pts:
+        l = re.sub(r'\}(,?)\s*$', ', "people": [%s]}\\1' % ', '.join('[%d, %d]' % p for p in pts), l)
     lines[i] = l
 open(sites_path, 'w', encoding='utf-8', newline='').write('\n'.join(lines))
 print(len(sites), 'sites:', ', '.join('%s %d' % kv for kv in counts.most_common()), file=sys.stderr)

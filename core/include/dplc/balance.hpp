@@ -277,18 +277,20 @@ struct Balance {
     // Influence (war5.cpp; the War Map's pale layer, display only): every cell goes to
     // the side strongest nearby. A source has these points at its place and loses one
     // per influenceStep world units along the roads (influenceStep / influenceOffRoad
-    // off them). Sectors: x their strength, at most x1.5, half for a rabble (raiders,
-    // mutants: only armies patrol far). An idle post: half. A place's own people stay
+    // off them). Sectors: x their strength, at most x1.5, none for a rabble (raiders,
+    // mutants: only armies patrol). An idle post: half. A place's own people stay
     // home: no influence, and their ground reaches only nativeReach from the place.
     // (10 / 7 / 8 at 2500 until 2026-11-15: our pale blue reached raider dens and the
     // Institute's crater, "like you are making fun of it")
     double influenceSettlement = 6.0;
     double influencePost = 4.0;
     double influenceSector = 6.0;
-    // A place whose people all stay inside (no sites.json reach: none stand outdoors)
-    // holds only its grounds; those who stand outside hold as far as they stand (reach)
-    // and make the roads there dangerous.
+    // A place holds its grounds (this far round it); where its people stand outdoors
+    // (sites.json "people", from Fallout4.esm) it also holds peopleReach round each of
+    // them, and that ground and its roads are dangerous. A place whose people all stay
+    // inside holds only its grounds.
     double nativeReach = 2000.0;
+    double peopleReach = 1800.0;
     // A sector of a rabble (raiders, super mutants: Doctrine::encircles 0) holds ground
     // only this far from its centre and its places, however far its threat reaches;
     // armies (Gunners, the Brotherhood) hold their whole sector.

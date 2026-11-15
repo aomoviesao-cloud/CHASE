@@ -574,8 +574,8 @@ public:
     // game or its sector emptied, not taken since), within Balance::nativeReach.
     bool noMansLand(int cell) const;
     // How dangerous a place's own people make the ground round p (0..3): hostile people
-    // who stand outdoors (sites.json reach), 3 for strong ones (super mutants), 1 just
-    // beyond their reach. Indoor-only places make nothing outside dangerous.
+    // who stand outdoors (sites.json people, within Balance::peopleReach), 3 for strong
+    // ones (super mutants), 1 just beyond. Indoor-only places make nothing outside dangerous.
     int placeDangerAt(Vec2 p) const;
     // A sector whose own place the game says is cleared is empty (also hourly).
     void syncClearedSectors();
@@ -1016,6 +1016,7 @@ private:
     bool provincesFresh_ = false;  // not saved: a loaded grid is never fresh
     // not saved, worked out again when the grid or the sites change
     std::vector<int> provinceSites_;  // per cell: the nearest site, -1 none
+    std::vector<int> provincePeople_; // per cell: the site whose people stand there most, -1 none
     std::vector<int> siteZone_;       // per site: the sector it is the place of, -1 none
     std::vector<int> siteNative_;     // per site: index in nativeNames_, -1 none
     std::vector<std::string> nativeNames_;

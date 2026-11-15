@@ -568,6 +568,39 @@ void LogisticsSim::mapProvinceSites() {
         }
         provinceSites_[cell] = pick;
     }
+    // Where each place's people stand outdoors: a cell is the ground of the place with
+    // the most of them within peopleReach of it (seen 2026-11-15: a circle round each
+    // place left downtown Boston's streets, full of raiders, mutants and ghouls, empty).
+    provincePeople_.assign(cells, -1);
+    std::vector<int> count(cells, 0);
+    const double pr = balance_.peopleReach;
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (sites_[s].skipped || sites_[s].gone || sites_[s].people.empty()) continue;
+        std::vector<int> here;  // cells this place's people stand in, counted
+        for (const Vec2& p : sites_[s].people) {
+            const int x0 = std::max(0, static_cast<int>((p.x - pr - provinceMin_.x) / cw));
+            const int x1 = std::min(side - 1, static_cast<int>((p.x + pr - provinceMin_.x) / cw));
+            const int y0 = std::max(0, static_cast<int>((p.y - pr - provinceMin_.y) / ch));
+            const int y1 = std::min(side - 1, static_cast<int>((p.y + pr - provinceMin_.y) / ch));
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const double cx = provinceMin_.x + (x + 0.5) * cw, cy = provinceMin_.y + (y + 0.5) * ch;
+                    if (distance(Vec2{cx, cy}, p) <= pr) here.push_back(y * side + x);
+                }
+        }
+        std::sort(here.begin(), here.end());
+        for (std::size_t i = 0; i < here.size();) {
+            std::size_t j = i;
+            while (j < here.size() && here[j] == here[i]) ++j;
+            const auto cell = static_cast<std::size_t>(here[i]);
+            const int n = static_cast<int>(j - i);
+            if (n > count[cell]) {
+                count[cell] = n;
+                provincePeople_[cell] = static_cast<int>(s);
+            }
+            i = j;
+        }
+    }
 }
 
 void LogisticsSim::ensureProvinces() {
@@ -618,8 +651,10 @@ void LogisticsSim::stepProvinces(double dt) {
             if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.postReach) return true;
         return false;
     };
-    // where their people stand outdoors (sites.json "reach"), else the default
-    auto ownReach = [&](const Site& site, double fallback) { return site.reach > 0.0 ? std::max(1500.0, site.reach) : fallback; };
+    // Held by its own people (not taken since by someone else): it also holds where they
+    // stand outdoors (provincePeople_). One rule for every place (seen 2026-11-15: a raider
+    // brewery whose people stay inside was drawn as a wide camp, downtown left empty).
+    std::vector<char> ownPeople(sites_.size(), 0);
     std::vector<char> zoneHasSite(zones.size(), 0);
     for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s)
         if (siteZone_[s] >= 0 && static_cast<std::size_t>(siteZone_[s]) < zones.size()) zoneHasSite[static_cast<std::size_t>(siteZone_[s])] = 1;
@@ -645,11 +680,13 @@ void LogisticsSim::stepProvinces(double dt) {
         } else if (zi >= 0) {
             const auto& z = zones[static_cast<std::size_t>(zi)];
             siteHolder[s] = z.playerHeld ? 0 : (z.vacant || z.activity <= 0.0) ? -1 : static_cast<std::int16_t>(1 + zi);
-            if (siteHolder[s] > 0 && rabble(z)) siteLocal[s] = ownReach(site, balance_.rabbleReach);  // raiders hold their camp, not the land
+            if (siteHolder[s] > 0 && rabble(z)) siteLocal[s] = balance_.nativeReach;  // raiders hold their camp, not the land
+            ownPeople[s] = siteHolder[s] > 0;
         } else if (s < siteNative_.size() && siteNative_[s] >= 0 &&
                    std::none_of(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, site.native); })) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
-            siteLocal[s] = ownReach(site, balance_.nativeReach);
+            siteLocal[s] = balance_.nativeReach;
+            ownPeople[s] = 1;
         }
         // an empty place someone took since (war5.cpp)
         if (siteHolder[s] == -1 && s < siteHold_.size() && !siteHold_[s].takenBy.empty()) {
@@ -672,8 +709,10 @@ void LogisticsSim::stepProvinces(double dt) {
         if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) {
             const auto si = static_cast<std::size_t>(site);
             if (siteLocal[si] <= 0.0 || distance(sites_[si].pos, c) <= siteLocal[si]) return siteHolder[si];
-            // beyond: as ground no place holds (a sector's reach, else nobody)
+            // beyond: where some place's people stand, else ground no place holds
         }
+        const int folk = static_cast<std::size_t>(cell) < provincePeople_.size() ? provincePeople_[static_cast<std::size_t>(cell)] : -1;
+        if (folk >= 0 && ownPeople[static_cast<std::size_t>(folk)]) return siteHolder[static_cast<std::size_t>(folk)];
         int best = -1;
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& z = zones[i];

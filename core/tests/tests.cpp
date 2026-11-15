@@ -3700,10 +3700,10 @@ TEST(influence_encirclement_and_empty_places_taken) {
     sim.ensureProvinces();
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({55000, 15000}))] == LogisticsSim::kNativeBase);
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({55000, 9000}))] != LogisticsSim::kNativeBase);
-    // Influence: ours round home, theirs round their camps; none from the den.
+    // Influence: ours round home; none from raiders (they stay at their camps) nor the den.
     const auto& inf = sim.influence();
     CHECK(inf[static_cast<std::size_t>(sim.provinceAt({20000, 19000}))] == 0);
-    CHECK(inf[static_cast<std::size_t>(sim.provinceAt({500, 0}))] == 1);  // 1 + west's index
+    CHECK(inf[static_cast<std::size_t>(sim.provinceAt({500, 6000}))] != 1);  // west's camp: no wash round it
     CHECK(inf[static_cast<std::size_t>(sim.provinceAt({55000, 15000}))] != LogisticsSim::kNativeBase);
     CHECK(sim.roadState(g.edgesAt(g.find("home"))[0]) == 0);              // our road home is safe
     CHECK(sim.ourRoadCells()[static_cast<std::size_t>(sim.provinceAt({20000, 10000}))] == 1);  // and ours on the map
@@ -3851,12 +3851,16 @@ TEST(post_ground_place_reach_and_cleared_place_empties_its_sector) {
     far.name = "Far Shack";
     far.pos = {60000, 20000};
     far.native = "raiders";
-    far.reach = 7000;
+    far.people = {{60000, 14500}, {60500, 14000}};  // where they stand outdoors
     sim.sites() = {camp, far};
     CHECK(sim.addCheckpoint("a", 1.0, 2.0).has_value());  // our post at (20000, 0)
     sim.ensureProvinces();
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({21500, 0}))] == 0);
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({60000, 14500}))] == LogisticsSim::kNativeBase);  // 5500 out
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({63500, 20000}))] != LogisticsSim::kNativeBase);  // none stand there
+    // the camp's raiders all stay inside: it holds its grounds only, however big its sector
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({40000, 1000}))] == 1);
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({40000, 4000}))] != 1);
     sim.sites()[0].clearedInGame = true;
     sim.advance(2.0);
     CHECK(sim.threat().zones()[0].vacant);
@@ -3911,11 +3915,11 @@ TEST(fighters_count_by_strength_and_gone_places_hold_nothing) {
     yard.name = "Yard";
     yard.pos = {10000, 1000};
     yard.native = "raiders";
-    yard.reach = 3000;
+    yard.people = {{10000, 1000}, {10500, 1200}};
     Site hall = yard;
     hall.id = "hall";
     hall.pos = {10000, -1000};
-    hall.reach = 0;  // all inside
+    hall.people.clear();  // all inside
     raiders.sites() = {yard};
     raiders.markProvincesStale();
     raiders.ensureProvinces();
