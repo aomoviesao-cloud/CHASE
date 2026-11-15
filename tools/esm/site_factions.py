@@ -212,6 +212,8 @@ for base, cell, world, x, y in actors:
         continue
     if world == 0x3C:
         grid[(int(x // NEAR), int(y // NEAR))].append((x, y, side))
+    elif side == 'critters':
+        continue  # vermin indoors do not make a place theirs (seen 2026-11-15: Vault 111's roaches)
     elif cell in cell_loc:
         by_loc[cell_loc[cell]].append(side)
 
@@ -255,12 +257,15 @@ lost = collections.Counter()
 # Creatures with no place of their kind near hold where they stand all the same (seen
 # 2026-11-15: the Charles River's mirelurks): data/DPLC/wild.json, next to sites.json.
 WILD = {'ghouls', 'mirelurks', 'deathclaws'}  # not stray insects and molerats (specks everywhere)
+CREATURES = WILD | {'critters'}
 wild = set()
 outdoor = [(ax, ay, side) for cellpeople in grid.values() for ax, ay, side in cellpeople]
 for ax, ay, side in outdoor:
     best, bd = None, FAR
     for k, (i, sid, x, y, loc) in enumerate(sites):
-        if natives.get(k) != side:
+        # creatures are one "wild" on the map: the insects round Lake Quannapowitt are
+        # its mirelurks' ground too (seen 2026-11-15)
+        if natives.get(k) != side and not (side in CREATURES and natives.get(k) in CREATURES):
             continue
         d = math.hypot(ax - x, ay - y)
         if d < bd:

@@ -333,7 +333,7 @@ package
          while (i < this.numChildren)
          {
             var child:DisplayObject = this.getChildAt(i);
-            if (child != this.mapView)
+            if (child != this.mapView && child != this.mapKey)  // the key keeps the sides' colours
             {
                child.transform.colorTransform = ct;
             }
@@ -825,9 +825,6 @@ package
       private var mapFills:Sprite;    // the ground's colours, a shape per side (own colours)
       private var mapProv:Shape;      // the ground's borders
       private var mapWater:Shape;     // the water again over the colours (HUD tint)
-      private var mapLakes:Shape;     // a lake its creatures hold, tinted over the water
-      private var lakesFine:Array = [];
-      private var lakesLight:Array = [];
       private var mapShore:Shape;     // the shore line (flat map only)
       private var mapLines:Shape;     // armies' and convoys' roads, the picked sector
       private var mapIcons:Sprite;    // markers and labels
@@ -977,8 +974,6 @@ package
          this.mapLayer.addChild(this.mapGroundDark);
          this.mapLayer.addChild(this.mapProv);
          this.mapLayer.addChild(this.mapWater);
-         this.mapLakes = new Shape();
-         this.mapLayer.addChild(this.mapLakes);
          this.mapShore = new Shape();
          this.mapLayer.addChild(this.mapShore);
          this.mapRoads = new Shape();
@@ -1660,8 +1655,6 @@ package
          // from the round sortOn came in, while the preview sorted fine
          this.regions = SortByArea(this.regions);
          this.mapStatTiny = int(this.provStats[2]);
-         this.lakesFine = this.LakesHeld(this.waterFine);
-         this.lakesLight = this.LakesHeld(this.waterLight);
          var sides:Object = {};
          this.mapRegions = 0;
          r = 0;
@@ -1675,57 +1668,6 @@ package
             r++;
          }
          return true;
-      }
-
-      // The lakes (small water, not the sea or a river) where creatures hold ground in or
-      // on them (seen 2026-11-15: Lake Quannapowitt's mirelurks live in the lake, and the
-      // water was drawn over their colour): sampled over the lake's box.
-      private static const LAKE_BOX:Number = 20000;  // texture pixels squared
-      private function LakesHeld(param1:Array) : Array
-      {
-         var out:Array = [];
-         if (param1 == null || this.provSide <= 0)
-         {
-            return out;
-         }
-         var i:int = 0;
-         while (i < param1.length)
-         {
-            var b:Array = param1[i].b;
-            var bw:Number = Number(b[2]) - Number(b[0]);
-            var bh:Number = Number(b[3]) - Number(b[1]);
-            if (bw * bh < LAKE_BOX)
-            {
-               var hits:int = 0;
-               var sx:int = 0;
-               while (sx <= 6)
-               {
-                  var sy:int = 0;
-                  while (sy <= 6)
-                  {
-                     var wp:Point = this.T2W(Number(b[0]) + bw * sx / 6, Number(b[1]) + bh * sy / 6);
-                     var cx:int = int((wp.x - this.provMin.x) / (this.provMax.x - this.provMin.x) * this.provSide);
-                     var cy:int = int((wp.y - this.provMin.y) / (this.provMax.y - this.provMin.y) * this.provSide);
-                     if (cx >= 0 && cy >= 0 && cx < this.provSide && cy < this.provSide)
-                     {
-                        var lab:int = int(this.provLab[cy * this.provSide + cx]);
-                        if (lab >= 0 && lab < this.factions.length && String(this.factions[lab]) == "wild")
-                        {
-                           hits++;
-                        }
-                     }
-                     sy++;
-                  }
-                  sx++;
-               }
-               if (hits > 0)
-               {
-                  out.push({"p": param1[i].p, "b": b, "colour": this.FactionColour(this.factions.indexOf("wild"))});
-               }
-            }
-            i++;
-         }
-         return out;
       }
 
       private static const PLACE_SPAN:int = 1024;  // labels: (side + 1) * PLACE_SPAN + place + 1
@@ -2539,24 +2481,6 @@ package
             w++;
          }
          FillShape(this.mapWater, wet, Mix(SEA, this.hud, 0.12), 1, this.mapBmp, m);
-         // a lake whose creatures hold its shore (mirelurks live in the water): tinted
-         var lakes:Array = this.water == this.waterFine ? this.lakesFine : this.lakesLight;
-         var lakePolys:Array = [];
-         var lakeColour:uint = 0;
-         w = 0;
-         while (w < lakes.length)
-         {
-            var lp:Array = this.ViewPoly(lakes[w].p, lakes[w].b);
-            if (lp != null)
-            {
-               lakePolys.push(lp);
-               lakeColour = uint(lakes[w].colour);
-            }
-            w++;
-         }
-         // solid, as the ground is (seen in game 2026-11-15: a see-through tint over the
-         // dark water could not be told from the water)
-         FillShape(this.mapLakes, lakePolys, Mix(Mix(LAND, this.hud, 0.08), lakeColour, FILL_ALPHA), 1, null, null);
          g = this.mapShore.graphics;
          g.clear();
          if (m == null)  // the shore line
