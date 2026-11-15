@@ -1973,6 +1973,13 @@ std::vector<RE::BSFixedString> MapAction(std::monostate, std::int32_t a_kind, st
     return {a.substr(0, bar).c_str(), a.substr(bar + 1).c_str()};
 }
 
+// How the war map names a side: creatures (ghouls, mirelurks, deathclaws: no mind to
+// hold land) are all "wild" ground there; the simulation keeps them apart.
+std::string MapSide(const LogisticsSim& sim, const std::string& faction) {
+    const Doctrine& d = sim.balance().doctrine(faction);
+    return d.infestation > 0.0 || d.roaming > 0.0 ? std::string("wild") : faction;
+}
+
 // Who holds the ground, for the war map's coloured provinces:
 //   [0] "side|minX|minY|maxX|maxY" (world units; row 0 is the southern edge)
 //   [1] faction names "minutemen,raiders,..." (index 0 is always us)
@@ -2003,7 +2010,8 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
         item[i] = listed++;
     }
     std::vector<std::string> factions{"minutemen"};
-    auto factionIndex = [&](const std::string& f) {
+    auto factionIndex = [&](const std::string& name) {
+        const std::string f = MapSide(sim, name);
         for (std::size_t k = 0; k < factions.size(); ++k)
             if (factions[k] == f) return static_cast<int>(k);
         factions.push_back(f);
@@ -2215,7 +2223,7 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
         items.push_back("r|" + Num(a.x) + "|" + Num(a.y) + "|" + Num(b.x) + "|" + Num(b.y) + "|" + std::to_string(state));
     }
     for (const auto& arrow : sim.mapArrows()) {
-        const std::string who = arrow.owner == 0 ? std::string("minutemen") : sim.provinceOwnerName(arrow.owner);
+        const std::string who = arrow.owner == 0 ? std::string("minutemen") : MapSide(sim, sim.provinceOwnerName(arrow.owner));
         if (who.empty()) continue;
         std::string pts;
         for (const auto& p : arrow.path) pts += (pts.empty() ? "" : ",") + Num(p.x) + "," + Num(p.y);
@@ -2259,7 +2267,7 @@ RE::BSFixedString MapSummary(std::monostate) {
                              "\nNo man's land: " + std::to_string(vacant) + "\nUnder attack: " + std::to_string(attacked) +
                              "\nBattles: " + std::to_string(sim.battleIds().size()) + "\nArmies marching: " + std::to_string(armies) +
                              "\nConvoys: " + std::to_string(convoys) + "\nOccupied settlements: " + std::to_string(occupied) +
-                             "\nReserve: " + Num(sim.manpower()) + " men\n\nThe ground is coloured by who holds it (key on the map); "
+                             "\nReserve: " + Num(sim.manpower()) + " men\n\nThe ground is coloured by who holds it (key on the map, K hides it); "
                              "pale ground is only under their influence. The bright line is the front. Blue roads are ours, "
                              "red dashed roads are dangerous. Arrows are armies on the march; a ring is how far a post watches.\n"
                              "Pick ground or a marker to see it.";

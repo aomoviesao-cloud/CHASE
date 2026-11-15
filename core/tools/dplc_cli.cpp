@@ -199,7 +199,9 @@ int main(int argc, char** argv) {
         const auto& cs = sim.provinceSites();
         const int side = sim.provinceSide();
         std::vector<std::string> factions{"minutemen"};
-        auto fi = [&](const std::string& f) {
+        auto fi = [&](const std::string& name) {  // creatures are "wild" on the map, as MapProvinces
+            const Doctrine& d = sim.balance().doctrine(name);
+            const std::string f = d.infestation > 0.0 || d.roaming > 0.0 ? std::string("wild") : name;
             for (std::size_t k = 0; k < factions.size(); ++k)
                 if (factions[k] == f) return static_cast<int>(k);
             factions.push_back(f);
