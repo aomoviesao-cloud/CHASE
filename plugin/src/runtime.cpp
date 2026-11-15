@@ -107,6 +107,12 @@ bool Runtime::LoadData() {
     } else {
         Log("sites.json missing: places do not develop");
     }
+    std::vector<Foothold> footholds;  // camps another mod gives the Minutemen (You and What Army 2)
+    if (ReadFile(DataDir() / "footholds.json", text)) {
+        ConfigReport campsRep;
+        loadFootholds(text, footholds, campsRep);
+        LogReport("footholds.json", campsRep);
+    }
     if (ReadFile(DataDir() / "balance.json", text)) {
         loadBalance(text, balance, balanceRep);
         LogReport("balance.json", balanceRep);
@@ -149,6 +155,7 @@ bool Runtime::LoadData() {
     sim_ = std::make_unique<LogisticsSim>(graph_, balance_, seed);
     sim_->threat().zones() = zones_;
     sim_->sites() = std::move(sites);
+    sim_->footholds() = std::move(footholds);  // on as the game says (Papyrus ScanFootholds)
     sim_->updateZoneActivity();  // quest-faction zones start inactive
     sim_->threat().rebuild();
     if (!snapshot.empty()) Load(snapshot);

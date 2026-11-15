@@ -249,7 +249,36 @@ Function ScanMapMarkersNow()
             start += ids.Length
         endif
     endwhile
+    ScanFootholds()
     ScanningMarkers = false
+EndFunction
+
+; Camps another mod gives the Minutemen (You and What Army 2's waystations): ours while
+; the game has their enable marker on, as the player rebuilds the Minutemen.
+Function ScanFootholds()
+    int n = DPLC:Plugin.FootholdCount()
+    int start = 0
+    while start < n
+        int[] ids = DPLC:Plugin.FootholdEnableIds(start)
+        if ids.Length == 0
+            start = n
+        else
+            int[] on = new int[ids.Length]
+            int k = 0
+            while k < ids.Length
+                string plugin = DPLC:Plugin.FootholdPlugin(start + k)
+                if ids[k] != 0 && Game.IsPluginInstalled(plugin)
+                    ObjectReference marker = Game.GetFormFromFile(ids[k], plugin) as ObjectReference
+                    if marker && marker.IsEnabled() != DPLC:Plugin.FootholdOpposite(start + k)
+                        on[k] = 1
+                    endif
+                endif
+                k += 1
+            endwhile
+            DPLC:Plugin.SetFootholdsActive(start, on)
+            start += ids.Length
+        endif
+    endwhile
 EndFunction
 
 Function Boot()

@@ -3797,6 +3797,26 @@ TEST(front_moves_during_an_assault_and_our_settlement_by_location) {
     sim.advance(0.5);  // at once, not creeping
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({33000, 10000}))] == 0);  // our side of it
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({47000, 10000}))] == 1);  // still theirs
+    // A camp another mod gives us (You and What Army 2): ours only while it is on.
+    Foothold camp;
+    camp.id = "yawa2_1";
+    camp.pos = {60000, 19000};
+    sim.footholds() = {camp};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    const auto at = static_cast<std::size_t>(sim.provinceAt({60000, 19000}));
+    CHECK(sim.provinces()[at] != 0);
+    sim.footholds()[0].active = true;
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[at] == 0);
+    sim.advance(1.0);  // influence again (once an hour)
+    CHECK(sim.influence()[at] == 0);
+    std::vector<Foothold> read;
+    ConfigReport rep;
+    CHECK(loadFootholds(R"({"footholds": [{"id": "c", "name": "Camp", "pos": [1, 2], "plugin": "YouAndWhatArmy2.esm", "enable": "0x0008A1"}]})",
+                        read, rep));
+    CHECK(read.size() == 1 && read[0].enable == 0x8A1 && !read[0].active);
 }
 
 // Only an army can ring us (raiders cannot); our men hold while the General is there,

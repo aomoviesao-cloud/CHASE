@@ -592,6 +592,12 @@ public:
     std::vector<std::pair<Vec2, double>> intelRings() const;
     // The owner code of a faction name: 0 us, 1 + a zone of it, kNativeBase + k, -1 none.
     int ownerCode(const std::string& faction) const;
+    // Camps another mod gives the Minutemen (footholds.json; You and What Army 2): set by
+    // the game layer before a load like sites; `active` from the game (its marker on).
+    std::vector<Foothold>& footholds() { return footholds_; }
+    const std::vector<Foothold>& footholds() const { return footholds_; }
+    // An active camp of ours within reach of p.
+    bool footholdNear(Vec2 p, double reach) const;
     // Our men cut off in a sector break out by order: half come home, the sector is lost.
     // False if it is not ours or not cut off.
     bool breakOut(int zone);
@@ -892,6 +898,7 @@ private:
     void saveV24(ByteWriter& w) const;  // prisoners
     bool loadV24(ByteReader& r);
     std::vector<std::pair<std::string, double>> prisoners_;  // enemy zone id -> our men held there
+    std::vector<Foothold> footholds_;  // from footholds.json; active from the game (not saved)
     Vec2 playerSpot_;
     bool playerOutdoors_ = false;
     GameHours nextRingOrder_ = 0.0;  // the front commander's answer to a ring (not saved)

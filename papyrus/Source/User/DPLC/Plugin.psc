@@ -202,6 +202,11 @@ int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs i
 Function SetSitesSeen(int aiStart, int[] aiSeen) global native  ; 1 the Pip-Boy shows it, 0 not
 int[] Function SiteLocationIds(int aiStart) global native  ; Location form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
 Function SetSitesCleared(int aiStart, int[] aiCleared) global native  ; 1 the game has cleared its Location
+int Function FootholdCount() global native  ; camps another mod gives the Minutemen (footholds.json)
+int[] Function FootholdEnableIds(int aiStart) global native  ; their enable markers' form IDs in their plugin (100 at most)
+string Function FootholdPlugin(int aiIndex) global native
+bool Function FootholdOpposite(int aiIndex) global native  ; on while the marker is off
+Function SetFootholdsActive(int aiStart, int[] aiActive) global native  ; 1 the camp is there (ours)
 string[] Function TargetNames(int aiMode, string[] asIds) global native  ; 0 sectors, 1 nodes, 2 enemy posts "Name (faction)"
 string[] Function PlanNames(int[] aiPlans) global native
 int Function HudColor() global native  ; the player's HUD colour 0xRRGGBB (Fallout4Prefs.ini)

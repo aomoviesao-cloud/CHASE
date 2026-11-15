@@ -54,4 +54,17 @@ struct Site {
     GameHours since = 0.0;          // when the current owner got it
 };
 
+// A camp another mod gives the Minutemen (You and What Army 2's waystations,
+// data/DPLC/footholds.json from tools/esm/yawa2_camps.py): ours while the game has its
+// enable marker on, as the player rebuilds the Minutemen.
+struct Foothold {
+    std::string id;
+    std::string name;
+    Vec2 pos;
+    std::string plugin;         // "YouAndWhatArmy2.esm"
+    std::uint32_t enable = 0;   // its enable marker (a reference in that plugin)
+    bool opposite = false;      // on while the marker is off
+    bool active = false;        // runtime, from the game (not saved)
+};
+
 }  // namespace dplc

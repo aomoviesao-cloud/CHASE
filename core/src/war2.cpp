@@ -617,6 +617,7 @@ void LogisticsSim::stepProvinces(double dt) {
                      (!site.location.empty() && sameId(site.location, graph_.node(n).location)));
         for (const auto& z : zones)
             ours |= z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius;
+        ours |= footholdNear(site.pos, balance_.footholdReach);  // a camp of ours (war5.cpp)
         const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
         if (ours) {
             siteHolder[s] = 0;
@@ -645,6 +646,7 @@ void LogisticsSim::stepProvinces(double dt) {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
         for (const auto& z : zones)
             if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
+        if (footholdNear(c, balance_.footholdReach)) return 0;  // round a camp of ours
         const int site = static_cast<std::size_t>(cell) < provinceSites_.size() ? provinceSites_[static_cast<std::size_t>(cell)] : -1;
         if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) {
             const auto si = static_cast<std::size_t>(site);

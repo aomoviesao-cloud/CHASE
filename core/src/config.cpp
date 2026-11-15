@@ -194,6 +194,30 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
     return true;
 }
 
+bool loadFootholds(const std::string& text, std::vector<Foothold>& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "footholds.json")) return false;
+    if (!j.is_object() || !j.contains("footholds") || !j["footholds"].is_array()) {
+        report.errors.push_back("footholds.json: expected an object with a 'footholds' array");
+        return false;
+    }
+    for (const auto& f : j["footholds"]) {
+        Foothold h;
+        if (!f.is_object() || !f.contains("id") || !f["id"].is_string() || !f.contains("pos") || !readVec2(f["pos"], h.pos) ||
+            !f.contains("plugin") || !f["plugin"].is_string() || !f.contains("enable") || !f["enable"].is_string()) {
+            report.errors.push_back("footholds.json: a camp needs string 'id', 'plugin', 'enable' and pos [x, y]");
+            continue;
+        }
+        h.id = f["id"].get<std::string>();
+        h.name = f.value("name", h.id);
+        h.plugin = f["plugin"].get<std::string>();
+        h.enable = static_cast<std::uint32_t>(std::stoul(f["enable"].get<std::string>(), nullptr, 16));
+        h.opposite = f.value("opposite", false);
+        out.push_back(std::move(h));
+    }
+    return true;
+}
+
 bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "zones.json")) return false;
@@ -377,6 +401,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "influencePost", out.influencePost, report);
     readNumber(j, "influenceSector", out.influenceSector, report);
     readNumber(j, "nativeReach", out.nativeReach, report);
+    readNumber(j, "footholdReach", out.footholdReach, report);
     readNumber(j, "influenceStep", out.influenceStep, report, 100.0);
     readNumber(j, "influenceOffRoad", out.influenceOffRoad, report, 0.1);
     readNumber(j, "siteRetakeDays", out.siteRetakeDays, report);

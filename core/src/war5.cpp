@@ -102,6 +102,12 @@ int LogisticsSim::ownerCode(const std::string& faction) const {
     return -1;
 }
 
+bool LogisticsSim::footholdNear(Vec2 p, double reach) const {
+    for (const auto& f : footholds_)
+        if (f.active && distance(f.pos, p) <= reach) return true;
+    return false;
+}
+
 bool LogisticsSim::noMansLand(int cell) const {
     if (cell < 0 || static_cast<std::size_t>(cell) >= provinceSites_.size() || provinceSide_ <= 0) return false;
     const int s = provinceSites_[static_cast<std::size_t>(cell)];
@@ -125,6 +131,7 @@ bool LogisticsSim::siteEmpty(std::size_t s) const {
     const auto& zones = threat_.zones();
     for (const auto& z : zones)
         if (z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius) return false;
+    if (footholdNear(site.pos, balance_.footholdReach)) return false;  // a camp of ours stands there
     if (site.clearedInGame) return true;
     const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
     if (zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) return false;
@@ -165,6 +172,8 @@ void LogisticsSim::computeInfluence() {
     for (const auto& cp : threat_.checkpoints())
         if (cp.node < nodes && !cp.building)
             src.push_back({graph_.node(cp.node).pos, balance_.influencePost * (cp.manned() ? 1.0 : 0.5), 0});
+    for (const auto& f : footholds_)  // camps another mod gives us (You and What Army 2)
+        if (f.active) src.push_back({f.pos, balance_.influencePost, 0});
     const auto& zones = threat_.zones();
     for (const auto& cp : threat_.enemyPosts()) {
         if (cp.node >= nodes) continue;

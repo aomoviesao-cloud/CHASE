@@ -2142,6 +2142,59 @@ void SetSitesCleared(std::monostate, std::int32_t a_start, std::vector<std::int3
     if (changed) rt.Sim().markProvincesStale();
 }
 
+// Camps another mod gives the Minutemen (footholds.json): Papyrus asks the game whether
+// each one's enable marker is on and sends it back; a change draws the ground afresh.
+std::int32_t FootholdCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<std::int32_t>(rt.Sim().footholds().size()) : 0;
+}
+
+std::vector<std::int32_t> FootholdEnableIds(std::monostate, std::int32_t a_start) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded() || a_start < 0) return out;
+    const auto& camps = rt.Sim().footholds();
+    for (std::size_t i = static_cast<std::size_t>(a_start); i < camps.size() && out.size() < kSiteBatch; ++i)
+        out.push_back(static_cast<std::int32_t>(camps[i].enable));
+    return out;
+}
+
+RE::BSFixedString FootholdPlugin(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_index < 0 || static_cast<std::size_t>(a_index) >= rt.Sim().footholds().size()) return "";
+    return rt.Sim().footholds()[static_cast<std::size_t>(a_index)].plugin.c_str();
+}
+
+bool FootholdOpposite(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_index < 0 || static_cast<std::size_t>(a_index) >= rt.Sim().footholds().size()) return false;
+    return rt.Sim().footholds()[static_cast<std::size_t>(a_index)].opposite;
+}
+
+void SetFootholdsActive(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_active) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_start < 0) return;
+    auto& camps = rt.Sim().footholds();
+    bool changed = false;
+    int on = 0;
+    for (std::size_t k = 0; k < a_active.size() && static_cast<std::size_t>(a_start) + k < camps.size(); ++k) {
+        auto& c = camps[static_cast<std::size_t>(a_start) + k];
+        const bool now = a_active[k] != 0;
+        changed |= c.active != now;
+        c.active = now;
+    }
+    for (const auto& c : camps) on += c.active ? 1 : 0;
+    if (changed) {
+        rt.Sim().markProvincesStale();
+        Log("Footholds: " + std::to_string(on) + " of " + std::to_string(camps.size()) + " Minutemen camps are up");
+    }
+}
+
 void SetSitesSeen(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_seen) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2180,6 +2233,17 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
         if (inLine > 0) line += ';';
         line += name + "|" + Num(s.pos.x) + "|" + Num(s.pos.y) + "|" + std::to_string(s.kind) + "|" + holder + "|" +
                 siteRoleName(s.role) + "|" + std::to_string(static_cast<int>(std::floor(s.stage)));
+        if (++inLine == kSitesPerLine) {
+            out.emplace_back(line.c_str());
+            line.clear();
+            inLine = 0;
+        }
+    }
+    // camps another mod gives us, with the Pip-Boy's Minutemen icon (57)
+    for (const auto& c : sim.footholds()) {
+        if (!c.active) continue;
+        if (inLine > 0) line += ';';
+        line += c.name + "|" + Num(c.pos.x) + "|" + Num(c.pos.y) + "|57|minutemen|camp|0";
         if (++inLine == kSitesPerLine) {
             out.emplace_back(line.c_str());
             line.clear();
@@ -3796,6 +3860,11 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapSites);
     BIND(MapLines);
     BIND(BreakOut);
+    BIND(FootholdCount);
+    BIND(FootholdEnableIds);
+    BIND(FootholdPlugin);
+    BIND(FootholdOpposite);
+    BIND(SetFootholdsActive);
     BIND(SiteCount);
     BIND(SiteMarkerIds);
     BIND(SetSitesSeen);
