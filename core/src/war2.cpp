@@ -506,7 +506,7 @@ bool LogisticsSim::friendlyNative(const std::string& faction) {
 void LogisticsSim::mapProvinceSites() {
     const std::size_t cells = static_cast<std::size_t>(provinceSide_ * provinceSide_);
     const auto& zones = threat_.zones();
-    std::size_t key = sites_.size() * 131 + cells + zones.size() * 7919;
+    std::size_t key = sites_.size() * 131 + cells + zones.size() * 7919 + wild_.size() * 104729;
     for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.gone ? 2 : 0);
     if (key == provinceSitesKey_ && provinceSites_.size() == cells) return;
     provinceSitesKey_ = key;
@@ -601,6 +601,21 @@ void LogisticsSim::mapProvinceSites() {
             }
             i = j;
         }
+    }
+    // Stray creatures (no place of their kind near): wild ground where they stand.
+    provinceWild_.assign(cells, -1);
+    for (const WildPoint& w : wild_) {
+        const int code = ownerCode(w.side);
+        if (code < kNativeBase) continue;  // a kind no place has: nothing to colour it by
+        const int x0 = std::max(0, static_cast<int>((w.pos.x - pr - provinceMin_.x) / cw));
+        const int x1 = std::min(side - 1, static_cast<int>((w.pos.x + pr - provinceMin_.x) / cw));
+        const int y0 = std::max(0, static_cast<int>((w.pos.y - pr - provinceMin_.y) / ch));
+        const int y1 = std::min(side - 1, static_cast<int>((w.pos.y + pr - provinceMin_.y) / ch));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const double cx = provinceMin_.x + (x + 0.5) * cw, cy = provinceMin_.y + (y + 0.5) * ch;
+                if (distance(Vec2{cx, cy}, w.pos) <= pr) provinceWild_[static_cast<std::size_t>(y * side + x)] = static_cast<std::int16_t>(code);
+            }
     }
 }
 
@@ -731,6 +746,9 @@ void LogisticsSim::stepProvinces(double dt) {
         if (best >= 0) return zones[static_cast<std::size_t>(best)].playerHeld ? 0 : static_cast<std::int16_t>(1 + best);
         for (const NodeIndex n : ownedSettlements_)
             if (n < graph_.nodeCount() && distance(graph_.node(n).pos, c) <= 8000.0) return 0;
+        // stray creatures where they stand (seen 2026-11-15: the Charles River's mirelurks)
+        if (static_cast<std::size_t>(cell) < provinceWild_.size() && provinceWild_[static_cast<std::size_t>(cell)] >= 0)
+            return provinceWild_[static_cast<std::size_t>(cell)];
         return -1;
     };
     // The land round a place's ground that nobody else holds is its people's too, as far

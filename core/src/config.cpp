@@ -227,6 +227,20 @@ bool loadRoadPaths(const std::string& text, std::vector<RoadPath>& out, ConfigRe
     return true;
 }
 
+bool loadWild(const std::string& text, std::vector<WildPoint>& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "wild.json")) return false;
+    if (!j.is_object() || !j.contains("wild") || !j["wild"].is_array()) {
+        report.errors.push_back("wild.json: expected an object with a 'wild' array");
+        return false;
+    }
+    for (const auto& w : j["wild"]) {
+        if (!w.is_array() || w.size() < 3 || !w[0].is_number() || !w[1].is_number() || !w[2].is_string()) continue;
+        out.push_back({{w[0].get<double>(), w[1].get<double>()}, w[2].get<std::string>()});
+    }
+    return true;
+}
+
 bool loadFootholds(const std::string& text, std::vector<Foothold>& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "footholds.json")) return false;

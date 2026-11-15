@@ -3864,6 +3864,19 @@ TEST(post_ground_place_reach_and_cleared_place_empties_its_sector) {
     sim.ensureProvinces();
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({63500, 20000}))] == LogisticsSim::kNativeBase);
     sim.sites()[1].folkOut = 0;
+    // stray creatures (no place of their kind near) hold where they stand
+    Site nest;
+    nest.id = "nest";
+    nest.name = "Mirelurk Nest";
+    nest.pos = {50000, 20000};
+    nest.native = "mirelurks";
+    sim.sites().push_back(nest);
+    sim.wild() = {{{50000, 12000}, "mirelurks"}};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({50000, 12000}))] == LogisticsSim::kNativeBase + 1);
+    sim.sites().pop_back();
+    sim.wild().clear();
     sim.markProvincesStale();
     sim.ensureProvinces();
     // the camp's raiders all stay inside: it holds its grounds only, however big its sector

@@ -24,7 +24,7 @@
      "location": "Fallout4.esm|0x00017E00", "name": "Concord", "clear": "area"},
 
     // Feral ghouls, and places the wikis give to raiders (Malden Center, the Mass Pike
-    // camp, Kendall Hospital, Sinjin's gang at Milton General) or to the Gunners (Mass
+    // camp, Kendall Hospital) or to the Gunners (Mass
     // Bay). Egret Tours Marina has only Phyllis: off. Kingsport: Children of Atom.
     {"id": "malden_ghouls",   "faction": "raiders", "center": [16300, 57600],   "radius": 9000,  "strength": 3, "name": "Malden", "clear": "area", "location": "Fallout4.esm|0x00038DD9"},
     {"id": "wildwood",        "faction": "ghouls", "center": [-11694, 67820],  "radius": 5000,  "strength": 2, "name": "Wildwood Cemetery", "location": "Fallout4.esm|0x0003757B"},
@@ -37,7 +37,9 @@
     {"id": "egret_marina",    "faction": "ghouls", "center": [-31166, -62889], "radius": 5000,  "strength": 3, "name": "Egret Tours Marina", "location": "Fallout4.esm|0x00021A7F", "skipWith": "Fallout4.esm"},
     {"id": "kingsport",       "faction": "cultists", "center": [89558, 59967],   "radius": 5000,  "strength": 2, "name": "Kingsport Lighthouse", "location": "Fallout4.esm|0x0005A5E4"},
     {"id": "glowing_sea",     "faction": "ghouls", "center": [-56092, -78516], "radius": 15000, "strength": 5, "name": "The Glowing Sea"},
-    {"id": "milton_hospital", "faction": "raiders", "center": [-7838, -58292],  "radius": 5000,  "strength": 2, "name": "Milton General Hospital", "location": "Fallout4.esm|0x00034313"},
+    // Milton General: hostile robots who stay inside (seen in game 2026-11-15; Sinjin's
+    // gang there comes only with a quest)
+    {"id": "milton_hospital", "faction": "machines", "center": [-7838, -58292],  "radius": 5000,  "strength": 2, "name": "Milton General Hospital", "location": "Fallout4.esm|0x00034313"},
 
     // Mirelurks
     {"id": "murkwater",       "faction": "mirelurks", "center": [5154, -95174],  "radius": 7000,  "strength": 3, "name": "Murkwater", "location": "Fallout4.esm|0x00178E7A"},

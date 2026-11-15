@@ -2385,10 +2385,9 @@ RE::BSFixedString MapSummary(std::monostate) {
                              "\nNo man's land: " + std::to_string(vacant) + "\nUnder attack: " + std::to_string(attacked) +
                              "\nBattles: " + std::to_string(sim.battleIds().size()) + "\nArmies marching: " + std::to_string(armies) +
                              "\nConvoys: " + std::to_string(convoys) + "\nOccupied settlements: " + std::to_string(occupied) +
-                             "\nReserve: " + Num(sim.manpower()) + " men\n\nThe ground is coloured by who holds it (key on the map, K hides it); "
-                             "pale ground is only under their influence. The bright line is the front. Blue roads are ours, "
-                             "red roads are dangerous. Arrows are armies on the march; a ring is how far a post watches.\n"
-                             "Pick ground or a marker to see it.";
+                             "\nReserve: " + Num(sim.manpower()) + " men\n\nPick ground or a marker to see it.";
+    // (the colour key is drawn under this, beside the map: seen 2026-11-15, on the map
+    // it hid the ground it explained)
     return text.c_str();
 }
 // The key that opens the command window (balance.json menuKey), 0 none.

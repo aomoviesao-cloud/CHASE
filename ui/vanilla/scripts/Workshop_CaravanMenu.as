@@ -494,7 +494,14 @@ package
             }
             k++;
          }
+         this.infoEnd = y;
+         if (this.mapMode)
+         {
+            this.DrawKey();  // under the text, beside the map
+         }
       }
+
+      private var infoEnd:Number = 0;  // where the right-hand text ends (the key goes under it)
 
       private function RestorePick(param1:int) : void
       {
@@ -981,7 +988,8 @@ package
          this.mapLayer.addChild(this.mapSiteIcons);
          this.mapLayer.addChild(this.mapIcons);
          this.mapView.scrollRect = new Rectangle(0, 0, MAP_W, MAP_H);  // where the game honours it
-         this.mapView.addChild(this.mapKey);
+         this.addChild(this.mapKey);  // beside the map, under the text (not over the ground)
+         this.mapKey.visible = false;
          this.mapView.addChild(this.mapCross);
          this.mapView.addChild(this.mapTip);
          this.mapView.visible = false;
@@ -1143,6 +1151,7 @@ package
          }
          this.mapMode = param1;
          this.mapView.visible = param1;
+         this.mapKey.visible = param1;
          var i:int = 0;
          while (i < 3)
          {
@@ -2545,7 +2554,9 @@ package
             }
             w++;
          }
-         FillShape(this.mapLakes, lakePolys, lakeColour, FILL_ALPHA * 0.8, null, null);
+         // solid, as the ground is (seen in game 2026-11-15: a see-through tint over the
+         // dark water could not be told from the water)
+         FillShape(this.mapLakes, lakePolys, Mix(Mix(LAND, this.hud, 0.08), lakeColour, FILL_ALPHA), 1, null, null);
          g = this.mapShore.graphics;
          g.clear();
          if (m == null)  // the shore line
@@ -3122,6 +3133,11 @@ package
             r++;
          }
          rows.sort(Array.NUMERIC);
+         // beside the map, under the right-hand text (seen 2026-11-15: over the map it hid
+         // the ground it explained)
+         this.mapKey.x = INFO_X;
+         this.mapKey.y = LIST_Y + this.infoEnd + 8;
+         this.keyBox = null;
          var drawn:String = (this.keyOpen ? "open:" : "shut:") + rows.join(",") + ":" + this.factions.join(",") + ":" +
                             this.roadsColoured + ":" + this.borders.length;
          if (drawn == this.keyDrawn)
@@ -3148,9 +3164,6 @@ package
             tab.textColor = this.hud;
             GlobalFunc.SetText(tab, "K) Key", false);
             this.mapKey.addChild(tab);
-            this.mapKey.x = 8;
-            this.mapKey.y = MAP_H - 24 - 8;
-            this.keyBox = new Rectangle(this.mapKey.x, this.mapKey.y, 96, 24);
             return;
          }
          var hasFront:Boolean = false;
@@ -3171,11 +3184,11 @@ package
          if (hasFront) extra.push("front");
          if (hasPale) extra.push("pale");
          if (this.roadsColoured) extra.push("roads");
-         var lineH:Number = 20;
+         var lineH:Number = 18;
          var count:int = rows.length + extra.length;
-         // two columns past ten rows (the Commonwealth's own people make many sides)
-         var colW:Number = 190;
-         var cols:int = count > 10 ? 2 : 1;
+         // two columns past six rows, in the right-hand column's width
+         var cols:int = count > 6 ? 2 : 1;
+         var colW:Number = INFO_W / cols;
          var perCol:int = int(Math.ceil(count / cols));
          var h:Number = perCol * lineH + 10;
          var w:Number = colW * cols;
@@ -3216,15 +3229,12 @@ package
                g.lineTo(x0 + 24, y + 14);
                label = "Our roads / dangerous";
             }
-            var t:TextField = this.MakeText(x0 + 30, y - 1, colW - 34, 22, false, 14);
+            var t:TextField = this.MakeText(x0 + 28, y - 1, colW - 30, 20, false, 12);
             t.textColor = this.hud;
             GlobalFunc.SetText(t, label, false);
             this.mapKey.addChild(t);
             i++;
          }
-         this.mapKey.x = 8;
-         this.mapKey.y = MAP_H - h - 8;
-         this.keyBox = new Rectangle(this.mapKey.x, this.mapKey.y, w, h);
       }
 
       // K or a click on the key: shut it to a tab, or open it again.

@@ -57,6 +57,13 @@ struct Site {
     GameHours since = 0.0;          // when the current owner got it
 };
 
+// A creature standing where no place of its kind is near (wild.json): it holds the
+// ground round it all the same (Balance::peopleReach), as wild ground.
+struct WildPoint {
+    Vec2 pos;
+    std::string side;  // "mirelurks", "ghouls", "deathclaws"
+};
+
 // A camp another mod gives the Minutemen (You and What Army 2's waystations,
 // data/DPLC/footholds.json from tools/esm/yawa2_camps.py): ours while the game has its
 // enable marker on, as the player rebuilds the Minutemen.

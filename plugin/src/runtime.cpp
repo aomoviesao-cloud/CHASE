@@ -119,6 +119,12 @@ bool Runtime::LoadData() {
         loadFootholds(text, footholds, campsRep);
         LogReport("footholds.json", campsRep);
     }
+    std::vector<WildPoint> wild;  // creatures with no place of their kind near
+    if (ReadFile(DataDir() / "wild.json", text)) {
+        ConfigReport wildRep;
+        loadWild(text, wild, wildRep);
+        LogReport("wild.json", wildRep);
+    }
     if (ReadFile(DataDir() / "balance.json", text)) {
         loadBalance(text, balance, balanceRep);
         LogReport("balance.json", balanceRep);
@@ -162,6 +168,7 @@ bool Runtime::LoadData() {
     sim_->threat().zones() = zones_;
     sim_->sites() = std::move(sites);
     sim_->footholds() = std::move(footholds);  // on as the game says (Papyrus ScanFootholds)
+    sim_->wild() = std::move(wild);
     sim_->setRoadPaths(std::move(roadPaths));
     sim_->updateZoneActivity();  // quest-faction zones start inactive
     sim_->threat().rebuild();

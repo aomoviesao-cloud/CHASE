@@ -179,6 +179,12 @@ int main(int argc, char** argv) {
         errors += printReport("sites.json", sr);
         if (argc < 3 || std::string(argv[2]) != "--provinces") std::printf("%zu sites\n", sites.size());
     }
+    std::vector<WildPoint> wild;
+    if (readFile(dir + "/wild.json", text)) {
+        ConfigReport wr;
+        loadWild(text, wild, wr);
+        errors += printReport("wild.json", wr);
+    }
     // dplc_cli <data-dir> --provinces > grid.txt: the war map's province grid as the
     // DLL's MapProvinces gives it to the window (a fresh game: no sector held).
     if (argc >= 3 && std::string(argv[2]) == "--provinces") {
@@ -186,6 +192,7 @@ int main(int argc, char** argv) {
         sim.threat().zones() = zones;
         sim.threat().rebuild();
         sim.sites() = sites;
+        sim.wild() = wild;
         sim.ensureProvinces();
         const auto t0 = std::chrono::steady_clock::now();
         const auto& infl = sim.influence();

@@ -600,6 +600,8 @@ public:
     int ownerCode(const std::string& faction) const;
     // Camps another mod gives the Minutemen (footholds.json; You and What Army 2): set by
     // the game layer before a load like sites; `active` from the game (its marker on).
+    // Creatures with no place of their kind near (wild.json), set by the game layer at load.
+    std::vector<WildPoint>& wild() { return wild_; }
     std::vector<Foothold>& footholds() { return footholds_; }
     const std::vector<Foothold>& footholds() const { return footholds_; }
     // An active camp of ours within reach of p.
@@ -913,6 +915,7 @@ private:
     bool loadV24(ByteReader& r);
     std::vector<std::pair<std::string, double>> prisoners_;  // enemy zone id -> our men held there
     std::vector<Foothold> footholds_;  // from footholds.json; active from the game (not saved)
+    std::vector<WildPoint> wild_;      // from wild.json (not saved)
     std::vector<RoadPath> roadPaths_;  // from road_paths.json (not saved)
     std::vector<std::string> nativesGone_;  // setNativeGone (not saved)
     Vec2 playerSpot_;
@@ -1017,6 +1020,7 @@ private:
     // not saved, worked out again when the grid or the sites change
     std::vector<int> provinceSites_;  // per cell: the nearest site, -1 none
     std::vector<int> provincePeople_; // per cell: the site whose people stand there most, -1 none
+    std::vector<std::int16_t> provinceWild_;  // per cell: owner code of stray creatures there, -1 none
     std::vector<int> siteZone_;       // per site: the sector it is the place of, -1 none
     std::vector<int> siteNative_;     // per site: index in nativeNames_, -1 none
     std::vector<std::string> nativeNames_;

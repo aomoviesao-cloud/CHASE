@@ -252,6 +252,10 @@ SNAP = 250.0
 people = collections.defaultdict(set)  # site index -> {(x, y)} snapped
 heads = collections.Counter()           # site index -> its people outdoors (not merged)
 lost = collections.Counter()
+# Creatures with no place of their kind near hold where they stand all the same (seen
+# 2026-11-15: the Charles River's mirelurks): data/DPLC/wild.json, next to sites.json.
+WILD = {'ghouls', 'mirelurks', 'deathclaws'}  # not stray insects and molerats (specks everywhere)
+wild = set()
 outdoor = [(ax, ay, side) for cellpeople in grid.values() for ax, ay, side in cellpeople]
 for ax, ay, side in outdoor:
     best, bd = None, FAR
@@ -263,6 +267,8 @@ for ax, ay, side in outdoor:
             best, bd = k, d
     if best is None:
         lost[side] += 1
+        if side in WILD:
+            wild.add((int(round(ax / SNAP) * SNAP), int(round(ay / SNAP) * SNAP), side))
         continue
     people[best].add((int(round(ax / SNAP) * SNAP), int(round(ay / SNAP) * SNAP)))
     heads[best] += 1
@@ -289,4 +295,12 @@ for k, (i, sid, x, y, loc) in enumerate(sites):
         l = re.sub(r'\}(,?)\s*$', ', "folk": [%d, %d]}\\1' % tuple(folk), l)
     lines[i] = l
 open(sites_path, 'w', encoding='utf-8', newline='').write('\n'.join(lines))
+import os
+wild_path = os.path.join(os.path.dirname(sites_path), 'wild.json')
+with open(wild_path, 'w', encoding='utf-8', newline='') as f:
+    f.write('{\n  "comment": "Creatures with no place of their kind within 9000: they hold where they stand. '
+            'Written by tools/esm/site_factions.py from Fallout4.esm.",\n  "wild": [\n')
+    f.write(',\n'.join('    [%d, %d, "%s"]' % p for p in sorted(wild)))
+    f.write('\n  ]\n}\n')
+print(len(wild), 'wild points ->', wild_path, file=sys.stderr)
 print(len(sites), 'sites:', ', '.join('%s %d' % kv for kv in counts.most_common()), file=sys.stderr)
