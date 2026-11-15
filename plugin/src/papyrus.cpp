@@ -2211,8 +2211,11 @@ void SetSitesGone(std::monostate, std::int32_t a_start, std::vector<std::int32_t
     auto& sites = rt.Sim().sites();
     bool changed = false;
     for (std::size_t k = 0; k < a_gone.size() && static_cast<std::size_t>(a_start) + k < sites.size(); ++k) {
-        const bool g = a_gone[k] != 0;
         auto& s = sites[static_cast<std::size_t>(a_start) + k];
+        // a marker off means the place moved on (the USS Constitution) only where no
+        // people of its own are placed there; a camp whose marker is off but whose people
+        // stand there holds its ground (seen 2026-11-15: Camp Kendall's raiders)
+        const bool g = a_gone[k] != 0 && s.folkOut + s.folkIn == 0 && s.people.empty();
         changed |= s.gone != g;
         s.gone = g;
     }

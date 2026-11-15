@@ -3885,6 +3885,13 @@ TEST(post_ground_place_reach_and_cleared_place_empties_its_sector) {
     sim.sites()[0].clearedInGame = true;
     sim.advance(2.0);
     CHECK(sim.threat().zones()[0].vacant);
+    // a cleared place is nobody's round itself only: the people of another place who
+    // stand nearer to it still hold where they stand
+    sim.sites()[1].people.push_back({44500, 0});
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({40000, 0}))] < 0);
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({44500, 0}))] == LogisticsSim::kNativeBase);
 }
 
 // One super mutant is worth several Minutemen: the same order against them is a far

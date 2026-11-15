@@ -507,7 +507,7 @@ void LogisticsSim::mapProvinceSites() {
     const std::size_t cells = static_cast<std::size_t>(provinceSide_ * provinceSide_);
     const auto& zones = threat_.zones();
     std::size_t key = sites_.size() * 131 + cells + zones.size() * 7919 + wild_.size() * 104729;
-    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.gone ? 2 : 0);
+    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.gone ? 2 : 0) + s.people.size() * 4;
     if (key == provinceSitesKey_ && provinceSites_.size() == cells) return;
     provinceSitesKey_ = key;
     provinceSites_.assign(cells, -1);
@@ -712,6 +712,10 @@ void LogisticsSim::stepProvinces(double dt) {
                 siteLocal[s] = code != 0 ? balance_.nativeReach : 0.0;
             }
         }
+        // an empty place (cleared, its sector emptied) is nobody's round itself only, not
+        // all the land nearer to it than to any other place (seen 2026-11-15: a cleared
+        // place left the Charles shore's mirelurks and a raider camp beside it uncoloured)
+        if (siteHolder[s] == -1) siteLocal[s] = balance_.nativeReach;
     }
     // Who should hold each cell now: a sector we hold covering it, else its site's
     // holder (all the land, as the sites cover it), else the strongest enemy sector
