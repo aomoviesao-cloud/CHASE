@@ -3831,7 +3831,7 @@ Function CheckDefenseHere()
     int i = 0
     while i < count
         string node = DPLC:Plugin.DestinationAt("", i)
-        if node != DefendNode && DPLC:Plugin.SettlementUnderAttack(node) && DPLC:Plugin.LocationWithin(here, NodeLocation(node))
+        if node != DefendNode && DefenseOn(node) && DPLC:Plugin.LocationWithin(here, NodeLocation(node))
             DPLC:Plugin.NoteDiagnostic("Player is at " + node + " under attack: defending it")
             StartDefense(node, NodeLocation(node), true)
             return
@@ -3840,12 +3840,21 @@ Function CheckDefenseHere()
     endwhile
 EndFunction
 
+; An attack coming, or (seen 2026-11-15 at Graygarden) its defence already fought out in
+; rounds because it came due while the player was away: either way walking in fights it.
+bool Function DefenseOn(string asNode)
+    return DPLC:Plugin.SettlementUnderAttack(asNode) || DPLC:Plugin.SettlementBattle(asNode) > 0
+EndFunction
+
+int DefendBattle = 0         ; the battle in rounds taken into 3D, 0 for an attack not yet due
+float DefendBattleEnemy = 0.0
+
 Function CheckDefense()
     CheckDefenseHere()
     if DefendNode == ""
         return
     endif
-    if !DPLC:Plugin.SettlementUnderAttack(DefendNode)
+    if !DefenseOn(DefendNode)
         if !DefendEngaged
             return  ; the settlement event (held / fallen) ends it
         endif
@@ -3868,13 +3877,25 @@ Function CheckDefense()
         if DefendBroken
             CountEscapees(DefendAttackers, workshop, enemy)
         endif
-        DPLC:Plugin.ResolveSettlementBattle(DefendNode, true)  ; SettlementHeld follows
+        if DefendBattle > 0
+            DPLC:Plugin.ResolveBattle3D(DefendBattle, 0.0, DefendBattleEnemy, 1)  ; won: the battle ends, SettlementHeld follows
+            DefendBattle = 0
+        else
+            DPLC:Plugin.ResolveSettlementBattle(DefendNode, true)  ; SettlementHeld follows
+        endif
     elseif !here
         ; Left during the fight: the simulation fights the rest.
+        float share = 0.0
         if DefendAttackers.Length > 0
-            DPLC:Plugin.DamageAttackers(DefendNode, dead as float / DefendAttackers.Length as float)
+            share = dead as float / DefendAttackers.Length as float
         endif
-        DPLC:Plugin.PlayerDefendsSettlement(DefendNode, false)
+        if DefendBattle > 0
+            DPLC:Plugin.ResolveBattle3D(DefendBattle, 0.0, DefendBattleEnemy * share, 0)  ; the rounds go on
+            DefendBattle = 0
+        else
+            DPLC:Plugin.DamageAttackers(DefendNode, share)
+            DPLC:Plugin.PlayerDefendsSettlement(DefendNode, false)
+        endif
         DeleteDefenseSpawns()
         DefendEngaged = false
     endif
@@ -3893,13 +3914,28 @@ Function StartDefenseFight()
     string enemy = DPLC:Plugin.SettlementEnemy(DefendNode)
     ActorBase base = EnemyBase(enemy)
     DPLC:Plugin.NoteDiagnostic("Defense of " + DefendNode + " starts: " + enemy)
-    int n = Math.Ceiling(DPLC:Plugin.SettlementAttackers(DefendNode))
+    int n = 0
+    DefendBattle = 0
+    if DPLC:Plugin.SettlementUnderAttack(DefendNode)
+        n = Math.Ceiling(DPLC:Plugin.SettlementAttackers(DefendNode))
+        DPLC:Plugin.PlayerDefendsSettlement(DefendNode, true)
+    else
+        ; already fought in rounds: the rounds wait while the player fights it here
+        int battle = DPLC:Plugin.SettlementBattle(DefendNode)
+        float[] st = DPLC:Plugin.BattleState(battle)
+        if battle <= 0 || st.Length < 5 || !DPLC:Plugin.TakeBattle3D(battle)
+            DPLC:Plugin.NoteDiagnostic("Defense of " + DefendNode + ": its battle could not be taken")
+            return
+        endif
+        DefendBattle = battle
+        DefendBattleEnemy = st[4]
+        n = Math.Ceiling(st[4])
+    endif
     if n < ATTACKERS_MIN
         n = ATTACKERS_MIN
     elseif n > ATTACKERS_MAX
         n = ATTACKERS_MAX
     endif
-    DPLC:Plugin.PlayerDefendsSettlement(DefendNode, true)
     DefendEngaged = true
     DefendBroken = false
     DefendWaveCalled = false
@@ -3959,6 +3995,7 @@ Function EndDefense()
     DeleteDefenseSpawns()
     DefendEngaged = false
     DefendNode = ""
+    DefendBattle = 0
     ReferenceAlias target = GetAlias(DEFEND_TARGET_ALIAS) as ReferenceAlias
     if target
         target.Clear()

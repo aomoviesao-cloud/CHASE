@@ -43,6 +43,7 @@ struct Site {
     int kind = -1;                  // the map marker's type (its Pip-Boy icon), -1 unknown
     std::string marker;             // "Fallout4.esm|0xID" the map marker reference, optional
     std::string native;             // its own people ("raiders", "brotherhood", ...), "" none
+    double reach = 0.0;             // how far round it they stand outdoors (its ground), 0 unknown
     bool clearedInGame = false;     // runtime, from the game (its Location cleared), not saved
     std::string location;         // "Fallout4.esm|0xID" LCTN, optional
     std::string skipWith;           // left out while this plugin is loaded (as zones)

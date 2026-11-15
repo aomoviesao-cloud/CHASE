@@ -288,6 +288,8 @@ struct Balance {
     // A camp another mod gives the Minutemen (footholds.json, while on in the game): our
     // ground this far round it, and a source of our influence like a post.
     double footholdReach = 3000.0;
+    // A manned post of ours holds the ground this far round it, as a camp does.
+    double postReach = 2500.0;
     double influenceStep = 2500.0;
     double influenceOffRoad = 1.5;
     // Empty places: a place nobody holds (cleared in the game, or its sector empty)

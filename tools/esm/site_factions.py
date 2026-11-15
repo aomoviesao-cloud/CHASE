@@ -178,8 +178,32 @@ for base, cell, world, x, y in actors:
     elif cell in cell_loc:
         by_loc[cell_loc[cell]].append(side)
 
+# How far each place's people stand from it outdoors ("reach": its ground on the war map;
+# seen 2026-11-15, Libertalia's boats and Fort Strong were cut short by a fixed reach):
+# every outdoor actor goes to its nearest place within FAR; a place's reach covers 90%
+# of its own side's people there, plus a margin.
+FAR = 9000.0
+spread = collections.defaultdict(list)  # site index -> [(distance, side)]
+outdoor = [(ax, ay, side) for cellpeople in grid.values() for ax, ay, side in cellpeople]
+for ax, ay, side in outdoor:
+    best, bd = None, FAR
+    for k, (i, sid, x, y, loc) in enumerate(sites):
+        d = math.hypot(ax - x, ay - y)
+        if d < bd:
+            best, bd = k, d
+    if best is not None:
+        spread[best].append((bd, side))
+
+
+def reach_of(k, side):
+    ds = sorted(d for d, s in spread.get(k, []) if s == side)
+    if len(ds) < 3:
+        return 0
+    return int(min(FAR, max(1500.0, ds[int(0.9 * (len(ds) - 1))] + 800.0)))
+
+
 counts = collections.Counter()
-for i, sid, x, y, loc in sites:
+for k, (i, sid, x, y, loc) in enumerate(sites):
     votes = collections.Counter(by_loc.get(loc, []))
     gx, gy = int(x // NEAR), int(y // NEAR)
     for dx in (-1, 0, 1):
@@ -191,9 +215,15 @@ for i, sid, x, y, loc in sites:
     if sid in SHOW:
         print(sid, dict(votes), '->', native or '(none)', file=sys.stderr)
     counts[native or '(none)'] += 1
+    reach = reach_of(k, native) if native else 0
+    if sid in SHOW:
+        print(sid, 'reach', reach, file=sys.stderr)
     l = re.sub(r', "native": "[^"]*"', '', lines[i])
+    l = re.sub(r', "reach": \d+', '', l)
     if native:
         l = re.sub(r'\}(,?)\s*$', ', "native": "%s"}\\1' % native, l)
+    if reach:
+        l = re.sub(r'\}(,?)\s*$', ', "reach": %d}\\1' % reach, l)
     lines[i] = l
 open(sites_path, 'w', encoding='utf-8', newline='').write('\n'.join(lines))
 print(len(sites), 'sites:', ', '.join('%s %d' % kv for kv in counts.most_common()), file=sys.stderr)

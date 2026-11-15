@@ -638,6 +638,15 @@ void LogisticsSim::stepV23(double dt) {
     nextRetakeCheck_ = now_ + 1.0;
     mapProvinceSites();
     if (siteHold_.size() != sites_.size()) siteHold_.resize(sites_.size());
+    // A sector whose own place the game says is cleared is empty (seen 2026-11-15: Weston
+    // was cleared, its place said nobody, its sector still coloured the land round it).
+    for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s) {
+        const int zi = siteZone_[s];
+        if (!sites_[s].clearedInGame || zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) continue;
+        const auto& z = zones[static_cast<std::size_t>(zi)];
+        if (z.vacant || z.playerHeld || z.activity <= 0.0 || sites_[s].location.empty() || !sameId(sites_[s].location, z.location)) continue;
+        zoneEmptied(zi);
+    }
     bool looked = false;
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         auto& h = siteHold_[s];

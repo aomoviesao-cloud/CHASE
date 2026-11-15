@@ -3830,6 +3830,38 @@ TEST(front_moves_during_an_assault_and_our_settlement_by_location) {
     CHECK(straightWay.size() == 2);
 }
 
+// A manned post of ours holds the ground round it; a place's people hold as far as
+// they stand (its reach); a sector whose own place the game cleared is empty.
+TEST(post_ground_place_reach_and_cleared_place_empties_its_sector) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 171);
+    InfluenceZone z = raiderZone();  // at the bridge (40000, 0), its lair's Location
+    z.location = "Fallout4.esm|0x99";
+    sim.threat().zones() = {z};
+    sim.threat().rebuild();
+    Site camp;
+    camp.id = "camp";
+    camp.name = "Raider Camp";
+    camp.pos = {40000, 0};
+    camp.location = "Fallout4.esm|0x99";
+    Site far;
+    far.id = "far";
+    far.name = "Far Shack";
+    far.pos = {60000, 20000};
+    far.native = "raiders";
+    far.reach = 7000;
+    sim.sites() = {camp, far};
+    CHECK(sim.addCheckpoint("a", 1.0, 2.0).has_value());  // our post at (20000, 0)
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({21500, 0}))] == 0);
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({60000, 14500}))] == LogisticsSim::kNativeBase);  // 5500 out
+    sim.sites()[0].clearedInGame = true;
+    sim.advance(2.0);
+    CHECK(sim.threat().zones()[0].vacant);
+}
+
 // Only an army can ring us (raiders cannot); our men hold while the General is there,
 // break out by order, and those who give up are prisoners freed when we take the place.
 TEST(only_armies_ring_us_and_prisoners_come_back) {

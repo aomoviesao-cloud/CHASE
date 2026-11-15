@@ -290,6 +290,7 @@ string Function LairAt(int aiIndex) global native
 ; keeps its owner and settlers, but gives no recruits, convoys or supply.
 bool Function SettlementOccupied(string asNode) global native
 bool Function SettlementUnderAttack(string asNode) global native  ; attack coming, not yet fought
+int Function SettlementBattle(string asNode) global native  ; its defence fought in rounds now (battle id), 0 none
 int Function OccupiedCount() global native
 string Function SettlementEnemy(string asNode) global native  ; attacking or occupying faction
 float Function Occupiers(string asNode) global native

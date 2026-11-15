@@ -608,6 +608,18 @@ void LogisticsSim::stepProvinces(double dt) {
     // they stay home (seen in game 2026-11-15: a raider brewery coloured the roads round it)
     std::vector<double> siteLocal(sites_.size(), 0.0);  // how far round it, 0 all its ground
     auto rabble = [&](const InfluenceZone& z) { return balance_.doctrine(z.faction).encircles <= 0.0; };
+    // a manned post of ours holds the ground round it, as a camp does (seen 2026-11-15:
+    // the owner wanted our posts to look like You and What Army 2's camps)
+    auto postNear = [&](Vec2 p) {
+        for (const auto& cp : threat_.checkpoints())
+            if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.postReach) return true;
+        return false;
+    };
+    // where their people stand outdoors (sites.json "reach"), else the default
+    auto ownReach = [&](const Site& site, double fallback) { return site.reach > 0.0 ? std::max(1500.0, site.reach) : fallback; };
+    std::vector<char> zoneHasSite(zones.size(), 0);
+    for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s)
+        if (siteZone_[s] >= 0 && static_cast<std::size_t>(siteZone_[s]) < zones.size()) zoneHasSite[static_cast<std::size_t>(siteZone_[s])] = 1;
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         const Site& site = sites_[s];
         if (site.skipped) continue;
@@ -618,19 +630,22 @@ void LogisticsSim::stepProvinces(double dt) {
                      (!site.location.empty() && sameId(site.location, graph_.node(n).location)));
         for (const auto& z : zones)
             ours |= z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius;
-        ours |= footholdNear(site.pos, balance_.footholdReach);  // a camp of ours (war5.cpp)
+        // a camp of ours (war5.cpp) or a post: ours round it only (seen 2026-11-15: the camp
+        // at Peabody House took all of Peabody's ground and stood ringed by the front)
+        const bool camp = !ours && (footholdNear(site.pos, balance_.footholdReach) || postNear(site.pos));
         const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
-        if (ours) {
+        if (ours || camp) {
             siteHolder[s] = 0;
+            if (camp) siteLocal[s] = balance_.footholdReach;
         } else if (site.clearedInGame) {
             siteHolder[s] = -1;
         } else if (zi >= 0) {
             const auto& z = zones[static_cast<std::size_t>(zi)];
             siteHolder[s] = z.playerHeld ? 0 : (z.vacant || z.activity <= 0.0) ? -1 : static_cast<std::int16_t>(1 + zi);
-            if (siteHolder[s] > 0 && rabble(z)) siteLocal[s] = balance_.rabbleReach;  // raiders hold their camp, not the land
+            if (siteHolder[s] > 0 && rabble(z)) siteLocal[s] = ownReach(site, balance_.rabbleReach);  // raiders hold their camp, not the land
         } else if (s < siteNative_.size() && siteNative_[s] >= 0) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
-            siteLocal[s] = balance_.nativeReach;
+            siteLocal[s] = ownReach(site, balance_.nativeReach);
         }
         // an empty place someone took since (war5.cpp)
         if (siteHolder[s] == -1 && s < siteHold_.size() && !siteHold_[s].takenBy.empty()) {
@@ -648,7 +663,7 @@ void LogisticsSim::stepProvinces(double dt) {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
         for (const auto& z : zones)
             if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
-        if (footholdNear(c, balance_.footholdReach)) return 0;  // round a camp of ours
+        if (footholdNear(c, balance_.footholdReach) || postNear(c)) return 0;  // round a camp or post of ours
         const int site = static_cast<std::size_t>(cell) < provinceSites_.size() ? provinceSites_[static_cast<std::size_t>(cell)] : -1;
         if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) {
             const auto si = static_cast<std::size_t>(site);
@@ -661,6 +676,8 @@ void LogisticsSim::stepProvinces(double dt) {
             if (z.skipped || (!z.playerHeld && z.activity <= 0.0)) continue;
             // a rabble holds only round its camp (seen 2026-11-15: Poseidon Energy's raiders
             // coloured a whole district)
+            // (and one with places of its own holds only theirs: their ground is set above)
+            if (!z.playerHeld && rabble(z) && zoneHasSite[i]) continue;
             const double reach = !z.playerHeld && rabble(z) ? std::min(z.radius, balance_.rabbleReach) : z.radius;
             if (distance(z.center, c) > reach) continue;
             const auto* b = best < 0 ? nullptr : &zones[static_cast<std::size_t>(best)];

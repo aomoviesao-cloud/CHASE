@@ -2502,6 +2502,21 @@ bool SettlementUnderAttack(std::monostate, RE::BSFixedString a_node) {
     return s && s->underAttack;
 }
 
+// The defence of a settlement being fought out in rounds (its attack came due while
+// the player was away), 0 if none: walking in then fights it in 3D (seen 2026-11-15
+// at Graygarden: the battle was on and no enemy was there).
+std::int32_t SettlementBattle(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    if (n == kInvalidNode) return 0;
+    for (const auto& b : rt.Sim().battles())
+        if (b.node == n && b.kind == BattleKind::SettlementDefense && b.outcome == BattleOutcome::Ongoing)
+            return static_cast<std::int32_t>(b.id);
+    return 0;
+}
+
 std::int32_t OccupiedCount(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -3885,6 +3900,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapLines);
     BIND(BreakOut);
     BIND(MapDanger);
+    BIND(SettlementBattle);
     BIND(FootholdCount);
     BIND(FootholdEnableIds);
     BIND(FootholdPlugin);
