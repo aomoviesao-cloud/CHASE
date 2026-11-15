@@ -770,6 +770,8 @@ package
          "settlers": 0xBFA77A, "vault81": 0xF2E35C, "covenant": 0x9AC4D8, "atomcats": 0xA0522D,
          "bunkerhill": 0x8FA05A};
       private static const SPARE_COLOURS:Array = [0xE05AA8, 0x8FD14F, 0x5A7FBF, 0xD08A5A, 0xA0A0A0];
+      // a place nobody holds (cleared, in the game or in the war): side -1
+      private static const NOBODY_COLOUR:uint = 0x787878;
       private static const NAMES:Object = {"minutemen": "Minutemen (us)", "supermutants": "Super mutants",
          "cultists": "Children of Atom", "forged": "The Forged", "mirelurks": "Mirelurks", "deathclaws": "Deathclaws",
          "triggermen": "Triggermen", "brotherhood": "Brotherhood of Steel", "railroad": "Railroad", "diamondcity": "Diamond City",
@@ -1341,9 +1343,9 @@ package
             var label:int = int(labels[li]);
             li++;
             var who:int = SideOf(label);
-            if (who < 0)
+            if (who < 0 && label % PLACE_SPAN == 0)
             {
-               continue;
+               continue;  // no place in reach: the bare map
             }
             var cycles:Array = this.Cycles(byLabel["L" + label], label);
             this.provStats[0]++;
@@ -1624,6 +1626,10 @@ package
 
       private function FactionColour(param1:int) : uint
       {
+         if (param1 < 0)
+         {
+            return NOBODY_COLOUR;
+         }
          var name:String = param1 >= 0 && param1 < this.factions.length ? String(this.factions[param1]) : "";
          if (COLOURS.hasOwnProperty(name))
          {
@@ -1634,6 +1640,10 @@ package
 
       private function FactionName(param1:int) : String
       {
+         if (param1 < 0)
+         {
+            return "No man's land";
+         }
          var name:String = param1 >= 0 && param1 < this.factions.length ? String(this.factions[param1]) : "";
          if (NAMES.hasOwnProperty(name))
          {
