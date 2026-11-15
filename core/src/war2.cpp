@@ -611,8 +611,10 @@ void LogisticsSim::stepProvinces(double dt) {
         const Site& site = sites_[s];
         if (site.skipped) continue;
         bool ours = false;
-        for (const NodeIndex n : ownedSettlements_)
-            ours |= n < graph_.nodeCount() && distance(graph_.node(n).pos, site.pos) <= kOwnSettlement;
+        for (const NodeIndex n : ownedSettlements_)  // close by, or the same place (seen 2026-11-15: Jamaica
+            ours |= n < graph_.nodeCount() &&     // Plain's marker stands 3082 from its workbench)
+                    (distance(graph_.node(n).pos, site.pos) <= kOwnSettlement ||
+                     (!site.location.empty() && sameId(site.location, graph_.node(n).location)));
         for (const auto& z : zones)
             ours |= z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius;
         const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
@@ -639,7 +641,7 @@ void LogisticsSim::stepProvinces(double dt) {
     // Who should hold each cell now: a sector we hold covering it, else its site's
     // holder (all the land, as the sites cover it), else the strongest enemy sector
     // covering it, else ours near one of our settlements, else nobody.
-    auto desired = [&](int cell) -> std::int16_t {
+    auto held = [&](int cell) -> std::int16_t {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
         for (const auto& z : zones)
             if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
@@ -663,6 +665,61 @@ void LogisticsSim::stepProvinces(double dt) {
             if (n < graph_.nodeCount() && distance(graph_.node(n).pos, c) <= 8000.0) return 0;
         return -1;
     };
+    // The front moves while a sector is fought for (seen in game 2026-11-15: an assault
+    // showed nothing until it was over): the share of the other side beaten so far is
+    // the share of its ground lost, from the side the attack comes from.
+    struct Push {
+        int zone;
+        Vec2 dir;      // unit vector from the sector's centre toward the attackers
+        double share;  // 0..1
+        bool ours;     // we attack (else they attack our sector)
+    };
+    std::vector<Push> pushes;
+    for (const auto& b : battles_) {
+        if (b.outcome != BattleOutcome::Ongoing || b.zone < 0 || static_cast<std::size_t>(b.zone) >= zones.size()) continue;
+        const auto& z = zones[static_cast<std::size_t>(b.zone)];
+        Vec2 from = z.center;
+        double best = -1.0, share = 0.0;
+        const bool ours = b.kind == BattleKind::Assault && !z.playerHeld;
+        if (ours) {
+            share = b.startEnemy > 0.0 ? (b.startEnemy - b.enemy) / b.startEnemy : 0.0;
+            for (const NodeIndex n : ownedSettlements_)
+                if (n < graph_.nodeCount() && (best < 0.0 || distance(graph_.node(n).pos, z.center) < best)) {
+                    best = distance(graph_.node(n).pos, z.center);
+                    from = graph_.node(n).pos;
+                }
+            for (const auto& o : zones)
+                if (o.playerHeld && &o != &z && (best < 0.0 || distance(o.center, z.center) < best)) {
+                    best = distance(o.center, z.center);
+                    from = o.center;
+                }
+        } else if (b.kind == BattleKind::ZoneDefense && z.playerHeld) {
+            const double start = b.startMinutemen + b.startSynths;
+            share = start > 0.0 ? (start - b.ours()) / start : 0.0;
+            for (const auto& o : zones)
+                if (!o.playerHeld && !o.vacant && o.activity > 0.0 && sameId(o.faction, z.faction) &&
+                    (best < 0.0 || distance(o.center, z.center) < best)) {
+                    best = distance(o.center, z.center);
+                    from = o.center;
+                }
+        } else {
+            continue;
+        }
+        const double len = distance(from, z.center);
+        if (len < 1.0 || share <= 0.0) continue;
+        pushes.push_back({b.zone, {(from.x - z.center.x) / len, (from.y - z.center.y) / len}, std::clamp(share, 0.0, 1.0), ours});
+    }
+    auto pushOf = [&](int cell, std::int16_t r) -> std::int16_t {
+        for (const auto& p : pushes) {
+            const auto& z = zones[static_cast<std::size_t>(p.zone)];
+            const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
+            if (p.ours ? r != 1 + p.zone : (r != 0 || distance(c, z.center) > z.radius)) continue;
+            const double s = ((c.x - z.center.x) * p.dir.x + (c.y - z.center.y) * p.dir.y) / std::max(1.0, z.radius);
+            if (s > 1.0 - 2.0 * p.share) return p.ours ? 0 : static_cast<std::int16_t>(1 + p.zone);
+        }
+        return r;
+    };
+    auto desired = [&](int cell) { return pushOf(cell, held(cell)); };
     // A new grid (new game, or its size changed) is drawn at once.
     if (provincesFresh_) {
         provincesFresh_ = false;
@@ -673,10 +730,11 @@ void LogisticsSim::stepProvinces(double dt) {
     // creeps), or where nobody stands; a few cells an hour.
     int budget = std::max(1, static_cast<int>(dt * side * 2.0));
     for (int cell = 0; cell < side * side && budget > 0; ++cell) {
-        const std::int16_t want = desired(cell);
+        const std::int16_t base = held(cell);
+        const std::int16_t want = pushOf(cell, base);
         std::int16_t& now = provinces_[static_cast<std::size_t>(cell)];
         if (now == want) continue;
-        bool next = now < 0 || want < 0;
+        bool next = now < 0 || want < 0 || want != base;  // the fight's front goes where it is fought
         const int x = cell % side, y = cell / side;
         for (int dy = -1; dy <= 1 && !next; ++dy)
             for (int dx = -1; dx <= 1 && !next; ++dx) {
@@ -690,7 +748,7 @@ void LogisticsSim::stepProvinces(double dt) {
         }
         if (next) {
             now = want;
-            --budget;
+            if (want == base) --budget;  // the fight's front shows at once, the rest creeps
         }
     }
 }

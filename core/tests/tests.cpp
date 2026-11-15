@@ -3756,6 +3756,49 @@ TEST(influence_encirclement_and_empty_places_taken) {
     CHECK(cr.encircledDays(2) > 3.0 && cr.threat().zones()[2].modifier >= 1.0 && !cr.threat().zones()[2].playerHeld);
 }
 
+// The front moves during an assault (the share of them beaten = the share of their
+// ground, from our side); a settlement of ours is ours by its Location even when its
+// map marker stands far from the workbench (Jamaica Plain).
+TEST(front_moves_during_an_assault_and_our_settlement_by_location) {
+    RoadGraph g;
+    g.addNode({"home", "Home", NodeKind::Settlement, {0, 10000}, 0.0, "", "", "Fallout4.esm|0x50C08"});
+    g.addNode({"j", "J", NodeKind::Junction, {20000, 10000}, 0.0, "", ""});
+    g.addNode({"a", "A", NodeKind::Junction, {40000, 10000}, 0.0, "", ""});
+    g.addNode({"n", "N", NodeKind::Junction, {60000, 0}, 0.0, "", ""});
+    g.addNode({"s", "S", NodeKind::Junction, {60000, 20000}, 0.0, "", ""});
+    g.addEdge("home", "j", RoadKind::Street);
+    g.addEdge("j", "a", RoadKind::Street);
+    g.addEdge("a", "n", RoadKind::Street);
+    g.addEdge("a", "s", RoadKind::Street);
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 161);
+    InfluenceZone z = raiderZone();
+    z.center = {40000, 10000};
+    z.radius = 10000;
+    sim.threat().zones() = {z};
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"home"});
+    Site plain;
+    plain.id = "plain";
+    plain.name = "Plain";
+    plain.pos = {1300, 12800};  // 3082 from the workbench
+    plain.location = "Fallout4.esm|0x50C08";
+    plain.native = "ghouls";
+    sim.sites() = {plain};
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({1300, 12800}))] == 0);
+    sim.returnTroops(30.0);
+    const auto id = sim.orderAssault(0, 20.0, 0.0, BattlePlan::Frontal);
+    CHECK(id.has_value());
+    CHECK(sim.takeBattle3D(*id));
+    const double enemy = sim.battle(*id)->enemy;
+    CHECK(sim.battle3DLosses(*id, 0.0, enemy * 0.6));
+    sim.advance(0.5);  // at once, not creeping
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({33000, 10000}))] == 0);  // our side of it
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({47000, 10000}))] == 1);  // still theirs
+}
+
 // Only an army can ring us (raiders cannot); our men hold while the General is there,
 // break out by order, and those who give up are prisoners freed when we take the place.
 TEST(only_armies_ring_us_and_prisoners_come_back) {

@@ -119,7 +119,9 @@ bool LogisticsSim::siteEmpty(std::size_t s) const {
     if (s >= sites_.size() || sites_[s].skipped) return false;
     const Site& site = sites_[s];
     for (const NodeIndex n : ownedSettlements_)
-        if (n < graph_.nodeCount() && distance(graph_.node(n).pos, site.pos) <= kOwnSettlementReach) return false;
+        if (n < graph_.nodeCount() && (distance(graph_.node(n).pos, site.pos) <= kOwnSettlementReach ||
+                                       (!site.location.empty() && sameId(site.location, graph_.node(n).location))))
+            return false;
     const auto& zones = threat_.zones();
     for (const auto& z : zones)
         if (z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius) return false;
