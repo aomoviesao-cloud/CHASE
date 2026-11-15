@@ -1343,19 +1343,6 @@ package
          }
       }
 
-      // A road line in dashes (dangerous), each dash clipped to the view.
-      private function StrokeDashed(param1:Graphics, param2:Array, param3:Number) : void
-      {
-         var k:int = 2;
-         while (k + 1 < param2.length)
-         {
-            var a:Point = this.ToView(new Point(param2[k - 2], param2[k - 1]));
-            var b:Point = this.ToView(new Point(param2[k], param2[k + 1]));
-            this.DashedLine(param1, a.x, a.y, b.x, b.y, param3);
-            k += 2;
-         }
-      }
-
       // ---- what moves: march arrows, watch rings (MapLines; entries
       // joined by ';', 30 a string, as the places)
 
@@ -2471,45 +2458,43 @@ package
             }
          }
          // plain first, then ours, then the dangerous on top; small roads only closer
-         // (also while dragged: seen 2026-11-14, roads vanished)
-         var rpass:int = 0;
-         while (rpass < 3)
+         // (also while dragged: seen 2026-11-14, roads vanished). One line style per kind
+         // and solid lines: seen in game 2026-11-15, thousands of red dashes (and a line
+         // style per piece) in one shape came out as the whole map filled red.
+         var groups:Array = [[0, false], [0, true], [1, false], [1, true], [2, false], [2, true], [3, false], [3, true], [4, false], [4, true]];
+         var gi:int = 0;
+         while (gi < groups.length)
          {
+            var gs:int = int(groups[gi][0]);
+            var gmajor:Boolean = groups[gi][1];
+            gi++;
+            if (!gmajor && s < ROADS_MINOR_FROM)
+            {
+               continue;
+            }
+            var rwide:Number = gmajor ? (s >= 0.6 ? 2.5 : 1.8) : 1;
+            if (gs == 0)
+            {
+               g.lineStyle(rwide, roadColour, gmajor ? 0.85 : 0.55, false, "none");
+            }
+            else if (gs == 1)
+            {
+               g.lineStyle(rwide + 1, ROAD_OURS, 0.95, false, "none");
+            }
+            else
+            {
+               g.lineStyle(rwide + (gs - 2) * 0.8, ROAD_DANGER, 0.75 + (gs - 2) * 0.1, false, "none");
+            }
             w = 0;
             while (w < runs.length)
             {
                var rrun:Object = runs[w];
                w++;
-               var rstate:int = int(rrun.s);
-               if ((rpass == 0 && rstate != 0) || (rpass == 1 && rstate != 1) || (rpass == 2 && rstate < 2) || (!rrun.major && s < ROADS_MINOR_FROM))
+               if (int(rrun.s) == gs && rrun.major == gmajor)
                {
-                  continue;
-               }
-               var rwide:Number = rrun.major ? (s >= 0.6 ? 2.5 : 1.8) : 1;
-               if (rstate == 0)
-               {
-                  g.lineStyle(rwide, roadColour, rrun.major ? 0.85 : 0.55, false, "none");
                   this.StrokeLine(g, rrun.p, rrun.b, false);
-               }
-               else if (rstate == 1)
-               {
-                  g.lineStyle(rwide + 1, ROAD_OURS, 0.95, false, "none");
-                  this.StrokeLine(g, rrun.p, rrun.b, false);
-               }
-               else if (this.BoxSeen(rrun.b) > 0)
-               {
-                  g.lineStyle(rwide + (rstate - 2) * 0.7, ROAD_DANGER, 0.7 + (rstate - 2) * 0.1, false, "none");
-                  if (param1)
-                  {
-                     this.StrokeLine(g, rrun.p, rrun.b, false);  // dashes after the drag stops
-                  }
-                  else
-                  {
-                     this.StrokeDashed(g, rrun.p, 12);
-                  }
                }
             }
-            rpass++;
          }
          g.lineStyle();
          this.DrawLines();
@@ -3099,10 +3084,8 @@ package
                g.lineStyle(2.5, ROAD_OURS, 1, false, "none");
                g.moveTo(x0 + 6, y + 6);
                g.lineTo(x0 + 24, y + 6);
-               g.lineStyle(2, ROAD_DANGER, 1, false, "none");
+               g.lineStyle(2.5, ROAD_DANGER, 1, false, "none");
                g.moveTo(x0 + 6, y + 14);
-               g.lineTo(x0 + 12, y + 14);
-               g.moveTo(x0 + 17, y + 14);
                g.lineTo(x0 + 24, y + 14);
                label = "Our roads / dangerous";
             }

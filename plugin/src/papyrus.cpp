@@ -2357,7 +2357,7 @@ RE::BSFixedString MapSummary(std::monostate) {
                              "\nConvoys: " + std::to_string(convoys) + "\nOccupied settlements: " + std::to_string(occupied) +
                              "\nReserve: " + Num(sim.manpower()) + " men\n\nThe ground is coloured by who holds it (key on the map, K hides it); "
                              "pale ground is only under their influence. The bright line is the front. Blue roads are ours, "
-                             "red dashed roads are dangerous. Arrows are armies on the march; a ring is how far a post watches.\n"
+                             "red roads are dangerous. Arrows are armies on the march; a ring is how far a post watches.\n"
                              "Pick ground or a marker to see it.";
     return text.c_str();
 }
