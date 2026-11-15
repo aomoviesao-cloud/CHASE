@@ -176,6 +176,11 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
         if (s.contains("kind") && s["kind"].is_number_integer()) site.kind = s["kind"].get<int>();
         if (s.contains("marker") && s["marker"].is_string()) site.marker = s["marker"].get<std::string>();
         if (s.contains("native") && s["native"].is_string()) site.native = s["native"].get<std::string>();
+        if (s.contains("folk") && s["folk"].is_array() && s["folk"].size() >= 2 && s["folk"][0].is_number() &&
+            s["folk"][1].is_number()) {
+            site.folkOut = std::max(0, s["folk"][0].get<int>());
+            site.folkIn = std::max(0, s["folk"][1].get<int>());
+        }
         if (s.contains("people") && s["people"].is_array())
             for (const auto& p : s["people"]) {
                 Vec2 v;
@@ -430,6 +435,9 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "influenceSector", out.influenceSector, report);
     readNumber(j, "nativeReach", out.nativeReach, report);
     readNumber(j, "peopleReach", out.peopleReach, report);
+    readNumber(j, "landPerHead", out.landPerHead, report);
+    readNumber(j, "landInsideWeight", out.landInsideWeight, report);
+    readNumber(j, "landMax", out.landMax, report);
     readNumber(j, "footholdReach", out.footholdReach, report);
     readNumber(j, "rabbleReach", out.rabbleReach, report);
     readNumber(j, "postReach", out.postReach, report);

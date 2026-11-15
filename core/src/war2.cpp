@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <queue>
 
 #include "dplc/battle.hpp"
 #include "dplc/sim.hpp"
@@ -700,7 +701,7 @@ void LogisticsSim::stepProvinces(double dt) {
     // Who should hold each cell now: a sector we hold covering it, else its site's
     // holder (all the land, as the sites cover it), else the strongest enemy sector
     // covering it, else ours near one of our settlements, else nobody.
-    auto held = [&](int cell) -> std::int16_t {
+    auto heldRaw = [&](int cell) -> std::int16_t {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
         for (const auto& z : zones)
             if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
@@ -732,6 +733,65 @@ void LogisticsSim::stepProvinces(double dt) {
             if (n < graph_.nodeCount() && distance(graph_.node(n).pos, c) <= 8000.0) return 0;
         return -1;
     };
+    // The land round a place's ground that nobody else holds is its people's too, as far
+    // as their numbers carry (Balance::landPerHead): spread from the place and from where
+    // they stand, over nobody's cells only, the strongest reach first (as influence).
+    const int cellCount = side * side;
+    std::vector<std::int16_t> ground(static_cast<std::size_t>(cellCount));
+    for (int cell = 0; cell < cellCount; ++cell) ground[static_cast<std::size_t>(cell)] = heldRaw(cell);
+    {
+        struct Reach {
+            double left;
+            int cell;
+            std::int16_t who;
+            bool operator<(const Reach& o) const { return left < o.left; }
+        };
+        std::priority_queue<Reach> todo;
+        for (std::size_t s = 0; s < sites_.size(); ++s) {
+            if (!ownPeople[s] || siteHolder[s] <= 0) continue;
+            const Site& site = sites_[s];
+            // creatures hold nothing beyond where they stand (owner's rule, 2026-11-15)
+            const Doctrine& cd = balance_.doctrine(site.native);
+            if (cd.infestation > 0.0 || cd.roaming > 0.0) continue;
+            const double heads = site.folkOut + balance_.landInsideWeight * site.folkIn;
+            if (heads <= 0.0) continue;
+            const double land = std::min(balance_.landMax, balance_.landPerHead * std::sqrt(heads));
+            auto seed = [&](Vec2 p, double left) {
+                const int c = provinceAt(p);
+                if (c >= 0) todo.push({left, c, siteHolder[s]});
+            };
+            seed(site.pos, (siteLocal[s] > 0.0 ? siteLocal[s] : balance_.nativeReach) + land);
+            for (const Vec2& p : site.people) seed(p, balance_.peopleReach + land);
+        }
+        std::vector<double> best(static_cast<std::size_t>(cellCount), 0.0);
+        std::vector<char> cleared(static_cast<std::size_t>(cellCount), 0);  // a place just cleared stays nobody's
+        for (int cell = 0; cell < cellCount; ++cell)
+            cleared[static_cast<std::size_t>(cell)] = ground[static_cast<std::size_t>(cell)] < 0 && noMansLand(cell);
+        std::vector<std::int16_t> land(static_cast<std::size_t>(cellCount), -1);
+        const double diag = std::sqrt(cw * cw + ch * ch);
+        while (!todo.empty()) {
+            const Reach r = todo.top();
+            todo.pop();
+            const auto c = static_cast<std::size_t>(r.cell);
+            if (r.left <= best[c]) continue;
+            best[c] = r.left;
+            if (ground[c] >= 0 && ground[c] != r.who) continue;  // another's ground: no further
+            if (cleared[c]) continue;
+            if (ground[c] < 0 && land[c] < 0) land[c] = r.who;
+            const int x = r.cell % side, y = r.cell / side;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = x + dx, ny = y + dy;
+                    if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= side || ny >= side) continue;
+                    const double left = r.left - (dx && dy ? diag : (dx ? cw : ch));
+                    const auto n = static_cast<std::size_t>(ny * side + nx);
+                    if (left > best[n]) todo.push({left, ny * side + nx, r.who});
+                }
+        }
+        for (std::size_t c = 0; c < ground.size(); ++c)
+            if (ground[c] < 0 && land[c] >= 0) ground[c] = land[c];
+    }
+    auto held = [&](int cell) -> std::int16_t { return ground[static_cast<std::size_t>(cell)]; };
     // The front moves while a sector is fought for (seen in game 2026-11-15: an assault
     // showed nothing until it was over): the share of the other side beaten so far is
     // the share of its ground lost, from the side the attack comes from.

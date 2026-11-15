@@ -291,6 +291,13 @@ struct Balance {
     // inside holds only its grounds.
     double nativeReach = 2000.0;
     double peopleReach = 1800.0;
+    // Round its ground a place also holds the land nobody else holds, as far as
+    // landPerHead x sqrt(its people: outdoors + landInsideWeight x inside), at most
+    // landMax (seen 2026-11-15: the map was mostly nobody's; a big gang such as Corvega's
+    // holds more land than a few raiders who stay in a brewery).
+    double landPerHead = 900.0;
+    double landInsideWeight = 0.3;
+    double landMax = 6000.0;
     // A sector of a rabble (raiders, super mutants: Doctrine::encircles 0) holds ground
     // only this far from its centre and its places, however far its threat reaches;
     // armies (Gunners, the Brotherhood) hold their whole sector.

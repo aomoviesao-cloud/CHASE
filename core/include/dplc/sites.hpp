@@ -44,6 +44,7 @@ struct Site {
     std::string marker;             // "Fallout4.esm|0xID" the map marker reference, optional
     std::string native;             // its own people ("raiders", "brotherhood", ...), "" none
     std::vector<Vec2> people;       // where its people stand outdoors (its ground), empty: all inside
+    int folkOut = 0, folkIn = 0;    // how many they are, outdoors and inside (Fallout4.esm)
     bool clearedInGame = false;     // runtime, from the game (its Location cleared), not saved
     bool gone = false;              // runtime: its map marker is off in the game (the ship moved on), not saved
     std::string location;         // "Fallout4.esm|0xID" LCTN, optional

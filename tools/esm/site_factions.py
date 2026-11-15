@@ -204,6 +204,7 @@ for k, (i, sid, x, y, loc) in enumerate(sites):
 FAR = 9000.0
 SNAP = 250.0
 people = collections.defaultdict(set)  # site index -> {(x, y)} snapped
+heads = collections.Counter()           # site index -> its people outdoors (not merged)
 lost = collections.Counter()
 outdoor = [(ax, ay, side) for cellpeople in grid.values() for ax, ay, side in cellpeople]
 for ax, ay, side in outdoor:
@@ -218,20 +219,28 @@ for ax, ay, side in outdoor:
         lost[side] += 1
         continue
     people[best].add((int(round(ax / SNAP) * SNAP), int(round(ay / SNAP) * SNAP)))
+    heads[best] += 1
 print('outdoor people with no place of their side within %d:' % FAR, dict(lost), file=sys.stderr)
 
 for k, (i, sid, x, y, loc) in enumerate(sites):
     native = natives[k]
     pts = sorted(people.get(k, ())) if native else []
+    # "folk": how many they are, [outdoors, inside its Location] (a big gang holds more
+    # land round it than a small one, seen 2026-11-15: the map was mostly nobody's)
+    inside = sum(1 for s in by_loc.get(loc, []) if s == native) if native else 0
+    folk = [heads.get(k, 0), inside] if native else [0, 0]
     if sid in SHOW:
-        print(sid, 'people', len(pts), file=sys.stderr)
+        print(sid, 'people', len(pts), 'folk', folk, file=sys.stderr)
     l = re.sub(r', "native": "[^"]*"', '', lines[i])
     l = re.sub(r', "reach": \d+', '', l)
     l = re.sub(r', "people": \[\[.*?\]\]', '', l)
+    l = re.sub(r', "folk": \[\d+, \d+\]', '', l)
     if native:
         l = re.sub(r'\}(,?)\s*$', ', "native": "%s"}\\1' % native, l)
     if pts:
         l = re.sub(r'\}(,?)\s*$', ', "people": [%s]}\\1' % ', '.join('[%d, %d]' % p for p in pts), l)
+    if folk[0] or folk[1]:
+        l = re.sub(r'\}(,?)\s*$', ', "folk": [%d, %d]}\\1' % tuple(folk), l)
     lines[i] = l
 open(sites_path, 'w', encoding='utf-8', newline='').write('\n'.join(lines))
 print(len(sites), 'sites:', ', '.join('%s %d' % kv for kv in counts.most_common()), file=sys.stderr)

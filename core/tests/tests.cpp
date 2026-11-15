@@ -3858,6 +3858,14 @@ TEST(post_ground_place_reach_and_cleared_place_empties_its_sector) {
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({21500, 0}))] == 0);
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({60000, 14500}))] == LogisticsSim::kNativeBase);  // 5500 out
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({63500, 20000}))] != LogisticsSim::kNativeBase);  // none stand there
+    // a big gang also holds the land round its ground nobody else holds
+    sim.sites()[1].folkOut = 30;  // 900 x sqrt(30): ~4900 more
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({63500, 20000}))] == LogisticsSim::kNativeBase);
+    sim.sites()[1].folkOut = 0;
+    sim.markProvincesStale();
+    sim.ensureProvinces();
     // the camp's raiders all stay inside: it holds its grounds only, however big its sector
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({40000, 1000}))] == 1);
     CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({40000, 4000}))] != 1);
