@@ -36,6 +36,58 @@ void LogisticsSim::resetV23() {
     brokeOut_.clear();
     nextEncircleCheck_ = 0.0;
     nextRetakeCheck_ = 0.0;
+    nextRingOrder_ = 0.0;
+    prisoners_.clear();
+}
+
+bool LogisticsSim::breakOut(int zone) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size() || !cutOff(zone)) return false;
+    auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.playerHeld || z.underAttack || zoneInBattle(zone)) return false;
+    const double back = std::floor(z.garrison * 0.5);
+    z.garrison = 0.0;
+    returnTroops(back);
+    encircledSince_[static_cast<std::size_t>(zone)] = -1.0;
+    SimEvent e;
+    e.type = EventType::Encirclement;
+    e.time = now_;
+    e.zone = zone;
+    e.pos = z.center;
+    e.faction = z.faction;
+    e.flag = true;
+    e.note = "Our men at " + zoneName(zone) + " broke out: " + std::to_string(static_cast<int>(back)) + " made it home.";
+    emit(std::move(e));
+    loseZone(zone, true);
+    return true;
+}
+
+double LogisticsSim::prisonersAt(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0.0;
+    for (const auto& p : prisoners_)
+        if (p.first == zones[static_cast<std::size_t>(zone)].id) return p.second;
+    return 0.0;
+}
+
+void LogisticsSim::saveV24(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(prisoners_.size()));
+    for (const auto& p : prisoners_) {
+        w.str(p.first);
+        w.f64(p.second);
+    }
+}
+
+bool LogisticsSim::loadV24(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 1000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id;
+        double men = 0.0;
+        if (!r.str(id, 128) || !r.f64(men)) return false;
+        if (men > 0.0) prisoners_.emplace_back(id, men);
+    }
+    return true;
 }
 
 int LogisticsSim::ownerCode(const std::string& faction) const {
@@ -296,14 +348,14 @@ void LogisticsSim::checkEncirclement() {
             if (z.skipped || distance(z.center, p) > z.radius) continue;
             if (z.playerHeld)
                 ours[n] = 1;
-            else if (!z.vacant && z.activity > 0.0 && balance_.doctrine(z.faction).roaming <= 0.0)
-                theirs[n] = 1;
+            else if (!z.vacant && z.activity > 0.0 && balance_.doctrine(z.faction).encircles > 0.0)
+                theirs[n] = 1;  // only an army holds a ring (raiders, mutants: dangerous roads, no ring)
         }
     }
     for (const auto& cp : threat_.checkpoints())
         if (cp.manned() && cp.node < nodes) ours[cp.node] = 1;
     for (const auto& cp : threat_.enemyPosts())
-        if (cp.node < nodes) theirs[cp.node] = 1;
+        if (cp.node < nodes && balance_.doctrine(cp.faction).encircles > 0.0) theirs[cp.node] = 1;
     auto reaches = [&](NodeIndex start, const std::vector<char>& target, const std::vector<char>* blocked) {
         std::vector<char> seen(nodes, 0);
         std::vector<NodeIndex> todo{start};
@@ -412,32 +464,89 @@ void LogisticsSim::stepV23(double dt) {
         const bool free = !z.underAttack && !zoneInBattle(zi) && days >= balance_.encircleSurrenderDays;
         const std::string name = zoneName(zi);
         if (z.playerHeld) {
-            z.garrison = std::max(0.0, z.garrison * (1.0 - balance_.encircleLossPerDay * perHour));
-            if (!free) continue;
-            if (rng_.chance(balance_.encircleSurrenderPerDay * perHour)) {
-                note(zi, true, "Our men at " + name + " gave up: cut off too long.");
-                encircledSince_[i] = -1.0;
-                loseZone(zi, false);
-            } else if (!brokeOut_[i] && rng_.chance(balance_.encircleBreakoutPerDay * perHour)) {
-                const double back = std::floor(z.garrison * 0.5);
-                z.garrison = 0.0;
-                returnTroops(back);
-                note(zi, true, "Our men at " + name + " broke out: " + std::to_string(static_cast<int>(back)) + " made it home.");
-                encircledSince_[i] = -1.0;
-                loseZone(zi, true);
+            // Only an army rings us (Gunners, the Brotherhood, the Institute): giving up
+            // means prisoners, not death. Breaking out is the General's order (or the
+            // front commander's, by his stance).
+            const bool general = playerOutdoors_ && distance(playerSpot_, z.center) <= z.radius;
+            double loss = general ? 0.0 : balance_.encircleLossPerDay;  // the General is here: they hold
+            bool local = false;  // a town, depot or hospital of ours there feeds and tends them
+            for (const auto& s : sites_)
+                local |= s.owner == "us" && s.stage >= 1.0 && distance(s.pos, z.center) <= z.radius &&
+                         (s.role == SiteRole::Town || s.role == SiteRole::Depot || s.role == SiteRole::Hospital);
+            if (local) loss *= 0.5;
+            z.garrison = std::max(0.0, z.garrison * (1.0 - loss * perHour));
+            int ring = -1;  // the nearest army sector holding the ring
+            for (std::size_t k = 0; k < zones.size(); ++k) {
+                const auto& o = zones[k];
+                if (o.playerHeld || o.skipped || o.vacant || o.activity <= 0.0 || balance_.doctrine(o.faction).encircles <= 0.0) continue;
+                if (ring < 0 || distance(o.center, z.center) < distance(zones[static_cast<std::size_t>(ring)].center, z.center))
+                    ring = static_cast<int>(k);
             }
+            if (frontStance_ == FrontStance::FallBack && days >= 1.0) {
+                breakOut(zi);
+                continue;
+            }
+            if (frontStance_ == FrontStance::Attack && ring >= 0 && now_ >= nextRingOrder_) {
+                nextRingOrder_ = now_ + balance_.frontOrderHours;
+                const double men = std::floor(manpower_ * balance_.frontShare);
+                if (men >= 4.0 && startMarch(OrderKind::Assault, zones[static_cast<std::size_t>(ring)].id, men, 0.0, BattlePlan::Frontal))
+                    note(zi, true, "The front commander sends " + std::to_string(static_cast<int>(men)) + " men against " + zoneName(ring) +
+                                       " to open the road to " + name + ".");
+            }
+            if (!free || general || !rng_.chance(balance_.encircleSurrenderPerDay * perHour)) continue;
+            const double held = std::floor(z.garrison);
+            const std::string by = ring >= 0 ? zones[static_cast<std::size_t>(ring)].id : std::string();
+            z.garrison = 0.0;  // they go with their captors, not home
+            if (!by.empty() && held > 0.0) {
+                bool added = false;
+                for (auto& p : prisoners_)
+                    if (p.first == by) {
+                        p.second += held;
+                        added = true;
+                    }
+                if (!added) prisoners_.emplace_back(by, held);
+            }
+            note(zi, true, "Our men at " + name + " gave up: cut off too long." +
+                               (ring >= 0 && held > 0.0 ? " " + std::to_string(static_cast<int>(held)) + " are prisoners at " + zoneName(ring) + "." : std::string()));
+            encircledSince_[i] = -1.0;
+            loseZone(zi, false);
             continue;
         }
         if (d.infestation > 0.0) continue;  // creatures do not starve, nor give up
-        z.modifier = std::max(0.0, z.modifier * (1.0 - balance_.encircleLossPerDay * perHour));
+        z.modifier = std::max(0.0, z.modifier * (1.0 - balance_.encircleLossPerDay * d.cutLoss * perHour));
         weakened = true;
         if (!free) continue;
-        if (rng_.chance(balance_.encircleSurrenderPerDay * perHour)) {
+        if (d.cutBreakout == 1 && rng_.chance(balance_.encircleSurrenderPerDay * perHour)) {
+            // raiders: one by one they slip away, then the camp scatters
+            note(zi, false, niceFaction(z.faction) + " at " + name + " scattered: the camp is empty.");
+            encircledSince_[i] = -1.0;
+            z.vacant = true;
+            z.underAttack = false;
+            z.playerDefending = false;
+            markTight(z.faction);
+            updateZoneActivity();
+            threat_.rebuild();
+        } else if (d.cutSurrender > 0.0 && rng_.chance(balance_.encircleSurrenderPerDay * d.cutSurrender * perHour)) {
             note(zi, false, niceFaction(z.faction) + " at " + name + " gave up: cut off too long.");
             encircledSince_[i] = -1.0;
             z.modifier = 0.0;  // nobody walks away to another sector
             takeZone(zi, false);
-        } else if (!brokeOut_[i] && rng_.chance(balance_.encircleBreakoutPerDay * perHour)) {
+        } else if (d.cutBreakout == 2 && !brokeOut_[i] && rng_.chance(balance_.encircleBreakoutPerDay * perHour)) {
+            // they never give up: they hit the nearest of our posts holding the ring
+            brokeOut_[i] = 1;
+            const auto& cps = threat_.checkpoints();
+            std::size_t pick = cps.size();
+            for (std::size_t k = 0; k < cps.size(); ++k) {
+                if (!cps[k].manned() || cps[k].node >= graph_.nodeCount() || cps[k].troops <= 0.0) continue;
+                if (pick == cps.size() || distance(graph_.node(cps[k].node).pos, z.center) < distance(graph_.node(cps[pick].node).pos, z.center))
+                    pick = k;
+            }
+            if (pick < cps.size() && distance(graph_.node(cps[pick].node).pos, z.center) <= balance_.reliefRange) {
+                note(zi, false, niceFaction(z.faction) + " at " + name + " are breaking out: they attack our post at " +
+                                    graph_.node(cps[pick].node).name + ".");
+                startCheckpointRaid(pick, zi);
+            }
+        } else if (d.cutBreakout == 0 && !brokeOut_[i] && rng_.chance(balance_.encircleBreakoutPerDay * perHour)) {
             int best = -1;
             for (std::size_t k = 0; k < zones.size(); ++k) {
                 const auto& o = zones[k];
@@ -458,6 +567,16 @@ void LogisticsSim::stepV23(double dt) {
         }
     }
     if (weakened && checked) threat_.rebuild();
+    // Our prisoners come home when we take the sector holding them, or it is left empty.
+    for (std::size_t p = prisoners_.size(); p-- > 0;) {
+        const int zi = findZone(prisoners_[p].first);
+        if (zi >= 0 && !zones[static_cast<std::size_t>(zi)].playerHeld && !zones[static_cast<std::size_t>(zi)].vacant) continue;
+        const double men = prisoners_[p].second;
+        returnTroops(men);
+        if (zi >= 0)
+            note(zi, true, std::to_string(static_cast<int>(men)) + " of our men held at " + zoneName(zi) + " are free and back with us.");
+        prisoners_.erase(prisoners_.begin() + static_cast<std::ptrdiff_t>(p));
+    }
     // Empty places: after siteRetakeDays the side with influence there takes it.
     if (now_ < nextRetakeCheck_ || sites_.empty()) return;
     nextRetakeCheck_ = now_ + 1.0;

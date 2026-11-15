@@ -1849,9 +1849,12 @@ std::vector<MapItem> MapItems(Runtime& rt, int a_kind) {
                 it.action = "assault|" + z.id;
             }
             if (front) it.info += "Front: yes\n";
-            if (cut > 0.0)
+            if (cut > 0.0) {
                 it.info += std::string(z.playerHeld ? "Cut off: no road home is ours" : "Cut off: no help can reach them") + " (day " +
                            std::to_string(static_cast<int>(cut) + 1) + ")\n";
+                if (z.playerHeld && !z.underAttack && !fighting) it.action = "breakout|" + z.id;  // the General's call
+            }
+            if (sim.prisonersAt(zi) >= 1.0) it.info += "Our men held here: " + Num(sim.prisonersAt(zi)) + " (take it to free them)\n";
             if (z.underAttack) it.info += "Under attack!\n";
             if (fighting && !z.underAttack) it.info += "Battle: under way\n";
             if (z.suppression > 0.0) it.info += "Raided: weakened for now\n";
@@ -2173,6 +2176,15 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
     }
     if (inLine > 0) out.emplace_back(line.c_str());
     return out;
+}
+
+bool BreakOut(std::monostate, RE::BSFixedString a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const bool done = rt.Sim().breakOut(rt.Sim().findZone(a_zone.c_str()));
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    return done;
 }
 
 // What moves on the war map, kLinesPerString entries per string joined by ';':
@@ -2935,6 +2947,11 @@ std::vector<float> PlayerSpot(std::monostate) {
     const auto* cell = player->GetParentCell();
     const bool outdoors = cell && cell->IsExterior() && cell->worldSpace && cell->worldSpace->GetFormID() == 0x3C;
     const auto& p = player->data.location;
+    {
+        auto& rt = Runtime::Get();  // the General in a sector cut off keeps its men going
+        std::scoped_lock lock(rt.Mutex());
+        if (rt.Loaded()) rt.Sim().setPlayerSpot({p.x, p.y}, outdoors);
+    }
     return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f};
 }
 
@@ -3766,6 +3783,7 @@ bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapProvinces);
     BIND(MapSites);
     BIND(MapLines);
+    BIND(BreakOut);
     BIND(SiteCount);
     BIND(SiteMarkerIds);
     BIND(SetSitesSeen);

@@ -586,6 +586,18 @@ public:
     std::vector<std::pair<Vec2, double>> intelRings() const;
     // The owner code of a faction name: 0 us, 1 + a zone of it, kNativeBase + k, -1 none.
     int ownerCode(const std::string& faction) const;
+    // Our men cut off in a sector break out by order: half come home, the sector is lost.
+    // False if it is not ours or not cut off.
+    bool breakOut(int zone);
+    // Our men who gave up while cut off: prisoners at an enemy sector (by index), freed
+    // when we take it or it is left empty.
+    double prisonersAt(int zone) const;
+    // Where the player is (the game layer, every tick): the General in a sector cut off
+    // keeps its men going. Not saved.
+    void setPlayerSpot(Vec2 p, bool outdoors) {
+        playerSpot_ = p;
+        playerOutdoors_ = outdoors;
+    }
 
     double recruitBonus() const { return recruitBonus_; }
     // Institute synths: a separate pool, produced at Balance::synthPerDay once the
@@ -795,7 +807,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 23;  // 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 24;  // 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -871,6 +883,12 @@ private:
     // war5.cpp
     void saveV23(ByteWriter& w) const;
     bool loadV23(ByteReader& r);
+    void saveV24(ByteWriter& w) const;  // prisoners
+    bool loadV24(ByteReader& r);
+    std::vector<std::pair<std::string, double>> prisoners_;  // enemy zone id -> our men held there
+    Vec2 playerSpot_;
+    bool playerOutdoors_ = false;
+    GameHours nextRingOrder_ = 0.0;  // the front commander's answer to a ring (not saved)
     void resetV23();
     void stepV23(double dt);           // empty places taken, encirclement
     void computeInfluence();

@@ -3724,9 +3724,10 @@ TEST(influence_encirclement_and_empty_places_taken) {
     CHECK(back.load(r) && r.atEnd());
     CHECK(back.siteTakenBy(0) == "minutemen");
     CHECK(std::abs(back.encircledDays(2) - sim.encircledDays(2)) < 1e-6);
-    // Past the surrender days they give up: the sector is ours.
+    // Past the surrender days raiders do not give up: the camps scatter (left empty).
     sim.advance(26.0);
-    CHECK(sim.threat().zones()[2].playerHeld && sim.threat().zones()[0].playerHeld);
+    CHECK(sim.threat().zones()[2].vacant && sim.threat().zones()[0].vacant);
+    CHECK(!sim.threat().zones()[2].playerHeld);
     // Creatures cut off do not starve.
     Balance bc = b;
     Doctrine nest;
@@ -3742,6 +3743,82 @@ TEST(influence_encirclement_and_empty_places_taken) {
     cr.setOwnedSettlements({"home"});
     cr.advance(100.0);
     CHECK(cr.encircledDays(2) > 3.0 && cr.threat().zones()[2].modifier >= 1.0 && !cr.threat().zones()[2].playerHeld);
+}
+
+// Only an army can ring us (raiders cannot); our men hold while the General is there,
+// break out by order, and those who give up are prisoners freed when we take the place.
+TEST(only_armies_ring_us_and_prisoners_come_back) {
+    auto build = [] {
+        RoadGraph g;
+        g.addNode({"home", "Home", NodeKind::Settlement, {0, 0}, 0.0, "", ""});
+        g.addNode({"g", "Gunner Camp", NodeKind::Junction, {20000, 0}, 0.0, "", ""});
+        g.addNode({"m", "Our Hill", NodeKind::Junction, {40000, 0}, 0.0, "", ""});
+        g.addEdge("home", "g", RoadKind::Street);
+        g.addEdge("g", "m", RoadKind::Street);
+        return g;
+    };
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.encircleSurrenderPerDay = 1e9;
+    b.encircleSurrenderDays = 1.0;
+    auto setUp = [&](LogisticsSim& sim, const std::string& enemy) {
+        InfluenceZone camp = raiderZone();
+        camp.id = "camp";
+        camp.faction = enemy;
+        camp.center = {20000, 0};
+        camp.radius = 5000;
+        InfluenceZone hill = camp;
+        hill.id = "hill";
+        hill.faction = "raiders";
+        hill.center = {40000, 0};
+        hill.playerHeld = true;
+        hill.modifier = 0.0;
+        hill.garrison = 10.0;
+        sim.threat().zones() = {camp, hill};
+        sim.threat().rebuild();
+        sim.setOwnedSettlements({"home"});
+    };
+    // Raiders between us and home: a dangerous road, no ring.
+    RoadGraph g1 = build();
+    LogisticsSim raiders(g1, b, 151);
+    setUp(raiders, "raiders");
+    raiders.advance(30.0);
+    CHECK(raiders.encircledDays(1) == 0.0 && raiders.threat().zones()[1].playerHeld);
+    // Gunners ring us. While the General stands there, nobody is lost or gives up.
+    RoadGraph g2 = build();
+    LogisticsSim sim(g2, b, 152);
+    setUp(sim, "gunners");
+    sim.setPlayerSpot({40000, 0}, true);
+    sim.advance(48.0);
+    CHECK(sim.encircledDays(1) > 1.0 && sim.threat().zones()[1].playerHeld);
+    CHECK_NEAR(sim.threat().zones()[1].garrison, 10.0, 1e-9);
+    // He leaves: they give up, prisoners of the Gunners.
+    sim.setPlayerSpot({0, 0}, true);
+    sim.advance(2.0);
+    CHECK(!sim.threat().zones()[1].playerHeld);
+    CHECK(sim.prisonersAt(0) >= 9.0);
+    ByteWriter w;
+    sim.save(w);
+    RoadGraph g3 = build();
+    LogisticsSim back(g3, b, 153);
+    back.threat().zones() = sim.threat().zones();
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK_NEAR(back.prisonersAt(0), sim.prisonersAt(0), 1e-9);
+    // We take the Gunner camp: they come home.
+    const double before = sim.manpower();
+    sim.threat().zones()[0].playerHeld = true;
+    sim.advance(1.0);
+    CHECK(sim.prisonersAt(0) == 0.0 && sim.manpower() >= before + 9.0);
+    // Breaking out by order: half come home, the hill is lost.
+    RoadGraph g4 = build();
+    LogisticsSim out(g4, b, 154);
+    setUp(out, "gunners");
+    out.advance(2.0);
+    const double pool = out.manpower();
+    CHECK(out.breakOut(1));
+    CHECK(!out.threat().zones()[1].playerHeld && out.manpower() >= pool + 4.0);
+    CHECK(!out.breakOut(1));
 }
 
 int main() {

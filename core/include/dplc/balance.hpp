@@ -63,6 +63,16 @@ struct Doctrine {
     // of its attacks on us that are feints covering a real attack elsewhere.
     double relief = 0.0;
     double feint = 0.0;
+    // Encirclement (war5.cpp). encircles (1): an organized army that can cut our sectors
+    // off (raiders, super mutants and creatures cannot: their ground only makes roads
+    // dangerous). Cut off themselves: cutLoss x Balance::encircleLossPerDay a day;
+    // cutSurrender (1): they may give up; cutBreakout: 0 half get through to their
+    // nearest sector, 1 the camp scatters (left empty: no man's land), 2 they attack the
+    // nearest of our posts holding the ring.
+    double encircles = 0.0;
+    double cutLoss = 1.0;
+    double cutSurrender = 0.0;
+    int cutBreakout = 1;
 };
 
 // What a checkpoint costs and gives, by the danger of its site.
@@ -471,7 +481,7 @@ struct Balance {
     double diversionShare = 0.3;
     double diversionHours = 12.0;
 
-    std::vector<Doctrine> doctrines{
+    std::vector<Doctrine> doctrines = encirclementRules({
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},
         {"gunners", 0.1, 0.5, 0.6, 0.25, 1.2, 1.0, 2.0, 4.0, 0.5},
         {"supermutants", 0.3, 0.0, 0.3, 0.20, 1.5, 0.05},
@@ -484,7 +494,28 @@ struct Balance {
         {"mirelurks", 0.2, 0.0, 0.2, 0.0, 1.1, 0.0, 0, 0, 0, 1, 0.10, 1.0, 0.05, 0.0, 0.0, 0},
         {"deathclaws", 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0, 0, 0, 1, 0.0, 1.5, 0.0, 0.0, 0.0, 1},
         {"forged", 0.3, 0.0, 0.3, 0.15, 1.3, 0.3, 0, 0, 0, 0, 0.0, 1.0, 0.0, 0.0, 0.5, 0},
-    };
+    });
+    // Who can cut us off, and what each does when cut off: Gunners, the Brotherhood and
+    // the Institute are armies (they encircle, give up, get through to their own);
+    // raiders and the Forged melt away (the camp scatters); super mutants and the
+    // Children of Atom never give up and hit back (slow to starve, the mutants most).
+    static std::vector<Doctrine> encirclementRules(std::vector<Doctrine> v) {
+        for (auto& d : v) {
+            const std::string& f = d.faction;
+            if (f == "gunners" || f == "brotherhood" || f == "institute" || f == "synths") {
+                d.encircles = 1.0;
+                d.cutSurrender = 1.0;
+                d.cutBreakout = 0;
+            } else if (f == "supermutants") {
+                d.cutLoss = 0.4;
+                d.cutBreakout = 2;
+            } else if (f == "cultists") {
+                d.cutLoss = 0.6;
+                d.cutBreakout = 2;
+            }
+        }
+        return v;
+    }
     // 3D morale: one enemy who got away adds this much (x its sector's strength) back.
     double fledStrength = 0.04;
     // Reinforcements sent into a battle under way lift its morale by this much.

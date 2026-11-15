@@ -5281,6 +5281,8 @@ string Function MapActionLabel()
         return "Take the post"
     elseif MapActionKind == "battle"
         return "Open the battle"
+    elseif MapActionKind == "breakout"
+        return "Break out"
     endif
     return ""
 EndFunction
@@ -5325,6 +5327,15 @@ EndFunction
 
 ; The order picked on the map: the Orders page set on it, or the battle opened.
 Function MapOrder()
+    if MapActionKind == "breakout"  ; our men cut off: the General's call
+        if DPLC:Plugin.BreakOut(MapActionTarget)
+            WindowNote = "The men are breaking out. About half will make it home."
+            MapSelLayer = -1
+        else
+            WindowNote = "They cannot break out now: a fight is on there."
+        endif
+        return
+    endif
     if MapActionKind == "battle"
         int[] ids = DPLC:Plugin.BattleIds()
         int i = ids.Find(MapActionTarget as int)

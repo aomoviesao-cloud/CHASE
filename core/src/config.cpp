@@ -629,6 +629,11 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "relief", doc.relief, report);
             readNumber(d, "feint", doc.feint, report);
             doc.feint = std::clamp(doc.feint, 0.0, 0.9);
+            readNumber(d, "encircles", doc.encircles, report);
+            readNumber(d, "cutLoss", doc.cutLoss, report);
+            readNumber(d, "cutSurrender", doc.cutSurrender, report);
+            if (d.contains("cutBreakout") && d["cutBreakout"].is_number_integer())
+                doc.cutBreakout = std::clamp(d["cutBreakout"].get<int>(), 0, 2);
             if (d.contains("plans") && d["plans"].is_array() && d["plans"].size() == doc.planWeights.size())
                 for (std::size_t k = 0; k < doc.planWeights.size(); ++k)
                     doc.planWeights[k] = d["plans"][k].is_number() ? std::max(0.0, d["plans"][k].get<double>()) : 0.0;

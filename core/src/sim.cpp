@@ -3531,6 +3531,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV21(w);
     saveV22(w);
     saveV23(w);
+    saveV24(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -3963,6 +3964,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 21 && !loadV21(r)) return fail();
     if (version >= 22 && !loadV22(r)) return fail();
     if (version >= 23 && !loadV23(r)) return fail();
+    if (version >= 24 && !loadV24(r)) return fail();
     updateZoneActivity();  // vacant sectors carry no threat
 
     if (!r.ok()) return fail();
