@@ -68,6 +68,20 @@ struct Checkpoint {
     bool manned() const { return !mothballed && !building; }
 };
 
+// Dynamic outdoor native hazard point (from active sites.json outdoor people).
+struct HazardPoint {
+    Vec2 pos;
+    double strength = 0.0;
+    double radius = 1800.0;
+};
+
+// Active external cover source (e.g. YAWA2 Foothold camps).
+struct CoverSource {
+    Vec2 pos;
+    double reach = 3000.0;
+    double cover = 0.5;
+};
+
 // Result of sampling a point: how dangerous and who is responsible.
 struct ThreatSample {
     double value = 0.0;          // 0..5 after cover
@@ -83,6 +97,10 @@ public:
     const std::vector<InfluenceZone>& zones() const { return zones_; }
     std::vector<Checkpoint>& checkpoints() { return checkpoints_; }
     const std::vector<Checkpoint>& checkpoints() const { return checkpoints_; }
+    std::vector<HazardPoint>& hazards() { return hazards_; }
+    const std::vector<HazardPoint>& hazards() const { return hazards_; }
+    std::vector<CoverSource>& coverSources() { return coverSources_; }
+    const std::vector<CoverSource>& coverSources() const { return coverSources_; }
     // Enemy factions' posts: they add threat to the roads near them (no cover).
     std::vector<Checkpoint>& enemyPosts() { return enemyPosts_; }
     const std::vector<Checkpoint>& enemyPosts() const { return enemyPosts_; }
@@ -115,6 +133,8 @@ private:
     std::vector<InfluenceZone> zones_;
     std::vector<Checkpoint> checkpoints_;
     std::vector<Checkpoint> enemyPosts_;
+    std::vector<HazardPoint> hazards_;
+    std::vector<CoverSource> coverSources_;
     std::vector<ThreatSample> edgeThreat_;
 };
 

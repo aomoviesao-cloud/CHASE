@@ -86,6 +86,8 @@ struct Battle {
     double enemy = 0.0;       // troops
     double enemyMorale = 60.0;
     bool enemyRouted = false;
+    bool enemyNoRout = false; // mindless, mechanical or zealot enemies fight to the death
+    bool teleported = false;  // Institute synth teleport strike (no reinforcements)
 
     BattlePlan plan = BattlePlan::Frontal;
     BattlePlan pendingPlan = BattlePlan::Frontal;

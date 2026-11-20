@@ -65,6 +65,41 @@ enum class CarrierKind : std::uint8_t {
     Robot,
 };
 
+enum class Biome : std::uint8_t {
+    Rural,
+    Highway,
+    Urban,
+    Town,
+};
+
+inline const char* biomeName(Biome b) {
+    switch (b) {
+        case Biome::Rural:   return "rural";
+        case Biome::Highway: return "highway";
+        case Biome::Urban:   return "urban";
+        case Biome::Town:    return "town";
+    }
+    return "rural";
+}
+
+inline Biome parseBiome(std::string_view s) {
+    auto eq = [s](const char* lit) {
+        std::size_t i = 0;
+        while (lit[i] != '\0') ++i;
+        if (s.size() != i) return false;
+        for (std::size_t k = 0; k < i; ++k) {
+            char c = s[k];
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            if (c != lit[k]) return false;
+        }
+        return true;
+    };
+    if (eq("highway")) return Biome::Highway;
+    if (eq("urban")) return Biome::Urban;
+    if (eq("town")) return Biome::Town;
+    return Biome::Rural;
+}
+
 // Game time is measured in game hours since the start of the playthrough.
 using GameHours = double;
 

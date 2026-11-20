@@ -5,6 +5,7 @@
 //
 // The game layer drives it with advance(deltaGameHours) and drains events.
 
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -66,6 +67,10 @@ struct Caravan {
     std::uint8_t marchKind = 0;  // LogisticsSim::OrderKind
     std::string marchTarget;
     std::uint8_t marchPlan = 0;  // BattlePlan
+
+    // An artillery ammo convoy from The Castle arsenal to an outlying battery (v25).
+    bool ammoRun = false;
+    double ammoShells = 0.0;
 
     bool arrived() const { return stepIndex >= route.steps.size(); }
 };
@@ -196,6 +201,14 @@ struct Soldier {
     std::uint8_t role = 0;          // 0 line, 1 agent (spy)
     std::uint8_t status = 0;        // 0 active, 1 fallen, 2 captured
     std::uint32_t posting = 0;      // battle id (line) or mission index + 1 (agent); 0 = free
+    std::string capturedIn;         // enemy zone id where an agent was captured (v25)
+};
+
+struct ArtilleryBattery {
+    std::string node;
+    bool built = false;
+    double shells = 0.0;
+    GameHours nextReadyAt = 0.0;
 };
 
 // Spy missions.
@@ -526,14 +539,28 @@ public:
     void setSiteModPresent(const std::string& gate, bool present);
     // x the enemy's attack strength from a faction's developed sites.
     double factionSiteBonus(const std::string& faction) const;
-    // Our soldiers working at our sites (they count in armySize).
+    // Valid enemy targets for covert spy operations (excludes vacant, infestations, machines).
+    std::vector<std::string> spyTargets() const;
+    // Our soldiers working at our sites (they count in total siteStaff; combat roles count in armySize).
     double siteStaff() const;
-    // Captives: enemies who gave up in a fight we won near
-    // p work at the held sector there; sites in it grow faster (x 1 + captiveLabour per
-    // captive, at most x2). They slip away at captiveLossPerDay; freed if it falls.
-    // Returns the sector they went to, -1 if no held sector is near.
+    double combatSiteStaff() const;
+    // POWs / captives held safely after surrendering near p: adds intel & accelerates prisoner swaps.
     int addCaptives(Vec2 p, double n);
     double captivesIn(int zone) const;
+    // Nerve, mercy & fear reputation (v25).
+    double fearOf(const std::string& faction) const;
+    double mercy() const { return mercy_; }
+    void recordCaptiveKilled(const std::string& faction, int count = 1);
+    void recordNerveRoute(const std::string& faction);
+    // Read-only roadside preview without mutating road graph; rollback an unconfirmed roadside node.
+    struct RoadsidePreview {
+        std::string existingNode;
+        Vec2 pos;
+        double heading = 0.0;
+        bool valid = false;
+    };
+    RoadsidePreview previewRoadside(Vec2 p) const;
+    bool rollbackRoadside(const std::string& nodeId);
 
     // ----- provinces (war2.cpp; the War Map's layer) -----
     // A grid of Balance::provinceSide x provinceSide cells over the map; each cell's
@@ -559,9 +586,19 @@ public:
     // Draws the grid afresh at the next step (no creeping): when what the game says of
     // the places changed (cleared, found), not the war.
     void markProvincesStale() { provincesFresh_ = true; }
-    // Friendly or neutral people (the Brotherhood, Diamond City, settlers...): they hold
-    // their places on the map but are no enemy of ours.
+    // Friendly or neutral people (the Brotherhood, Diamond City, settlers...): static
+    // default check; isFriendlyNative also honors live Brotherhood/Railroad/Institute standing.
     static bool friendlyNative(const std::string& faction);
+    bool isFriendlyNative(const std::string& faction) const;
+    // Fog-of-war & disguised sites (v25).
+    void revealSite(const std::string& siteId);
+    bool isSiteKnown(std::size_t siteIndex) const;
+    bool isSiteKnown(const std::string& siteId) const;
+    void revealDisguisedSite(const std::string& siteId);
+    bool isSiteDisguised(std::size_t siteIndex) const;
+    bool isSiteDisguised(const std::string& siteId) const;
+    std::string siteDisplayName(std::size_t siteIndex) const;
+    std::string siteDisplayFaction(std::size_t siteIndex) const;
 
     // ----- influence, supply roads, encirclement (war5.cpp, save v23) -----
     // Influence per cell (owner codes as provinces(), -1 none): the War Map's pale layer
@@ -628,16 +665,28 @@ public:
     }
 
     double recruitBonus() const { return recruitBonus_; }
+    double recruitmentMultiplier() const;
     // Institute synths: a separate pool, produced at Balance::synthPerDay once the
-    // player is the Institute's Director.
+    // player is the Institute's Director (walk roads after Institute destruction).
     void setSynthProduction(bool on) { synthProduction_ = on; }
+    bool synthProduction() const { return synthProduction_; }
+    int maxOrderSynths() const;
+    double synthTeleportCooldownLeft() const { return std::max(0.0, nextSynthTeleportAt_ - now_); }
+    double synthFear() const { return synthFear_; }
+    double synthCounter(const std::string& faction) const;
 
     // Quest factions (round 4). Their zones only threaten while Hostile or as a
     // fading remnant; Friendly Brotherhood/Railroad lower ambush rates; a Hostile
-    // Institute raids anywhere; Minutemen artillery helps fights near the Castle.
+    // Institute raids anywhere; Minutemen artillery helps fights near batteries.
     void setFactionStanding(const std::string& faction, FactionStanding s);
     const FactionState* faction(const std::string& faction) const;
     void setArtillery(bool on) { artillery_ = on; }
+    void setArtilleryBatteries(const std::vector<std::string>& settlementNodes);
+    const std::vector<ArtilleryBattery>& artilleryBatteries() const { return batteries_; }
+    bool donateCastleShell(int shells = 1);
+    double arsenalShells() const { return arsenalShells_; }
+    int totalArtilleryShells() const;
+    bool enemyCastleCovers(Vec2 p) const;
     bool artilleryCovers(Vec2 p) const;
     // The guns need shells (the game layer counts them at the artillery node's
     // workbench and removes one per ArtilleryFired) and reload after each shot.
@@ -835,7 +884,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 24;  // 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 25;  // 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1093,6 +1142,33 @@ private:
     std::vector<DiversionState> diversions_;
     std::vector<std::pair<std::string, double>> diversionMemory_;  // how well each faction knows the trick
     double growthSinceRebuild_ = 0.0;  // nests: the threat map is rebuilt when they have grown enough
+
+    // v25: nerve/mercy/fear, per-settlement MinArtillery + Castle arsenal, synth teleport/fear/counter,
+    // fog-of-war/disguised sites, raid cooldowns, rebuilt unified threat map.
+    void saveV25(ByteWriter& w) const;
+    bool loadV25(ByteReader& r);
+    void resetV25();
+    void stepV25(double dt);
+    void rebuildThreat();
+    int selectArtilleryBattery(Vec2 target) const;
+    double useArtilleryAt(Vec2 pos, NodeIndex node, int zone);
+    void releaseBattlePostings(std::uint32_t battleId);
+    void freeCapturedSpiesIn(int zone);
+
+    double mercy_ = 0.5;
+    std::map<std::string, double> fearOfUs_;
+    std::vector<ArtilleryBattery> batteries_;
+    double arsenalShells_ = 0.0;
+    double arsenalProgress_ = 0.0;
+    double enemyCastleShells_ = 0.0;
+    double enemyCastleProgress_ = 0.0;
+    GameHours enemyCastleReadyAt_ = 0.0;
+    GameHours nextSynthTeleportAt_ = 0.0;
+    double synthFear_ = 0.0;
+    std::map<std::string, double> synthCounter_;
+    std::map<std::string, GameHours> raidCooldownUntil_;
+    std::set<std::string> knownSites_;
+    std::set<std::string> revealedDisguised_;
 };
 
 }  // namespace dplc

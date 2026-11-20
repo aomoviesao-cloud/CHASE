@@ -1,0 +1,643 @@
+Scriptname DPLC:AmbientWorld3D Hidden
+{Modular helper extracted from DPLC:Controller.}
+
+Function CheckMarchers(DPLC:Controller ctl) global
+    Actor player = DPLC:WorldData.Me(ctl)
+    bool outdoors = ctl.PTickOutdoors
+    if ctl.PVisibleMarch != 0
+        float[] at = DPLC:Plugin.ConvoyPosition(ctl.PVisibleMarch)
+        bool gone = at.Length < 5 || !outdoors || (ctl.PActiveSOS == ctl.PVisibleMarch && ctl.PActiveSOSEngaged)
+        if !gone && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) > ctl.MARCH_HIDE
+            gone = true
+        endif
+        if gone
+            HideMarchers(ctl)
+        elseif at[3] != ctl.PMarchGoalX || at[4] != ctl.PMarchGoalY
+            MarchOn(ctl, at)  ; the next crossroads on its route
+        endif
+        return
+    endif
+    if !outdoors
+        return
+    endif
+    int[] ids = DPLC:Plugin.MarchIds()
+    int i = 0
+    while i < ids.Length
+        float[] at = DPLC:Plugin.ConvoyPosition(ids[i])
+        if at.Length >= 5 && ids[i] != ctl.PActiveSOS && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) <= ctl.MARCH_SHOW
+            ShowMarchers(ctl, ids[i], at)
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ShowMarchers(DPLC:Controller ctl, int aiMarch, float[] afAt) global
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
+    if !soldier || !ctl.PDistantCursor
+        return
+    endif
+    ctl.PDistantCursor.SetPosition(afAt[0], afAt[1], afAt[2])
+    ctl.PDistantCursor.MoveToNearestNavmeshLocation()
+    int men = Math.Ceiling(DPLC:Plugin.ConvoyTroops(aiMarch))
+    if men > ctl.MARCH_MAX
+        men = ctl.MARCH_MAX
+    endif
+    ctl.PMarchers = new Actor[0]
+    int k = 0
+    while k < men
+        Actor man = ctl.PDistantCursor.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(ctl.PDistantCursor, Utility.RandomFloat(-150.0, 150.0), Utility.RandomFloat(-150.0, 150.0), 0.0)
+            ctl.PMarchers.Add(man)
+        endif
+        k += 1
+    endwhile
+    ctl.PVisibleMarch = aiMarch
+    ctl.PMarchGoalX = 0.0
+    ctl.PMarchGoalY = 0.0
+    MarchOn(ctl, afAt)
+EndFunction
+
+Function MarchOn(DPLC:Controller ctl, float[] afAt) global
+    ctl.PMarchGoal = DPLC:WorldData.SetMarker(ctl, ctl.PMarchGoal)
+    if !ctl.PMarchGoal
+        return
+    endif
+    ctl.PMarchGoalX = afAt[3]
+    ctl.PMarchGoalY = afAt[4]
+    ctl.PMarchGoal.SetPosition(ctl.PMarchGoalX, ctl.PMarchGoalY, afAt[2])
+    ctl.PMarchGoal.MoveToNearestNavmeshLocation()
+    Var[] args = new Var[2]
+    args[0] = ctl.PMarchGoal
+    args[1] = 1.0
+    int k = 0
+    while k < ctl.PMarchers.Length
+        if ctl.PMarchers[k] && !ctl.PMarchers[k].IsDead() && !ctl.PMarchers[k].IsInCombat()
+            ctl.PMarchers[k].CallFunctionNoWait("PathToReference", args)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function HideMarchers(DPLC:Controller ctl) global
+    int k = 0
+    while ctl.PMarchers && k < ctl.PMarchers.Length
+        if ctl.PMarchers[k]
+            ctl.PMarchers[k].Disable()
+            ctl.PMarchers[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PMarchers = new Actor[0]
+    ctl.PVisibleMarch = 0
+EndFunction
+
+Function CheckHeldSectors(DPLC:Controller ctl) global
+    Actor player = DPLC:WorldData.Me(ctl)
+    bool outdoors = ctl.PTickOutdoors
+    if ctl.PHeldShown >= 0
+        if !outdoors || DPLC:Plugin.ZoneGarrison(ctl.PHeldShown) < 1.0 || !ctl.PHeldAnchor || DPLC:WorldData.PlayerDist(ctl, ctl.PHeldX, ctl.PHeldY) > ctl.HELD_HIDE
+            HideHeld(ctl)
+        endif
+        return
+    endif
+    if !outdoors || ctl.PBattle3DId != 0
+        return
+    endif
+    int zone = DPLC:Plugin.HeldZoneNear(ctl.PTickX, ctl.PTickY, ctl.HELD_SHOW)
+    if zone >= 0
+        ShowHeld(ctl, zone)
+    endif
+EndFunction
+
+Function ShowHeld(DPLC:Controller ctl, int aiZone) global
+    DPLC:Plugin.NoteDiagnostic("Held sector placing: " + DPLC:Plugin.ZoneName(aiZone))
+    float[] at = DPLC:HolotapeUI.ZoneTargetPoint(ctl, aiZone)
+    ctl.PHeldAnchor = DPLC:WorldData.SetMarker(ctl, ctl.PHeldAnchor)
+    if at.Length < 3 || !ctl.PHeldAnchor
+        return
+    endif
+    ctl.PHeldX = at[0]
+    ctl.PHeldY = at[1]
+    ctl.PHeldAnchor.SetPosition(at[0], at[1], at[2])
+    ctl.PHeldAnchor.MoveToNearestNavmeshLocation()
+    ctl.PHeldShown = aiZone
+    ctl.PHeldCamp = new ObjectReference[0]
+    ; Seen in game 2026-11-12 (Mass Bay): the whole garrison stood in one spot. Now the
+    ; main camp holds the flag and the men are shared among outposts spread across
+    ; the sector (one more post for every HELD_PER_POST men, up to HELD_POSTS).
+    float garrison = DPLC:Plugin.ZoneGarrison(aiZone)
+    int posts = 1 + (garrison as int) / ctl.HELD_PER_POST
+    if posts > ctl.HELD_POSTS
+        posts = ctl.HELD_POSTS
+    endif
+    ObjectReference[] spots = new ObjectReference[1]
+    spots[0] = ctl.PHeldAnchor
+    ; Seen 2026-11-13 (Back Street Apparel): our men took long to appear. They are put at
+    ; the camp first; the outposts are found and built afterwards.
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    int men = Math.Ceiling(garrison)
+    if men > ctl.HELD_MAX
+        men = ctl.HELD_MAX
+    endif
+    ctl.PHeldMen = new Actor[0]
+    int m = 0
+    while soldier && m < men
+        Actor man = ctl.PHeldAnchor.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(ctl.PHeldAnchor, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
+            man.MoveToNearestNavmeshLocation()
+            ctl.PHeldMen.Add(man)
+        endif
+        m += 1
+    endwhile
+    float[] area = DPLC:Plugin.ZoneArea(aiZone)
+    if area.Length >= 3 && posts > 1
+        float reach = area[2] * 0.45
+        if reach > 2500.0
+            reach = 2500.0
+        elseif reach < 1200.0
+            reach = 1200.0
+        endif
+        ; Seen 2026-11-12 (Back Street Apparel): outposts stood on the river bank. A spot
+        ; over water snaps to the far shore or the bank: one that moved more than
+        ; HELD_SNAP_MAX when snapped is tried at other angles, then left out.
+        float turn = Utility.RandomFloat(0.0, 360.0)
+        int p = 1
+        while p < posts
+            ObjectReference spot = DPLC:WorldData.SetMarker(ctl, None)
+            bool good = false
+            int tries = 0
+            while spot && !good && tries < 4
+                float angle = turn + p * 360.0 / (posts - 1) + tries * 50.0
+                float wantX = area[0] + reach * Math.Sin(angle)
+                float wantY = area[1] + reach * Math.Cos(angle)
+                spot.SetPosition(wantX, wantY, at[2])
+                spot.MoveToNearestNavmeshLocation()
+                good = DPLC:WorldData.FlatDistance(ctl, spot, wantX, wantY) <= ctl.HELD_SNAP_MAX
+                ; not on top of another post (on a bridge they all snap to the same deck)
+                int o = 0
+                while good && o < spots.Length
+                    good = spots[o].GetDistance(spot) >= ctl.HELD_POST_GAP
+                    o += 1
+                endwhile
+                tries += 1
+            endwhile
+            if spot && good
+                ctl.PHeldCamp.Add(spot)
+                spots.Add(spot)
+            elseif spot
+                spot.Delete()
+            endif
+            p += 1
+        endwhile
+    endif
+    PlaceCampPiece(ctl, ctl.PHeldAnchor, 0x0016BD74, 0.0, 260.0, 0.0)     ; the flag (checkpoint "Small post")
+    int s = 0
+    while s < spots.Length
+        PlaceCampPiece(ctl, spots[s], 0x00072A0C, 220.0, 0.0, 90.0)    ; sandbag walls
+        PlaceCampPiece(ctl, spots[s], 0x00072A0C, -220.0, 0.0, 90.0)
+        s += 1
+    endwhile
+    ; then the men already standing at the camp walk to their outposts' places
+    int k = 0
+    while spots.Length > 1 && k < ctl.PHeldMen.Length
+        ObjectReference post = spots[k % spots.Length]
+        if post != ctl.PHeldAnchor && ctl.PHeldMen[k]
+            ctl.PHeldMen[k].MoveTo(post, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
+            ctl.PHeldMen[k].MoveToNearestNavmeshLocation()
+        endif
+        k += 1
+    endwhile
+    ; Captives at work (2026-11-12): up to four, at the game's own work furniture
+    ; (hammering, sweeping), harmless and out of their faction.
+    int working = DPLC:Plugin.CaptivesIn(aiZone) as int
+    if working > 4
+        working = 4
+    endif
+    ActorBase prisoner = DPLC:MoraleAndCrowd.EnemyBase(ctl, DPLC:Plugin.ZoneFaction(aiZone))
+    int[] tools = new int[4]
+    tools[0] = 0x000D96C7  ; NPCStandHammerHorizontal
+    tools[1] = 0x000366B6  ; NPCPushBroomSweep
+    tools[2] = 0x000D96C1  ; NPCKneelHammerVertical
+    tools[3] = 0x000D96C9  ; NPCStandHammerVertical
+    k = 0
+    while prisoner && k < working
+        Form tool = Game.GetFormFromFile(tools[k], "Fallout4.esm")
+        ObjectReference spot = None
+        if tool
+            spot = ctl.PHeldAnchor.PlaceAtMe(tool)
+        endif
+        Actor worker = ctl.PHeldAnchor.PlaceActorAtMe(prisoner)
+        if spot && worker
+            spot.MoveTo(ctl.PHeldAnchor, -450.0 + k * 300.0, -550.0, 0.0)
+            spot.MoveToNearestNavmeshLocation()
+            ctl.PHeldCamp.Add(spot)
+            worker.RemoveFromAllFactions()
+            worker.SetValue(Game.GetAggressionAV(), 0.0)
+            worker.SetValue(Game.GetConfidenceAV(), 0.0)
+            worker.StopCombat()
+            worker.MoveTo(spot)
+            worker.SnapIntoInteraction(spot)
+            ctl.PHeldMen.Add(worker)
+        elseif worker
+            worker.Delete()
+        endif
+        k += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Held sector shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + ctl.PHeldMen.Length + " men, " + working + " captives at work")
+EndFunction
+
+Function PlaceCampPiece(DPLC:Controller ctl, ObjectReference akAt, int aiForm, float afX, float afY, float afRot) global
+    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !base || !akAt
+        return
+    endif
+    ObjectReference piece = akAt.PlaceAtMe(base)
+    if piece
+        piece.MoveTo(akAt, afX, afY, 0.0)
+        float wantX = piece.GetPositionX()
+        float wantY = piece.GetPositionY()
+        piece.MoveToNearestNavmeshLocation()  ; seen 2026-11-11: sandbags floating on the water at the Riptide
+        ; Seen 2026-11-13: sandbags in mid-air on the Riptide's deck (the nearest navmesh
+        ; was a deck above). A piece that ends up far above or below its post goes.
+        ; Seen 2026-11-13 on a bridge: both walls of a post were off the narrow deck,
+        ; snapped back to its middle and stood one on the other across the way. A piece
+        ; that the snap moved far from its place goes too.
+        if Math.Abs(piece.GetPositionZ() - akAt.GetPositionZ()) > 150.0 || DPLC:WorldData.FlatDistance(ctl, piece, wantX, wantY) > 120.0
+            piece.Delete()
+            return
+        endif
+        piece.SetAngle(0.0, 0.0, afRot)
+        ctl.PHeldCamp.Add(piece)
+    endif
+EndFunction
+
+Function HideHeld(DPLC:Controller ctl) global
+    int dead = DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PHeldMen)  ; killed while the camp stood: the garrison loses them
+    if dead > 0 && ctl.PHeldShown >= 0
+        DPLC:Plugin.MenKilled(ctl.PHeldX, ctl.PHeldY, dead as float)
+    endif
+    int k = 0
+    while ctl.PHeldMen && k < ctl.PHeldMen.Length
+        if ctl.PHeldMen[k]
+            ctl.PHeldMen[k].Disable()
+            ctl.PHeldMen[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while ctl.PHeldCamp && k < ctl.PHeldCamp.Length
+        if ctl.PHeldCamp[k]
+            ctl.PHeldCamp[k].Disable()
+            ctl.PHeldCamp[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PHeldMen = new Actor[0]
+    ctl.PHeldCamp = new ObjectReference[0]
+    ctl.PHeldShown = -1
+EndFunction
+
+Function CheckRearCamps(DPLC:Controller ctl) global
+    Actor player = DPLC:WorldData.Me(ctl)
+    bool outdoors = ctl.PTickOutdoors
+    if ctl.PCampNode != ""
+        if !outdoors || !ctl.PCampAnchor || DPLC:WorldData.PlayerDist(ctl, ctl.PCampX, ctl.PCampY) > ctl.CAMP_HIDE
+            HideCamp(ctl)
+        endif
+        return
+    endif
+    if !outdoors || ctl.PBattle3DId != 0
+        return
+    endif
+    string[] sites = DPLC:Plugin.RearCampSites()
+    bool enemy = false
+    int i = 0
+    while i < sites.Length
+        if sites[i] == "|"
+            enemy = true
+        else
+            float[] at = DPLC:Plugin.NodePosition(sites[i])
+            if at.Length >= 3 && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) <= ctl.CAMP_SHOW
+                ShowCamp(ctl, sites[i], at, enemy)
+                return
+            endif
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy) global
+    DPLC:Plugin.NoteDiagnostic("Rear camp placing at " + asNode)
+    ctl.PCampAnchor = DPLC:WorldData.SetMarker(ctl, ctl.PCampAnchor)
+    if !ctl.PCampAnchor
+        return
+    endif
+    ; a little off the crossroads, to the side of the road
+    ctl.PCampX = afAt[0] + 700.0
+    ctl.PCampY = afAt[1] + 300.0
+    ctl.PCampAnchor.SetPosition(ctl.PCampX, ctl.PCampY, afAt[2])
+    ctl.PCampAnchor.MoveToNearestNavmeshLocation()
+    ctl.PCampNode = asNode
+    ctl.PCampPieces = new ObjectReference[0]
+    ctl.PCampMen = new Actor[0]
+    PlaceCampAt(ctl, 0x00064130, 0.0, 0.0, 90.0)       ; tent (checkpoint "Bunker")
+    PlaceCampAt(ctl, 0x00064130, 450.0, 0.0, 90.0)
+    PlaceCampAt(ctl, 0x00072A0C, 0.0, -350.0, 0.0)     ; sandbags
+    PlaceCampAt(ctl, 0x00072A0C, 450.0, -350.0, 0.0)
+    if abEnemy
+        PlaceCampAt(ctl, 0x00001E02, 220.0, 380.0, 0.0)  ; a barricade, no Minutemen flag
+        Actor[] guards = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PCampAnchor, "gunners", 2, 360.0, 150.0, 500.0, None, 2)
+        DPLC:Battle3D.AddAll(ctl, ctl.PCampMen, guards)
+    else
+        PlaceCampAt(ctl, 0x0016BD74, 220.0, 380.0, 0.0)  ; our flag
+        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+        int k = 0
+        while soldier && k < 2
+            Actor man = ctl.PCampAnchor.PlaceActorAtMe(soldier)
+            if man
+                man.MoveTo(ctl.PCampAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
+                man.MoveToNearestNavmeshLocation()
+                ctl.PCampMen.Add(man)
+            endif
+            k += 1
+        endwhile
+    endif
+    DPLC:Plugin.NoteDiagnostic("Rear camp shown at " + asNode + ", enemy " + abEnemy)
+EndFunction
+
+Function PlaceCampAt(DPLC:Controller ctl, int aiForm, float afX, float afY, float afRot) global
+    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !base || !ctl.PCampAnchor
+        return
+    endif
+    ObjectReference piece = ctl.PCampAnchor.PlaceAtMe(base)
+    if piece
+        piece.MoveTo(ctl.PCampAnchor, afX, afY, 0.0)
+        piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
+        piece.SetAngle(0.0, 0.0, afRot)
+        ctl.PCampPieces.Add(piece)
+    endif
+EndFunction
+
+Function HideCamp(DPLC:Controller ctl) global
+    int k = 0
+    while ctl.PCampPieces && k < ctl.PCampPieces.Length
+        if ctl.PCampPieces[k]
+            ctl.PCampPieces[k].Disable()
+            ctl.PCampPieces[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while ctl.PCampMen && k < ctl.PCampMen.Length
+        DPLC:Battle3D.KeepOrDelete(ctl, ctl.PCampMen[k], true)
+        k += 1
+    endwhile
+    ctl.PCampPieces = new ObjectReference[0]
+    ctl.PCampMen = new Actor[0]
+    ctl.PCampNode = ""
+EndFunction
+
+Function CheckPlaces(DPLC:Controller ctl) global
+    Actor player = DPLC:WorldData.Me(ctl)
+    bool outdoors = ctl.PTickOutdoors
+    if ctl.PPlaceShown != ""
+        float[] info = DPLC:Plugin.SiteInfo(ctl.PPlaceShown)
+        bool gone = !outdoors || info.Length < 6 || DPLC:WorldData.PlayerDist(ctl, info[0], info[1]) > ctl.PLACE_HIDE
+        if gone || (info[4] as int) != ctl.PPlaceStageShown || (info[5] as int) != ctl.PPlaceOwnerShown
+            HidePlace(ctl)
+        endif
+        return
+    endif
+    if !outdoors || ctl.PBattle3DId != 0
+        return
+    endif
+    string[] near = DPLC:Plugin.SitesNear(ctl.PTickX, ctl.PTickY, ctl.PLACE_SHOW)
+    int i = 0
+    while i < near.Length
+        DPLC:Plugin.RevealSite(near[i])
+        float[] info = DPLC:Plugin.SiteInfo(near[i])
+        if info.Length >= 6 && info[3] >= 1.0 && info[4] >= 1.0 && info[5] >= 1.0
+            ShowPlace(ctl, near[i], info)
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ShowPlace(DPLC:Controller ctl, string asSite, float[] afInfo) global
+    ctl.PPlaceAnchor = DPLC:WorldData.SetMarker(ctl, ctl.PPlaceAnchor)
+    if !ctl.PPlaceAnchor
+        return
+    endif
+    ctl.PPlaceAnchor.SetPosition(afInfo[0], afInfo[1], afInfo[2])
+    ctl.PPlaceAnchor.MoveToNearestNavmeshLocation()
+    ctl.PPlaceShown = asSite
+    ctl.PPlaceStageShown = afInfo[4] as int
+    ctl.PPlaceOwnerShown = afInfo[5] as int
+    ctl.PPlacePieces = new ObjectReference[0]
+    ctl.PPlaceMen = new Actor[0]
+    int role = afInfo[3] as int
+    int stage = ctl.PPlaceStageShown
+    bool ours = ctl.PPlaceOwnerShown == 1
+    float[] own = DPLC:Plugin.SitePieces(asSite)
+    int[] pieceForms = DPLC:Plugin.SitePieceForms(asSite)
+    if own.Length >= 4
+        int k = 0
+        int pf = 0
+        while k + 3 < own.Length && pf < pieceForms.Length
+            PlacePiece(ctl, pieceForms[pf], own[k + 1], own[k + 2], own[k + 3])
+            k += 4
+            pf += 1
+        endwhile
+    elseif ours
+        LayOutOurs(ctl, role, stage)
+    else
+        LayOutTheirs(ctl, DPLC:Plugin.SiteOwner(asSite), stage)
+    endif
+    if ours
+        PeopleOurs(ctl, role, stage)
+    else
+        Actor[] guards = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PPlaceAnchor, DPLC:Plugin.SiteOwner(asSite), Min(ctl, stage * 2, ctl.PLACE_MEN_MAX), 360.0, 300.0, 900.0, None, 2)
+        DPLC:Battle3D.AddAll(ctl, ctl.PPlaceMen, guards)
+    endif
+    DPLC:Plugin.NoteDiagnostic("Site shown: " + asSite + ", role " + role + ", stage " + stage + ", ours " + ours + ", " + ctl.PPlacePieces.Length + " pieces, " + ctl.PPlaceMen.Length + " people")
+EndFunction
+
+int Function Min(DPLC:Controller ctl, int a, int b) global
+    if a < b
+        return a
+    endif
+    return b
+EndFunction
+
+Function PlaceRing(DPLC:Controller ctl, int aiForm, int aiCount, float afDist, float afFrom) global
+    int k = 0
+    while k < aiCount
+        float angle = afFrom + k * (360.0 / aiCount)
+        PlacePiece(ctl, aiForm, afDist * Math.Sin(angle), afDist * Math.Cos(angle), angle)
+        k += 1
+    endwhile
+EndFunction
+
+Function LayOutOurs(DPLC:Controller ctl, int aiRole, int aiStage) global
+    PlacePiece(ctl, 0x0016BD74, 0.0, 300.0, 0.0)  ; our flag
+    if aiRole == ctl.ROLE_TOWN
+        PlacePiece(ctl, 0x00060D53, 0.0, 0.0, 0.0)    ; campfire
+        PlacePiece(ctl, 0x001DA027, 0.0, 0.0, 0.0)    ; its fire
+        PlaceRing(ctl, 0x00064130, aiStage + 1, 650.0, 30.0)  ; tents
+        if aiStage >= 2
+            PlaceRing(ctl, 0x002039EC, aiStage, 900.0, 0.0)   ; more shelters
+        endif
+    elseif aiRole == ctl.ROLE_BASE
+        PlaceRing(ctl, 0x00064130, aiStage * 2, 700.0, 0.0)   ; rows of tents
+        PlaceRing(ctl, 0x00072A0C, 2 + aiStage, 1000.0, 45.0)  ; sandbag walls
+        PlaceRing(ctl, 0x0008665B, aiStage, 450.0, 90.0)      ; cots
+    elseif aiRole == ctl.ROLE_HOSPITAL
+        PlaceRing(ctl, 0x00064130, aiStage, 600.0, 0.0)
+        PlaceRing(ctl, 0x0008665B, aiStage * 2, 350.0, 15.0)  ; cots for the wounded
+    elseif aiRole == ctl.ROLE_FOUNDRY
+        PlaceRing(ctl, 0x001DA026, aiStage, 500.0, 0.0)       ; fires and smoke
+        PlaceRing(ctl, 0x002039FD, aiStage, 800.0, 60.0)      ; work tents
+    elseif aiRole == ctl.ROLE_FACTORY || aiRole == ctl.ROLE_DEPOT
+        PlaceRing(ctl, 0x00203A0B, aiStage, 600.0, 0.0)       ; covered stores
+        PlaceRing(ctl, 0x00072A0C, aiStage, 900.0, 30.0)
+    elseif aiRole == ctl.ROLE_WATCH
+        PlaceRing(ctl, 0x00072A0C, 3 + aiStage, 400.0, 0.0)   ; a sandbag ring
+    endif
+EndFunction
+
+Function LayOutTheirs(DPLC:Controller ctl, string asFaction, int aiStage) global
+    PlaceRing(ctl, 0x00001E02, 2 + aiStage, 800.0, 0.0)  ; barricades
+    if asFaction == "raiders" || asFaction == "forged"
+        PlaceRing(ctl, 0x002039EC, aiStage + 1, 550.0, 20.0)  ; raider shelters
+    else
+        PlaceRing(ctl, 0x00064130, aiStage + 1, 550.0, 20.0)
+    endif
+EndFunction
+
+Function PeopleOurs(DPLC:Controller ctl, int aiRole, int aiStage) global
+    int soldiers = 1
+    int settlers = 0
+    if aiRole == ctl.ROLE_TOWN
+        settlers = aiStage * 2
+    elseif aiRole == ctl.ROLE_BASE
+        soldiers = aiStage * 3
+    elseif aiRole == ctl.ROLE_HOSPITAL
+        settlers = aiStage
+    elseif aiRole == ctl.ROLE_FACTORY || aiRole == ctl.ROLE_FOUNDRY || aiRole == ctl.ROLE_DEPOT
+        settlers = aiStage * 2
+    elseif aiRole == ctl.ROLE_WATCH
+        soldiers = aiStage
+    endif
+    soldiers = Min(ctl, soldiers, ctl.PLACE_MEN_MAX)
+    settlers = Min(ctl, settlers, ctl.PLACE_MEN_MAX - soldiers)
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    int k = 0
+    while soldier && k < soldiers
+        PlacePerson(ctl, soldier)
+        k += 1
+    endwhile
+    int[] folk = new int[6]  ; settlers without workshop scripts (EncWorkshopNPC...b)
+    folk[0] = 0x0024A022
+    folk[1] = 0x0024A015
+    folk[2] = 0x0024A023
+    folk[3] = 0x0024A016
+    folk[4] = 0x0024A024
+    folk[5] = 0x0024A017
+    k = 0
+    while k < settlers
+        ActorBase who = Game.GetFormFromFile(folk[Utility.RandomInt(0, 5)], "Fallout4.esm") as ActorBase
+        if who
+            PlacePerson(ctl, who)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function PlacePerson(DPLC:Controller ctl, ActorBase akBase) global
+    Actor a = ctl.PPlaceAnchor.PlaceActorAtMe(akBase)
+    if a
+        a.MoveTo(ctl.PPlaceAnchor, Utility.RandomFloat(-600.0, 600.0), Utility.RandomFloat(-600.0, 600.0), 0.0)
+        a.MoveToNearestNavmeshLocation()
+        ctl.PPlaceMen.Add(a)
+    endif
+EndFunction
+
+Function PlacePiece(DPLC:Controller ctl, int aiForm, float afX, float afY, float afRot) global
+    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !base || !ctl.PPlaceAnchor
+        return
+    endif
+    ObjectReference piece = ctl.PPlaceAnchor.PlaceAtMe(base)
+    if piece
+        piece.MoveTo(ctl.PPlaceAnchor, afX, afY, 0.0)
+        piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
+        piece.SetAngle(0.0, 0.0, afRot)
+        ctl.PPlacePieces.Add(piece)
+    endif
+EndFunction
+
+Function HidePlace(DPLC:Controller ctl) global
+    int k = 0
+    while ctl.PPlacePieces && k < ctl.PPlacePieces.Length
+        if ctl.PPlacePieces[k]
+            ctl.PPlacePieces[k].Disable()
+            ctl.PPlacePieces[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while ctl.PPlaceMen && k < ctl.PPlaceMen.Length
+        DPLC:Battle3D.KeepOrDelete(ctl, ctl.PPlaceMen[k], true)
+        k += 1
+    endwhile
+    ctl.PPlacePieces = new ObjectReference[0]
+    ctl.PPlaceMen = new Actor[0]
+    ctl.PPlaceShown = ""
+EndFunction
+
+Function CheckDisguisedAgent(DPLC:Controller ctl) global
+    Actor player = DPLC:WorldData.Me(ctl)
+    if ctl.PAgentActor
+        if ctl.PAgentActor.IsDead() || player.GetDistance(ctl.PAgentActor) > ctl.CAMP_HIDE || DPLC:Plugin.SpyZonesNow().Find(ctl.PAgentZone) < 0
+            DPLC:Battle3D.KeepOrDelete(ctl, ctl.PAgentActor, true)
+            ctl.PAgentActor = None
+            ctl.PAgentZone = ""
+        endif
+        return
+    endif
+    string[] zones = DPLC:Plugin.SpyZonesNow()
+    int i = 0
+    while i < zones.Length
+        int zone = DPLC:Plugin.FindZone(zones[i])
+        float[] at = DPLC:HolotapeUI.ZoneTargetPoint(ctl, zone)
+        if at.Length >= 3 && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) <= ctl.CAMP_SHOW
+            ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
+            if ctl.PDistantCursor
+                ctl.PDistantCursor.SetPosition(at[0], at[1], at[2])
+                ctl.PDistantCursor.MoveToNearestNavmeshLocation()
+                Actor[] one = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 200.0, 600.0, None, 3)
+                if one.Length > 0
+                    ctl.PAgentActor = one[0]
+                    ctl.PAgentActor.SetValue(Game.GetAggressionAV(), 0.0)
+                    ; The sign is a vanilla item, the
+                    ; Minuteman hat, on top of their uniform (kept on, not dropped).
+                    Armor sign = Game.GetFormFromFile(ctl.AGENT_SIGN, "Fallout4.esm") as Armor
+                    if sign
+                        ctl.PAgentActor.AddItem(sign, 1, true)
+                        ctl.PAgentActor.EquipItem(sign, true, true)
+                    endif
+                    ctl.PAgentZone = zones[i]
+                    Debug.Notification("Our agent is there, in their colours and a Minuteman hat.")
+                endif
+            endif
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction

@@ -21,6 +21,10 @@ double ThreatMap::coverAt(Vec2 p) const {
         cover += balance_.checkpointCover * std::clamp(cp.strength, 0.0, 2.0) *
                  falloff(d, balance_.checkpointRange);
     }
+    for (const auto& src : coverSources_) {
+        if (src.cover <= 0.0 || src.reach <= 0.0) continue;
+        cover += src.cover * falloff(distance(p, src.pos), src.reach);
+    }
     return cover;
 }
 
@@ -35,6 +39,12 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
             raw = v;
             s.zoneIndex = static_cast<int>(i);
         }
+    }
+    // Dynamic outdoor native hazards take max against zones so overlapping spawns do not stack past cap.
+    for (const auto& h : hazards_) {
+        if (h.strength <= 0.0 || h.radius <= 0.0) continue;
+        const double v = h.strength * falloff(distance(p, h.pos), h.radius);
+        if (v > raw) raw = v;
     }
     // Enemy posts add to it (a post where their sector is weak still guards its road).
     double posts = 0.0, strongest = 0.0;
@@ -58,6 +68,7 @@ void ThreatMap::rebuild() {
     edgeThreat_.assign(graph_.edgeCount(), {});
     for (EdgeIndex e = 0; e < graph_.edgeCount(); ++e) {
         const RoadEdge& edge = graph_.edge(e);
+        if (edge.split) continue;
         const Vec2 a = graph_.node(edge.a).pos;
         const Vec2 b = graph_.node(edge.b).pos;
         // Long roads get more samples so a lair in the middle is not missed.

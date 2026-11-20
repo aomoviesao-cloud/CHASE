@@ -3,10 +3,13 @@
 // All access goes through Runtime::Get() under one mutex: Papyrus calls arrive on
 // VM threads, save/load callbacks on the main thread.
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -89,8 +92,12 @@ public:
     bool Load(const std::vector<std::uint8_t>& in);
     void Revert();
 
+    using CacheClearFn = void (*)();
+    void SetCacheClearCallback(CacheClearFn fn);
+
 private:
     Runtime() = default;
+    void ClearTransientCaches();
 
     TimedMutex mutex_;
     RoadGraph graph_;
@@ -101,11 +108,14 @@ private:
     std::unique_ptr<LogisticsSim> sim_;
     std::vector<SimEvent> pending_;
     Cargo lastLoot_;
+    std::atomic<CacheClearFn> cacheClearFn_{nullptr};
 };
 
 void Log(const std::string& msg);
+std::optional<std::filesystem::path> LogDirectory();
 
 // Writes the faulting module/offset and a probable stack to DPLC.log on a crash.
 void InstallCrashNote();
+void RefreshCrashModules();
 
 }  // namespace dplc::plugin

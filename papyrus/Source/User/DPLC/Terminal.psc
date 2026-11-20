@@ -29,43 +29,9 @@ Function ShowBattles() global
 EndFunction
 
 ; ---------------------------------------------------------------- checkpoints
-
-; "Establish checkpoint here": the road node nearest to the player. Costs wood, steel
-; and concrete from the player's inventory and two soldiers from the pool.
-Function EstablishCheckpointHere(float afRadius = 3000.0) global
-    int CHECKPOINT_MATERIAL = 10
-    int CHECKPOINT_TROOPS = 2
-    Actor player = Game.GetPlayer()
-    string node = DPLC:Plugin.NearestNodeId(player.GetPositionX(), player.GetPositionY(), afRadius)
-    if node == ""
-        Debug.MessageBox("C.H.A.S.E.: No bridge or crossroads within reach. A checkpoint in a field guards the grass.")
-        return
-    endif
-    Form wood = Game.GetFormFromFile(0x000731A3, "Fallout4.esm")
-    Form steel = Game.GetFormFromFile(0x000731A4, "Fallout4.esm")
-    Form concrete = Game.GetFormFromFile(0x00106D99, "Fallout4.esm")
-    if player.GetItemCount(wood) < CHECKPOINT_MATERIAL || player.GetItemCount(steel) < CHECKPOINT_MATERIAL || player.GetItemCount(concrete) < CHECKPOINT_MATERIAL
-        Debug.MessageBox("A checkpoint needs " + CHECKPOINT_MATERIAL + " wood, " + CHECKPOINT_MATERIAL + " steel and " + CHECKPOINT_MATERIAL + " concrete.")
-        return
-    endif
-    if DPLC:Plugin.Manpower() < CHECKPOINT_TROOPS as float
-        Debug.MessageBox("A checkpoint needs " + CHECKPOINT_TROOPS + " soldiers. None to spare.")
-        return
-    endif
-    int id = DPLC:Plugin.AddCheckpoint(node, 1.0, CHECKPOINT_TROOPS as float)
-    if id > 0
-        player.RemoveItem(wood, CHECKPOINT_MATERIAL, true)
-        player.RemoveItem(steel, CHECKPOINT_MATERIAL, true)
-        player.RemoveItem(concrete, CHECKPOINT_MATERIAL, true)
-        string verdict = "Chokepoint secured. We own this mile."
-        if Utility.RandomInt(0, 1) == 1
-            verdict = "A proper post. Watch the Threat Index drop."
-        endif
-        Debug.MessageBox("Checkpoint established at " + DPLC:Plugin.NodeName(node) + ".\n\n" + verdict)
-    else
-        Debug.MessageBox("C.H.A.S.E.: " + DPLC:Plugin.NodeName(node) + " is already held.")
-    endif
-EndFunction
+; Checkpoint establishment runs exclusively through the construction-convoy pipeline
+; (DPLC:HoloMenu.Run(0, 4) -> DPLC:Controller.HoloCheckpointHere). The legacy
+; instant free-spawn helper EstablishCheckpointHere() has been removed.
 
 ; ---------------------------------------------------------------- operations
 ; Plans: 0 Frontal, 1 Flank, 2 Encircle, 3 Ambush, 4 Hit and run, 5 Feigned retreat,

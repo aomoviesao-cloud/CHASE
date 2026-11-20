@@ -52,7 +52,7 @@ const char* planBlurb(BattlePlan p) {
 }
 
 bool isTrick(BattlePlan p) {
-    return p == BattlePlan::Ambush || p == BattlePlan::FeignedRetreat;
+    return p == BattlePlan::Ambush || p == BattlePlan::FeignedRetreat || p == BattlePlan::NightRaid;
 }
 
 const PlanSpec& planSpec(BattlePlan p) {
@@ -135,7 +135,8 @@ std::string battleNote(const Battle& before, const Battle& after, double ourSide
             case BattlePlan::HitAndRun: return "We strike fast" + from + ", ready to pull out.";
             case BattlePlan::FeignedRetreat:
                 return after.backfire ? "We fall back. They do not take the bait." : "We fall back. They give chase.";
-            case BattlePlan::NightRaid: return "We go in under cover of night.";
+            case BattlePlan::NightRaid:
+                return after.backfire ? "Flares go up. They expected a night raid." : "We go in under cover of night.";
             case BattlePlan::Barrage:
                 return after.artillery > 0.0 ? "Shells fall on their positions." : "No guns in range. We go in on foot.";
             case BattlePlan::Siege: return "We cut their roads and dig in.";
@@ -146,7 +147,16 @@ std::string battleNote(const Battle& before, const Battle& after, double ourSide
         return "We turn on them as they chase.";
     if (after.plan == BattlePlan::Flank && !defending && after.round == 2 && before.plan == BattlePlan::Flank)
         return after.backfire ? "The flank group joins the line, battered." : "The flank group hits them" + side + ".";
-    if (after.plan == BattlePlan::Siege && enemyLoss <= ourLoss) return "They grow hungry behind their walls.";
+    if (after.plan == BattlePlan::Siege) {
+        if (after.enemyMorale < 30.0 && before.enemyMorale >= 30.0)
+            return "Hunger breaks them; they are wavering.";
+        if (after.hasPeople() && after.morale < 30.0 && before.morale >= 30.0)
+            return "Our men are wavering.";
+        if (ourLoss > 1.5 * enemyLoss) return "They are bleeding us.";
+        if (after.enemy < before.enemy && after.enemyMorale < before.enemyMorale)
+            return "They starve and lose heart behind walls.";
+        if (enemyLoss <= ourLoss) return "They grow hungry behind their walls.";
+    }
     if (after.enemyMorale < 30.0 && before.enemyMorale >= 30.0) return "They are wavering.";
     if (after.hasPeople() && after.morale < 30.0 && before.morale >= 30.0) return "Our men are wavering.";
     if (enemyLoss > 1.5 * ourLoss) return "We are winning the exchange.";
@@ -169,12 +179,12 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
         return b.outcome;
     }
 
-    const bool defendingSide = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense ||
-                               b.kind == BattleKind::SettlementDefense;
+    const bool defending = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense ||
+                           b.kind == BattleKind::SettlementDefense;
     // Flank (our attack): the main group fights alone while the flank group goes
     // round; a flank they read catches that group on the way.
     double split = 1.0;
-    if (b.plan == BattlePlan::Flank && !defendingSide && b.round <= bal.flankDelayRounds) {
+    if (b.plan == BattlePlan::Flank && !defending && b.round <= bal.flankDelayRounds) {
         split = std::clamp(bal.flankMainShare, 0.0, 1.0);
         if (b.round == 1 && b.backfire) {
             const double caught = std::clamp(bal.flankCaughtLoss, 0.0, 1.0);
@@ -182,13 +192,16 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
             b.synths *= 1.0 - caught;
         }
     }
+    // Siege: cut them off from supplies; defenders starve and lose morale each hour.
+    if (b.plan == BattlePlan::Siege && b.enemy > 0.0) {
+        b.enemy = std::max(0.0, b.enemy * (1.0 - bal.siegeAttritionPerRound));
+        b.enemyMorale = std::max(0.0, b.enemyMorale - bal.siegeMoraleDrain);
+    }
     const double factor = b.planFactor * b.supply * split;
     const double ours = (b.minutemen * spec.minutemen * moraleMult(b.morale) +
                          b.synths * spec.synths) * bal.troopPower * spec.attack * factor +
                         b.fixedDefense +
                         (b.round == 1 && b.plan == BattlePlan::Barrage ? b.artillery : 0.0);
-    const bool defending = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense ||
-                           b.kind == BattleKind::SettlementDefense;
     const auto enemyPlan = static_cast<EnemyPlan>(std::min<std::uint8_t>(b.enemyPlan, 4));
     // one of theirs against one of ours: hits that much harder and takes that much more killing
     const double unit = std::max(0.1, bal.doctrine(b.faction).unitPower);
@@ -216,21 +229,19 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
     if (b.backfire) b.morale -= 5.0;  // the trick is read: confusion
 
     const bool encircled = b.plan == BattlePlan::Encircle;
-    if (b.enemy < 0.5) {
+    if (b.ours() < 0.5) {
+        b.outcome = BattleOutcome::Lost;  // walls alone do not hold
+    } else if (b.enemy < 0.5) {
         b.outcome = BattleOutcome::Won;
-    } else if (!encircled && b.enemyMorale < bal.routMorale) {
+    } else if (!b.enemyNoRout && !encircled && b.enemyMorale < bal.routMorale) {
         b.enemyRouted = true;
         b.outcome = BattleOutcome::Won;
-    } else if (b.ours() < 0.5) {
-        b.outcome = BattleOutcome::Lost;  // walls alone do not hold
     } else if (b.hasPeople() && b.synths <= 0.0 && b.morale < bal.routMorale) {
         b.outcome = BattleOutcome::Routed;  // synths alongside keep the line
         b.minutemen *= 1.0 - bal.battleRoutLoss;
     } else if (b.round >= spec.maxRounds) {
         // Time is up: a defender held; a raid that hurt them more than us did its
         // job; an attack falls back.
-        const bool defending = b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::CheckpointDefense ||
-                               b.kind == BattleKind::SettlementDefense;
         const double theyLost = b.startEnemy - b.enemy;
         const double weLost = b.startMinutemen + b.startSynths - b.ours();
         const bool raidDone = (b.kind == BattleKind::Raid || b.kind == BattleKind::Spoiling) && theyLost > weLost;

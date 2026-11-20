@@ -29,8 +29,22 @@ Function Tick() global
             text = "Convoy #" + convoy + " delivered to " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
         elseif type == 5
             text = "Convoy #" + convoy + " cancelled"
-        else
+        elseif type == 6
             text = "Raided loot expired"
+        elseif type >= 7 && type <= 10
+            text = "Sector " + DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i)) + " (event " + type + ", " + DPLC:Plugin.EventFaction(i) + ")"
+        elseif type == 11 || (type >= 23 && type <= 31)
+            text = "Post event " + type + " at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " " + DPLC:Plugin.EventNote(i)
+        elseif type >= 12 && type <= 15
+            text = "Battle #" + DPLC:Plugin.EventBattle(i) + " (event " + type + ") " + DPLC:Plugin.EventNote(i)
+        elseif type >= 16 && type <= 21
+            text = "Settlement " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " (event " + type + ", " + DPLC:Plugin.EventFaction(i) + ")"
+        elseif type == 22
+            text = "Artillery fired (event 22) " + DPLC:Plugin.EventNote(i)
+        elseif type >= 32
+            text = "War event " + type + ": " + DPLC:Plugin.EventNote(i)
+        else
+            text = "DPLC event " + type
         endif
         Debug.Trace("DPLC event: " + text)
         Debug.Notification(text)
@@ -90,7 +104,7 @@ Function CrateMenu(string asOrigin = "sanctuary") global
     player.SetValue(slotsAV, count as float)
     string text = "running " + ctl.IsRunning() + ", slots " + count + ", AV " + player.GetValue(slotsAV)
     int i = 0
-    while i <= ctl.DEST_SLOTS
+    while i < ctl.DEST_SLOTS
         LocationAlias a = ctl.GetAlias(i + 1) as LocationAlias
         if !a
             text += "\nalias " + (i + 1) + ": none"

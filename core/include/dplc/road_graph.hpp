@@ -26,6 +26,7 @@ struct RoadNode {
     double heading = -1.0; // road direction here in game degrees (0 north, 90 east), logged
                            // in game with Debug.Mark; < 0 = take it from the most dangerous road
     bool roadside = false; // added in play on a road (addRoadside), saved with the simulation
+    Biome biome = Biome::Rural;  // environment kit ("rural", "highway", "urban")
 };
 
 struct RoadEdge {
@@ -33,6 +34,8 @@ struct RoadEdge {
     NodeIndex b = kInvalidNode;
     RoadKind road = RoadKind::Street;
     double length = 0.0;  // world units
+    bool split = false;   // replaced by two segments through an addRoadside node
+    EdgeIndex splitOf = kInvalidEdge;  // original edge split when this edge was added
 
     NodeIndex other(NodeIndex n) const { return n == a ? b : a; }
 };

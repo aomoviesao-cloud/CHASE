@@ -1,6 +1,8 @@
 #include "dplc/config.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 #include <nlohmann/json.hpp>
 
@@ -19,10 +21,146 @@ bool parse(const std::string& text, json& out, ConfigReport& report, const char*
     return true;
 }
 
+bool parseHexForm(const std::string& str, std::uint32_t& out) {
+    if (str.empty()) return false;
+    for (char c : str) {
+        if (c == '-' || c == '+') return false;
+    }
+    try {
+        std::size_t pos = 0;
+        const unsigned long v = std::stoul(str, &pos, 16);
+        if (pos != str.size() || static_cast<unsigned long long>(v) > 0xFFFFFFFFull) return false;
+        out = static_cast<std::uint32_t>(v);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::string readString(const json& j, const char* key, const std::string& fallback = {}) {
+    const auto it = j.find(key);
+    return (it != j.end() && it->is_string()) ? it->get<std::string>() : fallback;
+}
+
+double readDouble(const json& j, const char* key, double fallback = 0.0) {
+    const auto it = j.find(key);
+    return (it != j.end() && it->is_number()) ? it->get<double>() : fallback;
+}
+
+int readInt(const json& j, const char* key, int fallback = 0) {
+    const auto it = j.find(key);
+    return (it != j.end() && it->is_number_integer()) ? it->get<int>() : fallback;
+}
+
+bool readBool(const json& j, const char* key, bool fallback = false) {
+    const auto it = j.find(key);
+    return (it != j.end() && it->is_boolean()) ? it->get<bool>() : fallback;
+}
+
 bool readVec2(const json& j, Vec2& out) {
     if (!j.is_array() || j.size() < 2 || !j[0].is_number() || !j[1].is_number()) return false;
     out = {j[0].get<double>(), j[1].get<double>()};
     return true;
+}
+
+void readVec2Array(const json& j, const char* key, std::vector<Vec2>& out) {
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_array()) return;
+    std::vector<Vec2> spots;
+    for (const auto& s : *it) {
+        Vec2 v;
+        if (readVec2(s, v)) spots.push_back(v);
+    }
+    if (!spots.empty()) out = std::move(spots);
+}
+
+std::uint32_t readFormId(const json& v) {
+    if (v.is_number_unsigned()) {
+        const auto u = v.get<std::uint64_t>();
+        return u <= 0xFFFFFFFFull ? static_cast<std::uint32_t>(u) : 0;
+    }
+    if (!v.is_string()) return 0;
+    std::uint32_t id = 0;
+    return parseHexForm(v.get<std::string>(), id) ? id : 0;
+}
+
+void readFormList(const json& f, SetPiece& piece) {
+    if (f.is_array()) {
+        for (const auto& v : f) {
+            const std::uint32_t id = readFormId(v);
+            if (!id) continue;
+            if (piece.form)
+                piece.variants.push_back(id);
+            else
+                piece.form = id;
+        }
+    } else {
+        piece.form = readFormId(f);
+    }
+}
+
+bool readSetPiece(const json& s, SetPiece& piece) {
+    piece = SetPiece{};
+    if (s.is_object()) {
+        piece.x = readDouble(s, "x", 0.0);
+        piece.y = readDouble(s, "y", 0.0);
+        piece.rot = readDouble(s, "rot", 0.0);
+        piece.z = readDouble(s, "z", 0.0);
+        if (const auto it = s.find("form"); it != s.end()) readFormList(*it, piece);
+        return piece.form != 0;
+    }
+    if (s.is_array()) {
+        // [form, x, y, rot] or [form, x, y, rot, z]
+        if (s.size() < 4 || !s[1].is_number() || !s[2].is_number() || !s[3].is_number()) return false;
+        readFormList(s[0], piece);
+        if (!piece.form) return false;
+        piece.x = s[1].get<double>();
+        piece.y = s[2].get<double>();
+        piece.rot = s[3].get<double>();
+        if (s.size() >= 5 && s[4].is_number()) piece.z = s[4].get<double>();
+        return true;
+    }
+    return false;
+}
+
+bool readTier(const json& t, CheckpointTier& tier) {
+    if (!t.is_object()) return false;
+    tier = CheckpointTier{};
+    tier.name = readString(t, "name", "Checkpoint");
+    tier.minDanger = std::max(0, readInt(t, "minDanger", 0));
+    tier.troops = std::max(0, readInt(t, "troops", 2));
+    tier.strength = std::clamp(readDouble(t, "strength", 1.0), 0.0, 2.0);
+    if (const auto mit = t.find("materials"); mit != t.end() && mit->is_array()) {
+        for (const auto& m : *mit) {
+            if (!m.is_object()) continue;
+            const std::uint32_t comp = m.contains("component") ? readFormId(m["component"]) : 0;
+            const std::uint32_t scrap = m.contains("scrap") ? readFormId(m["scrap"]) : 0;
+            const int count = readInt(m, "count", 0);
+            if (comp && scrap && count > 0) {
+                tier.materials.push_back({comp, scrap, static_cast<std::uint32_t>(count)});
+            }
+        }
+    }
+    for (auto [key, set] : {std::pair<const char*, std::vector<SetPiece>*>{"built", &tier.built},
+                            {"building", &tier.building}}) {
+        if (const auto sit = t.find(key); sit != t.end() && sit->is_array()) {
+            for (const auto& s : *sit) {
+                SetPiece piece;
+                if (readSetPiece(s, piece)) set->push_back(std::move(piece));
+            }
+        }
+    }
+    return true;
+}
+
+void readTiers(const json& arr, std::vector<CheckpointTier>& outTiers) {
+    if (!arr.is_array() || arr.empty()) return;
+    std::vector<CheckpointTier> tiers;
+    for (const auto& t : arr) {
+        CheckpointTier tier;
+        if (readTier(t, tier)) tiers.push_back(std::move(tier));
+    }
+    if (!tiers.empty()) outTiers = std::move(tiers);
 }
 
 bool parseNodeKind(const std::string& s, NodeKind& out) {
@@ -97,8 +235,8 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
             continue;
         }
         node.id = n["id"].get<std::string>();
-        node.name = n.value("name", node.id);
-        if (!parseNodeKind(n.value("kind", std::string("junction")), node.kind)) {
+        node.name = readString(n, "name", node.id);
+        if (!parseNodeKind(readString(n, "kind", "junction"), node.kind)) {
             report.errors.push_back("roads.json: node '" + node.id + "' has unknown kind");
             continue;
         }
@@ -107,10 +245,11 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
             continue;
         }
         if (n["pos"].size() >= 3 && n["pos"][2].is_number()) node.z = n["pos"][2].get<double>();
-        node.form = n.value("form", std::string());
-        node.faction = n.value("faction", std::string());
-        node.location = n.value("location", std::string());
-        node.zone = n.value("zone", std::string());
+        node.form = readString(n, "form");
+        node.faction = readString(n, "faction");
+        node.location = readString(n, "location");
+        node.zone = readString(n, "zone");
+        if (n.contains("biome") && n["biome"].is_string()) node.biome = parseBiome(n["biome"].get<std::string>());
         if (n.contains("heading") && n["heading"].is_number()) {
             node.heading = std::fmod(n["heading"].get<double>(), 360.0);
             if (node.heading < 0.0) node.heading += 360.0;
@@ -137,11 +276,11 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
                 const std::string a = e["a"].get<std::string>();
                 const std::string b = e["b"].get<std::string>();
                 RoadKind road = RoadKind::Street;
-                if (!parseRoadKind(e.value("road", std::string("street")), road)) {
+                if (!parseRoadKind(readString(e, "road", "street"), road)) {
                     report.errors.push_back("roads.json: edge " + a + "-" + b + " has unknown road kind");
                     continue;
                 }
-                const double length = e.value("length", 0.0);
+                const double length = readDouble(e, "length", 0.0);
                 if (out.addEdge(a, b, road, length) == kInvalidEdge)
                     report.errors.push_back("roads.json: edge " + a + "-" + b +
                                             " references an unknown node or loops on itself");
@@ -170,9 +309,14 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
             continue;
         }
         site.id = s["id"].get<std::string>();
-        site.name = s.value("name", site.id);
-        site.z = s.value("z", 0.0);
-        site.role = siteRoleFromName(s.value("role", std::string("none")));
+        site.name = readString(s, "name", site.id);
+        site.z = readDouble(s, "z", 0.0);
+        site.role = siteRoleFromName(readString(s, "role", "none"));
+        if (s.contains("biome") && s["biome"].is_string()) site.biome = parseBiome(s["biome"].get<std::string>());
+        if (s.contains("disguised") && s["disguised"].is_boolean()) site.disguised = s["disguised"].get<bool>();
+        if (s.contains("coverName") && s["coverName"].is_string()) site.coverName = s["coverName"].get<std::string>();
+        if (s.contains("coverFaction") && s["coverFaction"].is_string())
+            site.coverFaction = s["coverFaction"].get<std::string>();
         if (s.contains("kind") && s["kind"].is_number_integer()) site.kind = s["kind"].get<int>();
         if (s.contains("marker") && s["marker"].is_string()) site.marker = s["marker"].get<std::string>();
         if (s.contains("native") && s["native"].is_string()) site.native = s["native"].get<std::string>();
@@ -193,7 +337,12 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
                 // [form "0x...", x, y, rot]
                 if (!p.is_array() || p.size() < 4 || !p[0].is_string()) continue;
                 SitePiece piece;
-                piece.form = static_cast<std::uint32_t>(std::stoul(p[0].get<std::string>(), nullptr, 16));
+                const std::string formStr = p[0].get<std::string>();
+                if (!parseHexForm(formStr, piece.form)) {
+                    report.warnings.push_back("sites.json: site '" + site.id + "' has invalid piece form '" +
+                                              formStr + "'; skipped");
+                    continue;
+                }
                 piece.x = p[1].is_number() ? p[1].get<float>() : 0.0f;
                 piece.y = p[2].is_number() ? p[2].get<float>() : 0.0f;
                 piece.rot = p[3].is_number() ? p[3].get<float>() : 0.0f;
@@ -256,10 +405,15 @@ bool loadFootholds(const std::string& text, std::vector<Foothold>& out, ConfigRe
             continue;
         }
         h.id = f["id"].get<std::string>();
-        h.name = f.value("name", h.id);
+        h.name = readString(f, "name", h.id);
         h.plugin = f["plugin"].get<std::string>();
-        h.enable = static_cast<std::uint32_t>(std::stoul(f["enable"].get<std::string>(), nullptr, 16));
-        h.opposite = f.value("opposite", false);
+        const std::string enableStr = f["enable"].get<std::string>();
+        if (!parseHexForm(enableStr, h.enable)) {
+            report.warnings.push_back("footholds.json: camp '" + h.id + "' has invalid enable form '" + enableStr +
+                                      "'; skipped");
+            continue;
+        }
+        h.opposite = readBool(f, "opposite", false);
         out.push_back(std::move(h));
     }
     return true;
@@ -285,8 +439,8 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
             report.errors.push_back("zones.json: zone '" + zone.id + "' needs center [x, y]");
             continue;
         }
-        zone.radius = z.value("radius", zone.radius);
-        zone.strength = z.value("strength", zone.strength);
+        zone.radius = readDouble(z, "radius", zone.radius);
+        zone.strength = readDouble(z, "strength", zone.strength);
         if (z.contains("location") && z["location"].is_string()) zone.location = z["location"].get<std::string>();
         if (z.contains("name") && z["name"].is_string()) zone.name = z["name"].get<std::string>();
         if (z.contains("skipWith") && z["skipWith"].is_string()) zone.skipWith = z["skipWith"].get<std::string>();
@@ -340,9 +494,10 @@ bool loadRoadPieces(const std::string& text, std::vector<std::uint32_t>& out, Co
     out.clear();
     for (const auto& r : j["roadPieces"]) {
         if (!r.is_object() || !r.contains("form") || !r["form"].is_string()) continue;
-        try {
-            out.push_back(static_cast<std::uint32_t>(std::stoul(r["form"].get<std::string>(), nullptr, 16)));
-        } catch (...) {
+        std::uint32_t id = 0;
+        if (parseHexForm(r["form"].get<std::string>(), id)) {
+            out.push_back(id);
+        } else {
             report.warnings.push_back("road_pieces.json: bad form id skipped");
         }
     }
@@ -561,7 +716,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "defensePerRating", out.defensePerRating, report);
     readNumber(j, "settlerMilitia", out.settlerMilitia, report);
     readNumber(j, "uprisingPerDay", out.uprisingPerDay, report);
-    readNumber(j, "uprisingRampDays", out.uprisingRampDays, report);    if (j.contains("checkpointTroops") && j["checkpointTroops"].is_number_integer())
+    readNumber(j, "uprisingRampDays", out.uprisingRampDays, report);
+    if (j.contains("checkpointTroops") && j["checkpointTroops"].is_number_integer())
         out.checkpointTroops = std::max(0, j["checkpointTroops"].get<int>());
     if (j.contains("artilleryNode") && j["artilleryNode"].is_string())
         out.artilleryNode = j["artilleryNode"].get<std::string>();
@@ -569,9 +725,11 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "checkpointSpawnRange", out.checkpointSpawnRange, report, 500.0);
     readNumber(j, "checkpointDespawnRange", out.checkpointDespawnRange, report, 500.0);
     if (j.contains("checkpointSoldier") && j["checkpointSoldier"].is_string()) {
-        try {
-            out.checkpointSoldier = static_cast<std::uint32_t>(std::stoul(j["checkpointSoldier"].get<std::string>(), nullptr, 16));
-        } catch (...) {
+        std::uint32_t id = 0;
+        if (parseHexForm(j["checkpointSoldier"].get<std::string>(), id)) {
+            out.checkpointSoldier = id;
+        } else {
+            report.warnings.push_back("balance: 'checkpointSoldier' is invalid; using default");
         }
     }
     readNumber(j, "checkpointLayoutHalfWidth", out.checkpointLayoutHalfWidth, report, 50.0);
@@ -598,87 +756,75 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "roamPresence", out.roamPresence, report);
     readNumber(j, "nightFrom", out.nightFrom, report);
     readNumber(j, "nightTo", out.nightTo, report);
-    if (j.contains("checkpointGuardSpots") && j["checkpointGuardSpots"].is_array()) {
-        std::vector<Vec2> spots;
-        for (const auto& s : j["checkpointGuardSpots"]) {
-            Vec2 v;
-            if (readVec2(s, v)) spots.push_back(v);
-        }
-        if (!spots.empty()) out.checkpointGuardSpots = std::move(spots);
-    }
+    for (const auto& [key, ref] : std::initializer_list<std::pair<const char*, double*>>{
+             {"artilleryMinRange", &out.artilleryMinRange},
+             {"arsenalHoursPerShell", &out.arsenalHoursPerShell},
+             {"arsenalCap", &out.arsenalCap},
+             {"batterySelfHoursPerShell", &out.batterySelfHoursPerShell},
+             {"batteryCap", &out.batteryCap},
+             {"batteryLowShells", &out.batteryLowShells},
+             {"enemyCastleHoursPerShell", &out.enemyCastleHoursPerShell},
+             {"enemyCastleCap", &out.enemyCastleCap},
+             {"castleLostRecruitPenalty", &out.castleLostRecruitPenalty},
+             {"mercyDropOnKill", &out.mercyDropOnKill},
+             {"mercyGainPerDay", &out.mercyGainPerDay},
+             {"fearGainPerWin", &out.fearGainPerWin},
+             {"fearGainPerTake", &out.fearGainPerTake},
+             {"fearDecayPerDay", &out.fearDecayPerDay},
+             {"captiveSwapRate", &out.captiveSwapRate},
+             {"captiveJoinShare", &out.captiveJoinShare},
+             {"synthTeleportCap", &out.synthTeleportCap},
+             {"synthTeleportCooldownHours", &out.synthTeleportCooldownHours},
+             {"synthFearPerBattle", &out.synthFearPerBattle},
+             {"synthFearDecayDays", &out.synthFearDecayDays},
+             {"directorRecruitPenalty", &out.directorRecruitPenalty},
+             {"synthCounterGain", &out.synthCounterGain},
+             {"synthCounterMax", &out.synthCounterMax},
+             {"footholdCover", &out.footholdCover},
+             {"raidCooldownHours", &out.raidCooldownHours},
+             {"siegeAttritionPerRound", &out.siegeAttritionPerRound},
+             {"siegeMoraleDrain", &out.siegeMoraleDrain}})
+        readNumber(j, key, *ref, report);
+    readVec2Array(j, "checkpointGuardSpots", out.checkpointGuardSpots);
     if (j.contains("checkpointBrahminSpot")) readVec2(j["checkpointBrahminSpot"], out.checkpointBrahminSpot);
     // "checkpointFactions": {"gunners": {"soldier": "0x...", "swap": {"0xfrom": "0xto", ...}}}
     if (j.contains("checkpointFactions") && j["checkpointFactions"].is_object()) {
-        auto hex = [](const json& v) -> std::uint32_t {
-            if (!v.is_string()) return 0;
-            try {
-                return static_cast<std::uint32_t>(std::stoul(v.get<std::string>(), nullptr, 16));
-            } catch (...) {
-                return 0;
-            }
-        };
         std::vector<Balance::FactionSet> sets;
         for (const auto& [faction, f] : j["checkpointFactions"].items()) {
             if (!f.is_object()) continue;
-            Balance::FactionSet set{faction, hex(f.value("soldier", json())), {}};
+            Balance::FactionSet set{faction, f.contains("soldier") ? readFormId(f["soldier"]) : 0, {}};
             if (f.contains("swap") && f["swap"].is_object())
-                for (const auto& [from, to] : f["swap"].items())
-                    if (const std::uint32_t id = hex(json(from))) set.swaps.emplace_back(id, hex(to));
+                for (const auto& [from, to] : f["swap"].items()) {
+                    std::uint32_t id = 0;
+                    if (parseHexForm(from, id) && id) set.swaps.emplace_back(id, readFormId(to));
+                }
             sets.push_back(std::move(set));
         }
         out.checkpointFactions = std::move(sets);
     }
     // Tiers replace the built-in ones as a whole; form ids are Fallout4.esm hex strings.
-    if (j.contains("checkpointTiers") && j["checkpointTiers"].is_array() && !j["checkpointTiers"].empty()) {
-        auto formId = [](const nlohmann::json& v) -> std::uint32_t {
-            if (v.is_number_unsigned()) return v.get<std::uint32_t>();
-            if (!v.is_string()) return 0;
-            try {
-                return static_cast<std::uint32_t>(std::stoul(v.get<std::string>(), nullptr, 16));
-            } catch (...) {
-                return 0;
+    if (j.contains("checkpointTiers")) readTiers(j["checkpointTiers"], out.checkpointTiers);
+    if (j.contains("checkpointBiomes") && j["checkpointBiomes"].is_object()) {
+        for (const auto& [biomeKey, bk] : j["checkpointBiomes"].items()) {
+            if (!bk.is_object()) {
+                report.warnings.push_back("balance: checkpointBiomes['" + biomeKey + "'] must be an object; skipped");
+                continue;
             }
-        };
-        std::vector<CheckpointTier> tiers;
-        for (const auto& t : j["checkpointTiers"]) {
-            if (!t.is_object()) continue;
-            CheckpointTier tier;
-            tier.name = t.value("name", std::string("Checkpoint"));
-            tier.minDanger = std::max(0, t.value("minDanger", 0));
-            tier.troops = std::max(0, t.value("troops", 2));
-            tier.strength = std::clamp(t.value("strength", 1.0), 0.0, 2.0);
-            if (t.contains("materials") && t["materials"].is_array())
-                for (const auto& m : t["materials"]) {
-                    if (!m.is_object()) continue;
-                    TierMaterial mat{formId(m.value("component", nlohmann::json())), formId(m.value("scrap", nlohmann::json())),
-                                     static_cast<std::uint32_t>(std::max(0, m.value("count", 0)))};
-                    if (mat.component && mat.scrap && mat.count) tier.materials.push_back(mat);
+            auto existing = std::find_if(out.checkpointBiomes.begin(), out.checkpointBiomes.end(),
+                                         [&](const auto& kv) { return sameId(kv.first, biomeKey); });
+            Balance::BiomeCheckpointKit& kit =
+                existing != out.checkpointBiomes.end() ? existing->second : out.checkpointBiomes[biomeKey];
+            readNumber(bk, "halfWidth", kit.halfWidth, report, 50.0);
+            readVec2Array(bk, "guardSpots", kit.guardSpots);
+            if (bk.contains("brahminSpot")) readVec2(bk["brahminSpot"], kit.brahminSpot);
+            if (bk.contains("tiers")) {
+                if (bk["tiers"].is_array()) {
+                    readTiers(bk["tiers"], kit.tiers);
+                } else {
+                    report.warnings.push_back("balance: checkpointBiomes['" + biomeKey + "'].tiers must be an array");
                 }
-            for (auto [key, set] : {std::pair<const char*, std::vector<SetPiece>*>{"built", &tier.built},
-                                    {"building", &tier.building}})
-                if (t.contains(key) && t[key].is_array())
-                    for (const auto& s : t[key]) {
-                        if (!s.is_object()) continue;
-                        // "form" is one form id, or a list of them (one is picked per site).
-                        SetPiece piece{0, s.value("x", 0.0), s.value("y", 0.0), s.value("rot", 0.0), s.value("z", 0.0), {}};
-                        const auto f = s.value("form", nlohmann::json());
-                        if (f.is_array()) {
-                            for (const auto& v : f) {
-                                const std::uint32_t id = formId(v);
-                                if (!id) continue;
-                                if (piece.form)
-                                    piece.variants.push_back(id);
-                                else
-                                    piece.form = id;
-                            }
-                        } else {
-                            piece.form = formId(f);
-                        }
-                        if (piece.form) set->push_back(piece);
-                    }
-            tiers.push_back(std::move(tier));
+            }
         }
-        if (!tiers.empty()) out.checkpointTiers = std::move(tiers);
     }
     if (j.contains("doctrine") && j["doctrine"].is_object()) {
         for (const auto& [faction, d] : j["doctrine"].items()) {
@@ -713,6 +859,11 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "unitPower", doc.unitPower, report, 0.1);
             if (d.contains("cutBreakout") && d["cutBreakout"].is_number_integer())
                 doc.cutBreakout = std::clamp(d["cutBreakout"].get<int>(), 0, 2);
+            if (d.contains("noRout") && d["noRout"].is_boolean()) doc.noRout = d["noRout"].get<bool>();
+            if (d.contains("noSurrender") && d["noSurrender"].is_boolean())
+                doc.noSurrender = d["noSurrender"].get<bool>();
+            if (d.contains("noPrisoners") && d["noPrisoners"].is_boolean())
+                doc.noPrisoners = d["noPrisoners"].get<bool>();
             if (d.contains("plans") && d["plans"].is_array() && d["plans"].size() == doc.planWeights.size())
                 for (std::size_t k = 0; k < doc.planWeights.size(); ++k)
                     doc.planWeights[k] = d["plans"][k].is_number() ? std::max(0.0, d["plans"][k].get<double>()) : 0.0;

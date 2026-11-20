@@ -30,6 +30,22 @@ std::string titleCase(std::string s) {
     return s;
 }
 
+std::string niceFaction(const std::string& f) {
+    struct FactionLabel {
+        const char* id;
+        const char* label;
+    };
+    static constexpr FactionLabel kNames[] = {
+        {"supermutants", "Super mutants"},  {"cultists", "The Children of Atom"},
+        {"forged", "The Forged"},           {"brotherhood", "The Brotherhood"},
+        {"railroad", "The Railroad"},       {"institute", "The Institute"},
+        {"diamondcity", "Diamond City"},    {"machines", "Hostile robots"},
+    };
+    for (const auto& n : kNames)
+        if (sameId(f, n.id)) return n.label;
+    return titleCase(f);
+}
+
 const char* stateName(CaravanState s) {
     switch (s) {
         case CaravanState::EnRoute: return "EN ROUTE";
@@ -88,7 +104,8 @@ std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::s
                            graph.node(edge.b).name;
         out += fit(line, kTerminalWidth) + "\n";
         const int zone = sim.threat().edgeSample(r.edge).zoneIndex;
-        if (zone >= 0) out += fit("    " + titleCase(sim.threat().zones()[zone].faction), kTerminalWidth) + "\n";
+        if (zone >= 0 && static_cast<std::size_t>(zone) < sim.threat().zones().size())
+            out += fit("    " + niceFaction(sim.threat().zones()[zone].faction), kTerminalWidth) + "\n";
     }
     out += "\nWorst road:\n" + std::string(chaseQuip(rows.front().level)) + "\n";
     return out;
@@ -163,13 +180,33 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
         const int zi = static_cast<int>(i);
         if ((z.activity <= 0.0 && !z.playerHeld && !z.vacant) || z.skipped) continue;  // not at war with us, or another mod's place
         const std::string owner = z.playerHeld ? std::string("OURS: ") : z.vacant ? std::string("NO MAN'S LAND: ")
-                                                                                  : titleCase(z.faction) + ": ";
+                                                                                  : niceFaction(z.faction) + ": ";
         out += fit(owner + sim.zoneName(zi), kTerminalWidth) + "\n";
         ++lines;
+        const bool cut = sim.encircledDays(zi) > 0.0;
         if (z.playerHeld && lines < maxLines) {
-            out += fit("  garrison " + fmt("%.0f", z.garrison) + (sim.isFrontline(zi) ? ", frontline" : ", rear"),
+            out += fit("  garrison " + fmt("%.0f", z.garrison) + (sim.isFrontline(zi) ? ", frontline" : ", rear") +
+                           (cut ? ", cut off" : ""),
                        kTerminalWidth) + "\n";
             ++lines;
+        }
+        const int powsHere = z.playerHeld ? static_cast<int>(std::lround(sim.captivesIn(zi))) : 0;
+        if (powsHere > 0 && lines < maxLines) {
+            out += fit("  POWs held: " + std::to_string(powsHere), kTerminalWidth) + "\n";
+            ++lines;
+        }
+        if (!z.playerHeld && !z.vacant && lines < maxLines) {
+            const int prisonersHere = static_cast<int>(std::lround(sim.prisonersAt(zi)));
+            if (cut && prisonersHere > 0) {
+                out += fit("  cut off, " + std::to_string(prisonersHere) + " prisoners", kTerminalWidth) + "\n";
+                ++lines;
+            } else if (cut) {
+                out += fit("  cut off", kTerminalWidth) + "\n";
+                ++lines;
+            } else if (prisonersHere > 0) {
+                out += fit("  " + std::to_string(prisonersHere) + " of ours held prisoner", kTerminalWidth) + "\n";
+                ++lines;
+            }
         }
         if (z.underAttack && lines < maxLines) {
             const double h = std::max(0.0, z.attackDeadline - sim.now());
@@ -183,7 +220,8 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
         if (lines >= maxLines) break;
         const std::string name = sim.graph().node(s.node).name;
         if (s.occupied) {
-            out += fit("LOST: " + name + " (" + s.attacker + ", ~" + fmt("%.0f", s.occupiers) + ")", kTerminalWidth) + "\n";
+            out += fit("LOST: " + name + " (" + niceFaction(s.attacker) + ", ~" + fmt("%.0f", s.occupiers) + ")",
+                       kTerminalWidth) + "\n";
             ++lines;
         } else if (s.underAttack) {
             const double h = std::max(0.0, s.attackDeadline - sim.now());
@@ -202,18 +240,31 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
 std::string dailyReport(const LogisticsSim& sim) {
     const auto& zones = sim.threat().zones();
     int held = 0, total = 0, front = 0;
+    double pows = 0.0;
+    double prisoners = 0.0;
+    int cutOurs = 0, cutTheirs = 0;
     for (std::size_t i = 0; i < zones.size(); ++i) {
-        if (zones[i].skipped || (zones[i].activity <= 0.0 && !zones[i].playerHeld)) continue;
+        const int zi = static_cast<int>(i);
+        pows += sim.captivesIn(zi);
+        prisoners += sim.prisonersAt(zi);
+        if (!zones[i].skipped && sim.encircledDays(zi) > 0.0) {
+            if (zones[i].playerHeld) ++cutOurs;
+            else if (zones[i].activity > 0.0) ++cutTheirs;
+        }
+        if (zones[i].skipped || (zones[i].activity <= 0.0 && !zones[i].playerHeld && !zones[i].vacant)) continue;
         ++total;
         if (zones[i].playerHeld) {
             ++held;
-            front += sim.isFrontline(static_cast<int>(i)) ? 1 : 0;
+            front += sim.isFrontline(zi) ? 1 : 0;
         }
     }
     int battles = 0;
     for (const auto& b : sim.battles()) battles += b.outcome == BattleOutcome::Ongoing ? 1 : 0;
-    int agents = 0, named = 0;
-    for (const auto& s : sim.roster()) named += s.status == 0 ? 1 : 0;
+    int agents = 0, named = 0, capturedNamed = 0;
+    for (const auto& s : sim.roster()) {
+        if (s.status == 0) ++named;
+        else if (s.status == 2) ++capturedNamed;
+    }
     agents = static_cast<int>(sim.spyJobs().size());
     std::string out = "C.H.A.S.E. MORNING REPORT\n";
     out += fit("Army " + fmt("%.0f", sim.armySize()) + ", reserve " + fmt("%.0f", sim.manpower()) + " of " +
@@ -240,6 +291,24 @@ std::string dailyReport(const LogisticsSim& sim) {
     out += fit("Places " + std::to_string(places) + ", " + std::to_string(working) + " working, " +
                    std::to_string(theirs) + " theirs",
                kTerminalWidth) + "\n";
+    const int powCount = static_cast<int>(std::lround(pows));
+    if (powCount > 0)
+        out += fit("Enemy POWs held: " + std::to_string(powCount), kTerminalWidth) + "\n";
+    const int prisonerCount = static_cast<int>(std::lround(prisoners));
+    if (prisonerCount > 0 && capturedNamed > 0)
+        out += fit("Our prisoners: " + std::to_string(prisonerCount) + " (" + std::to_string(capturedNamed) + " named)",
+                   kTerminalWidth) + "\n";
+    else if (prisonerCount > 0)
+        out += fit("Our prisoners: " + std::to_string(prisonerCount), kTerminalWidth) + "\n";
+    else if (capturedNamed > 0)
+        out += fit("Captured agents: " + std::to_string(capturedNamed), kTerminalWidth) + "\n";
+    if (cutOurs > 0 && cutTheirs > 0)
+        out += fit("Cut off: " + std::to_string(cutOurs) + " ours, " + std::to_string(cutTheirs) + " theirs",
+                   kTerminalWidth) + "\n";
+    else if (cutOurs > 0)
+        out += fit("Sectors cut off (ours): " + std::to_string(cutOurs), kTerminalWidth) + "\n";
+    else if (cutTheirs > 0)
+        out += fit("Enemy sectors cut off: " + std::to_string(cutTheirs), kTerminalWidth) + "\n";
     const double leak = sim.enemySpies();
     out += std::string("Enemy spies: ") + (leak < 0.15 ? "few" : leak < 0.3 ? "some" : "many") + "\n";
     std::string needs;
@@ -247,29 +316,67 @@ std::string dailyReport(const LogisticsSim& sim) {
     if (sim.supplies() < sim.armySize() * 0.5) needs += "\n- Supplies running low";
     if (sim.manpower() < 5.0) needs += "\n- Reserve nearly empty";
     if (leak >= 0.3) needs += "\n- Hunt their spies";
+    if (cutOurs > 0)
+        needs += "\n" + fit("- Relieve " + std::to_string(cutOurs) +
+                                (cutOurs == 1 ? " cut-off sector" : " cut-off sectors"),
+                            kTerminalWidth);
+    if (prisonerCount > 0 && capturedNamed > 0)
+        needs += "\n" + fit("- Free " + std::to_string(prisonerCount) + " men, " +
+                                std::to_string(capturedNamed) + " agents",
+                            kTerminalWidth);
+    else if (prisonerCount > 0)
+        needs += "\n" + fit("- Free " + std::to_string(prisonerCount) +
+                                (prisonerCount == 1 ? " prisoner" : " prisoners"),
+                            kTerminalWidth);
+    else if (capturedNamed > 0)
+        needs += "\n" + fit("- Rescue " + std::to_string(capturedNamed) +
+                                (capturedNamed == 1 ? " captured agent" : " captured agents"),
+                            kTerminalWidth);
     out += needs.empty() ? "Nothing needs you this morning." : "NEEDS THE GENERAL:" + needs;
     return out;
 }
 
 std::string rosterReport(const LogisticsSim& sim, std::size_t maxLines) {
     std::string out = "NAMED SOLDIERS\n";
+    std::vector<const Soldier*> activeList;
+    std::vector<const Soldier*> caughtList;
+    int fallen = 0, caught = 0;
+    for (const auto& s : sim.roster()) {
+        if (s.status == 0) activeList.push_back(&s);
+        else if (s.status == 1) ++fallen;
+        else if (s.status == 2) {
+            ++caught;
+            caughtList.push_back(&s);
+        }
+    }
+    auto byRank = [](const Soldier* a, const Soldier* b) { return a->rank > b->rank; };
+    std::stable_sort(activeList.begin(), activeList.end(), byRank);
+    std::stable_sort(caughtList.begin(), caughtList.end(), byRank);
+
+    const std::size_t capturedReserve =
+        caughtList.empty() || maxLines < 2 ? 0
+                                           : std::min(caughtList.size(), std::max<std::size_t>(1, maxLines / 4));
+    const std::size_t activeCap = maxLines > capturedReserve ? maxLines - capturedReserve : 0;
     std::size_t lines = 0;
-    std::vector<const Soldier*> list;
-    for (const auto& s : sim.roster())
-        if (s.status == 0) list.push_back(&s);
-    std::stable_sort(list.begin(), list.end(), [](const Soldier* a, const Soldier* b) { return a->rank > b->rank; });
-    for (const Soldier* s : list) {
-        if (lines++ >= maxLines) break;
+    for (const Soldier* s : activeList) {
+        if (lines >= activeCap) break;
         const std::string where = s->role == 1 && s->posting ? "on a mission" : s->posting ? "in battle" : "ready";
         out += fit(std::string(rankName(s->rank)) + " " + s->name + ", " + (s->role == 1 ? "agent, " : "") + where,
                    kTerminalWidth) + "\n";
+        ++lines;
     }
-    int fallen = 0, caught = 0;
-    for (const auto& s : sim.roster()) {
-        fallen += s.status == 1 ? 1 : 0;
-        caught += s.status == 2 ? 1 : 0;
+    for (const Soldier* s : caughtList) {
+        if (lines >= maxLines) break;
+        std::string where = s->role == 1 ? "agent, captured" : "captured";
+        if (!s->capturedIn.empty()) {
+            const int zi = sim.findZone(s->capturedIn);
+            const std::string place = zi >= 0 ? sim.zoneName(zi) : s->capturedIn;
+            where = "captured in " + place;
+        }
+        out += fit(std::string(rankName(s->rank)) + " " + s->name + ", " + where, kTerminalWidth) + "\n";
+        ++lines;
     }
-    out += "Fallen " + std::to_string(fallen) + ", captured " + std::to_string(caught);
+    out += fit("Fallen " + std::to_string(fallen) + ", captured " + std::to_string(caught), kTerminalWidth);
     return out;
 }
 
@@ -300,44 +407,146 @@ std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
 std::string gunsLine(const LogisticsSim& sim, const Vec2* target) {
     using S = LogisticsSim::GunStatus;
     const S s = target ? sim.gunStatus(*target) : sim.gunStatus();
+    const std::string enemyWarn =
+        (target && sim.enemyCastleCovers(*target)) ? "Enemy guns at The Castle cover this target." : std::string();
+    if (s == S::None) return enemyWarn;
+
     const NodeIndex n = sim.graph().find(sim.balance().artilleryNode);
-    const std::string where = n != kInvalidNode ? sim.graph().node(n).name : std::string("the guns");
-    const std::string shells = std::to_string(sim.artilleryShells()) + (sim.artilleryShells() == 1 ? " shell" : " shells");
-    switch (s) {
-        case S::None: return {};
-        case S::OutOfRange: return "Guns: target out of range of " + where + ".";
-        case S::NoShells: return "Guns: no shells (steel at " + where + ").";
-        case S::Reloading: return "Guns: reloading, " + fmt("%.0f", std::ceil(sim.gunReloadHours())) + " h. " + shells + ".";
-        case S::Ready: break;
+    const std::string castleName = n != kInvalidNode ? sim.graph().node(n).name : std::string("the guns");
+
+    int builtBatteries = 0;
+    int coveringBatteries = 0;
+    int coveringShells = 0;
+    std::string firstBuiltWhere;
+    std::string coverWhere;
+    double bestDist = 1e18;
+    double minReload = 1e18;
+    for (const auto& bat : sim.artilleryBatteries()) {
+        if (!bat.built) continue;
+        ++builtBatteries;
+        const NodeIndex bn = sim.graph().find(bat.node);
+        if (bn == kInvalidNode) continue;
+        if (firstBuiltWhere.empty()) firstBuiltWhere = sim.graph().node(bn).name;
+        const int batShells = static_cast<int>(std::floor(bat.shells));
+        const double d = target ? distance(sim.graph().node(bn).pos, *target) : 0.0;
+        if (!target || (d <= sim.balance().artilleryRange && d >= sim.balance().artilleryMinRange)) {
+            ++coveringBatteries;
+            coveringShells += batShells;
+            if (batShells >= 1 && sim.now() < bat.nextReadyAt)
+                minReload = std::min(minReload, bat.nextReadyAt - sim.now());
+            if (d < bestDist) {
+                bestDist = d;
+                coverWhere = sim.graph().node(bn).name;
+            }
+        }
     }
-    if (target && !sim.spotted(*target)) return "Guns: ready, " + shells + ". No spotter: half effect.";
-    return "Guns: ready, " + shells + ".";
+
+    const int totalShells = std::max(sim.totalArtilleryShells(), sim.artilleryShells());
+    const int arsenal = static_cast<int>(std::floor(sim.arsenalShells()));
+    const std::string where = !coverWhere.empty() ? coverWhere
+                              : !firstBuiltWhere.empty() ? firstBuiltWhere
+                                                         : castleName;
+
+    auto shellWord = [](int count) {
+        return std::to_string(count) + (count == 1 ? " shell" : " shells");
+    };
+    std::string shells = shellWord(totalShells);
+    if (!target && (builtBatteries > 1 || arsenal > 0)) {
+        if (builtBatteries > 1 && arsenal > 0)
+            shells += " (" + std::to_string(builtBatteries) + " bat, " + std::to_string(arsenal) + " ars)";
+        else if (builtBatteries > 1)
+            shells += " (" + std::to_string(builtBatteries) + " bat)";
+        else
+            shells += " (" + std::to_string(arsenal) + " arsenal)";
+    } else if (target && coveringBatteries > 1) {
+        const int inRange = std::max(coveringShells, sim.artilleryShells());
+        shells = shellWord(inRange) + " across " + std::to_string(coveringBatteries) + " batteries";
+    }
+
+    std::string line;
+    switch (s) {
+        case S::None: break;
+        case S::OutOfRange:
+            line = builtBatteries > 1
+                       ? "Guns: target out of range of all " + std::to_string(builtBatteries) + " batteries."
+                       : "Guns: target out of range of " + where + ".";
+            break;
+        case S::NoShells:
+            line = arsenal > 0 && target
+                       ? "Guns: no shells in range (" + std::to_string(arsenal) + " at arsenal)."
+                       : "Guns: no shells at " + where + ".";
+            break;
+        case S::Reloading: {
+            const double h = sim.gunReloadHours() > 0.0 ? sim.gunReloadHours()
+                                                        : (minReload < 1e17 ? minReload : 0.0);
+            line = "Guns: reloading, " + fmt("%.0f", std::ceil(h)) + " h. " + shells + ".";
+            break;
+        }
+        case S::Ready:
+            if (target && !sim.spotted(*target))
+                line = "Guns: ready, " + shells + ". No spotter: half effect.";
+            else
+                line = "Guns: ready, " + shells + ".";
+            break;
+    }
+    if (!enemyWarn.empty()) line += " " + enemyWarn;
+    return line;
 }
 
-// Our checkpoints (with their men), then the chokepoints nobody holds yet, the most
-// dangerous first (worst Threat Index of the roads meeting there), bridges first on ties.
+// Our checkpoints (with their men), then enemy posts (with their own display budget),
+// then unheld dangerous chokepoints (matching checkpointSites()), bridges first on ties.
 std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, std::size_t maxLines) {
     std::string out = "CHECKPOINTS\n";
     const auto& held = sim.threat().checkpoints();
+    std::vector<const Checkpoint*> heldRows;
+    for (const auto& cp : held)
+        if (cp.node < graph.nodeCount()) heldRows.push_back(&cp);
+    std::vector<const Checkpoint*> enemyRows;
+    for (const auto& p : sim.threat().enemyPosts())
+        if (p.node < graph.nodeCount()) enemyRows.push_back(&p);
+
+    const std::size_t topBudget =
+        enemyRows.empty() ? std::max<std::size_t>(1, maxLines / 2)
+                          : std::max<std::size_t>(2, (maxLines * 2) / 3);
+    const std::size_t enemyReserve =
+        enemyRows.empty() ? 0 : std::min(enemyRows.size(), std::max<std::size_t>(2, maxLines / 4));
+    const std::size_t heldCap =
+        heldRows.empty() ? 1 : std::max<std::size_t>(1, topBudget > enemyReserve ? topBudget - enemyReserve : 1);
+
     std::size_t lines = 0;
-    if (held.empty()) {
+    if (heldRows.empty()) {
         out += "None established.\n";
         ++lines;
-    }
-    for (const auto& cp : held) {
-        if (cp.node >= graph.nodeCount()) continue;
-        if (lines >= maxLines / 2) {
+    } else {
+        const bool truncHeld = heldRows.size() > heldCap && heldCap > 1;
+        const std::size_t showHeld = truncHeld ? heldCap - 1 : std::min(heldRows.size(), heldCap);
+        for (std::size_t i = 0; i < showHeld; ++i) {
+            const Checkpoint& cp = *heldRows[i];
+            const char* tag = cp.building ? "[BUILD] " : cp.mothballed ? "[IDLE] "
+                              : cp.automatic ? "[AUTO] " : "[HELD] ";
+            out += fit(std::string(tag) + graph.node(cp.node).name + ", " + fmt("%.0f", cp.troops) + " men",
+                       kTerminalWidth) + "\n";
+            ++lines;
+        }
+        if (heldRows.size() > showHeld) {
             out += "...and more\n";
             ++lines;
-            break;
         }
-        out += fit(std::string(cp.building ? "[BUILD] " : cp.mothballed ? "[IDLE] " : cp.automatic ? "[AUTO] " : "[HELD] ") + graph.node(cp.node).name + ", " + fmt("%.0f", cp.troops) + " men", kTerminalWidth) + "\n";
-        ++lines;
     }
-    for (const auto& p : sim.threat().enemyPosts()) {  // theirs: targets for an order
-        if (p.node >= graph.nodeCount() || lines >= maxLines / 2) continue;
-        out += fit("[ENEMY] " + graph.node(p.node).name + " (" + p.faction + ")", kTerminalWidth) + "\n";
-        ++lines;
+
+    if (!enemyRows.empty()) {
+        const std::size_t enemyCap = std::max<std::size_t>(enemyReserve, topBudget > lines ? topBudget - lines : 0);
+        const bool truncEnemy = enemyRows.size() > enemyCap && enemyCap > 1;
+        const std::size_t showEnemy = truncEnemy ? enemyCap - 1 : std::min(enemyRows.size(), enemyCap);
+        for (std::size_t i = 0; i < showEnemy; ++i) {
+            const Checkpoint& p = *enemyRows[i];
+            out += fit("[ENEMY] " + graph.node(p.node).name + " (" + p.faction + ")", kTerminalWidth) + "\n";
+            ++lines;
+        }
+        if (enemyRows.size() > showEnemy) {
+            out += "...and more\n";
+            ++lines;
+        }
     }
 
     struct Row {
@@ -346,12 +555,15 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
     };
     std::vector<Row> open;
     for (NodeIndex n : graph.articulationPoints()) {
-        bool taken = sim.threat().enemyPostAt(n) != nullptr;
+        const RoadNode& node = graph.node(n);
+        if (node.kind == NodeKind::Settlement || node.kind == NodeKind::Lair || sim.isOccupied(n)) continue;
+        bool taken = sim.postAt(node.id) != nullptr || sim.threat().enemyPostAt(n) != nullptr;
         for (const auto& cp : held) taken |= cp.node == n;
+        for (const auto& c : sim.caravans()) taken |= c.build && c.destination == n;
         if (taken) continue;
         int level = 0;
         for (EdgeIndex e : graph.edgesAt(n)) level = std::max(level, sim.threat().edgeIndex(e));
-        open.push_back({n, level});
+        if (level > 0) open.push_back({n, level});
     }
     std::stable_sort(open.begin(), open.end(), [&](const Row& a, const Row& b) {
         if (a.level != b.level) return a.level > b.level;
@@ -373,7 +585,7 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
 std::string sosMessage(const SimEvent& e, const RoadGraph& graph) {
     std::string where = e.node != kInvalidNode && e.node < graph.nodeCount() ? graph.node(e.node).name
                                                                             : std::string("the road");
-    std::string who = e.faction.empty() ? std::string("Hostiles") : titleCase(e.faction);
+    std::string who = e.faction.empty() ? std::string("Hostiles") : niceFaction(e.faction);
     return "SOS: Convoy #" + std::to_string(e.caravan) + " ambushed near " + where + " by " + who +
            ". Can hold about " + fmt("%.1f", e.holdHours) + " hours.";
 }

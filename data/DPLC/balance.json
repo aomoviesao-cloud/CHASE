@@ -101,6 +101,17 @@
   "siteEnemyBonus": 0.03,
   "siteEnemyBonusMax": 1.5,
   "siteAttention": 0.1,
+  // Captives, nerve, mercy & fear: Minutemen never force captive labour (0.0);
+  // humane internment supports parole/exchange and drives enemy fear/nerve.
+  "captiveLabour": 0.0,
+  "mercyDropOnKill": 0.20,
+  "mercyGainPerDay": 0.03,
+  "fearGainPerWin": 0.06,
+  "fearGainPerTake": 0.12,
+  "fearDecayPerDay": 0.02,
+  "captiveSwapRate": 0.25,
+  "captiveJoinShare": 0.15,
+  "footholdCover": 0.5,
   // Fighters per side in a 3D battle (losses are scaled to the real numbers). 12 is
   // safe; strong PCs can go up to 25 (Fallout 4's combat AI is heavy).
   "battle3DMax": 12,
@@ -115,10 +126,17 @@
   "escortGearCap": 15,
   "synthPerDay": 1,
   "synthCap": 100,
+  "synthTeleportCap": 10.0,
+  "synthTeleportCooldownHours": 24.0,
+  "synthFearPerBattle": 0.10,
+  "synthFearDecayDays": 7.0,
+  "directorRecruitPenalty": 0.20,
+  "synthCounterGain": 0.15,
+  "synthCounterMax": 0.45,
   // Morale 0..100: base per kind, + Minutemen progress, + gear, - Minutemen
   // marching with synths. Below routMorale a beaten escort routs.
   "moraleMinutemen": 60,
-  "moraleSettler": 40,
+  "moraleSettler": 60.0,
   "moraleProgressBonus": 20,
   "moraleGearBonus": 10,
   "moraleMixedPenalty": 25,
@@ -126,20 +144,29 @@
   // Quest factions: a destroyed faction's remnant fades by this per day; friendly
   // Brotherhood patrols cut highway ambushes, friendly Railroad intel cuts all
   // ambushes; a hostile Institute raids anywhere; Minutemen artillery (after Old
-  // Guns) adds artilleryPower to fights within artilleryRange of artilleryNode.
-  // Each shot uses a shell (steel at that node's workbench, counted in game) and
-  // the guns reload for artilleryReloadHours; with no spotter (a checkpoint near the
-  // target, or Railroad intel) a shot does artilleryNoSpotter of its power.
+  // Guns) adds artilleryPower to fights within artilleryMinRange..artilleryRange of
+  // the nearest battery with shells (Castle arsenal + per-settlement batteries).
+  // Without a spotter (a checkpoint near the target, or Railroad intel) a shot does
+  // artilleryNoSpotter of its power.
   "remnantDecayPerDay": 0.0222,
   "bosPatrolCover": 0.4,
   "railroadIntel": 0.25,
   "synthRaidPerDay": 0.05,
   "synthRaidPower": 40,
   "artilleryNode": "castle",
-  "artilleryRange": 20000,
-  "artilleryPower": 10,
+  "artilleryRange": 50000.0,
+  "artilleryMinRange": 2000.0,
+  "artilleryPower": 35.0,
   "artilleryReloadHours": 12,
   "artilleryNoSpotter": 0.5,
+  "arsenalHoursPerShell": 4.0,
+  "arsenalCap": 10.0,
+  "batterySelfHoursPerShell": 12.0,
+  "batteryCap": 3.0,
+  "batteryLowShells": 1.0,
+  "enemyCastleHoursPerShell": 12.0,
+  "enemyCastleCap": 3.0,
+  "castleLostRecruitPenalty": 0.25,
   "encircleRatio": 1.5,
 
   // Battles in rounds (round 5). commandDelayHours 0 turns the radio delay off.
@@ -179,15 +206,11 @@
   // wall's length lies across the road, 90: along it), z raises a piece. A Jersey
   // barricade is 128 long, a sandbag wall 144: lines of them close the right lane
   // ahead and the left lane behind (a chicane both ways); the nest stands on the
-  // right shoulder. "form" may list variants: each site picks one per slot from its
-  // id (Jersey barricades 01/02/07/08). Only pieces a player can use or that stop
-  // someone: no decorative towers. Small post: barricades, wooden barricade panels,
-  // sandbags, flag; Fortified post: a full sandbag nest, guard post, the settlement
-  // guard tower (climbable); Bunker: concrete military barriers with barricades
-  // behind them both ways, guard tower, tent (the airport's military gate is 1651
-  // wide and fitted nowhere). Big pieces are placed first, sandbags fill in.
-  // Soldiers (the post's troops) are checkpointSoldier; a Brahmin
-  // stands by while building.
+  // right shoulder. "form" may list variants in checkpointTiers: each site picks one
+  // per slot from its id. checkpointTiers (Small Post / Patrol Post / Strongpoint) is
+  // the default fallback; biome-specific kits live in "checkpointBiomes" ("rural",
+  // "highway", "urban", "town"). Soldiers (the post's troops) are checkpointSoldier;
+  // a Brahmin stands by while building.
   // Tune in game: edit Data\DPLC\balance.json, then cgf "DPLC:Debug.CheckpointSet".
   // The DLL puts the set on the road's centre line nearest to the node (site_refs.json,
   // from Fallout4.esm) and keeps it clear of what stands there: the layout is drawn
@@ -224,61 +247,67 @@
   "nightFrom": 20,
   "nightTo": 6,
   "checkpointFactions": {
-    "gunners": {"soldier": "0x0022B62F", "swap": {"0x0016BD74": "0", "0x0021C948": "0x0021C962"}}
+    "gunners": {"soldier": "0x0022B62F", "swap": {"0x0016BD74": "0", "0x0016BD71": "0", "0x0021C948": "0x0021C962"}},
+    "raiders": {"soldier": "0x0022B62E", "swap": {"0x0016BD74": "0x001EDF02", "0x0016BD71": "0x001EDEF8", "0x00064130": "0x002039EC", "0x001939CA": "0x00038C1E", "0x00060CB4": "0x00038C1E"}},
+    "brotherhood": {"soldier": "0x0007533C", "swap": {"0x0016BD74": "0x0017FE26", "0x0016BD71": "0x0017FE2C", "0x0021C948": "0x000E0F8C"}},
+    "synths": {"soldier": "0x0007533A", "swap": {"0x0016BD74": "0x001824DE", "0x0016BD71": "0x001824E1", "0x00060CB4": "0x001E7820"}},
+    "supermutants": {"soldier": "0x000D2289", "swap": {"0x0016BD74": "0x002039E4", "0x0016BD71": "0x002039E4"}},
+    "forged": {"soldier": "0x0013101C", "swap": {"0x0016BD74": "0x001EDF02", "0x0016BD71": "0"}},
+    "triggermen": {"soldier": "0x00083AD6", "swap": {"0x0016BD74": "0", "0x0016BD71": "0"}}
   },
   "checkpointLayoutHalfWidth": 376,
-  "checkpointGuardSpots": [[520, -80], [520, 80], [-520, 0], [300, 540]],
-  "checkpointBrahminSpot": [720, 420],
+  "checkpointGuardSpots": [[520, -90], [520, 90], [-520, 0], [300, 575]],
+  "checkpointBrahminSpot": [760, 260],
   "checkpointSpawnRange": 6000,
   "checkpointDespawnRange": 9000,
   "checkpointSoldier": "0x001BF0C4",
   "checkpointTiers": [
-    {"name": "Small post", "minDanger": 0, "troops": 2, "strength": 1.0, "materials": [
+    {"name": "Small Post", "minDanger": 0, "troops": 2, "strength": 1.0, "materials": [
       {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 15},
       {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 10},
       {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 10}],
       "built": [
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 96, "y": 420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 224, "y": 420, "rot": 0},
-        {"form": ["0x000726D0"], "x": 430, "y": 420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -96, "y": -420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -224, "y": -420, "rot": 0},
-        {"form": ["0x000726D0"], "x": -425, "y": -420, "rot": 0},
-        {"form": "0x00072A0C", "x": 440, "y": -72, "rot": 90},
-        {"form": "0x00072A0C", "x": 440, "y": 72, "rot": 90},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 90, "y": 420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 226, "y": 420, "rot": 0},
+        {"form": ["0x000726D0"], "x": 435, "y": 420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -90, "y": -420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -226, "y": -420, "rot": 0},
+        {"form": ["0x000726D0"], "x": -435, "y": -420, "rot": 0},
+        {"form": "0x00072A0C", "x": 440, "y": -76, "rot": 90},
+        {"form": "0x00072A0C", "x": 440, "y": 76, "rot": 90},
         {"form": "0x0016BD74", "x": 470, "y": -220, "rot": 0}],
       "building": [
         {"form": "0x00072A0C", "x": 440, "y": 0, "rot": 90}, {"form": "0x0002FC43", "x": 440, "y": 160, "rot": 0},
-        {"form": "0x000C3884", "x": 580, "y": 180, "rot": 0}, {"form": "0x0001D8F6", "x": 620, "y": -160, "rot": 30}]},
-    {"name": "Fortified post", "minDanger": 3, "troops": 3, "strength": 1.5, "materials": [
+        {"form": "0x000C3884", "x": 650, "y": 175, "rot": 0}, {"form": "0x0001D8F6", "x": 690, "y": -180, "rot": 30}]},
+    {"name": "Patrol Post", "minDanger": 3, "troops": 3, "strength": 1.5, "materials": [
       {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 25},
       {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 20},
       {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 20},
       {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 5}],
       "built": [
         {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 64, "y": 420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 192, "y": 420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 320, "y": 420, "rot": 0},
-        {"form": ["0x000726D0"], "x": 520, "y": 420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 200, "y": 420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 336, "y": 420, "rot": 0},
+        {"form": ["0x000726D0"], "x": 540, "y": 420, "rot": 0},
         {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -64, "y": -420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -192, "y": -420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -320, "y": -420, "rot": 0},
-        {"form": ["0x000726D0"], "x": -520, "y": -420, "rot": 0},
-        {"form": "0x00072A0C", "x": 440, "y": -144, "rot": 90},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -200, "y": -420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -336, "y": -420, "rot": 0},
+        {"form": ["0x000726D0"], "x": -540, "y": -420, "rot": 0},
+        {"form": "0x00072A0C", "x": 440, "y": -155, "rot": 90},
         {"form": "0x00072A0C", "x": 440, "y": 0, "rot": 90},
-        {"form": "0x00072A0C", "x": 440, "y": 144, "rot": 90},
-        {"form": "0x00072A0C", "x": 510, "y": 250, "rot": 0},
-        {"form": "0x00072A0C", "x": 510, "y": -250, "rot": 0},
-        {"form": "0x001A90C4", "x": 580, "y": 0, "rot": 270},
+        {"form": "0x00072A0C", "x": 440, "y": 155, "rot": 90},
+        {"form": "0x00072A0C", "x": 525, "y": 265, "rot": 0},
+        {"form": "0x00072A0C", "x": 525, "y": -265, "rot": 0},
+        {"form": "0x001A90C4", "x": 640, "y": 0, "rot": 270, "z": 27},
         {"form": "0x0016BD74", "x": 470, "y": -330, "rot": 0},
-        {"form": "0x000192E0", "x": 600, "y": 400, "rot": 270, "z": 152},
-        {"form": "0x00072A0C", "x": -440, "y": -72, "rot": 90},
-        {"form": "0x00072A0C", "x": -440, "y": 72, "rot": 90}],
+        {"form": "0x000192E0", "x": 670, "y": 625, "rot": 270, "z": 152},
+        {"form": "0x00072A0C", "x": -440, "y": -76, "rot": 90},
+        {"form": "0x00072A0C", "x": -440, "y": 76, "rot": 90}],
       "building": [
         {"form": "0x00072A0C", "x": 440, "y": 0, "rot": 90}, {"form": "0x0002FC43", "x": 440, "y": 160, "rot": 0},
-        {"form": "0x000C3884", "x": 580, "y": 180, "rot": 0}, {"form": "0x0001D8F6", "x": 620, "y": -160, "rot": 30},
+        {"form": "0x000C3884", "x": 650, "y": 175, "rot": 0}, {"form": "0x0001D8F6", "x": 690, "y": -180, "rot": 30},
         {"form": "0x00001E02", "x": 600, "y": 20, "rot": 90}]},
-    {"name": "Bunker", "minDanger": 5, "troops": 4, "strength": 2.0, "materials": [
+    {"name": "Strongpoint", "minDanger": 5, "troops": 4, "strength": 2.0, "materials": [
       {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 30},
       {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 35},
       {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 40},
@@ -286,33 +315,504 @@
       {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}],
       "built": [
         {"form": "0x0021C948", "x": 120, "y": 420, "rot": 0},
-        {"form": "0x0021C948", "x": 344, "y": 420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 64, "y": 480, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 192, "y": 480, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 320, "y": 480, "rot": 0},
+        {"form": "0x0021C948", "x": 350, "y": 420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 64, "y": 490, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 200, "y": 490, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": 336, "y": 490, "rot": 0},
         {"form": "0x0021C948", "x": -120, "y": -420, "rot": 0},
-        {"form": "0x0021C948", "x": -344, "y": -420, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -64, "y": -480, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -192, "y": -480, "rot": 0},
-        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -320, "y": -480, "rot": 0},
-        {"form": "0x0021C948", "x": 460, "y": -112, "rot": 90},
-        {"form": "0x0021C948", "x": 460, "y": 112, "rot": 90},
-        {"form": "0x00072A0C", "x": 530, "y": 250, "rot": 0},
-        {"form": "0x00072A0C", "x": 530, "y": -250, "rot": 0},
-        {"form": "0x001A90C4", "x": 600, "y": 0, "rot": 270},
-        {"form": "0x0016BD74", "x": 480, "y": -340, "rot": 0},
-        {"form": "0x000192E0", "x": 620, "y": 420, "rot": 270, "z": 152},
-        {"form": "0x00072A0C", "x": -440, "y": -72, "rot": 90},
-        {"form": "0x00072A0C", "x": -440, "y": 72, "rot": 90},
-        {"form": "0x00064130", "x": -720, "y": 250, "rot": 90},
-        {"form": "0x000726CF", "x": -560, "y": 560, "rot": 0}],
+        {"form": "0x0021C948", "x": -350, "y": -420, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -64, "y": -490, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -200, "y": -490, "rot": 0},
+        {"form": ["0x00001E02", "0x00001E03", "0x00001E07", "0x00001E08"], "x": -336, "y": -490, "rot": 0},
+        {"form": "0x0021C948", "x": 435, "y": -120, "rot": 90},
+        {"form": "0x0021C948", "x": 435, "y": 120, "rot": 90},
+        {"form": "0x00072A0C", "x": 530, "y": 270, "rot": 0},
+        {"form": "0x00072A0C", "x": 530, "y": -270, "rot": 0},
+        {"form": "0x001A90C4", "x": 645, "y": 0, "rot": 270, "z": 27},
+        {"form": "0x0016BD74", "x": 470, "y": -340, "rot": 0},
+        {"form": "0x000192E0", "x": 670, "y": 625, "rot": 270, "z": 152},
+        {"form": "0x00072A0C", "x": -440, "y": -76, "rot": 90},
+        {"form": "0x00072A0C", "x": -440, "y": 76, "rot": 90},
+        {"form": "0x00064130", "x": -720, "y": 250, "rot": 90, "z": 33},
+        {"form": "0x000726CF", "x": -560, "y": 600, "rot": 0}],
       "building": [
         {"form": "0x00072A0C", "x": 440, "y": 0, "rot": 90}, {"form": "0x0002FC43", "x": 440, "y": 160, "rot": 0},
-        {"form": "0x000C3884", "x": 580, "y": 180, "rot": 0}, {"form": "0x0001D8F6", "x": 620, "y": -160, "rot": 30},
-        {"form": "0x00001E02", "x": 600, "y": 20, "rot": 90}, {"form": "0x000C3884", "x": 700, "y": 30, "rot": 15}]}
+        {"form": "0x000C3884", "x": 650, "y": 175, "rot": 0}, {"form": "0x0001D8F6", "x": 690, "y": -180, "rot": 30},
+        {"form": "0x00001E02", "x": 600, "y": 20, "rot": 90}, {"form": "0x000C3884", "x": 780, "y": 30, "rot": 15}]}
   ],
+  "checkpointBiomes": {
+    "rural": {
+      "halfWidth": 376,
+      "guardSpots": [[506, -90], [506, 90], [-510, 0], [340, 560]],
+      "brahminSpot": [760, 260],
+      "tiers": [
+        {
+          "name": "Small Post",
+          "minDanger": 0,
+          "troops": 2,
+          "strength": 1.0,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 15},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 10},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 10}
+          ],
+          "building": [
+            ["0x00072A0C", 435, 0, 90],
+            ["0x0002FC43", 435, 145, 0],
+            ["0x000C3884", 640, 145, 0],
+            ["0x0001D8F6", 690, -240, 30],
+            ["0x0004424D", 580, -340, 15]
+          ],
+          "built": [
+            ["0x00032B2D", 200, 510, 0],
+            ["0x0005E0D9", -340, -380, 0],
+            ["0x00072A0C", 435, -80, 90],
+            ["0x00072A0C", 435, 80, 90],
+            ["0x0016BD74", 460, -210, 0],
+            ["0x0004424D", 540, -210, 20],
+            ["0x0008E7C5", 490, 0, 0, 13]
+          ]
+        },
+        {
+          "name": "Patrol Post",
+          "minDanger": 3,
+          "troops": 3,
+          "strength": 1.5,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 25},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 20},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 20},
+            {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 5}
+          ],
+          "building": [
+            ["0x00072A0C", 435, 0, 90],
+            ["0x0002FC43", 435, 145, 0],
+            ["0x000C3884", 640, 145, 0],
+            ["0x0001D8F6", 690, -240, 30],
+            ["0x0004424D", 580, -340, 15]
+          ],
+          "built": [
+            ["0x00032B2D", 180, 530, 0],
+            ["0x00117D37", 200, 455, 0],
+            ["0x0005E0D9", -350, -400, 0],
+            ["0x00117D37", -260, -460, 0],
+            ["0x00072A0C", 435, -155, 90],
+            ["0x00072A0C", 435, 0, 90],
+            ["0x00072A0C", 435, 155, 90],
+            ["0x00072A0C", 525, 265, 0],
+            ["0x00072A0C", 525, -265, 0],
+            ["0x001A90C4", 630, 0, 270, 27],
+            ["0x0016BD74", 460, -340, 0],
+            ["0x000C79B4", 690, -290, 0],
+            ["0x0004424D", 650, 200, 15],
+            ["0x00060CB4", 530, -200, 90],
+            ["0x0008E7C5", 495, -210, 0, 13],
+            ["0x00072A0C", -435, -80, 90],
+            ["0x00072A0C", -435, 80, 90]
+          ]
+        },
+        {
+          "name": "Strongpoint",
+          "minDanger": 5,
+          "troops": 4,
+          "strength": 2.0,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 30},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 35},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 40},
+            {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 10},
+            {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}
+          ],
+          "building": [
+            ["0x00072A0C", 435, 0, 90],
+            ["0x0002FC43", 435, 145, 0],
+            ["0x000C3884", 640, 145, 0],
+            ["0x0001D8F6", 690, -240, 30],
+            ["0x0004424D", 580, -340, 15]
+          ],
+          "built": [
+            ["0x00032B2D", 180, 530, 0],
+            ["0x00117D37", 200, 455, 0],
+            ["0x00117D37", 50, 455, 0],
+            ["0x0005E0D9", -350, -400, 0],
+            ["0x00117D37", -260, -460, 0],
+            ["0x00117D37", -110, -460, 0],
+            ["0x00072A0C", 435, -155, 90],
+            ["0x00072A0C", 435, 0, 90],
+            ["0x00072A0C", 435, 155, 90],
+            ["0x00072A0C", 525, 265, 0],
+            ["0x00072A0C", 525, -265, 0],
+            ["0x001A90C4", 630, 0, 270, 27],
+            ["0x0016BD74", 460, -340, 0],
+            ["0x000192E0", 640, 520, 270, 152],
+            ["0x000C79B4", 690, -290, 0],
+            ["0x0004424D", 550, -350, 20],
+            ["0x00060CB4", 530, -200, 90],
+            ["0x0008E7C5", 495, -210, 0, 13],
+            ["0x0008E7C5", 495, 210, 0, 13],
+            ["0x00072A0C", -435, -80, 90],
+            ["0x00072A0C", -435, 80, 90],
+            ["0x00117D37", -435, 200, 270]
+          ]
+        }
+      ]
+    },
+    "highway": {
+      "halfWidth": 600,
+      "guardSpots": [[730, -90], [730, 90], [-730, 0], [460, 600]],
+      "brahminSpot": [960, 440],
+      "tiers": [
+        {
+          "name": "Small Post",
+          "minDanger": 0,
+          "troops": 2,
+          "strength": 1.0,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 15},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 10},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 10}
+          ],
+          "building": [
+            ["0x00072A0C", 650, 0, 90],
+            ["0x000226CB", 650, 150, 0],
+            ["0x000C3884", 860, 160, 0],
+            ["0x0001D8F6", 860, -240, 30],
+            ["0x00001E02", 200, 420, 0]
+          ],
+          "built": [
+            ["0x00001E02", 140, 420, 0],
+            ["0x00001E03", 280, 420, 0],
+            ["0x00001E07", 420, 420, 0],
+            ["0x000226CB", 540, 420, 0],
+            ["0x00001E08", -140, -420, 0],
+            ["0x00001E02", -280, -420, 0],
+            ["0x001A4CD7", -520, -420, 0],
+            ["0x00072A0C", 650, -80, 90],
+            ["0x00072A0C", 650, 80, 90],
+            ["0x0016BD74", 680, -230, 0],
+            ["0x000C5371", 660, 210, 210],
+            ["0x000B3919", 715, -180, 270]
+          ]
+        },
+        {
+          "name": "Patrol Post",
+          "minDanger": 3,
+          "troops": 3,
+          "strength": 1.5,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 25},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 20},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 20},
+            {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 5}
+          ],
+          "building": [
+            ["0x00072A0C", 650, 0, 90],
+            ["0x000226CB", 650, 150, 0],
+            ["0x000C3884", 860, 160, 0],
+            ["0x0001D8F6", 860, -240, 30],
+            ["0x00001E02", 200, 420, 0]
+          ],
+          "built": [
+            ["0x0021C948", 190, 420, 0],
+            ["0x0021C948", 430, 420, 0],
+            ["0x00001E02", 140, 495, 0],
+            ["0x00001E03", 280, 495, 0],
+            ["0x00001E07", 420, 495, 0],
+            ["0x000226CB", 545, 495, 0],
+            ["0x00001E08", -140, -420, 0],
+            ["0x00001E02", -280, -420, 0],
+            ["0x00001E03", -420, -420, 0],
+            ["0x001A4CD7", -540, -490, 0],
+            ["0x00072A0C", 650, -155, 90],
+            ["0x00072A0C", 650, 0, 90],
+            ["0x00072A0C", 650, 155, 90],
+            ["0x00072A0C", 745, 265, 0],
+            ["0x00072A0C", 745, -265, 0],
+            ["0x001939CA", 785, -195, 270],
+            ["0x0016BD74", 680, -340, 0],
+            ["0x000C5371", 660, 355, 210],
+            ["0x000B3919", 715, 195, 270],
+            ["0x00072A0C", -650, -80, 90],
+            ["0x00072A0C", -650, 80, 90]
+          ]
+        },
+        {
+          "name": "Strongpoint",
+          "minDanger": 5,
+          "troops": 4,
+          "strength": 2.0,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 30},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 35},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 40},
+            {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 10},
+            {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}
+          ],
+          "building": [
+            ["0x00072A0C", 650, 0, 90],
+            ["0x000226CB", 650, 150, 0],
+            ["0x000C3884", 860, 160, 0],
+            ["0x0001D8F6", 860, -240, 30],
+            ["0x00001E02", 200, 420, 0]
+          ],
+          "built": [
+            ["0x0021C948", 190, 420, 0],
+            ["0x0021C948", 430, 420, 0],
+            ["0x00001E02", 140, 495, 0],
+            ["0x00001E03", 280, 495, 0],
+            ["0x00001E07", 420, 495, 0],
+            ["0x000226CB", 545, 495, 0],
+            ["0x0021C948", -190, -420, 0],
+            ["0x0021C948", -430, -420, 0],
+            ["0x00001E08", -140, -495, 0],
+            ["0x00001E02", -280, -495, 0],
+            ["0x00001E03", -420, -495, 0],
+            ["0x001A4CD7", -560, -345, 0],
+            ["0x0021C948", 650, -120, 90],
+            ["0x0021C948", 650, 120, 90],
+            ["0x00072A0C", 745, 275, 0],
+            ["0x00072A0C", 745, -275, 0],
+            ["0x001A90C4", 860, 0, 270, 27],
+            ["0x0016BD74", 690, -355, 0],
+            ["0x001939CA", 820, -205, 270],
+            ["0x000C5371", 670, 355, 210],
+            ["0x000B3919", 715, 195, 270],
+            ["0x00072A0C", -650, -80, 90],
+            ["0x00072A0C", -650, 80, 90],
+            ["0x00064130", -870, 280, 90, 33],
+            ["0x000C5371", -680, 220, 150]
+          ]
+        }
+      ]
+    },
+    "urban": {
+      "halfWidth": 248,
+      "guardSpots": [[355, -120], [355, 120], [-355, 0], [160, 440]],
+      "brahminSpot": [460, 320],
+      "tiers": [
+        {
+          "name": "Small Post",
+          "minDanger": 0,
+          "troops": 2,
+          "strength": 1.0,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 15},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 10},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 10}
+          ],
+          "building": [
+            ["0x00072A0C", 285, 0, 90],
+            ["0x0002FC43", 285, 120, 0],
+            ["0x000C3884", 475, 190, 0],
+            ["0x0001D8F6", 475, -310, 30]
+          ],
+          "built": [
+            ["0x00001DFB", 110, 320, 0],
+            ["0x001A4CD7", 110, 355, 0],
+            ["0x0005BA45", 225, 285, 0],
+            ["0x00001DFC", -110, -320, 0],
+            ["0x0005BA45", -210, -320, 0],
+            ["0x00072A0C", 285, -80, 90],
+            ["0x00072A0C", 285, 80, 90],
+            ["0x000211ED", 280, -195, 0],
+            ["0x0016BD71", 330, -265, 270, 54],
+            ["0x0008E7C5", 412, 0, 0, 13]
+          ]
+        },
+        {
+          "name": "Patrol Post",
+          "minDanger": 3,
+          "troops": 3,
+          "strength": 1.5,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 25},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 20},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 20},
+            {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 5}
+          ],
+          "building": [
+            ["0x00072A0C", 285, 0, 90],
+            ["0x0002FC43", 285, 120, 0],
+            ["0x000C3884", 475, 190, 0],
+            ["0x0001D8F6", 475, -310, 30]
+          ],
+          "built": [
+            ["0x00001DFB", 95, 320, 0],
+            ["0x00001DFC", 195, 320, 0],
+            ["0x001A4CD7", 110, 355, 0],
+            ["0x0005BA45", 225, 280, 0],
+            ["0x00001DFB", -95, -320, 0],
+            ["0x00001DFC", -195, -320, 0],
+            ["0x0005BA45", -225, -280, 0],
+            ["0x00072A0C", 285, -80, 90],
+            ["0x00072A0C", 285, 80, 90],
+            ["0x000BD53C", 360, 0, 270],
+            ["0x0002FC43", 295, 195, 0],
+            ["0x000211ED", 280, -195, 0],
+            ["0x0016BD71", 330, -265, 270, 54],
+            ["0x0008E7C5", 412, -30, 0, 13],
+            ["0x00072A0C", -285, 0, 90]
+          ]
+        },
+        {
+          "name": "Strongpoint",
+          "minDanger": 5,
+          "troops": 4,
+          "strength": 2.0,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 30},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 35},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 40},
+            {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 10},
+            {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}
+          ],
+          "building": [
+            ["0x00072A0C", 285, 0, 90],
+            ["0x0002FC43", 285, 120, 0],
+            ["0x000C3884", 475, 190, 0],
+            ["0x0001D8F6", 475, -310, 30]
+          ],
+          "built": [
+            ["0x00001DFB", 80, 320, 0],
+            ["0x00001DFB", 192, 320, 0],
+            ["0x001A4CD7", 110, 360, 0],
+            ["0x0005BA45", 225, 275, 0],
+            ["0x00001DFB", -80, -320, 0],
+            ["0x00001DFB", -192, -320, 0],
+            ["0x001A4CD7", -239, -360, 0],
+            ["0x0005BA45", -225, -275, 0],
+            ["0x00072A0C", 285, -155, 90],
+            ["0x00072A0C", 285, 0, 90],
+            ["0x00072A0C", 285, 155, 90],
+            ["0x000BD53C", 360, 0, 270],
+            ["0x0001820C", 360, 220, 270],
+            ["0x0002FC43", 295, 305, 0],
+            ["0x000211ED", 280, -255, 0],
+            ["0x000211ED", 280, 255, 0],
+            ["0x0016BD71", 330, -295, 270, 54],
+            ["0x0008E7C5", 412, 35, 0, 13],
+            ["0x0008E7C5", 412, -35, 0, 13],
+            ["0x00072A0C", -285, -80, 90],
+            ["0x00072A0C", -285, 80, 90]
+          ]
+        }
+      ]
+    },
+    "town": {
+      "halfWidth": 248,
+      "guardSpots": [[355, -120], [355, 120], [-355, 0], [160, 420]],
+      "brahminSpot": [460, 310],
+      "tiers": [
+        {
+          "name": "Small Post",
+          "minDanger": 0,
+          "troops": 2,
+          "strength": 1.0,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 15},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 10},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 10}
+          ],
+          "building": [
+            ["0x00072A0C", 285, 0, 90],
+            ["0x0004424D", 355, 200, 15],
+            ["0x000C3884", 475, -220, 0],
+            ["0x0002FC43", 285, 120, 0]
+          ],
+          "built": [
+            ["0x001A4CD7", 110, 300, 0],
+            ["0x00001DFB", -180, -300, 0],
+            ["0x00072A0C", 285, -80, 90],
+            ["0x00072A0C", 285, 80, 90],
+            ["0x000BD53C", 360, 0, 270],
+            ["0x0004424D", 355, 200, 15],
+            ["0x000211ED", 280, -195, 0],
+            ["0x0016BD71", 330, -265, 270, 54],
+            ["0x0008E7C5", 412, 0, 0, 13]
+          ]
+        },
+        {
+          "name": "Patrol Post",
+          "minDanger": 3,
+          "troops": 3,
+          "strength": 1.5,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 25},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 20},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 20},
+            {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 5}
+          ],
+          "building": [
+            ["0x00072A0C", 285, 0, 90],
+            ["0x0004424D", 355, 200, 15],
+            ["0x000C3884", 475, -220, 0],
+            ["0x0002FC43", 285, 120, 0]
+          ],
+          "built": [
+            ["0x00001DFB", 180, 300, 0],
+            ["0x001A4CD7", 110, 345, 0],
+            ["0x00001DFB", -180, -300, 0],
+            ["0x001A4CD7", -239, -345, 0],
+            ["0x00072A0C", 285, -80, 90],
+            ["0x00072A0C", 285, 80, 90],
+            ["0x000BD53C", 360, 0, 270],
+            ["0x0001820C", 360, 220, 270],
+            ["0x0004424D", 355, -205, 345],
+            ["0x000211ED", 280, -195, 0],
+            ["0x0016BD71", 330, -345, 270, 54],
+            ["0x0008E7C5", 412, -30, 0, 13],
+            ["0x00072A0C", -285, 0, 90]
+          ]
+        },
+        {
+          "name": "Strongpoint",
+          "minDanger": 5,
+          "troops": 4,
+          "strength": 2.0,
+          "materials": [
+            {"component": "0x0001FAC2", "scrap": "0x000731A3", "count": 30},
+            {"component": "0x0001FABD", "scrap": "0x000731A4", "count": 35},
+            {"component": "0x0005A0C4", "scrap": "0x00106D99", "count": 40},
+            {"component": "0x001223C7", "scrap": "0x000AEC5F", "count": 10},
+            {"component": "0x0001FA9B", "scrap": "0x0006907B", "count": 3}
+          ],
+          "building": [
+            ["0x00072A0C", 285, 0, 90],
+            ["0x0004424D", 355, 200, 15],
+            ["0x000C3884", 475, -220, 0],
+            ["0x0002FC43", 285, 120, 0]
+          ],
+          "built": [
+            ["0x00001DFB", 80, 300, 0],
+            ["0x00001DFB", 192, 300, 0],
+            ["0x001A4CD7", 110, 345, 0],
+            ["0x00001DFB", -80, -300, 0],
+            ["0x00001DFB", -192, -300, 0],
+            ["0x001A4CD7", -239, -345, 0],
+            ["0x00072A0C", 285, -155, 90],
+            ["0x00072A0C", 285, 0, 90],
+            ["0x00072A0C", 285, 155, 90],
+            ["0x000BD53C", 360, 0, 270],
+            ["0x0001820C", 360, 220, 270],
+            ["0x0004424D", 355, -205, 345],
+            ["0x0004424D", 355, 310, 15],
+            ["0x000211ED", 280, -255, 0],
+            ["0x000211ED", 280, 255, 0],
+            ["0x0016BD71", 330, -345, 270, 54],
+            ["0x0008E7C5", 412, 35, 0, 13],
+            ["0x0008E7C5", 412, -35, 0, 13],
+            ["0x00072A0C", -285, -80, 90],
+            ["0x00072A0C", -285, 80, 90]
+          ]
+        }
+      ]
+    }
+  },
   "raidSuppression": 0.3,
   "raidDays": 3,
+  "raidCooldownHours": 24.0,
+  "siegeAttritionPerRound": 0.06,
+  "siegeMoraleDrain": 3.0,
   "generalMorale": 10,
   "prestonMorale": 15,
   "ronnieArtillery": 1.5,
@@ -343,11 +843,11 @@
   "doctrine": {
     "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8,
                      "salvageWeapons": 8, "salvageSupplies": 40, "captives": 2, "plans": [0.4, 0.1, 0.4, 0, 0.1],
-                     "relief": 0.08},
+                     "relief": 0.0},
     "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2,
                      "postsCalm": 2, "postsTight": 4, "postScuttle": 0.5,
                      "salvageWeapons": 15, "salvageSupplies": 60, "captives": 3, "plans": [0.3, 0.35, 0.1, 0.15, 0.1],
-                     "relief": 0.25, "feint": 0.3},
+                     "relief": 0.25, "feint": 0.3, "noSurrender": true, "noPrisoners": true},
     // Only when the Brotherhood is our enemy (quest factions); the rest is built in.
     "brotherhood":  {"relief": 0.3, "feint": 0.25},
     // Creatures: infestation 1 = no counterattacks or
@@ -355,23 +855,43 @@
     // a post of ours stands in it; nightMult: ambushes at night; growthPerDay: nests
     // multiply; glowingChance: a Glowing One; burnShare: cargo burnt; roaming 1: no home.
     "ghouls":       {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "learning": 0,
-                     "infestation": 1, "driftPerDay": 0.1, "nightMult": 2.0, "glowingChance": 0.15},
+                     "infestation": 1, "driftPerDay": 0.1, "nightMult": 2.0, "glowingChance": 0.15,
+                     "noRout": true, "noSurrender": true},
     "mirelurks":    {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "attackMult": 1.1, "learning": 0,
-                     "infestation": 1, "driftPerDay": 0.1, "growthPerDay": 0.05},
+                     "infestation": 1, "driftPerDay": 0.1, "growthPerDay": 0.05,
+                     "noRout": true, "noSurrender": true},
     "deathclaws":   {"residual": 0, "routResidual": 0, "attackPerDay": 0, "attackMult": 2.0, "learning": 0,
-                     "infestation": 1, "nightMult": 1.5, "roaming": 1},
+                     "infestation": 1, "nightMult": 1.5, "roaming": 1,
+                     "noRout": true, "noSurrender": true},
+    "critters":     {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "attackMult": 0.6, "learning": 0,
+                     "infestation": 1, "driftPerDay": 0.1, "nightMult": 1.0, "roaming": 1, "unitPower": 0.5,
+                     "noRout": true, "noSurrender": true},
     "forged":       {"residual": 0.3, "routResidual": 0.3, "attackPerDay": 0.15, "attackMult": 1.3, "learning": 0.3,
                      "burnShare": 0.5, "salvageWeapons": 8, "salvageSupplies": 30, "captives": 2,
                      "plans": [0.5, 0.1, 0.3, 0, 0.1], "relief": 0.05},
     "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5,
                      "salvageWeapons": 6, "salvageSupplies": 20, "captives": 2, "plans": [0.6, 0, 0.4, 0, 0],
                      "relief": 0.1},
+    // Triggermen: urban mobsters with submachine guns.
+    "triggermen":   {"residual": 0.3, "retreatShare": 0.1, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.9, "learning": 0.4,
+                     "salvageWeapons": 10, "salvageSupplies": 35, "captives": 1, "plans": [0.4, 0.2, 0.2, 0, 0.2],
+                     "relief": 0.05, "unitPower": 1.0},
     // Children of Atom (Kingsport Lighthouse): a handful of zealots, they never run.
     "cultists":     {"residual": 0.3, "routResidual": 0.3, "attackPerDay": 0.05, "attackMult": 1.0, "learning": 0.2,
-                     "salvageWeapons": 2, "salvageSupplies": 10, "captives": 1},
+                     "salvageWeapons": 2, "salvageSupplies": 10, "captives": 1,
+                     "noRout": true, "noSurrender": true},
+    // Hostile robots guarding a place (they stay, they never attack out or run).
+    "machines":     {"residual": 0.0, "retreatShare": 0.0, "routResidual": 0.0, "attackPerDay": 0.0, "attackMult": 1.2, "learning": 0.0,
+                     "unitPower": 1.2, "noRout": true, "noSurrender": true},
     // The Institute's synths in the field (Fort Hagen, ArcJet): machines, they never run.
     "synths":       {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0.05, "attackMult": 1.4, "learning": 0.8,
-                     "salvageWeapons": 6, "salvageSupplies": 15}
+                     "salvageWeapons": 6, "salvageSupplies": 15,
+                     "noRout": true, "noSurrender": true},
+    // The Institute as an organized war faction: teleports synths, never routes or surrenders.
+    "institute":    {"residual": 0.2, "retreatShare": 0.0, "routResidual": 0.2, "attackPerDay": 0.15, "attackMult": 1.4, "learning": 0.8,
+                     "salvageWeapons": 8, "salvageSupplies": 20, "plans": [0.3, 0.2, 0.1, 0.1, 0.3],
+                     "relief": 0.2, "feint": 0.2, "encircles": 1.0, "cutSurrender": 1.0, "cutBreakout": 0, "unitPower": 1.4,
+                     "noRout": true, "noSurrender": true}
   },
   "maxStepHours": 0.25,
 

@@ -2,23 +2,37 @@
 
 Final copy for the holotape, written by a human writer for this mod.
 Terminal pages: max 40 characters per line. Short system lines: max 60.
-These pages are authored in the Creation Kit. The short system lines at the end
+These pages are authored in the Creation Kit (`DPLC_ChaseHolotape` /
+`DPLC_HolotapeMain`). Action items in `DPLC.esp` call
+`DPLC:HoloMenu.Run(<page>, <item>)` (a vanilla-only fragment wrapper) which
+dispatches into `DPLC:Controller.HoloRun`, because CK terminal fragments
+cannot compile scripts that reference F4SE. The short system lines at the end
 are used by the plugin and scripts (see `core/src/report.cpp`,
-`papyrus/Source/User/DPLC/ConvoyCrate.psc`, `Terminal.psc`).
+`papyrus/Source/User/DPLC/ConvoyCrate.psc`, `Controller.psc`, `HoloMenu.psc`,
+`Terminal.psc`).
 
 ## Menu item to fragment
 
-| Menu item | Fragment calls |
-|---|---|
-| A Word From The General | (static page) |
-| Supply Routes | (static page) |
-| Convoy Status | `DPLC:Terminal.ShowConvoys()` |
-| Threat Assessment | static page, then `DPLC:Terminal.ShowThreat()` |
-| Checkpoints | static page, then `DPLC:Terminal.ShowChokepoints()` |
-| Establish Checkpoint Here | `DPLC:Terminal.EstablishCheckpointHere()` |
-| Logistics Summary | `DPLC:Terminal.ShowStats()` |
-| Distress Signals | (static page) |
-| Field Notes - CLASSIFIED | (static page) |
+Interactive holotape items route through `DPLC:HoloMenu.Run(page, item)` ->
+`DPLC:Controller.HoloRun(page, item)`:
+
+| Menu item | Holotape / fragment calls | Notes |
+|---|---|---|
+| A Word From The General | (static page) | Pre-war manual intro |
+| Supply Routes | (static page) | Pre-war road doctrine |
+| Distress Signals | (static page) | Pre-war SOS protocol |
+| Field Notes - CLASSIFIED | (static page) | Pre-war Chase logs (Entries 01-12) |
+| Orders (`DPLC_HolotapeOrderPage`, page 5; legacy page 1) | `DPLC:HoloMenu.Run(5, 1..16)` | Opens Command Window (`DPLCMenu.swf`, `WINDOW_ORDER`; also `F10` / `menuKey`) with message-box fallback |
+| Battles under way (`DPLC_HolotapeBattlePage`, page 6; legacy page 2) | `DPLC:HoloMenu.Run(6, 1..9)` | Opens Command Window (`DPLCMenu.swf`, `WINDOW_BATTLES` + War Map tab) with message-box fallback |
+| Reports (`DPLC_HolotapeReports`, page 3) | `DPLC:HoloMenu.Run(3, 1..6)` | Sectors, Battles, Threat assessment, Convoys, Checkpoints, Logistics summary -> `DPLC:Terminal.ShowSectors()`, `ShowBattles()`, `ShowThreat()`, `ShowConvoys()`, `ShowChokepoints()`, `ShowStats()` (Threat & Checkpoints also have static intros below) |
+| Establish Checkpoint Here (`DPLC_HolotapeMain`, page 0 item 4) | `DPLC:HoloMenu.Run(0, 4)` (`HoloCheckpointHere`) | Road/junction convoy pipeline: finds/adds a roadside node (`RoadsideSite`), opens `DPLC_CheckpointMenu` to pick tier, pools settlement components, and dispatches a construction convoy (`HoloBuildSite` -> `SendBuildConvoy`); no free off-road magic bypass (off-road fallback calls `DPLC:Terminal.EstablishCheckpointHere()`, still requiring a road node within `3000` units, materials, and soldiers) |
+| Checkpoints (`DPLC_HolotapeCheckpoints`, page 4) | `DPLC:HoloMenu.Run(4, 1..6)` | `Next site`, `Build checkpoint`, `Automatic checkpoints: on/off`, `Next post of ours`, `Blow up that post`, `Size: next` |
+| Garrisons (`DPLC_HolotapeMain`, page 0 item 6) | `DPLC:HoloMenu.Run(0, 6)` | Opens `DPLC_GarrisonMenu` (`HoloGarrisons`) |
+| Command (`DPLC_HolotapeCommand`, page 7) | `DPLC:HoloMenu.Run(7, 1..9)` | Morning report, Named soldiers, Army and arsenal, Front commander, Automatic garrisons, Spy mission/target/send, Quartermaster |
+
+> Additional planned manual pages (`A-06 Battle doctrine`, `A-07 Know your enemy`,
+> `A-08 Enemy posts and feints`) and updated menu copy are tracked in
+> `docs/writers/WRITER_A_HOLOTAPE.md`.
 
 ## Text
 
@@ -32,7 +46,8 @@ AUTHOR: Gen. Constantine Chase, USA
 SCANNING COMMAND HIERARCHY...
 ERROR: Gen. Chase unavailable.
 PROTOCOL 99 ENGAGED:
-Assigning command to nearest American citizen.
+Assigning command to nearest American
+citizen.
 Study this manual. If you find an
 error, you are mistaken.
 === A WORD FROM THE GENERAL ===
@@ -42,7 +57,7 @@ FM 77-1. I rewrote all eight myself,
 because the first seven were typed by
 subordinates who misunderstood commas.
 The name of this program is an acronym.
-That it spells my name is a coincidence
+That it spells my name is a coincidence.
 Glory boys think wars are won by nerve.
 They are wrong. Wars are won by crates.
 I did not drive the Red out of
@@ -186,14 +201,30 @@ because one kid in a half-track drove
 through mortar fire with thirty crates
 of .308. Good driver.
 ENTRY 11 - 10.19.2077
-Haven't seen the President in a long time. Something's off the Commander-in-Chief hasn't shown his face in the media for six months, 
-and never comes out to the front lines to rally the troops. Real patriotic of him.
-Removed the Pentagon authorization lock
+Haven't seen the President in a long
+time. Something's off. The
+Commander-in-Chief hasn't shown his face
+in the media for six months, and never
+comes out to the front lines to rally
+the troops. Real patriotic of him.
+Removed the Pentagon authorization lock.
 ENTRY 12 - 10.21.2077
-The news out of Mariposa has my blood boiling. Captain Maxson has forsaken his oath and declared full secession from the United States for no reason at all. 
-This is outright Commie treason! Yet why is there dead silence from the government on the radio comms? They're just letting a bunch of Red traitors seize a military installation while our brave boys on the front lines bleed to defend this nation! I've had enough.
-I've ordered my men to track down the President's whereabouts and i expect intel by October 24th, 2077. 
-God bless America. This is General Constantine Chase, signing off.
+The news out of Mariposa has my blood
+boiling. Captain Maxson has forsaken his
+oath and declared full secession from
+the United States for no reason at all.
+This is outright Commie treason! Yet why
+is there dead silence from the
+government on the radio comms? They're
+just letting a bunch of Red traitors
+seize a military installation while our
+brave boys on the front lines bleed to
+defend this nation! I've had enough.
+I've ordered my men to track down the
+President's whereabouts and I expect
+intel by October 24th, 2077.
+God bless America. This is General
+Constantine Chase, signing off.
 === SHORT SYSTEM LINES ===
 Road Danger Verdicts (CHASE INDEX 0-5)
 INDEX 0: "A parade ground. Try not to get lost."

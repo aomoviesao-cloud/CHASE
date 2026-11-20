@@ -123,6 +123,7 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
         const double heading = wrap(road.heading + sign * p.rot);
         const bool onRoad = std::abs(p.x) <= layoutHalfWidth;
         PlannedPiece best;
+        best.z = p.z;
         double bestMove = 0.0;
         for (double out : kOut) {
             if (onRoad && out != 0.0) break;
@@ -133,7 +134,7 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
                 if (blocked(f, obstacles, planned, !onRoad)) continue;  // the nest keeps doors clear
                 if (!onRoad && walledOff(at(road, x < 0.0 ? -road.halfWidth : road.halfWidth, p.y + along), pos, z, obstacles))
                     continue;
-                best = {true, pos, heading};
+                best = {true, pos, heading, p.z};
                 bestMove = std::abs(out) + std::abs(along);
                 planned.push_back(f);
                 break;

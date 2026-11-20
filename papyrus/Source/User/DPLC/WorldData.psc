@@ -1,0 +1,439 @@
+Scriptname DPLC:WorldData Hidden
+{Modular helper extracted from DPLC:Controller.}
+
+Function ScanMapMarkers(DPLC:Controller ctl) global
+    if !ctl.PScanningMarkers
+        ctl.PScanningMarkers = true
+        ctl.PLastMarkerScan = Utility.GetCurrentRealTime()
+        ctl.CallFunctionNoWait("ScanMapMarkersNow", new Var[0])
+    endif
+EndFunction
+
+Function ScanMapMarkersNow(DPLC:Controller ctl) global
+    int n = DPLC:Plugin.SiteCount()
+    int start = 0
+    while start < n
+        int[] ids = DPLC:Plugin.SiteMarkerIds(start)
+        if ids.Length == 0
+            start = n
+        else
+            int[] seen = new int[ids.Length]
+            int[] gone = new int[ids.Length]  ; off: the place moved on or is gone (holds no ground)
+            int k = 0
+            while k < ids.Length
+                seen[k] = 1
+                if ids[k] != 0
+                    ObjectReference m = Game.GetFormFromFile(ids[k], "Fallout4.esm") as ObjectReference
+                    if m && m.IsDisabled()
+                        seen[k] = 0
+                        gone[k] = 1
+                    elseif m && !m.IsMapMarkerVisible()
+                        seen[k] = 0  ; not found yet: hidden, but its people are there
+                    endif
+                endif
+                k += 1
+            endwhile
+            DPLC:Plugin.SetSitesSeen(start, seen)
+            DPLC:Plugin.SetSitesGone(start, gone)
+            ; Seen in game 2026-11-15: ArcJet, Fort Hagen and Weston were cleared and still
+            ; showed their old holders. The game's cleared flag of each place's Location.
+            int[] locs = DPLC:Plugin.SiteLocationIds(start)
+            int[] cleared = new int[locs.Length]
+            k = 0
+            while k < locs.Length
+                if locs[k] != 0
+                    Location place = Game.GetFormFromFile(locs[k], "Fallout4.esm") as Location
+                    if place && place.IsCleared()
+                        cleared[k] = 1
+                    endif
+                endif
+                k += 1
+            endwhile
+            DPLC:Plugin.SetSitesCleared(start, cleared)
+            start += ids.Length
+        endif
+    endwhile
+    ScanFootholds(ctl)
+    ; Ironsides (IronsidesREF) dead: the player sided with the scavengers, his crew is gone
+    Actor ironsides = Game.GetFormFromFile(0x099601, "Fallout4.esm") as Actor
+    DPLC:Plugin.SetNativeGone("ironsides", ironsides && ironsides.IsDead())
+    ; Disguised sites revealed by quests: Pull the Plug (DN138) & Prep School (FFBunkerHill03)
+    Quest pullPlug = Game.GetFormFromFile(0x001073CE, "Fallout4.esm") as Quest
+    if pullPlug && (pullPlug.GetStageDone(700) || pullPlug.IsCompleted())
+        DPLC:Plugin.RevealDisguisedSite("thicket_excavations")
+    endif
+    Quest prepSchool = Game.GetFormFromFile(0x0012221F, "Fallout4.esm") as Quest
+    if prepSchool && (prepSchool.GetStageDone(100) || prepSchool.IsCompleted())
+        DPLC:Plugin.RevealDisguisedSite("east_boston_preparatory_school")
+    endif
+    ctl.PScanningMarkers = false
+    ; the map open meanwhile was drawn from what was known before: again, now
+    if ctl.PWindowScreen == ctl.WINDOW_MAP && UI.IsMenuOpen(ctl.WINDOW_MENU)
+        DPLC:CommandWindow.WindowRender(ctl)
+    endif
+EndFunction
+
+Function ScanFootholds(DPLC:Controller ctl) global
+    int n = DPLC:Plugin.FootholdCount()
+    int start = 0
+    while start < n
+        int[] ids = DPLC:Plugin.FootholdEnableIds(start)
+        if ids.Length == 0
+            start = n
+        else
+            int[] on = new int[ids.Length]
+            int k = 0
+            while k < ids.Length
+                string plugin = DPLC:Plugin.FootholdPlugin(start + k)
+                if ids[k] != 0 && Game.IsPluginInstalled(plugin)
+                    ObjectReference marker = Game.GetFormFromFile(ids[k], plugin) as ObjectReference
+                    if marker && marker.IsEnabled() != DPLC:Plugin.FootholdOpposite(start + k)
+                        on[k] = 1
+                    endif
+                endif
+                k += 1
+            endwhile
+            DPLC:Plugin.SetFootholdsActive(start, on)
+            start += ids.Length
+        endif
+    endwhile
+EndFunction
+
+Function Boot(DPLC:Controller ctl) global
+    if !DPLC:Plugin.Initialize()
+        Debug.Trace("DPLC: C.H.A.S.E. failed to initialize. See F4SE/DPLC.log")
+        return
+    endif
+    ctl.RegisterForRemoteEvent(Me(ctl), "OnLocationChange")  ; lairs, see below
+    ctl.PScanningMarkers = false  ; a scan saved half done
+    ScanMapMarkers(ctl)
+    NoteMods(ctl)
+    CheckModGates(ctl)
+    DPLC:SettlementWar.RefreshOccupied(ctl)  ; map marker names are not saved by the game
+    if ctl.POccupiedNode == ""
+        DPLC:SettlementWar.ReleaseSettlement(ctl)  ; settlers or turrets left locked up by a fight cut short
+    endif
+    ctl.PSweepDiagDone = false  ; log a waiting lair again after each load
+    ctl.PDefendRescan = true
+    if ctl.PDefendNode != "" && !ctl.PDefendEngaged && DPLC:Plugin.SettlementUnderAttack(ctl.PDefendNode)
+        string node = ctl.PDefendNode
+        DPLC:SettlementWar.StartDefense(ctl, node, NodeLocation(ctl, node))  ; aliases are empty after a quest restart
+    endif
+    DPLC:Checkpoints3D.ClearCheckpointSet(ctl)  ; a set left from before the save; the next tick places it again
+    DPLC:DistantFX.ClearDistantBattle(ctl)
+    DPLC:Battle3D.EndBattle3D(ctl, true)  ; a 3D battle ends with the load (the simulation fights on)
+    DPLC:Battle3D.ClearFallBackGoals(ctl)
+    DPLC:AmbientWorld3D.HideHeld(ctl)
+    DPLC:Battle3D.HideLyingLow(ctl)
+    DPLC:AmbientWorld3D.HideCamp(ctl)
+    if ctl.PAgentActor
+        ctl.PAgentActor.Delete()
+        ctl.PAgentActor = None
+        ctl.PAgentZone = ""
+    endif
+    DPLC:SettlementWar.LowerBarricade(ctl)
+    DPLC:AmbientWorld3D.HideMarchers(ctl)
+    int h = 0
+    while ctl.PHandOver && h < ctl.PHandOver.Length
+        if ctl.PHandOver[h]
+            ctl.PHandOver[h].Delete()
+        endif
+        h += 1
+    endwhile
+    ctl.PHandOver = new Actor[0]
+    DPLC:Battle3D.ClearDead3D(ctl, Me(ctl))
+    UpdateRecruitment(ctl)  ; owned settlements are not saved: known before any holotape order
+    ctl.PTicksToRecruit = ctl.RECRUIT_EVERY_TICKS
+    DPLC:HolotapeUI.GiveHolotape(ctl)
+    DPLC:CommandWindow.WindowSetup(ctl)  ; custom menus and key registrations are not saved
+    ctl.StartTimer(ctl.TickSeconds, ctl.TickTimer)
+EndFunction
+
+Function CheckModGates(DPLC:Controller ctl) global
+    int count = DPLC:Plugin.ModGateCount()
+    int i = 0
+    while i < count
+        string file = DPLC:Plugin.ModGateFile(i)
+        int id = DPLC:Plugin.ModGateID(i)
+        bool present = false
+        if file != "" && Game.IsPluginInstalled(file)
+            present = id == 0 || Game.GetFormFromFile(id, file) != None
+        endif
+        DPLC:Plugin.NoteDiagnostic("Mod gate " + i + ": " + file + " installed " + Game.IsPluginInstalled(file) + ", present " + present)
+        DPLC:Plugin.SetModGate(i, present)
+        i += 1
+    endwhile
+EndFunction
+
+Function NoteMods(DPLC:Controller ctl) global
+    string[] plugins = new string[4]
+    plugins[0] = "Unofficial Fallout 4 Patch.esp"
+    plugins[1] = "W.A.T.Minutemen.esp"
+    plugins[2] = "YouAndWhatArmy2.esm"
+    plugins[3] = "SS2.esm"
+    int i = 0
+    while i < plugins.Length
+        if Game.IsPluginInstalled(plugins[i])
+            DPLC:Plugin.NoteMod(plugins[i])
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+int Function FillDestinationSlots(DPLC:Controller ctl, string asOrigin) global
+    int count = DPLC:Plugin.DestinationCount(asOrigin)
+    if count > ctl.DEST_SLOTS
+        count = ctl.DEST_SLOTS
+    endif
+    int missing = 0
+    int i = 0
+    while i < ctl.DEST_SLOTS
+        LocationAlias slot = ctl.GetAlias(ctl.DEST_SLOT_FIRST_ALIAS + i) as LocationAlias
+        Location loc = None
+        if i < count
+            loc = NodeLocation(ctl, DPLC:Plugin.DestinationAt(asOrigin, i))
+        endif
+        if !slot
+            if i < count
+                missing += 1
+            endif
+        elseif loc
+            slot.ForceLocationTo(loc)
+            if !DPLC:Plugin.SetAliasText(ctl, ctl.DEST_SLOT_FIRST_ALIAS + i, loc)
+                missing += 1
+            endif
+        else
+            slot.Clear()
+            DPLC:Plugin.SetAliasText(ctl, ctl.DEST_SLOT_FIRST_ALIAS + i, None)
+            if i < count
+                missing += 1
+            endif
+        endif
+        i += 1
+    endwhile
+    if missing > 0
+        Debug.Trace("DPLC: " + missing + " of " + count + " destination names could not be set (origin " + asOrigin + ")")
+        Debug.Notification("DPLC: " + missing + " destination names missing. See log.")
+    endif
+    return count
+EndFunction
+
+Function SetChosenDestination(DPLC:Controller ctl, string asNode) global
+    LocationAlias chosen = ctl.GetAlias(ctl.DEST_CHOSEN_ALIAS) as LocationAlias
+    if !chosen
+        return
+    endif
+    Location loc = NodeLocation(ctl, asNode)
+    if loc
+        chosen.ForceLocationTo(loc)
+    else
+        chosen.Clear()
+    endif
+    DPLC:Plugin.SetAliasText(ctl, ctl.DEST_CHOSEN_ALIAS, loc)
+EndFunction
+
+Location Function NodeLocation(DPLC:Controller ctl, string asNode) global
+    string file = DPLC:Plugin.NodeLocationFile(asNode)
+    if file == ""
+        return None
+    endif
+    return Game.GetFormFromFile(DPLC:Plugin.NodeLocationID(asNode), file) as Location
+EndFunction
+
+ObjectReference Function NodeRef(DPLC:Controller ctl, string asNode) global
+    string file = DPLC:Plugin.NodeFormFile(asNode)
+    if file == ""
+        return None
+    endif
+    return Game.GetFormFromFile(DPLC:Plugin.NodeFormID(asNode), file) as ObjectReference
+EndFunction
+
+Function GiveToNode(DPLC:Controller ctl, string asNode, Form[] akItems, int[] aiCounts) global
+    ObjectReference target = NodeRef(ctl, asNode)
+    if !target
+        Debug.Trace("DPLC: node " + asNode + " has no container/workshop form; cargo dropped")
+        Debug.Notification("DPLC: no workbench for " + DPLC:Plugin.NodeName(asNode) + "; cargo lost.")
+        return
+    endif
+    int j = 0
+    while j < akItems.Length && j < aiCounts.Length
+        if akItems[j] && aiCounts[j] > 0
+            target.AddItem(akItems[j], aiCounts[j], true)
+        endif
+        j += 1
+    endwhile
+EndFunction
+
+Actor Function Me(DPLC:Controller ctl) global
+    if !ctl.PThePlayer
+        ctl.PThePlayer = Game.GetPlayer()
+    endif
+    return ctl.PThePlayer
+EndFunction
+
+Function ReadPlayerSpot(DPLC:Controller ctl) global
+    float[] spot = DPLC:Plugin.PlayerSpot()
+    if spot.Length >= 4
+        ctl.PTickX = spot[0]
+        ctl.PTickY = spot[1]
+        ctl.PTickZ = spot[2]
+        ctl.PTickOutdoors = spot[3] > 0.5
+    endif
+EndFunction
+
+float Function PlayerDist(DPLC:Controller ctl, float afX, float afY) global
+    float dx = ctl.PTickX - afX
+    float dy = ctl.PTickY - afY
+    return Math.Sqrt(dx * dx + dy * dy)
+EndFunction
+
+float Function FlatDistance(DPLC:Controller ctl, ObjectReference akRef, float afX, float afY) global
+    float dx = akRef.GetPositionX() - afX
+    float dy = akRef.GetPositionY() - afY
+    return Math.Sqrt(dx * dx + dy * dy)
+EndFunction
+
+ObjectReference Function SetMarker(DPLC:Controller ctl, ObjectReference akMarker) global
+    ObjectReference anchor = Game.GetFormFromFile(ctl.WorldAnchorID, "Fallout4.esm") as ObjectReference
+    if !anchor
+        return None
+    endif
+    if akMarker
+        akMarker.MoveTo(anchor)
+        return akMarker
+    endif
+    return anchor.PlaceAtMe(ctl.XMarkerHeading, 1, true)
+EndFunction
+
+Function UpdateRecruitment(DPLC:Controller ctl) global
+    ; Owned settlements also feed troops nearby (supply, round 5), and defend
+    ; themselves with their Defense rating and settlers when attacked.
+    string[] owned = new string[0]
+    string[] batteries = new string[0]
+    int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
+    int i = 0
+    while i < count
+        string node = DPLC:Plugin.DestinationAt("", i)
+        WorkshopScript ws = NodeRef(ctl, node) as WorkshopScript
+        if ws && ws.OwnedByPlayer
+            owned.Add(node)
+            WorkshopParentScript wp = ws.WorkshopParent
+            if wp
+                float defense = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingSafety].resourceValue)
+                float settlers = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingPopulation].resourceValue)
+                DPLC:Plugin.SetSettlementDefense(node, defense, settlers)
+                DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingHappiness].resourceValue))
+                float art = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingArtillery].resourceValue)
+                float artDmg = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingDamageArtillery].resourceValue)
+                if art - artDmg > 0.0
+                    batteries.Add(node)
+                endif
+            endif
+        endif
+        i += 1
+    endwhile
+    DPLC:Plugin.SetOwnedSettlements(owned)
+    DPLC:Plugin.SetArtilleryBatteries(batteries)
+
+    int settlements = 0
+    float bonus = 0.0
+    if IsGeneral(ctl)
+        settlements = owned.Length
+        if QuestDone(ctl, ctl.MIN03_OLD_GUNS)
+            bonus += 0.5
+        endif
+        if !ctl.PDefendCastleDone && QuestDone(ctl, ctl.MINDEFENDCASTLE_DEFEND_THE_CASTLE)
+            ctl.PDefendCastleDone = true
+        endif
+        if ctl.PDefendCastleDone
+            bonus += 0.5
+        endif
+    endif
+    DPLC:Plugin.SetRecruitment(settlements, bonus)
+    DPLC:Plugin.SetSynthProduction(QuestDone(ctl, ctl.INST308_NUCLEAR_FAMILY) && !InstituteDestroyed(ctl))
+    DPLC:Plugin.SetArtillery(QuestDone(ctl, ctl.MIN03_OLD_GUNS))
+    DPLC:SettlementWar.UpdateShells(ctl)
+    UpdateFactions(ctl)
+EndFunction
+
+Function UpdateFactions(DPLC:Controller ctl) global
+    int bos = ctl.STANDING_ABSENT
+    if QuestDone(ctl, ctl.INST307_AIRSHIP_DOWN) || QuestDone(ctl, ctl.RR303_ROCKETS_RED_GLARE) || QuestDone(ctl, ctl.MINDESTBOS_WITH_OUR_POWERS_COMBINED)
+        bos = ctl.STANDING_DESTROYED
+    elseif QuestStarted(ctl, ctl.BOS201_SHADOW_OF_STEEL)
+        bos = Standing(ctl, ctl.BOS_FACTION)
+    endif
+    DPLC:Plugin.SetFactionStanding("brotherhood", bos)
+
+    int railroad = ctl.STANDING_ABSENT
+    if QuestDone(ctl, ctl.INST306_END_OF_THE_LINE) || QuestDone(ctl, ctl.BOS302B_TACTICAL_THINKING)
+        railroad = ctl.STANDING_DESTROYED
+    elseif QuestDone(ctl, ctl.RR101_ROAD_TO_FREEDOM)
+        railroad = Standing(ctl, ctl.RAILROAD_FACTION)
+    endif
+    DPLC:Plugin.SetFactionStanding("railroad", railroad)
+
+    ; The Institute counts once the player has been there (Institutionalized): no
+    ; synth raids on a new player who has never heard of it.
+    int institute = ctl.STANDING_ABSENT
+    if InstituteDestroyed(ctl)
+        institute = ctl.STANDING_DESTROYED
+    elseif QuestDone(ctl, ctl.MQ207_INSTITUTIONALIZED)
+        institute = Standing(ctl, ctl.INSTITUTE_FACTION)
+    endif
+    DPLC:Plugin.SetFactionStanding("institute", institute)
+EndFunction
+
+bool Function InstituteDestroyed(DPLC:Controller ctl) global
+    return QuestDone(ctl, ctl.MQ302BOS_NUCLEAR_OPTION) || QuestDone(ctl, ctl.MQ302MIN_NUCLEAR_OPTION) || QuestDone(ctl, ctl.MQ302RR_NUCLEAR_OPTION)
+EndFunction
+
+int Function Standing(DPLC:Controller ctl, int aiFaction) global
+    Faction f = Game.GetFormFromFile(aiFaction, "Fallout4.esm") as Faction
+    if !f
+        return ctl.STANDING_ABSENT
+    elseif f.IsPlayerEnemy()
+        return ctl.STANDING_HOSTILE
+    elseif Me(ctl).IsInFaction(f)
+        return ctl.STANDING_FRIENDLY
+    endif
+    return ctl.STANDING_NEUTRAL
+EndFunction
+
+bool Function QuestStarted(DPLC:Controller ctl, int aiFormID) global
+    Quest q = Game.GetFormFromFile(aiFormID, "Fallout4.esm") as Quest
+    return q && (q.IsRunning() || q.IsCompleted())
+EndFunction
+
+bool Function IsGeneral(DPLC:Controller ctl) global
+    Quest q = Game.GetFormFromFile(ctl.MIN02_TAKING_INDEPENDENCE, "Fallout4.esm") as Quest
+    return q && q.GetStageDone(ctl.MIN02_GENERAL_STAGE)
+EndFunction
+
+bool Function QuestDone(DPLC:Controller ctl, int aiFormID) global
+    Quest q = Game.GetFormFromFile(aiFormID, "Fallout4.esm") as Quest
+    return q && q.IsCompleted()
+EndFunction
+
+string Function LairAtLocation(DPLC:Controller ctl, Location akLoc) global
+    int count = DPLC:Plugin.LairCount()
+    int i = 0
+    while i < count
+        string lair = DPLC:Plugin.LairAt(i)
+        if NodeLocation(ctl, lair) == akLoc
+            return lair
+        endif
+        i += 1
+    endwhile
+    return ""
+EndFunction
+
+Form[] Function FormsOf(DPLC:Controller ctl, int[] aiIDs) global
+    Form[] out = new Form[0]
+    int k = 0
+    while k < aiIDs.Length
+        out.Add(Game.GetForm(aiIDs[k]))
+        k += 1
+    endwhile
+    return out
+EndFunction

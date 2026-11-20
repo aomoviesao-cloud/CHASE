@@ -1,0 +1,1924 @@
+#include "papyrus_internal.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "dplc/battle.hpp"
+#include "dplc/report.hpp"
+
+namespace dplc::plugin {
+
+namespace {
+
+// ------------------------------------------------------------- helpers
+
+BattlePlan PlanOf(std::int32_t a_plan) {
+    return a_plan >= 0 && static_cast<std::size_t>(a_plan) < kBattlePlanCount
+               ? static_cast<BattlePlan>(a_plan)
+               : BattlePlan::Frontal;
+}
+
+LogisticsSim::OrderKind OrderKindOf(std::int32_t a_kind) {
+    using K = LogisticsSim::OrderKind;
+    switch (a_kind) {
+        case 1: return K::Raid;
+        case 2: return K::Liberation;
+        case 3: return K::Post;
+        case 4: return K::Diversion;
+        default: return K::Assault;
+    }
+}
+
+void FlushEvents(Runtime& rt) {
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+}
+
+// A report for a message box: logged first and cut to a size a message box surely takes.
+RE::BSFixedString Shown(const char* a_name, std::string a_text) {
+    constexpr std::size_t kMax = 1200;
+    Log(std::string("Report shown: ") + a_name + ", " + std::to_string(a_text.size()) + " chars");
+    if (a_text.size() > kMax) a_text = a_text.substr(0, kMax) + "\n...";
+    return RE::BSFixedString(a_text.c_str());
+}
+
+double MarchRemainingHours(Runtime& rt, const Caravan& c) {
+    double left = 0.0;
+    for (std::size_t i = c.stepIndex; i < c.route.steps.size(); ++i) {
+        const auto& e = rt.Graph().edge(c.route.steps[i].edge);
+        left += (e.length - (i == c.stepIndex ? c.progress : 0.0)) / rt.Sim().balance().speed(e.road);
+    }
+    return left;
+}
+
+// ------------------------------------------------------------- battles (round 5)
+
+std::int32_t OrderAssault(std::monostate, std::int32_t a_zone, float a_minutemen, float a_synths, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().orderAssault(a_zone, a_minutemen, a_synths, PlanOf(a_plan));
+    if (id) InvalidateMapCaches();
+    FlushEvents(rt);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+std::int32_t OrderRaid(std::monostate, std::int32_t a_zone, float a_minutemen, float a_synths, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().orderRaid(a_zone, a_minutemen, a_synths, PlanOf(a_plan));
+    if (id) InvalidateMapCaches();
+    FlushEvents(rt);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+std::int32_t SpoilingAttack(std::monostate, std::int32_t a_zone, float a_minutemen, float a_synths) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().spoilingAttack(a_zone, a_minutemen, a_synths);
+    if (id) InvalidateMapCaches();
+    FlushEvents(rt);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+bool SetDefensePlan(std::monostate, std::int32_t a_zone, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().setDefensePlan(a_zone, PlanOf(a_plan));
+}
+
+bool OrderPlan(std::monostate, std::int32_t a_battle, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().orderPlan(static_cast<std::uint32_t>(a_battle), PlanOf(a_plan));
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool OrderRetreat(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().orderRetreat(static_cast<std::uint32_t>(a_battle));
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool SetPlayerPresent(std::monostate, std::int32_t a_battle, bool a_present) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().setPlayerPresent(static_cast<std::uint32_t>(a_battle), a_present);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+// 0 none, 1 Preston Garvey, 2 Ronnie Shaw.
+void SetFieldCommander(std::monostate, std::int32_t a_commander) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded() && a_commander >= 0 && a_commander <= 2)
+        rt.Sim().setFieldCommander(static_cast<FieldCommander>(a_commander));
+}
+
+bool CommanderWounded(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().commanderWounded();
+}
+
+void SetOwnedSettlements(std::monostate, std::vector<RE::BSFixedString> a_nodes) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    std::vector<std::string> ids;
+    ids.reserve(a_nodes.size());
+    for (const auto& n : a_nodes) ids.emplace_back(n.c_str());
+    rt.Sim().setOwnedSettlements(ids);
+    InvalidateMapCaches();
+}
+
+RE::BSFixedString BattleReport(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? Shown("battles", battleReport(rt.Sim())) : "Uplink dead. Blame the Pentagon.";
+}
+
+// The sector whose centre is nearest (enemy-held only if asked), or -1.
+std::int32_t NearestZone(std::monostate, float a_x, float a_y, bool a_enemyOnly) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    std::int32_t best = -1;
+    double bestDist = 0.0;
+    const auto& zones = rt.Sim().threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        if (a_enemyOnly && (zones[i].playerHeld || zones[i].activity <= 0.0)) continue;
+        const double d = distance(zones[i].center, {a_x, a_y});
+        if (best < 0 || d < bestDist) {
+            best = static_cast<std::int32_t>(i);
+            bestDist = d;
+        }
+    }
+    return best;
+}
+
+// Console tests only (DPLC:Debug.Troops): soldiers into the pools without waiting.
+void AddTroops(std::monostate, float a_minutemen, float a_synths) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    rt.Sim().returnTroops(a_minutemen);
+    rt.Sim().returnSynths(a_synths);
+    InvalidateMapCaches();
+}
+
+// The newest battle still being fought, for "orders to the current battle".
+std::int32_t LatestBattle(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    std::int32_t id = 0;
+    for (const auto& b : rt.Sim().battles())
+        if (b.outcome == BattleOutcome::Ongoing) id = std::max(id, static_cast<std::int32_t>(b.id));
+    return id;
+}
+
+// ---- holotape orders (0 assault, 1 raid, 2 liberation, 3 enemy post, 4 diversion)
+
+// Any kind of order: the battle id, 0 if refused.
+std::int32_t SendOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_minutemen, float a_synths,
+                       std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().sendOrder(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan));
+    if (id) InvalidateMapCaches();
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+// The order as an army on the march: its convoy id (> 0); -(battle id) when there was
+// no settlement to march from and the battle started at once; 0 refused.
+constexpr std::int32_t kOccupiedAtOnce = -999999;  // StartMarch: taken without a march or a battle
+
+std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_minutemen, float a_synths,
+                        std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    std::uint32_t battle = 0;
+    const auto id = rt.Sim().startMarch(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan), &battle);
+    if (!id) {
+        Log(std::string("March refused: ") + a_target.c_str());
+        return 0;
+    }
+    InvalidateMapCaches();
+    if (const Caravan* c = *id > 0 ? rt.Sim().caravan(*id) : nullptr) {
+        Log("Army #" + std::to_string(*id) + " marching from " + rt.Graph().node(c->origin).id + " to " +
+            rt.Graph().node(c->destination).id + " (" + a_target.c_str() + "), " +
+            std::to_string(static_cast<int>(c->escortTroops + c->escortSynths)) + " men");
+    } else if (battle == 0) {  // no man's land, nowhere to march from: held at once
+        Log(std::string("No man's land occupied at once: ") + a_target.c_str());
+        return kOccupiedAtOnce;
+    } else {
+        Log("No settlement to march from: battle #" + std::to_string(battle) + " at once");
+    }
+    return *id > 0 ? static_cast<std::int32_t>(*id) : -static_cast<std::int32_t>(battle);
+}
+
+// Hours an army on the march still needs, -1 if none.
+float MarchHoursLeft(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    if (!c) return -1.0f;
+    return static_cast<float>(MarchRemainingHours(rt, *c));
+}
+
+// Armies on the march, oldest first.
+std::vector<std::int32_t> MarchIds(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& c : rt.Sim().caravans())
+        if (c.march) out.push_back(static_cast<std::int32_t>(c.id));
+    return out;
+}
+
+// [x, y, z] of a convoy or army on its road now (z from the nodes it walks between),
+// then [x, y] of where it is heading next; empty if gone.
+std::vector<float> ConvoyPosition(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    const auto at = rt.Loaded() ? rt.Sim().caravanPosition(static_cast<CaravanId>(a_convoy)) : std::nullopt;
+    if (!c || !at) return {};
+    NodeIndex from = c->origin, to = c->destination;
+    double t = 0.0;
+    if (c->stepIndex < c->route.steps.size()) {
+        const auto& s = c->route.steps[c->stepIndex];
+        from = s.from;
+        to = s.to;
+        const double len = rt.Graph().edge(s.edge).length;
+        t = len > 0.0 ? std::clamp(c->progress / len, 0.0, 1.0) : 0.0;
+    }
+    const auto& a = rt.Graph().node(from);
+    const auto& b = rt.Graph().node(to);
+    return {static_cast<float>(at->x), static_cast<float>(at->y), static_cast<float>(a.z + (b.z - a.z) * t),
+            static_cast<float>(b.pos.x), static_cast<float>(b.pos.y)};
+}
+
+// Where a convoy or army is going (node id), "" if gone.
+RE::BSFixedString ConvoyDestination(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c && c->destination < rt.Graph().nodeCount() ? rt.Graph().node(c->destination).id.c_str() : "";
+}
+
+// An army's order: its target (sector or node id, as the holotape sent it), "" if none.
+RE::BSFixedString MarchTarget(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c && c->march ? c->marchTarget.c_str() : "";
+}
+
+// An army's order kind (OrderKind: 0 assault, 1 raid, 2 liberation, 3 post, 4 feint), -1 if none.
+std::int32_t MarchKind(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c && c->march ? static_cast<std::int32_t>(c->marchKind) : -1;
+}
+
+// "Army #n to <target>: <men> men, about <h> h" for the Battles page.
+RE::BSFixedString MarchLine(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    if (!c || !c->march) return "";
+    const double left = MarchRemainingHours(rt, *c);
+    char hours[16];
+    std::snprintf(hours, sizeof hours, "%.0f", std::ceil(left));
+    const std::string state = c->state == CaravanState::EnRoute ? "marching" : "UNDER ATTACK";
+    // The order's target (a sector's name), not the crossroads the army walks to.
+    std::string where = rt.Graph().node(c->destination).name;
+    const int zone = rt.Sim().findZone(c->marchTarget);
+    if (zone >= 0) where = rt.Sim().zoneName(zone);
+    return ("Army #" + std::to_string(c->id) + " to " + where + ": " +
+            std::to_string(static_cast<int>(std::lround(c->escortTroops + c->escortSynths))) + " men, " + state +
+            ", about " + hours + " h")
+        .c_str();
+}
+
+bool EventMarch(std::monostate, std::int32_t i) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* e = EventAt(i);
+    return e && e->march;
+}
+
+// Soldiers with a convoy (an army on the march: its men), 0 if none.
+float ConvoyTroops(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c ? static_cast<float>(c->escortTroops + c->escortSynths) : 0.0f;
+}
+
+// A battle in 3D: [x, y, kind, ours, enemy, morale, waitingForDark], empty if it is over.
+std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b || b->outcome != BattleOutcome::Ongoing) return {};
+    return {static_cast<float>(b->pos.x), static_cast<float>(b->pos.y), static_cast<float>(static_cast<int>(b->kind)),
+            static_cast<float>(b->ours()), static_cast<float>(b->enemy), static_cast<float>(b->hasPeople() ? b->morale : 100.0),
+            rt.Sim().waitingForDark(*b) ? 1.0f : 0.0f};  // [6]: a night raid lying low until dark
+}
+
+// For the 3D battle: [plan, planFactor, backfire 0/1,
+// artillery power, enemy familiarity 0..1]. Empty if the battle is gone.
+std::vector<float> BattlePlanInfo(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b) return {};
+    const double familiarity = b->backfire ? 1.0 : std::clamp(2.0 * (1.0 - b->planFactor), 0.0, 1.0);
+    return {static_cast<float>(static_cast<int>(b->plan)), static_cast<float>(b->planFactor),
+            b->backfire ? 1.0f : 0.0f, static_cast<float>(b->artillery), static_cast<float>(familiarity)};
+}
+
+// The last round's note for the Battles page, "" if none yet.
+RE::BSFixedString BattleNote(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    return b ? b->note.c_str() : "";
+}
+
+RE::BSFixedString BattleFactionOf(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    return b ? b->faction.c_str() : "";
+}
+
+bool TakeBattle3D(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().takeBattle3D(static_cast<std::uint32_t>(a_battle));
+    if (ok) {
+        Log("Battle #" + std::to_string(a_battle) + " fought in 3D");
+        InvalidateMapCaches();
+    }
+    return ok;
+}
+
+bool ResolveBattle3D(std::monostate, std::int32_t a_battle, float a_oursLost, float a_enemyLost, std::int32_t a_result) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().resolveBattle3D(static_cast<std::uint32_t>(a_battle), a_oursLost, a_enemyLost, a_result);
+    std::pair<double, double> before{};
+    if (const auto it = g_lost3D.find(a_battle); it != g_lost3D.end()) {
+        before = it->second;
+        g_lost3D.erase(it);
+    }
+    Log("Battle #" + std::to_string(a_battle) + " 3D result " + std::to_string(a_result) + ": the whole fight cost us " +
+        OneDecimal(before.first + a_oursLost) + ", them " + OneDecimal(before.second + a_enemyLost) + " (at the end " +
+        OneDecimal(a_oursLost) + " / " + OneDecimal(a_enemyLost) + ")");
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+// The dead of a 3D fight so far (since the last call): the Battles page shows them.
+bool Battle3DLosses(std::monostate, std::int32_t a_battle, float a_oursLost, float a_enemyLost) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().battle3DLosses(static_cast<std::uint32_t>(a_battle), a_oursLost, a_enemyLost);
+    if (ok) {
+        auto& sum = g_lost3D[a_battle];
+        sum.first += a_oursLost;
+        sum.second += a_enemyLost;
+        InvalidateMapCaches();
+    }
+    return ok;
+}
+
+// A night raid lying low: the player opened fire there, they go in now (frontal).
+bool GoInNow(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().goInNow(static_cast<std::uint32_t>(a_battle));
+    if (ok) {
+        Log("Battle #" + std::to_string(a_battle) + ": the player went in, the night raid follows now");
+        InvalidateMapCaches();
+    }
+    return ok;
+}
+
+// Our men killed after a fight (lingering, the held camp) at (x, y).
+std::int32_t MenKilled(std::monostate, float a_x, float a_y, float a_men) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    const int zone = rt.Sim().menKilled({a_x, a_y}, a_men);
+    InvalidateMapCaches();
+    Log("Men killed after the fight: " + std::to_string(static_cast<int>(a_men)) +
+        (zone >= 0 ? " from the garrison of " + rt.Sim().threat().zones()[static_cast<std::size_t>(zone)].id : " from the pool"));
+    return zone;
+}
+
+// ---- enemy checkpoints
+// "" ours, else the faction holding the post at the node ("" too if none).
+RE::BSFixedString CheckpointFaction(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Checkpoint* cp = rt.Loaded() ? rt.Sim().postAt(a_node.c_str()) : nullptr;
+    return cp ? cp->faction.c_str() : "";
+}
+
+bool PostClearedByPlayer(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().postClearedByPlayer(a_node.c_str());
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool ScuttleCheckpoint(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().scuttleCheckpoint(a_node.c_str());
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool AddEnemyPost(std::monostate, RE::BSFixedString a_node, RE::BSFixedString a_faction, std::int32_t a_tier) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().addEnemyPost(a_node.c_str(), a_faction.c_str(), a_tier).has_value();
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+// 3D morale: men of a faction broke and got away near (x, y); they regroup in its
+// nearest sector. The sector index, -1 if none (creatures never count).
+std::int32_t EnemyFled(std::monostate, RE::BSFixedString a_faction, float a_x, float a_y, std::int32_t a_men) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const int z = rt.Loaded() ? rt.Sim().enemyFled(a_faction.c_str(), {a_x, a_y}, a_men) : -1;
+    if (z >= 0) InvalidateMapCaches();
+    return z;
+}
+
+// [x, y] of the faction's nearest sector it still holds, empty if none.
+std::vector<float> FactionHome(std::monostate, RE::BSFixedString a_faction, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const InfluenceZone* best = nullptr;
+    if (rt.Loaded())
+        for (const auto& z : rt.Sim().threat().zones())
+            if (!z.playerHeld && !z.skipped && sameId(z.faction, a_faction.c_str()) &&
+                (!best || distance(z.center, {a_x, a_y}) < distance(best->center, {a_x, a_y})))
+                best = &z;
+    return best ? std::vector<float>{static_cast<float>(best->center.x), static_cast<float>(best->center.y)}
+                : std::vector<float>{};
+}
+
+// A convoy's escort morale (0..100), -1 if unknown.
+float ConvoyMorale(std::monostate, std::int32_t a_convoy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Caravan* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_convoy)) : nullptr;
+    return c ? static_cast<float>(c->morale) : -1.0f;
+}
+
+// 0 absent, 1 friendly, 2 neutral, 3 hostile, 4 destroyed (as SetFactionStanding).
+std::int32_t FactionStandingOf(std::monostate, RE::BSFixedString a_faction) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const FactionState* f = rt.Loaded() ? rt.Sim().faction(a_faction.c_str()) : nullptr;
+    return f ? static_cast<std::int32_t>(f->standing) : 0;
+}
+
+bool WarTight(std::monostate, RE::BSFixedString a_faction) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().warTight(a_faction.c_str());
+}
+
+// Our checkpoints' node ids, nearest to (x, y) first (the holotape's "blow it up").
+std::vector<RE::BSFixedString> OwnCheckpoints(std::monostate, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::pair<double, std::string>> found;
+    if (rt.Loaded())
+        for (const auto& cp : rt.Sim().threat().checkpoints())
+            if (cp.node < rt.Graph().nodeCount())
+                found.emplace_back(distance(rt.Graph().node(cp.node).pos, {a_x, a_y}), rt.Graph().node(cp.node).id);
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<RE::BSFixedString> out;
+    out.reserve(found.size());
+    for (const auto& f : found) out.emplace_back(f.second.c_str());
+    return out;
+}
+
+// Battles under way and where, for the distant-battle effects: [x, y, kind, faction
+// index] each (faction index: 0 ours only, 1 gunners, 2 other).
+std::vector<float> BattleSpots(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<float> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& b : rt.Sim().battles()) {
+        if (b.outcome != BattleOutcome::Ongoing || rt.Sim().waitingForDark(b)) continue;  // no gunfire while they lie low
+        out.insert(out.end(), {static_cast<float>(b.pos.x), static_cast<float>(b.pos.y),
+                               static_cast<float>(static_cast<int>(b.kind)), sameId(b.faction, "gunners") ? 1.0f : 2.0f});
+    }
+    return out;
+}
+
+// ---- guns and plans, told to the player
+void SetArtilleryShells(std::monostate, std::int32_t a_shells) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    rt.Sim().setArtilleryShells(a_shells);
+    InvalidateMapCaches();
+}
+
+RE::BSFixedString ArtilleryNodeId(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().balance().artilleryNode.c_str() : "";
+}
+
+// The guns' state, for an order's target ("" target: in general). "" before Old Guns.
+RE::BSFixedString GunsLine(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const std::string target = a_target.c_str();
+    std::optional<Vec2> pos;
+    if (!target.empty()) {
+        if (a_kind == 2 || a_kind == 3) {  // a settlement or an enemy post: a node
+            const NodeIndex n = rt.Graph().find(target);
+            if (n != kInvalidNode) pos = rt.Graph().node(n).pos;
+        } else {
+            for (const auto& z : rt.Sim().threat().zones())
+                if (sameId(z.id, target)) pos = z.center;
+        }
+    }
+    return gunsLine(rt.Sim(), pos ? &*pos : nullptr).c_str();
+}
+
+// ------------------------------------------------------------- Commonwealth artillery network (v25)
+
+void SetArtilleryBatteries(std::monostate, std::vector<RE::BSFixedString> a_nodes) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    std::vector<std::string> nodes;
+    nodes.reserve(a_nodes.size());
+    for (const auto& n : a_nodes) nodes.emplace_back(n.c_str());
+    rt.Sim().setArtilleryBatteries(nodes);
+    InvalidateMapCaches();
+}
+
+bool DonateCastleShell(std::monostate, std::int32_t a_count) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().donateCastleShell(a_count);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+std::int32_t TotalArtilleryShells(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().totalArtilleryShells() : 0;
+}
+
+std::int32_t ArsenalShells(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<std::int32_t>(std::floor(rt.Sim().arsenalShells())) : 0;
+}
+
+bool EnemyCastleCovers(std::monostate, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().enemyCastleCovers({a_x, a_y});
+}
+
+// ------------------------------------------------------------- Institute / synths (v25)
+
+float MaxOrderSynths(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().maxOrderSynths()) : 0.0f;
+}
+
+float SynthTeleportCooldown(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().synthTeleportCooldownLeft()) : 0.0f;
+}
+
+// ------------------------------------------------------------- nerve, POW & spies (v25)
+
+void RecordCaptiveKilled(std::monostate, RE::BSFixedString a_faction, std::int32_t a_count) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    rt.Sim().recordCaptiveKilled(a_faction.c_str(), a_count);
+    InvalidateMapCaches();
+}
+
+void RecordNerveRoute(std::monostate, RE::BSFixedString a_faction) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    rt.Sim().recordNerveRoute(a_faction.c_str());
+    InvalidateMapCaches();
+}
+
+float Mercy(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().mercy()) : 1.0f;
+}
+
+float FearOf(std::monostate, RE::BSFixedString a_faction) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().fearOf(a_faction.c_str())) : 0.0f;
+}
+
+std::vector<RE::BSFixedString> SpyTargets(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto targets = rt.Sim().spyTargets();
+    out.reserve(targets.size());
+    for (const auto& id : targets) out.emplace_back(id.c_str());
+    return out;
+}
+
+// ------------------------------------------------------------- battle queries & sector overrides
+
+std::vector<std::int32_t> BattleIds(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (auto id : rt.Sim().battleIds()) out.push_back(static_cast<std::int32_t>(id));
+    return out;
+}
+
+std::int32_t BattleZone(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    return b ? b->zone : -1;
+}
+
+RE::BSFixedString BattlePlace(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().battlePlace(static_cast<std::uint32_t>(a_battle)).c_str() : "";
+}
+
+// One line on a battle: plan, enemy, round, ours and morale.
+RE::BSFixedString BattleLine(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b) return "";
+    char buf[200];
+    std::snprintf(buf, sizeof(buf), "#%u %s against %s, hour %d. Ours %.0f, morale %.0f.", b->id,
+                  planName(b->plan), b->faction.c_str(), b->round, b->ours(), b->hasPeople() ? b->morale : 100.0);
+    return buf;
+}
+
+std::vector<float> ZonePosition(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& zones = rt.Sim().threat().zones();
+    if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
+    const auto& c = zones[static_cast<std::size_t>(a_zone)].center;
+    return {static_cast<float>(c.x), static_cast<float>(c.y), 0.0f};
+}
+
+std::vector<float> BattlePosition(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b) return {};
+    return {static_cast<float>(b->pos.x), static_cast<float>(b->pos.y), 0.0f};
+}
+
+// Deprecated/unsafe on 1.11.240 (worldLocMarker); kept as safe nullptr stub on the main thread.
+RE::TESObjectREFR* LocationMarker(std::monostate, RE::BGSLocation*) {
+    return nullptr;
+}
+
+bool RemoveCheckpoint(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().removeCheckpoint(static_cast<CheckpointId>(a_id));
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool SetZoneModifier(std::monostate, RE::BSFixedString a_zone, float a_modifier) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().setZoneModifier(a_zone.c_str(), a_modifier);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+// ------------------------------------------------------------- war layer
+
+bool LairCleared(std::monostate, RE::BSFixedString a_lair, bool a_decisive) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().lairCleared(a_lair.c_str(), a_decisive)) return false;
+    Log(std::string("Lair cleared: ") + a_lair.c_str());
+    InvalidateMapCaches();
+    return true;
+}
+
+bool LairRespawned(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().lairRespawned(a_lair.c_str());
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+// 1 = garrison sweeps it, 2 = retaken by attack (no garrison), 0 = nothing.
+std::int32_t LairFoundRespawned(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const int r = rt.Sim().lairFoundRespawned(a_lair.c_str());
+    if (r == 1) Log(std::string("Held lair respawned, the garrison sweeps it: ") + a_lair.c_str());
+    if (r != 0) InvalidateMapCaches();
+    return r;
+}
+
+// No man's land (LogisticsSim::lairEmptied, vacantRetaken).
+bool LairEmptied(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().lairEmptied(a_lair.c_str())) return false;
+    Log(std::string("Lair cleared by the player, no man's land: ") + a_lair.c_str());
+    InvalidateMapCaches();
+    return true;
+}
+
+bool VacantRetaken(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().vacantRetaken(a_lair.c_str())) return false;
+    Log(std::string("No man's land respawned, the old owner is back: ") + a_lair.c_str());
+    InvalidateMapCaches();
+    return true;
+}
+
+bool ZoneEmptied(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().zoneEmptied(a_zone)) return false;
+    Log("Sector cleared by the player, no man's land: " + rt.Sim().zoneName(a_zone));
+    InvalidateMapCaches();
+    return true;
+}
+
+bool ZoneRetaken(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().zoneRetaken(a_zone)) return false;
+    Log("No man's land respawned, the old owner is back: " + rt.Sim().zoneName(a_zone));
+    InvalidateMapCaches();
+    return true;
+}
+
+std::int32_t ZoneClearMethod(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().zoneClearMethod(a_zone) : 0;
+}
+
+bool ZoneVacant(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const auto& zones = rt.Sim().threat().zones();
+    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size() &&
+           zones[static_cast<std::size_t>(a_zone)].vacant;
+}
+
+// An enemy sector the player could clear by area: its index, -1 if none near (x, y).
+std::int32_t AreaZoneNear(std::monostate, float a_x, float a_y) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    const auto& zones = rt.Sim().threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (z.playerHeld || z.vacant || z.skipped || z.activity <= 0.0) continue;
+        if (rt.Sim().zoneClearMethod(static_cast<int>(i)) != 2) continue;
+        const double reach = std::min(z.radius * 0.5, 3000.0);
+        if (distance(z.center, Vec2{a_x, a_y}) <= reach) return static_cast<std::int32_t>(i);
+    }
+    return -1;
+}
+
+std::vector<std::int32_t> VacantZones(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (const int z : rt.Sim().vacantZones()) out.push_back(z);
+    return out;
+}
+
+std::vector<RE::BSFixedString> VacantLairs(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& id : rt.Sim().vacantLairs()) out.emplace_back(id.c_str());
+    return out;
+}
+
+void SetFactionPeaceful(std::monostate, RE::BSFixedString a_faction, bool a_peaceful) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    static std::unordered_map<std::string, bool> last;  // log changes only
+    const std::string f = a_faction.c_str();
+    const auto it = last.find(f);
+    if (it == last.end() || it->second != a_peaceful) {
+        Log("Faction " + f + (a_peaceful ? ": not hostile to the player, its sectors left out" : ": hostile to the player"));
+        last[f] = a_peaceful;
+    }
+    rt.Sim().setFactionPeaceful(f, a_peaceful);
+    InvalidateMapCaches();
+}
+
+bool LairHeld(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const int z = rt.Sim().zoneOfLair(rt.Graph().find(a_lair.c_str()));
+    return z >= 0 && rt.Sim().threat().zones()[static_cast<std::size_t>(z)].playerHeld;
+}
+
+// The nearest held, garrisoned sector whose lair (else centre) is within a_range, -1 if none.
+std::int32_t HeldZoneNear(std::monostate, float a_x, float a_y, float a_range) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    const auto& zones = rt.Sim().threat().zones();
+    std::int32_t best = -1;
+    double bestDist = 0.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (!z.playerHeld || z.skipped || z.garrison < 1.0 || z.underAttack) continue;
+        Vec2 at = z.center;
+        for (NodeIndex n = 0; n < rt.Graph().nodeCount(); ++n)
+            if (rt.Sim().zoneOfLair(n) == static_cast<int>(i)) at = rt.Graph().node(n).pos;
+        const double d = distance(at, {a_x, a_y});
+        if (d <= a_range && (best < 0 || d < bestDist)) {
+            best = static_cast<std::int32_t>(i);
+            bestDist = d;
+        }
+    }
+    return best;
+}
+
+// ---- war layer 2
+
+RE::BSFixedString DailyReportText(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? dailyReport(rt.Sim()).c_str() : "";
+}
+
+RE::BSFixedString RosterReportText(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rosterReport(rt.Sim()).c_str() : "";
+}
+
+// [army, reserve, reserve limit, kits, supplies, armed share]
+std::vector<float> ArmyNumbers(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& s = rt.Sim();
+    return {static_cast<float>(s.armySize()), static_cast<float>(s.manpower()), static_cast<float>(s.manpowerLimit()),
+            static_cast<float>(s.weapons()), static_cast<float>(s.supplies()), static_cast<float>(s.armedShare())};
+}
+
+// [weapons, supplies, recruits, zone] of the last taken sector.
+std::vector<float> LastSalvage(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& v = rt.Sim().lastSalvage();
+    return {static_cast<float>(v.weapons), static_cast<float>(v.supplies), static_cast<float>(v.recruits),
+            static_cast<float>(v.zone)};
+}
+
+// Spies: mission 0 recon, 1 sabotage, 2 agitation, 3 disinformation, 4 assassination,
+// 5 counter-intelligence. The agent id, 0 if refused.
+std::int32_t SendSpy(std::monostate, std::int32_t a_mission, RE::BSFixedString a_target) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return 0;
+    const auto m = static_cast<SpyMission>(a_mission);
+    const std::string target = a_target.c_str();
+    const int zone = m == SpyMission::Agitate || m == SpyMission::CounterIntel ? -1 : rt.Sim().findZone(target);
+    const auto id = rt.Sim().sendSpy(m, zone, m == SpyMission::Agitate ? target : std::string());
+    if (id) {
+        Log("Spy sent: " + std::string(spyMissionName(m)) + " at '" + target + "', agent " + std::to_string(id));
+        InvalidateMapCaches();
+    }
+    return static_cast<std::int32_t>(id);
+}
+
+// The chance the best free agent would have (0..1), -1 if none is free.
+float SpyChanceNow(std::monostate, std::int32_t a_mission) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return -1.0f;
+    const Soldier* best = nullptr;
+    for (const auto& s : rt.Sim().roster())
+        if (s.status == 0 && s.posting == 0 && (!best || s.role > best->role || (s.role == best->role && s.rank > best->rank)))
+            best = &s;
+    return best ? static_cast<float>(rt.Sim().spyChance(static_cast<SpyMission>(a_mission), best->id)) : -1.0f;
+}
+
+RE::BSFixedString SpyMissionName(std::monostate, std::int32_t a_mission) {
+    return a_mission >= 0 && a_mission < static_cast<int>(SpyMission::Count) ? spyMissionName(static_cast<SpyMission>(a_mission))
+                                                                             : "";
+}
+
+// Sectors (ids) with one of our agents working there now (for the disguised agent in 3D).
+std::vector<RE::BSFixedString> SpyZonesNow(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& zones = rt.Sim().threat().zones();
+    for (const auto& j : rt.Sim().spyJobs())
+        if (j.zone >= 0 && static_cast<std::size_t>(j.zone) < zones.size())
+            out.emplace_back(zones[static_cast<std::size_t>(j.zone)].id.c_str());
+    return out;
+}
+
+// 0 off, 1 attack, 2 hold, 3 fall back.
+void SetFrontStance(std::monostate, std::int32_t a_stance) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setFrontStance(static_cast<FrontStance>(std::clamp(a_stance, 0, 3)));
+}
+
+std::int32_t FrontStanceNow(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<std::int32_t>(rt.Sim().frontStance()) : 0;
+}
+
+void SetAutoGarrison(std::monostate, bool a_on) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setAutoGarrison(a_on);
+}
+
+bool AutoGarrisonOn(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().autoGarrison();
+}
+
+// ------------------------------------------------------------- relief, feints, quartermaster
+
+void SetQuartermaster(std::monostate, bool a_on) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setQuartermaster(a_on);
+}
+
+bool QuartermasterOn(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().quartermaster();
+}
+
+RE::BSFixedString ArsenalNode(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? RE::BSFixedString(rt.BalanceData().artilleryNode.c_str()) : RE::BSFixedString("");
+}
+
+// Enemy men on their way to relieve a battle (not yet arrived).
+float ReliefOnWay(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().reliefOnWay(static_cast<std::uint32_t>(a_battle))) : 0.0f;
+}
+
+// "Sgt. Walter Brennan" lines of the named soldiers in a battle.
+std::vector<RE::BSFixedString> SoldiersInBattle(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto id : rt.Sim().soldiersIn(static_cast<std::uint32_t>(a_battle)))
+        if (const Soldier* s = rt.Sim().soldier(id)) out.emplace_back((std::string(rankName(s->rank)) + " " + s->name).c_str());
+    return out;
+}
+
+// Rear camps behind a big front: our camps, "|", enemy camps.
+std::vector<RE::BSFixedString> RearCampSites(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    const auto& zones = sim.threat().zones();
+    auto campIn = [&](bool ours) {
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            const auto& z = zones[i];
+            if (z.skipped) continue;
+            if (ours && !(z.playerHeld && sim.isFrontline(static_cast<int>(i)))) continue;
+            if (!ours && (z.playerHeld || z.activity <= 0.0 || sim.balance().doctrine(z.faction).retreatShare <= 0.0)) continue;
+            NodeIndex best = kInvalidNode;
+            double bestDist = 0.0;
+            for (NodeIndex n = 0; n < rt.Graph().nodeCount(); ++n) {
+                const auto& node = rt.Graph().node(n);
+                if (node.kind != NodeKind::Junction) continue;
+                const double d = distance(node.pos, z.center);
+                if (d <= z.radius && (best == kInvalidNode || d < bestDist)) {
+                    best = n;
+                    bestDist = d;
+                }
+            }
+            if (best != kInvalidNode) out.emplace_back(rt.Graph().node(best).id.c_str());
+        }
+    };
+    campIn(true);
+    out.emplace_back("|");
+    campIn(false);
+    return out;
+}
+
+// Fighters per side in a 3D battle (balance.json battle3DMax).
+std::int32_t Battle3DMax(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().balance().battle3DMax : 12;
+}
+
+// ------------------------------------------------------------- garrisons & zones
+
+float ReinforceBattle(std::monostate, std::int32_t a_battle, float a_minutemen) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0.0f;
+    const double sent = rt.Sim().reinforceBattle(static_cast<std::uint32_t>(a_battle), a_minutemen);
+    if (sent > 0.0) InvalidateMapCaches();
+    return static_cast<float>(sent);
+}
+
+std::vector<RE::BSFixedString> GarrisonPlaces(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& z : rt.Sim().threat().zones())
+        if (z.playerHeld && !z.skipped) out.emplace_back(z.id.c_str());
+    for (const NodeIndex n : rt.Sim().ownedSettlements()) {
+        if (n >= rt.Graph().nodeCount()) continue;
+        const std::string& id = rt.Graph().node(n).id;
+        const SettlementState* s = rt.Sim().settlement(id);
+        if (!s || !s->occupied) out.emplace_back(id.c_str());
+    }
+    return out;
+}
+
+std::int32_t GarrisonSectorCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::int32_t n = 0;
+    if (rt.Loaded())
+        for (const auto& z : rt.Sim().threat().zones()) n += z.playerHeld && !z.skipped ? 1 : 0;
+    return n;
+}
+
+float SettlementGarrison(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const SettlementState* s = rt.Loaded() ? rt.Sim().settlement(a_node.c_str()) : nullptr;
+    return s ? static_cast<float>(s->garrison) : 0.0f;
+}
+
+float ZoneGarrison(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0.0f;
+    const auto& zones = rt.Sim().threat().zones();
+    if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return 0.0f;
+    const auto& z = zones[static_cast<std::size_t>(a_zone)];
+    return z.playerHeld ? static_cast<float>(z.garrison) : 0.0f;
+}
+
+float AssignGarrison(std::monostate, std::int32_t a_zone, float a_troops) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0.0f;
+    const double moved = rt.Sim().assignGarrison(a_zone, a_troops);
+    if (moved != 0.0) InvalidateMapCaches();
+    return static_cast<float>(moved);
+}
+
+std::int32_t ZoneCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<std::int32_t>(rt.Sim().threat().zones().size()) : 0;
+}
+
+RE::BSFixedString ZoneId(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const auto& zones = rt.Sim().threat().zones();
+    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size()
+               ? zones[static_cast<std::size_t>(a_zone)].id.c_str()
+               : "";
+}
+
+RE::BSFixedString ZoneLair(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    for (NodeIndex i = 0; i < rt.Graph().nodeCount(); ++i)
+        if (rt.Sim().zoneOfLair(i) == a_zone) return rt.Graph().node(i).id.c_str();
+    return "";
+}
+
+RE::BSFixedString ZoneName(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const auto& zones = rt.Sim().threat().zones();
+    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size() ? rt.Sim().zoneName(a_zone).c_str() : "";
+}
+
+std::int32_t FindZone(std::monostate, RE::BSFixedString a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().findZone(a_zone.c_str()) : -1;
+}
+
+bool ZoneUnderAttack(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const auto& zones = rt.Sim().threat().zones();
+    return a_zone >= 0 && static_cast<std::size_t>(a_zone) < zones.size() &&
+           zones[static_cast<std::size_t>(a_zone)].underAttack;
+}
+
+bool WithdrawZone(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().withdrawZone(a_zone);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool DefendZone(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().playerDefendsZone(a_zone);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool ResolveZoneBattle(std::monostate, std::int32_t a_zone, bool a_won, float a_garrisonLost) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().resolveZoneBattle(a_zone, a_won, a_garrisonLost);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+// ------------------------------------------------------------- settlements
+
+bool SettlementOccupied(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().isOccupied(rt.Graph().find(a_node.c_str()));
+}
+
+bool SettlementUnderAttack(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* s = rt.Loaded() ? rt.Sim().settlement(a_node.c_str()) : nullptr;
+    return s && s->underAttack;
+}
+
+std::int32_t SettlementBattle(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    if (n == kInvalidNode) return 0;
+    for (const auto& b : rt.Sim().battles())
+        if (b.node == n && b.kind == BattleKind::SettlementDefense && b.outcome == BattleOutcome::Ongoing)
+            return static_cast<std::int32_t>(b.id);
+    return 0;
+}
+
+std::int32_t OccupiedCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().occupiedCount() : 0;
+}
+
+RE::BSFixedString SettlementEnemy(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* s = rt.Loaded() ? rt.Sim().settlement(a_node.c_str()) : nullptr;
+    return s ? s->attacker.c_str() : "";
+}
+
+float Occupiers(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* s = rt.Loaded() ? rt.Sim().settlement(a_node.c_str()) : nullptr;
+    return s && s->occupied ? static_cast<float>(s->occupiers) : 0.0f;
+}
+
+void SetSettlementDefense(std::monostate, RE::BSFixedString a_node, float a_rating, float a_settlers) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded() && rt.Sim().setSettlementDefense(a_node.c_str(), a_rating, a_settlers)) InvalidateMapCaches();
+}
+
+void SetSettlementHappiness(std::monostate, RE::BSFixedString a_node, float a_happiness) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setSettlementHappiness(a_node.c_str(), a_happiness);
+}
+
+bool SettlementUprisingUnderWay(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().uprisingUnderWay(a_node.c_str());
+}
+
+bool SettlementUprising(std::monostate, RE::BSFixedString a_node) {  // console tests
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().settlementUprising(a_node.c_str())) return false;
+    InvalidateMapCaches();
+    FlushEvents(rt);
+    return true;
+}
+
+float AssignSettlementGarrison(std::monostate, RE::BSFixedString a_node, float a_troops) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0.0f;
+    const double moved = rt.Sim().assignSettlementGarrison(a_node.c_str(), a_troops);
+    if (moved != 0.0) InvalidateMapCaches();
+    return static_cast<float>(moved);
+}
+
+bool AttackSettlement(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().attackSettlement(a_node.c_str())) return false;
+    InvalidateMapCaches();
+    FlushEvents(rt);
+    return true;
+}
+
+bool WithdrawSettlement(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().withdrawSettlement(a_node.c_str())) return false;
+    InvalidateMapCaches();
+    FlushEvents(rt);
+    return true;
+}
+
+std::int32_t OrderLiberation(std::monostate, RE::BSFixedString a_node, float a_minutemen, float a_synths, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto id = rt.Sim().orderLiberation(a_node.c_str(), a_minutemen, a_synths, PlanOf(a_plan));
+    if (id) InvalidateMapCaches();
+    FlushEvents(rt);
+    return id ? static_cast<std::int32_t>(*id) : 0;
+}
+
+bool DamageOccupiers(std::monostate, RE::BSFixedString a_node, float a_share) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().damageOccupiers(a_node.c_str(), a_share)) return false;
+    InvalidateMapCaches();
+    FlushEvents(rt);
+    return true;
+}
+
+bool PlayerDefendsSettlement(std::monostate, RE::BSFixedString a_node, bool a_present) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().playerDefendsSettlement(a_node.c_str(), a_present);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool ResolveSettlementBattle(std::monostate, RE::BSFixedString a_node, bool a_won) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().resolveSettlementBattle(a_node.c_str(), a_won)) return false;
+    InvalidateMapCaches();
+    FlushEvents(rt);
+    return true;
+}
+
+bool DamageAttackers(std::monostate, RE::BSFixedString a_node, float a_share) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().damageAttackers(a_node.c_str(), a_share);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+float SettlementAttackers(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().settlementAttackers(a_node.c_str())) : 0.0f;
+}
+
+constexpr std::string_view kOccupiedSuffix = " - OCCUPIED";
+
+bool SetOccupiedName(RE::BGSLocalizedString& a_name, bool a_occupied) {
+    const std::string current(a_name.c_str() ? a_name.c_str() : "");
+    if (current.empty()) return false;
+    const bool marked = current.ends_with(kOccupiedSuffix);
+    if (a_occupied && !marked) {
+        a_name = current + std::string(kOccupiedSuffix);
+    } else if (!a_occupied && marked) {
+        a_name = current.substr(0, current.size() - kOccupiedSuffix.size());
+    } else {
+        return false;
+    }
+    return true;
+}
+
+void UpdatePipboyMarkerName(const RE::MapMarkerData* a_data, const std::string& a_name) {
+    auto* mgr = RE::PipboyDataManager::GetSingleton();
+    if (!mgr || !a_data) return;
+    const auto& markers = mgr->mapData.travelLocationsMarkers;
+    const auto it = markers.find(a_data);
+    if (it == markers.end() || !it->second) {
+        Log("Pip-Boy: marker not in the map data (not discovered yet?)");
+        return;
+    }
+    auto* obj = it->second;
+    const auto vtableOf = [](const void* a_p) { return *static_cast<const std::uintptr_t*>(a_p); };
+    if (vtableOf(obj) != RE::VTABLE::PipboyObject[0].address()) {
+        Log("Pip-Boy: unexpected marker object, name not changed");
+        return;
+    }
+    const auto member = obj->memberMap.find(RE::BSFixedString("Name"));
+    if (member == obj->memberMap.end() || !member->second) {
+        std::string keys;
+        for (const auto& [key, value] : obj->memberMap) keys += std::string(key.c_str()) + " ";
+        Log("Pip-Boy: no Name member; members: " + keys);
+        return;
+    }
+    auto* value = member->second;
+    auto* text = reinterpret_cast<std::byte*>(value) + sizeof(RE::PipboyValue);
+    const auto vt = vtableOf(value);
+    if (vt == RE::VTABLE::PipboyPrimitiveValue_BSFixedString_[0].address()) {
+        *reinterpret_cast<RE::BSFixedString*>(text) = a_name;
+    } else if (vt == RE::VTABLE::PipboyPrimitiveValue_BSFixedStringCS_[0].address()) {
+        *reinterpret_cast<RE::BSFixedStringCS*>(text) = a_name;
+    } else if (vt == RE::VTABLE::PipboyPrimitiveValue_BGSLocalizedString_[0].address()) {
+        *reinterpret_cast<RE::BGSLocalizedString*>(text) = std::string_view(a_name);
+    } else {
+        Log("Pip-Boy: Name is not a known string type, not changed");
+        return;
+    }
+    for (auto* v = value; v; v = v->m_parent) {
+        v->m_isDirtyGame = true;
+        v->m_isDirtyToCompanion = true;
+    }
+    Log("Pip-Boy: marker name set to '" + a_name + "'");
+}
+
+// Runs on the main thread (bound false).
+bool MarkOccupied(std::monostate, RE::BGSLocation* a_loc, RE::TESObjectREFR* a_marker, bool a_occupied) {
+    if (!a_loc) return false;
+    auto& locName = static_cast<RE::TESFullName*>(a_loc)->fullName;
+    const bool locChanged = SetOccupiedName(locName, a_occupied);
+    bool markerFound = false, markerChanged = false;
+    RE::NiPointer<RE::TESObjectREFR> fallback;
+    if (!a_marker) {
+        fallback = a_loc->worldLocMarker.get();
+        a_marker = fallback.get();
+    }
+    if (a_marker && a_marker->extraList) {
+        if (auto* extra = a_marker->extraList->GetByType<RE::ExtraMapMarker>(); extra && extra->mapMarkerData) {
+            markerFound = true;
+            markerChanged = SetOccupiedName(extra->mapMarkerData->fullName, a_occupied);
+            if (markerChanged) {
+                const char* shown = extra->mapMarkerData->fullName.c_str();
+                UpdatePipboyMarkerName(extra->mapMarkerData, shown ? shown : "");
+            }
+        }
+    }
+    if (locChanged || markerChanged || (a_occupied && !markerFound))
+        Log(std::string("MarkOccupied ") + (a_occupied ? "on" : "off") + ": location '" +
+            (locName.c_str() ? locName.c_str() : "") + "', marker " +
+            (markerFound ? (markerChanged ? "renamed" : "has no own name") : "not found"));
+    return locChanged || markerChanged;
+}
+
+// ------------------------------------------------------------- lair sweep & 3D crowd checks
+
+bool LairNeedsSweep(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().lairNeedsSweep(a_lair.c_str());
+}
+
+bool LairSwept(std::monostate, RE::BSFixedString a_lair) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().lairSwept(a_lair.c_str());
+    Log(std::string("Sweep closed: ") + a_lair.c_str() + (ok ? "" : " (was not waiting)"));
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+bool RequestSweep(std::monostate, RE::BSFixedString a_lair) {  // console tests
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().requestSweep(a_lair.c_str());
+    Log(std::string("Sweep armed: ") + a_lair.c_str() + (ok ? "" : " (refused: not a lair we hold)"));
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+std::int32_t SweepPendingCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    std::int32_t n = 0;
+    std::string ids;
+    for (const auto& z : rt.Sim().threat().zones()) {
+        if (!z.sweepPending) continue;
+        ++n;
+        ids += " " + z.id;
+    }
+    static std::int32_t last = -1;
+    if (n != last) {
+        Log("Sweep check (Controller tick): " + std::to_string(n) + " waiting" + ids);
+        last = n;
+    }
+    return n;
+}
+
+std::vector<std::int32_t> SweepZones(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    const auto& zones = rt.Sim().threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        if (!zones[i].sweepPending) continue;
+        bool lair = false;
+        for (NodeIndex n = 0; n < rt.Graph().nodeCount() && !lair; ++n) lair = rt.Sim().zoneOfLair(n) == static_cast<int>(i);
+        if (!lair) out.push_back(static_cast<std::int32_t>(i));
+    }
+    return out;
+}
+
+bool ZoneSwept(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().zoneSwept(a_zone);
+    Log("Sweep closed: zone " + std::to_string(a_zone) + (ok ? "" : " (was not waiting)"));
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+std::vector<float> ZoneArea(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& zones = rt.Sim().threat().zones();
+    if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
+    const auto& z = zones[static_cast<std::size_t>(a_zone)];
+    return {static_cast<float>(z.center.x), static_cast<float>(z.center.y), static_cast<float>(z.radius)};
+}
+
+RE::BSFixedString ZoneFaction(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const auto& zones = rt.Sim().threat().zones();
+    if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return "";
+    return zones[static_cast<std::size_t>(a_zone)].faction.c_str();
+}
+
+bool Within(const RE::BGSLocation* a_loc, const RE::BGSLocation* a_parent) {
+    int depth = 0;
+    for (auto* l = a_loc; l && depth < 32; l = l->parentLoc, ++depth)
+        if (l == a_parent) return true;
+    return false;
+}
+
+// Runs on the main thread (bound false).
+bool LocationWithin(std::monostate, RE::BGSLocation* a_loc, RE::BGSLocation* a_parent) {
+    return a_loc && a_parent && Within(a_loc, a_parent);
+}
+
+template <class F>
+void ForLoadedActors(F&& a_fn) {
+    auto* lists = RE::ProcessLists::GetSingleton();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!lists || !player) return;
+    const RE::TESObjectCELL* here = player->GetParentCell();
+    if (!here) return;
+    for (const auto* arr : {&lists->highActorHandles, &lists->middleHighActorHandles, &lists->middleLowActorHandles}) {
+        for (const auto& handle : *arr) {
+            const auto ptr = handle.get();
+            RE::Actor* a = ptr.get();
+            if (!a || a == player || a->IsDead(false)) continue;
+            const RE::TESObjectCELL* cell = a->GetParentCell();
+            if (!cell) continue;
+            const bool same = here->IsExterior() ? (cell->IsExterior() && cell->worldSpace == here->worldSpace) : cell == here;
+            if (same) a_fn(a);
+        }
+    }
+}
+
+bool OfFaction(RE::Actor* a_actor, const RE::TESFaction* a_faction) {
+    if (!a_faction) return false;
+    if (a_actor->IsInFaction(a_faction)) return true;
+    auto* npc = a_actor->GetNPC();
+    return npc && npc->IsInFaction(a_faction);
+}
+
+bool IsTurret(RE::Actor* a_actor) {
+    constexpr RE::TESFormID kActorTypeTurret = 0x000B2BF3;
+    const auto* npc = a_actor->GetNPC();
+    if (npc && npc->HasKeywordID(kActorTypeTurret)) return true;
+    return a_actor->race && a_actor->race->HasKeywordID(kActorTypeTurret);
+}
+
+bool Calmed(RE::Actor* a_actor) {
+    static RE::ActorValueInfo* const aggression = [] {
+        auto* av = RE::ActorValue::GetSingleton();
+        return av ? av->aggression : nullptr;
+    }();
+    return aggression && a_actor->GetActorValue(*aggression) <= 0.0f;
+}
+
+bool Gone(RE::Actor* a_actor) {
+    return a_actor->IsDisabled() || a_actor->IsDeleted();
+}
+
+std::vector<std::int32_t> IdsOf(const std::vector<RE::Actor*>& a_actors) {
+    std::vector<std::int32_t> out;
+    out.reserve(a_actors.size());
+    for (auto* a : a_actors) out.push_back(static_cast<std::int32_t>(a->GetFormID()));
+    return out;
+}
+
+// Runs on the main thread (bound false).
+std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, RE::TESFaction* a_faction) {
+    std::vector<RE::Actor*> out;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!a_lair || !player) return {};
+    int inside = 0, named = 0, quest = 0, friendly = 0;
+    ForLoadedActors([&](RE::Actor* a) {
+        if (!Within(a->GetCurrentLocation(), a_lair)) return;
+        ++inside;
+        const auto* npc = a->GetNPC();
+        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) {
+            ++named;
+            return;
+        }
+        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) {
+            ++quest;
+            return;
+        }
+        if (Gone(a) || Calmed(a) ||
+            (!a->GetHostileToActor(player) && !OfFaction(a, a_faction) && !IsTurret(a))) {
+            ++friendly;
+            return;
+        }
+        out.push_back(a);
+    });
+    if (inside > 0) {
+        const std::string line = "Sweep " + std::string(RE::TESFullName::GetFullName(*a_lair)) + ": " +
+                                 std::to_string(inside) + " alive inside, " + std::to_string(out.size()) +
+                                 " to kill, skipped " + std::to_string(named) + " named/essential, " +
+                                 std::to_string(quest) + " in quests, " + std::to_string(friendly) + " not hostile";
+        static std::string last;
+        if (line != last) Log(line);
+        last = line;
+    }
+    return IdsOf(out);
+}
+
+// Runs on the main thread (bound false).
+std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y, float a_radius, RE::TESFaction* a_faction) {
+    std::vector<RE::Actor*> out;
+    if (!a_faction) return {};
+    const RE::NiPoint3 c{a_x, a_y, 0.0f};
+    int inside = 0;
+    ForLoadedActors([&](RE::Actor* a) {
+        const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
+        if (dx * dx + dy * dy > a_radius * a_radius) return;
+        auto* npc = a->GetNPC();
+        if (!npc || !OfFaction(a, a_faction)) return;
+        ++inside;
+        if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
+        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) return;
+        if (Gone(a) || Calmed(a)) return;
+        out.push_back(a);
+    });
+    if (inside > 0) {
+        const std::string line = "Sweep around " + std::to_string(static_cast<int>(a_x)) + ", " +
+                                 std::to_string(static_cast<int>(a_y)) + ": " + std::to_string(inside) +
+                                 " of the faction there, " + std::to_string(out.size()) + " to kill";
+        static std::string last;
+        if (line != last) Log(line);
+        last = line;
+    }
+    return IdsOf(out);
+}
+
+// Runs on the main thread (bound false).
+std::int32_t AlliesNear(std::monostate, RE::TESFaction* a_faction, RE::TESObjectREFR* a_center, float a_radius) {
+    auto* lists = RE::ProcessLists::GetSingleton();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!a_faction || !a_center || !lists || !player) return 0;
+    const RE::NiPoint3 center = a_center->data.location;
+    std::int32_t n = 0;
+    for (const auto& handle : lists->highActorHandles) {
+        const auto ptr = handle.get();
+        RE::Actor* a = ptr.get();
+        if (!a || a == player || a->IsDead(false)) continue;
+        auto* npc = a->GetNPC();
+        if (!npc || !npc->IsInFaction(a_faction) || a->GetHostileToActor(player)) continue;
+        if (a->data.location.GetDistance(center) <= a_radius) ++n;
+    }
+    static std::int32_t last = -1;
+    if (n != last) {
+        Log("Allies near (" + std::string(RE::TESFullName::GetFullName(*a_faction)) + "): " + std::to_string(n));
+        last = n;
+    }
+    return n;
+}
+
+void SetRecruitment(std::monostate, std::int32_t a_settlements, float a_bonus) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    static std::int32_t lastSettlements = -1;
+    static float lastBonus = -1.0f;
+    if (a_settlements != lastSettlements || a_bonus != lastBonus) {
+        Log("Recruitment: " + std::to_string(a_settlements) + " settlements, bonus " + std::to_string(a_bonus) +
+            ", manpower " + std::to_string(rt.Sim().manpower()));
+        lastSettlements = a_settlements;
+        lastBonus = a_bonus;
+    }
+    rt.Sim().setRecruitment(a_settlements, a_bonus);
+}
+
+// Runs on the main thread (bound false).
+std::int32_t GroupDead(std::monostate, std::vector<RE::Actor*> a_group) {
+    std::int32_t n = 0;
+    for (auto* a : a_group)
+        if (a && a->IsDead(false)) ++n;
+    return n;
+}
+
+// Runs on the main thread (bound false).
+std::int32_t GroupAlive(std::monostate, std::vector<RE::Actor*> a_group) {
+    std::int32_t n = 0;
+    for (auto* a : a_group)
+        if (a && !a->IsDead(false) && !a->IsDisabled()) ++n;
+    return n;
+}
+
+// [x, y, z, outdoors (1: in the Commonwealth worldspace)] of the player; runs on the main thread (bound false).
+std::vector<float> PlayerSpot(std::monostate) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return {0.0f, 0.0f, 0.0f, 0.0f};
+    const auto* cell = player->GetParentCell();
+    const bool outdoors = cell && cell->IsExterior() && cell->worldSpace && cell->worldSpace->GetFormID() == 0x3C;
+    const auto& p = player->data.location;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (rt.Loaded()) rt.Sim().setPlayerSpot({p.x, p.y}, outdoors);
+    }
+    return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f};
+}
+
+}  // namespace
+
+void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
+    if (!a_vm) return;
+#define BIND(name) a_vm->BindNativeMethod(kScript, #name, name, true)
+#define BIND_MAIN(name) a_vm->BindNativeMethod(kScript, #name, name, false)
+    BIND(OrderAssault);
+    BIND(OrderRaid);
+    BIND(SpoilingAttack);
+    BIND(SetDefensePlan);
+    BIND(OrderPlan);
+    BIND(OrderRetreat);
+    BIND(SetPlayerPresent);
+    BIND(SetFieldCommander);
+    BIND(CommanderWounded);
+    BIND(SetOwnedSettlements);
+    BIND(BattleReport);
+    BIND(NearestZone);
+    BIND(AddTroops);
+    BIND(LatestBattle);
+    BIND(SendOrder);
+    BIND(StartMarch);
+    BIND(MarchHoursLeft);
+    BIND(MarchIds);
+    BIND(ConvoyPosition);
+    BIND(ConvoyDestination);
+    BIND(MarchTarget);
+    BIND(MarchKind);
+    BIND(MarchLine);
+    BIND(EventMarch);
+    BIND(ConvoyTroops);
+    BIND(BattleState);
+    BIND(BattlePlanInfo);
+    BIND(BattleNote);
+    BIND(BattleFactionOf);
+    BIND(TakeBattle3D);
+    BIND(ResolveBattle3D);
+    BIND(Battle3DLosses);
+    BIND(GoInNow);
+    BIND(MenKilled);
+    BIND(CheckpointFaction);
+    BIND(PostClearedByPlayer);
+    BIND(ScuttleCheckpoint);
+    BIND(AddEnemyPost);
+    BIND(EnemyFled);
+    BIND(FactionHome);
+    BIND(ConvoyMorale);
+    BIND(FactionStandingOf);
+    BIND(WarTight);
+    BIND(OwnCheckpoints);
+    BIND(BattleSpots);
+    BIND(SetArtilleryShells);
+    BIND(ArtilleryNodeId);
+    BIND(GunsLine);
+    BIND(SetArtilleryBatteries);
+    BIND(DonateCastleShell);
+    BIND(TotalArtilleryShells);
+    BIND(ArsenalShells);
+    BIND(EnemyCastleCovers);
+    BIND(MaxOrderSynths);
+    BIND(SynthTeleportCooldown);
+    BIND(RecordCaptiveKilled);
+    BIND(RecordNerveRoute);
+    BIND(Mercy);
+    BIND(FearOf);
+    BIND(SpyTargets);
+    BIND(BattleIds);
+    BIND(BattleZone);
+    BIND(BattlePlace);
+    BIND(BattleLine);
+    BIND(ZonePosition);
+    BIND(BattlePosition);
+    BIND_MAIN(LocationMarker);
+    BIND(RemoveCheckpoint);
+    BIND(SetZoneModifier);
+    BIND(LairCleared);
+    BIND(LairRespawned);
+    BIND(LairFoundRespawned);
+    BIND(LairEmptied);
+    BIND(VacantRetaken);
+    BIND(ZoneEmptied);
+    BIND(ZoneRetaken);
+    BIND(ZoneClearMethod);
+    BIND(ZoneVacant);
+    BIND(AreaZoneNear);
+    BIND(VacantZones);
+    BIND(VacantLairs);
+    BIND(SetFactionPeaceful);
+    BIND(LairHeld);
+    BIND(HeldZoneNear);
+    BIND(DailyReportText);
+    BIND(RosterReportText);
+    BIND(ArmyNumbers);
+    BIND(LastSalvage);
+    BIND(SendSpy);
+    BIND(SpyChanceNow);
+    BIND(SpyMissionName);
+    BIND(SpyZonesNow);
+    BIND(SetFrontStance);
+    BIND(FrontStanceNow);
+    BIND(SetAutoGarrison);
+    BIND(AutoGarrisonOn);
+    BIND(SetQuartermaster);
+    BIND(QuartermasterOn);
+    BIND(ArsenalNode);
+    BIND(ReliefOnWay);
+    BIND(SoldiersInBattle);
+    BIND(RearCampSites);
+    BIND(Battle3DMax);
+    BIND(ReinforceBattle);
+    BIND(GarrisonPlaces);
+    BIND(GarrisonSectorCount);
+    BIND(SettlementGarrison);
+    BIND(ZoneGarrison);
+    BIND(AssignGarrison);
+    BIND(ZoneCount);
+    BIND(ZoneId);
+    BIND(ZoneLair);
+    BIND(ZoneName);
+    BIND(FindZone);
+    BIND(ZoneUnderAttack);
+    BIND(WithdrawZone);
+    BIND(DefendZone);
+    BIND(ResolveZoneBattle);
+    BIND(SettlementOccupied);
+    BIND(SettlementUnderAttack);
+    BIND(SettlementBattle);
+    BIND(OccupiedCount);
+    BIND(SettlementEnemy);
+    BIND(Occupiers);
+    BIND(SetSettlementDefense);
+    BIND(SetSettlementHappiness);
+    BIND(SettlementUprisingUnderWay);
+    BIND(SettlementUprising);
+    BIND(AssignSettlementGarrison);
+    BIND(AttackSettlement);
+    BIND(WithdrawSettlement);
+    BIND(OrderLiberation);
+    BIND(DamageOccupiers);
+    BIND(PlayerDefendsSettlement);
+    BIND(ResolveSettlementBattle);
+    BIND(DamageAttackers);
+    BIND(SettlementAttackers);
+    BIND_MAIN(MarkOccupied);
+    BIND(LairNeedsSweep);
+    BIND(LairSwept);
+    BIND(RequestSweep);
+    BIND(SweepPendingCount);
+    BIND(SweepZones);
+    BIND(ZoneSwept);
+    BIND(ZoneArea);
+    BIND(ZoneFaction);
+    BIND_MAIN(LocationWithin);
+    BIND_MAIN(SweepTargets);
+    BIND_MAIN(SweepTargetsNear);
+    BIND_MAIN(AlliesNear);
+    BIND(SetRecruitment);
+    BIND_MAIN(GroupDead);
+    BIND_MAIN(GroupAlive);
+    BIND_MAIN(PlayerSpot);
+#undef BIND_MAIN
+#undef BIND
+}
+
+}  // namespace dplc::plugin

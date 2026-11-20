@@ -1,0 +1,291 @@
+Scriptname DPLC:Checkpoints3D Hidden
+{Modular helper extracted from DPLC:Controller.}
+
+Component Function CheckpointComponent(DPLC:Controller ctl, int aiID) global
+    return Game.GetFormFromFile(aiID, "Fallout4.esm") as Component
+EndFunction
+
+int Function PooledCount(DPLC:Controller ctl, string[] asSuppliers, Component akPart) global
+    int total = 0
+    int i = 0
+    while i < asSuppliers.Length
+        ObjectReference bench = DPLC:WorldData.NodeRef(ctl, asSuppliers[i])
+        if bench
+            total += bench.GetComponentCount(akPart)
+        endif
+        i += 1
+    endwhile
+    return total
+EndFunction
+
+string Function CheckpointPayer(DPLC:Controller ctl, string asSite, int aiTier = -1) global
+    int tier = aiTier
+    if tier < 0
+        tier = DPLC:Plugin.SiteTier(asSite)
+    endif
+    int[] parts = DPLC:Plugin.TierComponents(tier)
+    int[] counts = DPLC:Plugin.TierCounts(tier)
+    string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
+    if suppliers.Length == 0 || !DPLC:WorldData.NodeRef(ctl, suppliers[0])
+        return ""
+    endif
+    int k = 0
+    while k < parts.Length
+        Component part = CheckpointComponent(ctl, parts[k])
+        if !part || PooledCount(ctl, suppliers, part) < counts[k]
+            return ""
+        endif
+        k += 1
+    endwhile
+    return suppliers[0]
+EndFunction
+
+Function TakePooled(DPLC:Controller ctl, string[] asSuppliers, Component akPart, int aiCount) global
+    int need = aiCount
+    int i = 0
+    while i < asSuppliers.Length && need > 0
+        ObjectReference bench = DPLC:WorldData.NodeRef(ctl, asSuppliers[i])
+        if bench
+            int take = bench.GetComponentCount(akPart)
+            if take > need
+                take = need
+            endif
+            if take > 0
+                bench.RemoveComponents(akPart, take, true)
+                need -= take
+            endif
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+string Function MaterialsText(DPLC:Controller ctl, int aiTier) global
+    int[] parts = DPLC:Plugin.TierComponents(aiTier)
+    int[] counts = DPLC:Plugin.TierCounts(aiTier)
+    string text = ""
+    int k = 0
+    while k < parts.Length
+        Component part = CheckpointComponent(ctl, parts[k])
+        if k > 0
+            text += ", "
+        endif
+        if part
+            text += part.GetName() + " " + counts[k]
+        endif
+        k += 1
+    endwhile
+    return text
+EndFunction
+
+int Function SendBuildConvoy(DPLC:Controller ctl, string asSite, string asPayer, bool abAutomatic, int aiTier = -1) global
+    int tier = aiTier
+    if tier < 0
+        tier = DPLC:Plugin.SiteTier(asSite)
+    endif
+    ObjectReference bench = DPLC:WorldData.NodeRef(ctl, asPayer)
+    if tier < 0 || !bench || DPLC:Plugin.BuildRefusal(asPayer, asSite) != 0
+        return 0  ; nothing taken yet
+    endif
+    float troops = DPLC:Plugin.TierTroops(tier) as float
+    int[] parts = DPLC:Plugin.TierComponents(tier)
+    int[] scraps = DPLC:Plugin.TierScraps(tier)
+    int[] counts = DPLC:Plugin.TierCounts(tier)
+    string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
+    Form[] items = new Form[0]
+    int k = 0
+    while k < parts.Length
+        TakePooled(ctl, suppliers, CheckpointComponent(ctl, parts[k]), counts[k])
+        items.Add(Game.GetFormFromFile(scraps[k], "Fallout4.esm"))
+        k += 1
+    endwhile
+    float bonus = DPLC:Plugin.RecruitBonus()
+    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, DPLC:WorldData.Me(ctl).GetLevel(), bonus, 0.0)
+    float morale = DPLC:Plugin.EscortMorale(troops, 0.0, 0.0, 0.0, bonus, 0.0)
+    int id = DPLC:Plugin.DispatchBuild(asPayer, asSite, power, morale, items, counts, abAutomatic, tier)
+    if id <= 0
+        k = 0
+        while k < items.Length
+            if items[k]
+                bench.AddItem(items[k], counts[k], true)
+            endif
+            k += 1
+        endwhile
+    endif
+    return id
+EndFunction
+
+Function CheckAutoCheckpoint(DPLC:Controller ctl) global
+    string[] sites = DPLC:Plugin.NextAutoCheckpoints()
+    int i = 0
+    while i < sites.Length
+        string payer = CheckpointPayer(ctl, sites[i])
+        if payer != ""
+            int id = SendBuildConvoy(ctl, sites[i], payer, true)
+            if id > 0
+                Debug.Notification("C.H.A.S.E.: convoy #" + id + " to build at " + DPLC:Plugin.NodeName(sites[i]) + ".")
+                Debug.Notification("Materials from " + DPLC:Plugin.NodeName(payer) + " and nearby.")
+                return
+            endif
+        endif
+        i += 1
+    endwhile
+    if sites.Length > 0
+        DPLC:Plugin.NoteDiagnostic("Auto checkpoint: " + sites.Length + " sites, none paid for by nearby workbenches")
+    endif
+EndFunction
+
+Function CheckCheckpointSet(DPLC:Controller ctl) global
+    Actor player = DPLC:WorldData.Me(ctl)
+    bool outdoors = ctl.PTickOutdoors
+    float[] ranges = DPLC:Plugin.CheckpointSetRanges()
+    if ctl.PSetNode != ""
+        float[] at = DPLC:Plugin.NodePosition(ctl.PSetNode)
+        bool far = !outdoors || at.Length < 3 || DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) > ranges[1]
+        if !far && ctl.PSetFaction != "" && SetSoldiersDead(ctl) && DPLC:Plugin.PostClearedByPlayer(ctl.PSetNode)
+            ClearCheckpointSet(ctl, true)  ; ours now: our set goes up, their dead stay for now
+            return
+        endif
+        if !far && DPLC:Plugin.CheckpointStage(ctl.PSetNode) == ctl.PSetStage && DPLC:Plugin.CheckpointFaction(ctl.PSetNode) == ctl.PSetFaction
+            return
+        endif
+        ClearCheckpointSet(ctl, !far)
+    endif
+    if outdoors
+        string node = DPLC:Plugin.NearestCheckpoint(ctl.PTickX, ctl.PTickY, ranges[0])
+        if node != ""
+            SpawnCheckpointSet(ctl, node)
+        endif
+    endif
+EndFunction
+
+Function MoveCursor(DPLC:Controller ctl, float afX, float afY, float afZ) global
+    ctl.PSetCursor.SetPosition(afX, afY, afZ)
+    ctl.PSetCursor.MoveToNearestNavmeshLocation()
+    float dx = ctl.PSetCursor.GetPositionX() - afX
+    float dy = ctl.PSetCursor.GetPositionY() - afY
+    if dx * dx + dy * dy > 96.0 * 96.0
+        ctl.PSetCursor.SetPosition(afX, afY, ctl.PSetCursor.GetPositionZ())
+    endif
+EndFunction
+
+Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
+    int stage = DPLC:Plugin.CheckpointStage(asNode)
+    if stage == 0
+        return
+    endif
+    ctl.PSetAnchor = DPLC:WorldData.SetMarker(ctl, ctl.PSetAnchor)
+    ctl.PSetCursor = DPLC:WorldData.SetMarker(ctl, ctl.PSetCursor)
+    if !ctl.PSetAnchor || !ctl.PSetCursor
+        return
+    endif
+    int tier = DPLC:Plugin.CheckpointTierAt(asNode)
+    string owner = DPLC:Plugin.CheckpointFaction(asNode)  ; "" ours
+    ; The DLL finds the asphalt and the clear ground from what is loaded around the node.
+    float[] plan = DPLC:Plugin.PlanCheckpointSet(asNode, tier, stage == 1)
+    if plan.Length < 7
+        return
+    endif
+    int[] formIds = DPLC:Plugin.PlanCheckpointSetForms(asNode, tier, stage == 1)
+    float z = plan[2]
+    ctl.PSetAnchor.SetPosition(plan[0], plan[1], z)
+    int pieces = plan[5] as int
+    int spots = plan[6] as int
+    int first = 7 + pieces * 6  ; where the spots start
+    ctl.PSetRefs = new ObjectReference[0]
+    ctl.PSetSoldiers = new Actor[0]
+    int i = 0
+    while i < pieces
+        int p = 7 + i * 6
+        int formId = 0
+        if i < formIds.Length
+            formId = formIds[i]
+        endif
+        Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
+        if base && plan[p] > 0.5
+            MoveCursor(ctl, plan[p + 1], plan[p + 2], z)
+            ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + plan[p + 5])
+            ObjectReference piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
+            if piece
+                piece.SetAngle(0.0, 0.0, plan[p + 3])
+                ctl.PSetRefs.Add(piece)
+                DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " at " + (piece.GetPositionX() as int) + ", " + (piece.GetPositionY() as int) + ", " + (piece.GetPositionZ() as int))
+            endif
+        elseif base
+            DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " left out (no clear ground)")
+        endif
+        i += 1
+    endwhile
+    if stage != 3  ; a mothballed post stands empty
+        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(owner), "Fallout4.esm") as ActorBase
+        int troops = DPLC:Plugin.CheckpointTroopsAt(asNode)
+        int guardSpots = spots - 1  ; the last spot is the Brahmin's
+        if guardSpots < 1
+            guardSpots = 1
+        endif
+        int k = 0
+        while soldier && k < troops && spots > 0
+            int s = k % guardSpots
+            MoveCursor(ctl, plan[first + s * 2], plan[first + s * 2 + 1], z)
+            Actor man = ctl.PSetCursor.PlaceActorAtMe(soldier)
+            if man
+                man.SetAngle(0.0, 0.0, plan[3])
+                ctl.PSetRefs.Add(man)
+                ctl.PSetSoldiers.Add(man)
+            endif
+            k += 1
+        endwhile
+        if stage == 1 && ctl.LvlBrahmin && spots > 0
+            MoveCursor(ctl, plan[first + (spots - 1) * 2], plan[first + (spots - 1) * 2 + 1], z)
+            ctl.PSetRefs.Add(ctl.PSetCursor.PlaceActorAtMe(ctl.LvlBrahmin))
+        endif
+    endif
+    ctl.PSetNode = asNode
+    ctl.PSetStage = stage
+    ctl.PSetFaction = owner
+    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + " (" + owner + "): stage " + stage + ", tier " + tier + ", " + ctl.PSetRefs.Length + " refs, heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
+EndFunction
+
+Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global
+    if ctl.PSetRefs
+        int i = 0
+        while i < ctl.PSetRefs.Length
+            Actor body = ctl.PSetRefs[i] as Actor
+            if abKeepDead && body && body.IsDead()
+                ctl.PSetCorpses.Add(body)
+            elseif ctl.PSetRefs[i]
+                ctl.PSetRefs[i].Disable()
+                ctl.PSetRefs[i].Delete()
+            endif
+            i += 1
+        endwhile
+    endif
+    if !abKeepDead && ctl.PSetCorpses
+        int k = 0
+        while k < ctl.PSetCorpses.Length
+            if ctl.PSetCorpses[k]
+                ctl.PSetCorpses[k].Delete()  ; gone once the player has left
+            endif
+            k += 1
+        endwhile
+        ctl.PSetCorpses = new Actor[0]
+    endif
+    ctl.PSetRefs = new ObjectReference[0]
+    ctl.PSetSoldiers = new Actor[0]
+    ctl.PSetNode = ""
+    ctl.PSetStage = 0
+    ctl.PSetFaction = ""
+EndFunction
+
+bool Function SetSoldiersDead(DPLC:Controller ctl) global
+    if !ctl.PSetSoldiers || ctl.PSetSoldiers.Length == 0
+        return false
+    endif
+    int i = 0
+    while i < ctl.PSetSoldiers.Length
+        if ctl.PSetSoldiers[i] && !ctl.PSetSoldiers[i].IsDead()
+            return false
+        endif
+        i += 1
+    endwhile
+    return true
+EndFunction

@@ -65,6 +65,7 @@ struct PlannedPiece {
     bool placed = false;
     Vec2 pos;
     double heading = 0.0;
+    double z = 0.0;
 };
 
 struct SetPlan {

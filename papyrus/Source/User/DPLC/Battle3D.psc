@@ -1,0 +1,1084 @@
+Scriptname DPLC:Battle3D Hidden
+{Modular helper extracted from DPLC:Controller.}
+
+bool Function KindIn3D(DPLC:Controller ctl, int aiKind) global
+    return aiKind == 1 || aiKind == 2 || aiKind == ctl.BATTLE_POST_ASSAULT || aiKind == ctl.BATTLE_DIVERSION
+EndFunction
+
+Function CheckLyingLow(DPLC:Controller ctl) global
+    if ctl.PBattle3DId != 0
+        return
+    endif
+    if ctl.PLyingLowBattle != 0
+        float[] s = DPLC:Plugin.BattleState(ctl.PLyingLowBattle)
+        if s.Length < 7
+            ; settled (the player cleared it: they hold it now, the held camp shows them)
+            int k = 0
+            while ctl.PLyingLowMen && k < ctl.PLyingLowMen.Length
+                if ctl.PLyingLowMen[k] && !ctl.PLyingLowMen[k].IsDead()
+                    ctl.PLyingLowMen[k].SetValue(Game.GetAggressionAV(), 1.0)
+                    ctl.PLyingLowMen[k].EvaluatePackage()  ; back to their own package: they stand up
+                    Linger(ctl, ctl.PLyingLowMen[k])  ; gone once out of his sight
+                endif
+                k += 1
+            endwhile
+            ctl.PLyingLowMen = new Actor[0]
+            ctl.PLyingLowBattle = 0
+        elseif s[6] < 0.5
+            HandOverLyingLow(ctl)  ; dark: they go in
+        elseif !ctl.PTickOutdoors || DPLC:WorldData.PlayerDist(ctl, ctl.PLyingLowX, ctl.PLyingLowY) > ctl.LIE_LOW_HIDE
+            HideLyingLow(ctl)
+        elseif DPLC:WorldData.PlayerDist(ctl, ctl.PLyingLowX, ctl.PLyingLowY) <= ctl.LIE_LOW_GO_IN && DPLC:WorldData.Me(ctl).IsInCombat() && DPLC:Plugin.GoInNow(ctl.PLyingLowBattle)
+            Debug.Notification("The General went in. We follow!")
+            HandOverLyingLow(ctl)
+        endif
+        return
+    endif
+    if !ctl.PTickOutdoors
+        return
+    endif
+    int[] ids = DPLC:Plugin.BattleIds()
+    int i = 0
+    while i < ids.Length
+        float[] s = DPLC:Plugin.BattleState(ids[i])
+        if s.Length >= 7 && s[6] > 0.5 && KindIn3D(ctl, s[2] as int) && DPLC:WorldData.PlayerDist(ctl, s[0], s[1]) <= ctl.LIE_LOW_SHOW
+            ShowLyingLow(ctl, ids[i], s)
+            return
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ShowLyingLow(DPLC:Controller ctl, int aiBattle, float[] afState) global
+    ctl.PLyingLowAnchor = DPLC:WorldData.SetMarker(ctl, ctl.PLyingLowAnchor)
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    if !ctl.PLyingLowAnchor || !soldier
+        return
+    endif
+    ctl.PLyingLowBattle = aiBattle
+    ctl.PLyingLowX = afState[0]
+    ctl.PLyingLowY = afState[1]
+    float side = DPLC:DistantFX.HeadingOf(ctl, ctl.PTickX - ctl.PLyingLowX, ctl.PTickY - ctl.PLyingLowY)  ; on the player's side
+    ctl.PLyingLowAnchor.SetPosition(ctl.PLyingLowX + ctl.LIE_LOW_DIST * Math.Sin(side), ctl.PLyingLowY + ctl.LIE_LOW_DIST * Math.Cos(side), ctl.PTickZ)
+    ctl.PLyingLowAnchor.MoveToNearestNavmeshLocation()
+    int cap = DPLC:Plugin.Battle3DMax()
+    if cap < 4
+        cap = ctl.BATTLE3D_MAX
+    endif
+    int count = Math.Ceiling(afState[3])
+    if count > cap
+        count = cap
+    endif
+    ctl.PLyingLowMen = new Actor[0]
+    ActorValue temper = Game.GetAggressionAV()
+    int k = 0
+    while k < count
+        Actor man = ctl.PLyingLowAnchor.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(ctl.PLyingLowAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
+            man.MoveToNearestNavmeshLocation()
+            man.SetValue(temper, 0.0)  ; they keep quiet; StartFighting makes them aggressive again
+            man.StartSneaking()
+            ctl.PLyingLowMen.Add(man)
+        endif
+        k += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Night raid lying low: battle " + aiBattle + ", " + ctl.PLyingLowMen.Length + " men")
+EndFunction
+
+Function HandOverLyingLow(DPLC:Controller ctl) global
+    if !ctl.PHandOver
+        ctl.PHandOver = new Actor[0]
+    endif
+    int k = 0
+    while ctl.PLyingLowMen && k < ctl.PLyingLowMen.Length
+        if ctl.PLyingLowMen[k] && !ctl.PLyingLowMen[k].IsDead()
+            ctl.PHandOver.Add(ctl.PLyingLowMen[k])
+        endif
+        k += 1
+    endwhile
+    ctl.PLyingLowMen = new Actor[0]
+    ctl.PLyingLowBattle = 0
+EndFunction
+
+Function HideLyingLow(DPLC:Controller ctl) global
+    int k = 0
+    while ctl.PLyingLowMen && k < ctl.PLyingLowMen.Length
+        if ctl.PLyingLowMen[k]
+            ctl.PLyingLowMen[k].Disable()
+            ctl.PLyingLowMen[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PLyingLowMen = new Actor[0]
+    ctl.PLyingLowBattle = 0
+EndFunction
+
+Function CheckBattle3D(DPLC:Controller ctl) global
+    Actor player = DPLC:WorldData.Me(ctl)
+    bool outdoors = ctl.PTickOutdoors
+    CheckLingering(ctl, player)
+    DPLC:MoraleAndCrowd.TidyFleeCrowd(ctl)
+    KeepWithdrawing(ctl)
+    if ctl.PBattle3DId == 0
+        ClearDead3D(ctl, player)
+        DPLC:MoraleAndCrowd.CheckCaptives(ctl, player)
+        if outdoors
+            int[] ids = DPLC:Plugin.BattleIds()
+            int i = 0
+            while i < ids.Length
+                float[] s = DPLC:Plugin.BattleState(ids[i])
+                ; s[6]: a night raid lying low until dark (seen 2026-11-13: ordered at night,
+                ; the army arrived after dawn and went in by day)
+                if ids[i] != ctl.PBattle3DLeft && s.Length >= 7 && s[6] < 0.5 && KindIn3D(ctl, s[2] as int) && DPLC:WorldData.PlayerDist(ctl, s[0], s[1]) <= ctl.BATTLE3D_TAKE
+                    StartBattle3D(ctl, ids[i], s, player)
+                    return
+                endif
+                i += 1
+            endwhile
+        endif
+        ; A column that arrived with no 3D battle to join: into the liberation fight if one
+        ; is on, else it stays until it is out of sight.
+        int h = 0
+        while ctl.PHandOver && h < ctl.PHandOver.Length
+            if ctl.POccupiedNode != "" && ctl.POccupierActors.Length > 0 && ctl.PHandOver[h] && !ctl.PHandOver[h].IsDead()
+                if !ctl.POccupyAllies
+                    ctl.POccupyAllies = new Actor[0]
+                endif
+                ctl.POccupyAllies.Add(ctl.PHandOver[h])
+            else
+                Linger(ctl, ctl.PHandOver[h])
+            endif
+            h += 1
+        endwhile
+        if ctl.POccupiedNode != "" && ctl.POccupyAllies && ctl.POccupyAllies.Length > 0
+            StartFighting(ctl, ctl.POccupyAllies, ctl.POccupierActors)
+        endif
+        ctl.PHandOver = new Actor[0]
+        return
+    endif
+    float[] now3D = DPLC:Plugin.BattleState(ctl.PBattle3DId)
+    if now3D.Length < 6
+        EndBattle3D(ctl)  ; settled meanwhile (a retreat order, the sim)
+        return
+    endif
+    if RunPlan3D(ctl, player)
+        return  ; the plan settled it (hit and run pulled out)
+    endif
+    ; Seen in game 2026-11-11 (encircle at the USS Riptide): men set down on the far
+    ; side stood still, their enemy out of sight across the water. Every few ticks
+    ; those not fighting walk in on the target (not while a plan holds them back).
+    ctl.PCloseInTicks += 1
+    if ctl.PCloseInTicks >= 3
+        ctl.PCloseInTicks = 0
+        bool closing = ctl.PBattle3DPlan == ctl.PLAN_ENCIRCLE || ctl.PBattle3DPlan == ctl.PLAN_FRONTAL
+        closing = closing || ((ctl.PBattle3DPlan == ctl.PLAN_FLANK || ctl.PBattle3DPlan == ctl.PLAN_BARRAGE) && ctl.PBattle3DPhase >= 1)
+        if closing && !ctl.POur3DBroken
+            CloseIn(ctl, ctl.POur3D)
+        endif
+    endif
+    ; Morale on both sides. Encircled, they cannot run (unless they saw it coming).
+    bool trapped = ctl.PBattle3DPlan == ctl.PLAN_ENCIRCLE && !ctl.PBattle3DReady
+    if !ctl.PEnemy3DBroken && !trapped && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, ctl.PEnemy3D, ctl.PBattle3DFaction, ctl.PBattle3DFaction == "gunners")
+        ctl.PEnemy3DBroken = true
+        DPLC:MoraleAndCrowd.TakeCaptives(ctl, false, false)  ; those close by give up, the rest run
+        bool orderly = ctl.PBattle3DFaction == "gunners" && !GunnersRout(ctl)
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.PEnemy3D, ctl.FLEE_ENEMY3D, ctl.PBattle3DMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PBattle3DMarker, ctl.PBattle3DFaction), orderly)
+        if ctl.PBattle3DFaction == "gunners" && !orderly
+            Debug.Notification("The Gunners' line falls apart. They scatter!")
+        else
+            DPLC:MoraleAndCrowd.AnnounceBreak(ctl, ctl.PBattle3DFaction, ctl.PBattle3DFaction == "gunners" && ctl.PEnemy3D[0] && ctl.PEnemy3D[0].IsDead())
+        endif
+    endif
+    if !ctl.POur3DBroken && ctl.POur3D.Length > 0 && DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.POur3D) * 2 >= ctl.POur3D.Length && now3D[5] < ctl.ESCORT_BREAK_MORALE
+        ctl.POur3DBroken = true
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.POur3D, ctl.FLEE_OURS3D, ctl.PBattle3DMarker, ctl.PBattle3DOurSide)
+        Debug.Notification("Our men break and run!")
+    endif
+    float oursLost = 0.0
+    float enemyLost = 0.0
+    if ctl.POur3D.Length > 0
+        oursLost = ctl.PBattle3DOurs * (DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.POur3D) as float / ctl.POur3D.Length as float)
+    endif
+    if ctl.PEnemy3D.Length > 0
+        enemyLost = ctl.PBattle3DEnemy * (DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PEnemy3D) as float / ctl.PEnemy3D.Length as float)
+    endif
+    ShowLosses3D(ctl, oursLost, enemyLost)
+    oursLost -= ctl.PBattle3DOursShown  ; the result reports only what is not yet shown
+    enemyLost -= ctl.PBattle3DEnemyShown
+    int theirs = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PEnemy3D, ctl.PBattle3DMarker, ctl.PEnemy3DBroken, ctl.FLEE_ENEMY3D)
+    int ours = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.POur3D, ctl.PBattle3DMarker, ctl.POur3DBroken, ctl.FLEE_OURS3D) + (ctl.PReserve3D.Length - DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PReserve3D))
+    if theirs == 0
+        DPLC:MoraleAndCrowd.TakeCaptives(ctl, true, true)  ; won: the living near it give up, the game's own too
+        if ctl.PEnemy3DBroken
+            DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PEnemy3D, ctl.PBattle3DMarker, ctl.PBattle3DFaction)
+        endif
+        DPLC:Plugin.ResolveBattle3D(ctl.PBattle3DId, oursLost, ctl.PBattle3DEnemy, 1)
+        EndBattle3D(ctl)
+    elseif ours == 0
+        int result = 2
+        if ctl.POur3DBroken
+            result = 3
+        endif
+        DPLC:Plugin.ResolveBattle3D(ctl.PBattle3DId, oursLost, enemyLost, result)
+        EndBattle3D(ctl)
+    elseif player.GetDistance(ctl.PBattle3DMarker) > ctl.BATTLE3D_LEAVE || !outdoors
+        DPLC:Plugin.ResolveBattle3D(ctl.PBattle3DId, oursLost, enemyLost, 0)  ; he left: the rounds go on
+        Debug.Notification("You left battle #" + ctl.PBattle3DId + ". The men fight on without you.")
+        EndBattle3D(ctl)
+    endif
+EndFunction
+
+Function ShowLosses3D(DPLC:Controller ctl, float afOursLost, float afEnemyLost) global
+    float ours = afOursLost - ctl.PBattle3DOursShown
+    float theirs = afEnemyLost - ctl.PBattle3DEnemyShown
+    if ours < 0.01 && theirs < 0.01
+        return
+    endif
+    if ours < 0.0
+        ours = 0.0
+    endif
+    if theirs < 0.0
+        theirs = 0.0
+    endif
+    if DPLC:Plugin.Battle3DLosses(ctl.PBattle3DId, ours, theirs)
+        ctl.PBattle3DOursShown += ours
+        ctl.PBattle3DEnemyShown += theirs
+    endif
+EndFunction
+
+bool Function GunnersRout(DPLC:Controller ctl) global
+    float theirs = 0.0
+    float ours = 0.0
+    if ctl.PEnemy3D.Length > 0
+        theirs = DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PEnemy3D) as float / ctl.PEnemy3D.Length as float
+    endif
+    if ctl.POur3D.Length > 0
+        ours = DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.POur3D) as float / ctl.POur3D.Length as float
+    endif
+    float chance = 0.1 + 0.8 * (theirs - ours)
+    if ctl.PEnemy3D.Length > 0 && ctl.PEnemy3D[0] && ctl.PEnemy3D[0].IsDead()
+        chance += 0.2  ; the leader is down
+    endif
+    if !ctl.PBattle3DReady && (ctl.PBattle3DPlan == ctl.PLAN_FLANK || ctl.PBattle3DPlan == ctl.PLAN_AMBUSH || ctl.PBattle3DPlan == ctl.PLAN_NIGHT || ctl.PBattle3DPlan == ctl.PLAN_ENCIRCLE)
+        chance += 0.15
+    endif
+    if chance > 0.75
+        chance = 0.75
+    elseif chance < 0.05
+        chance = 0.05
+    endif
+    return Utility.RandomFloat(0.0, 1.0) < chance
+EndFunction
+
+string Function SendBattlePlan(DPLC:Controller ctl, int aiBattle, int aiPlan) global
+    if aiBattle <= 0 || !DPLC:Plugin.OrderPlan(aiBattle, aiPlan)
+        return ""
+    endif
+    if aiBattle == ctl.PBattle3DId
+        Plan3DNow(ctl, aiPlan)
+        return "New plan: " + DPLC:Plugin.PlanName(aiPlan) + ". The men change at once."
+    endif
+    return "New plan sent by radio: " + DPLC:Plugin.PlanName(aiPlan) + "."
+EndFunction
+
+string Function SendRetreat(DPLC:Controller ctl, int aiBattle) global
+    if aiBattle <= 0 || !DPLC:Plugin.OrderRetreat(aiBattle)
+        return ""
+    endif
+    if aiBattle == ctl.PBattle3DId
+        Retreat3DNow(ctl)
+        return "Retreat! The men fall back."
+    endif
+    return "Retreat ordered by radio."
+EndFunction
+
+string Function SendReinforcements(DPLC:Controller ctl, int aiBattle) global
+    float went = 0.0
+    if aiBattle > 0
+        went = DPLC:Plugin.ReinforceBattle(aiBattle, 5.0)
+    endif
+    if went <= 0.0
+        return "No reinforcements: the reserve is empty, or this battle takes none."
+    endif
+    if aiBattle == ctl.PBattle3DId
+        Reinforce3DNow(ctl, went)
+        return (went as int) + " more Minutemen join the fight."
+    endif
+    return (went as int) + " more Minutemen join the battle."
+EndFunction
+
+Function Plan3DNow(DPLC:Controller ctl, int aiPlan) global
+    ctl.PBattle3DPlan = aiPlan
+    if ctl.PBattle3DPlan == ctl.PLAN_NIGHT && !IsNight(ctl)
+        ctl.PBattle3DPlan = ctl.PLAN_FRONTAL
+    endif
+    ctl.PBattle3DPhase = 0
+    ctl.PBattle3DStartTime = Utility.GetCurrentRealTime()
+    AddAll(ctl, ctl.POur3D, ctl.PReserve3D)
+    ctl.PReserve3D = new Actor[0]
+    if ctl.PBattle3DPlan != ctl.PLAN_SIEGE && ctl.PBattle3DPlan != ctl.PLAN_AMBUSH
+        StartFighting(ctl, ctl.POur3D, ctl.PEnemy3D)
+    endif
+    Debug.Notification("Battle #" + ctl.PBattle3DId + ": new plan, " + DPLC:Plugin.PlanName(aiPlan) + ".")
+EndFunction
+
+Function Retreat3DNow(DPLC:Controller ctl) global
+    if ctl.PBattle3DId == 0
+        return
+    endif
+    AddAll(ctl, ctl.POur3D, ctl.PReserve3D)
+    ctl.PReserve3D = new Actor[0]
+    float oursLost = 0.0
+    float enemyLost = 0.0
+    if ctl.POur3D.Length > 0
+        oursLost = ctl.PBattle3DOurs * (DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.POur3D) as float / ctl.POur3D.Length as float)
+    endif
+    if ctl.PEnemy3D.Length > 0
+        enemyLost = ctl.PBattle3DEnemy * (DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PEnemy3D) as float / ctl.PEnemy3D.Length as float)
+    endif
+    Withdraw(ctl, ctl.POur3D, ctl.PBattle3DOurSide, ctl.RETREAT_DISTANCE)
+    DPLC:Plugin.NoteDiagnostic("Battle #" + ctl.PBattle3DId + " 3D: retreat, " + ctl.PWithdrawing.Length + " men fall back (package: " + (DPLC:MoraleAndCrowd.FleeCrowd(ctl) != None) + ")")
+    Debug.Notification("Battle #" + ctl.PBattle3DId + ": our men fall back.")
+    ; Seen in game 2026-11-14: right after the retreat the same battle was taken into
+    ; 3D again (the player still there), with fresh men who did not run and the plan's
+    ; opening line again. A battle we pulled out of is not taken again.
+    ctl.PBattle3DLeft = ctl.PBattle3DId
+    DPLC:Plugin.ResolveBattle3D(ctl.PBattle3DId, oursLost - ctl.PBattle3DOursShown, enemyLost - ctl.PBattle3DEnemyShown, 0)
+    EndBattle3D(ctl)
+EndFunction
+
+Function Reinforce3DNow(DPLC:Controller ctl, float afMen) global
+    int cap = DPLC:Plugin.Battle3DMax()
+    if cap < 4
+        cap = ctl.BATTLE3D_MAX
+    endif
+    int alive = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.POur3D, ctl.PBattle3DMarker, ctl.POur3DBroken, ctl.FLEE_OURS3D)
+    int n = Math.Ceiling(afMen)
+    if alive + n > cap
+        n = cap - alive
+    endif
+    ctl.PBattle3DOurs += afMen
+    if n > 0
+        Actor[] fresh = SpawnOurs(ctl, n, ctl.PBattle3DOurSide, 25.0, 1800.0, 2500.0)
+        AddAll(ctl, ctl.POur3D, fresh)
+        StartFighting(ctl, fresh, ctl.PEnemy3D)
+        Debug.Notification("Battle #" + ctl.PBattle3DId + ": " + n + " more Minutemen come in.")
+    endif
+EndFunction
+
+Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor akPlayer) global
+    ctl.PBattle3DMarker = DPLC:WorldData.SetMarker(ctl, ctl.PBattle3DMarker)
+    if !ctl.PBattle3DMarker || !DPLC:Plugin.TakeBattle3D(aiBattle)
+        return
+    endif
+    ctl.PBattle3DOursShown = 0.0
+    ctl.PBattle3DEnemyShown = 0.0
+    ctl.PBattle3DMarker.SetPosition(afState[0], afState[1], ctl.PTickZ)
+    ctl.PBattle3DMarker.MoveToNearestNavmeshLocation()
+    ctl.PBattle3DId = aiBattle
+    ctl.PBattle3DFaction = DPLC:Plugin.BattleFactionOf(aiBattle)
+    ctl.PBattle3DOurs = afState[3]
+    ctl.PBattle3DEnemy = afState[4]
+    ctl.POur3DBroken = false
+    ctl.PEnemy3DBroken = false
+    int cap = DPLC:Plugin.Battle3DMax()  ; balance.json battle3DMax (as big as the PC takes)
+    if cap < 4
+        cap = ctl.BATTLE3D_MAX
+    endif
+    int ourCount = Math.Ceiling(ctl.PBattle3DOurs)
+    int theirCount = Math.Ceiling(ctl.PBattle3DEnemy)
+    if ourCount > cap
+        ourCount = cap
+    endif
+    ; Seen 2026-11-15 at Faneuil Hall: the game's own mutants there fought too, on top of
+    ; the ones spawned for the battle. Those already there count: only the rest come.
+    Faction home = Game.GetFormFromFile(DPLC:SettlementWar.FactionFormOf(ctl, ctl.PBattle3DFaction), "Fallout4.esm") as Faction
+    int already = 0
+    if home
+        Actor[] there = DPLC:SettlementWar.ActorsOf(ctl, DPLC:Plugin.SweepTargetsNear(afState[0], afState[1], 3000.0, home))
+        int t = 0
+        while t < there.Length
+            if there[t] && !there[t].IsDead()
+                already += 1
+            endif
+            t += 1
+        endwhile
+    endif
+    theirCount -= already
+    if theirCount > cap + 1
+        theirCount = cap + 1
+    elseif theirCount < 2
+        theirCount = 2
+    endif
+    if already > 0
+        DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: " + already + " of theirs already there, " + theirCount + " come")
+    endif
+    ; The plan, and whether this enemy has learned to meet it.
+    float[] info = DPLC:Plugin.BattlePlanInfo(aiBattle)
+    ctl.PBattle3DPlan = ctl.PLAN_FRONTAL
+    ctl.PBattle3DReady = false
+    if info.Length >= 5
+        ctl.PBattle3DPlan = info[0] as int
+        ctl.PBattle3DReady = info[2] > 0.5 || Utility.RandomFloat(0.0, 1.0) < info[4]
+    endif
+    if ctl.PBattle3DPlan == ctl.PLAN_NIGHT && !IsNight(ctl)
+        ctl.PBattle3DPlan = ctl.PLAN_FRONTAL  ; no dark to hide in
+    endif
+    DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: plan " + DPLC:Plugin.PlanName(ctl.PBattle3DPlan) + ", they were ready: " + ctl.PBattle3DReady)
+    ctl.PBattle3DPhase = 0
+    ctl.PBattle3DStartTime = Utility.GetCurrentRealTime()
+    ctl.PBattle3DLastSally = ctl.PBattle3DStartTime
+    ctl.PReserve3D = new Actor[0]
+    ClearFallBackGoals(ctl)
+    float fromPlayer = DPLC:DistantFX.HeadingOf(ctl, ctl.PTickX - afState[0], ctl.PTickY - afState[1])
+    ctl.PBattle3DOurSide = fromPlayer
+    float flankSide = fromPlayer + 90.0
+    if Utility.RandomInt(0, 1) == 1
+        flankSide = fromPlayer - 90.0
+    endif
+
+    ; Theirs at the target; a ready enemy facing a flank keeps a guard on that side.
+    if ctl.PBattle3DPlan == ctl.PLAN_FLANK && ctl.PBattle3DReady && theirCount >= 3
+        int guard = theirCount / 3
+        ctl.PEnemy3D = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PBattle3DMarker, ctl.PBattle3DFaction, theirCount - guard, 360.0, 300.0, 1200.0, None)
+        Actor[] side = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PBattle3DMarker, ctl.PBattle3DFaction, guard, flankSide, 1200.0, 1800.0, None, theirCount - guard)
+        int g = 0
+        while g < side.Length
+            ctl.PEnemy3D.Add(side[g])
+            g += 1
+        endwhile
+    else
+        ctl.PEnemy3D = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PBattle3DMarker, ctl.PBattle3DFaction, theirCount, 360.0, 300.0, 1200.0, None)
+    endif
+
+    ; Ours: the column the player saw marching in joins the main group first (no swap
+    ; in front of him); the rest are placed by the plan.
+    ctl.POur3D = new Actor[0]
+    int k = 0
+    while ctl.PHandOver && k < ctl.PHandOver.Length
+        Actor walker = ctl.PHandOver[k]
+        if walker && !walker.IsDead() && ctl.POur3D.Length < ourCount
+            ctl.POur3D.Add(walker)
+        elseif walker
+            Linger(ctl, walker)
+        endif
+        k += 1
+    endwhile
+    ctl.PHandOver = new Actor[0]
+    int held = 0
+    if ctl.PBattle3DPlan == ctl.PLAN_FLANK || ctl.PBattle3DPlan == ctl.PLAN_FEINT
+        held = ourCount / 2
+    endif
+    int front = ourCount - held - ctl.POur3D.Length
+    if ctl.PBattle3DPlan == ctl.PLAN_ENCIRCLE
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, 0.0, 180.0, 1800.0, 2400.0))
+    elseif ctl.PBattle3DPlan == ctl.PLAN_SIEGE
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, 0.0, 180.0, 3000.0, 3600.0))
+    elseif ctl.PBattle3DPlan == ctl.PLAN_AMBUSH
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, fromPlayer, 40.0, 900.0, 1400.0))
+    elseif ctl.PBattle3DPlan == ctl.PLAN_NIGHT
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, fromPlayer, 30.0, 1200.0, 1600.0))
+    else
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, fromPlayer, 25.0, 1800.0, 2500.0))
+    endif
+    if ctl.PBattle3DPlan == ctl.PLAN_FLANK
+        ctl.PReserve3D = SpawnOurs(ctl, held, flankSide, 20.0, 2200.0, 2800.0)
+    elseif ctl.PBattle3DPlan == ctl.PLAN_FEINT
+        ctl.PReserve3D = SpawnOurs(ctl, held, fromPlayer, 20.0, 2800.0, 3300.0)
+    endif
+
+    ; Who opens fire.
+    bool enemyAware = true
+    bool oursAttack = true
+    if ctl.PBattle3DPlan == ctl.PLAN_AMBUSH
+        enemyAware = ctl.PBattle3DReady  ; read: they go for our hidden men at once
+        oursAttack = ctl.PBattle3DReady
+    elseif ctl.PBattle3DPlan == ctl.PLAN_NIGHT
+        enemyAware = ctl.PBattle3DReady  ; an alert camp
+    elseif ctl.PBattle3DPlan == ctl.PLAN_SIEGE
+        enemyAware = false
+        oursAttack = false
+    elseif ctl.PBattle3DPlan == ctl.PLAN_BARRAGE
+        ; The guns first (the sim only keeps Barrage when guns are in range): our men
+        ; wait while the shells fall, then go in (RunPlan3D).
+        oursAttack = false
+        ctl.PBattle3DShells = 2 + (info[3] as int)
+        if ctl.PBattle3DShells > 6
+            ctl.PBattle3DShells = 6
+        endif
+    endif
+    if oursAttack
+        StartFighting(ctl, ctl.POur3D, ctl.PEnemy3D)
+    endif
+    if enemyAware
+        StartFighting(ctl, ctl.PEnemy3D, ctl.POur3D)
+    endif
+    Debug.Notification("Battle #" + aiBattle + ": " + PlanOpening(ctl, ctl.PBattle3DPlan, ctl.PBattle3DReady, flankSide))
+EndFunction
+
+string Function PlanOpening(DPLC:Controller ctl, int aiPlan, bool abReady, float afFlankSide) global
+    if aiPlan == ctl.PLAN_FLANK
+        if abReady
+            return "they guard their flank. The flank group goes in anyway."
+        endif
+        return "hold their eyes. The flank group comes in from the " + CompassWord(ctl, afFlankSide) + "."
+    elseif aiPlan == ctl.PLAN_ENCIRCLE
+        return "the ring is closed. None of them leaves."
+    elseif aiPlan == ctl.PLAN_AMBUSH
+        if abReady
+            return "they saw the ambush. They come for our men!"
+        endif
+        return "our men lie in wait. Hold fire until they spring it."
+    elseif aiPlan == ctl.PLAN_HITRUN
+        return "strike hard. We pull out in a minute."
+    elseif aiPlan == ctl.PLAN_FEINT
+        return "the first line falls back soon. Draw them in."
+    elseif aiPlan == ctl.PLAN_NIGHT
+        if abReady
+            return "their camp is awake. No surprise tonight."
+        endif
+        return "they have not seen us. First shot is ours."
+    elseif aiPlan == ctl.PLAN_SIEGE
+        return "our lines hold around them. Watch for a breakout."
+    elseif aiPlan == ctl.PLAN_BARRAGE
+        return "the guns fire first. Keep clear of the target!"
+    endif
+    return "you are here. Lead them!"
+EndFunction
+
+string Function CompassWord(DPLC:Controller ctl, float afHeading) global
+    string[] words = new string[8]
+    words[0] = "north"
+    words[1] = "north-east"
+    words[2] = "east"
+    words[3] = "south-east"
+    words[4] = "south"
+    words[5] = "south-west"
+    words[6] = "west"
+    words[7] = "north-west"
+    float h = afHeading
+    while h < 0.0
+        h += 360.0
+    endwhile
+    while h >= 360.0
+        h -= 360.0
+    endwhile
+    return words[(((h + 22.5) / 45.0) as int) % 8]
+EndFunction
+
+bool Function IsNight(DPLC:Controller ctl, float afHoursAhead = 0.0) global
+    float day = Utility.GetCurrentGameTime() + afHoursAhead / 24.0
+    float hour = (day - Math.Floor(day)) * 24.0
+    return hour >= 20.0 || hour < 6.0
+EndFunction
+
+Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float afSpread, float afMin, float afMax) global
+    Actor[] out = new Actor[0]
+    Actor[] anchors = new Actor[0]
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    float cx = ctl.PBattle3DMarker.GetPositionX()
+    float cy = ctl.PBattle3DMarker.GetPositionY()
+    bool allRound = afSpread >= 180.0
+    int maxTries = 3
+    if allRound
+        maxTries = 2
+    endif
+    int k = 0
+    while soldier && k < aiCount
+        Actor man = ctl.PBattle3DMarker.PlaceActorAtMe(soldier)
+        if !man
+            return out
+        endif
+        if !allRound && anchors.Length >= ctl.SPAWN_CAREFUL
+            ; next to one of the men already standing well
+            Actor beside = anchors[Utility.RandomInt(0, anchors.Length - 1)]
+            man.MoveTo(beside, Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
+            man.MoveToNearestNavmeshLocation()
+        else
+            ; Seen in game 2026-11-11 (encircle at the USS Riptide, a wreck in the water):
+            ; the nearest navmesh to a spot over water was either far off or on the
+            ; enemy's deck. A spot that lands too close or too far is tried again
+            ; elsewhere; the last try is on the player's side (he came over land).
+            int tries = 0
+            bool good = false
+            while !good && tries < maxTries
+                float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
+                if allRound && tries == 0  ; evenly spaced (seen 2026-11-12 at Mass Bay with gaps)
+                    angle = afSide + k * (360.0 / aiCount) + Utility.RandomFloat(-10.0, 10.0)
+                endif
+                if tries == maxTries - 1 && tries > 0
+                    angle = ctl.PBattle3DOurSide + Utility.RandomFloat(-25.0, 25.0)
+                endif
+                float dist = Utility.RandomFloat(afMin, afMax)
+                man.MoveTo(ctl.PBattle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+                man.MoveToNearestNavmeshLocation()
+                float d = DPLC:WorldData.FlatDistance(ctl, man, cx, cy)
+                good = d >= afMin * 0.6 && d <= afMax * 1.4
+                tries += 1
+            endwhile
+            if good
+                anchors.Add(man)
+            elseif anchors.Length > 0
+                man.MoveTo(anchors[0], Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
+                man.MoveToNearestNavmeshLocation()
+            else
+                man.MoveTo(DPLC:WorldData.Me(ctl), Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
+                man.MoveToNearestNavmeshLocation()
+            endif
+        endif
+        out.Add(man)
+        k += 1
+    endwhile
+    return out
+EndFunction
+
+Function AddAll(DPLC:Controller ctl, Actor[] akInto, Actor[] akFrom) global
+    int k = 0
+    while k < akFrom.Length
+        akInto.Add(akFrom[k])
+        k += 1
+    endwhile
+EndFunction
+
+Function CloseIn(DPLC:Controller ctl, Actor[] akGroup) global
+    if !ctl.PBattle3DMarker
+        return
+    endif
+    Var[] args = new Var[2]
+    args[0] = ctl.PBattle3DMarker
+    args[1] = 1.0
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !a.IsDead() && !a.IsInCombat() && a.GetDistance(ctl.PBattle3DMarker) > 1000.0
+            a.CallFunctionNoWait("PathToReference", args)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function StartFighting(DPLC:Controller ctl, Actor[] akWho, Actor[] akAgainst) global
+    if akAgainst.Length == 0
+        return
+    endif
+    ActorValue temper = Game.GetAggressionAV()
+    int k = 0
+    while k < akWho.Length
+        Actor a = akWho[k]
+        if a && !a.IsDead()
+            DPLC:MoraleAndCrowd.StopRunning(ctl, a)
+            if a.GetValue(temper) < 1.0
+                a.SetValue(temper, 1.0)  ; back from a feigned or ordered fall-back
+                if a.GetValue(Game.GetConfidenceAV()) < 1.0
+                    a.SetValue(Game.GetConfidenceAV(), 3.0)  ; brave again
+                endif
+            endif
+            Actor foe = akAgainst[k % akAgainst.Length]
+            if foe && !foe.IsDead()
+                a.StartCombat(foe)
+            endif
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+bool Function RunPlan3D(DPLC:Controller ctl, Actor akPlayer) global
+    float since = Utility.GetCurrentRealTime() - ctl.PBattle3DStartTime
+    if since < 0.0
+        since = 1000.0
+    endif
+    ; Seen 2026-11-13 (Back Street Apparel): three raiders all died between two ticks
+    ; (5 s), so the pull-out never came; the battle counted as won and our men went on
+    ; killing the game's own raiders. A hit and run now pulls out even then.
+    bool hitRunDone = ctl.PBattle3DPlan == ctl.PLAN_HITRUN && ctl.PBattle3DPhase == 0 && (since > ctl.HITRUN_TIME || DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PEnemy3D) * 3 >= ctl.PEnemy3D.Length)
+    if !hitRunDone && ctl.PEnemy3D.Length > 0 && DPLC:MoraleAndCrowd.AliveIn(ctl, ctl.PEnemy3D) == 0
+        return false  ; seen 2026-11-12: a feint fell back after the ghouls were all dead
+    endif
+    if ctl.PBattle3DPlan == ctl.PLAN_BARRAGE && ctl.PBattle3DPhase == 0
+        ; A smoke round marks the target, then one shell a tick on their positions
+        ; (real explosions: keep clear), then the assault.
+        if ctl.PBattle3DShells > 0
+            Actor aim = None
+            int k = Utility.RandomInt(0, ctl.PEnemy3D.Length - 1)
+            int tries = 0
+            while !aim && tries < ctl.PEnemy3D.Length
+                if ctl.PEnemy3D[k] && !ctl.PEnemy3D[k].IsDead()
+                    aim = ctl.PEnemy3D[k]
+                endif
+                k = (k + 1) % ctl.PEnemy3D.Length
+                tries += 1
+            endwhile
+            Form shell = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
+            if aim && shell
+                if since < 6.0
+                    Debug.Notification("Incoming! The guns open up.")
+                endif
+                ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
+                if ctl.PDistantCursor
+                    ctl.PDistantCursor.SetPosition(aim.GetPositionX() + Utility.RandomFloat(-250.0, 250.0), aim.GetPositionY() + Utility.RandomFloat(-250.0, 250.0), aim.GetPositionZ())
+                    ctl.PDistantCursor.PlaceAtMe(shell)
+                endif
+            endif
+            ctl.PBattle3DShells -= 1
+        else
+            ctl.PBattle3DPhase = 1
+            StartFighting(ctl, ctl.POur3D, ctl.PEnemy3D)
+            StartFighting(ctl, ctl.PEnemy3D, ctl.POur3D)
+            Debug.Notification("The guns fall silent. Go!")
+        endif
+    elseif ctl.PBattle3DPlan == ctl.PLAN_FLANK && ctl.PBattle3DPhase == 0 && since > ctl.FLANK_DELAY
+        ctl.PBattle3DPhase = 1
+        StartFighting(ctl, ctl.PReserve3D, ctl.PEnemy3D)
+        AddAll(ctl, ctl.POur3D, ctl.PReserve3D)
+        ctl.PReserve3D = new Actor[0]
+        Debug.Notification("The flank group hits them!")
+    elseif ctl.PBattle3DPlan == ctl.PLAN_AMBUSH && ctl.PBattle3DPhase == 0
+        bool sprung = since > ctl.AMBUSH_SPRING || ctl.PBattle3DReady
+        int k = 0
+        while !sprung && k < ctl.PEnemy3D.Length
+            sprung = ctl.PEnemy3D[k] && (ctl.PEnemy3D[k].IsInCombat() || ctl.PEnemy3D[k].IsDead())
+            k += 1
+        endwhile
+        if sprung
+            ctl.PBattle3DPhase = 1
+            StartFighting(ctl, ctl.POur3D, ctl.PEnemy3D)
+            StartFighting(ctl, ctl.PEnemy3D, ctl.POur3D)
+            if !ctl.PBattle3DReady
+                Debug.Notification("The ambush springs!")
+            endif
+        endif
+    elseif hitRunDone
+        ; Seen in game 2026-11-08: Hit and Run fought to the last man. Now it pulls out.
+        ctl.PBattle3DPhase = 1
+        float oursLost = ctl.PBattle3DOurs * (DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.POur3D) as float / ctl.POur3D.Length as float)
+        float enemyLost = ctl.PBattle3DEnemy * (DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PEnemy3D) as float / ctl.PEnemy3D.Length as float)
+        FallBack(ctl, ctl.POur3D, ctl.PBattle3DOurSide, 4500.0)
+        int result = 0  ; the rounds finish it
+        if enemyLost > oursLost
+            result = 1  ; the raid did its job
+        endif
+        Debug.Notification("Hit and run: our men pull out.")
+        DPLC:Plugin.ResolveBattle3D(ctl.PBattle3DId, oursLost - ctl.PBattle3DOursShown, enemyLost - ctl.PBattle3DEnemyShown, result)
+        EndBattle3D(ctl)
+        return true
+    elseif ctl.PBattle3DPlan == ctl.PLAN_FEINT && ctl.PBattle3DPhase == 0 && since > ctl.FEINT_BACK
+        ctl.PBattle3DPhase = 1
+        ; Seen in game 2026-11-14: they ran a few steps and went back in. The fall-back
+        ; point was 2600 out, about where they had started (1800-2500): it is now well
+        ; behind the second line (2800-3300), so the chasers run into it.
+        FallBack(ctl, ctl.POur3D, ctl.PBattle3DOurSide, ctl.FEINT_RUN)
+        DPLC:Plugin.NoteDiagnostic("Battle #" + ctl.PBattle3DId + " 3D: feint falls back, " + ctl.POur3D.Length + " men, " + ctl.PReserve3D.Length + " held back, they were ready: " + ctl.PBattle3DReady)
+        if ctl.PBattle3DReady
+            StopFighting(ctl, ctl.PEnemy3D)
+            Debug.Notification("We fall back. They do not take the bait.")
+        else
+            Debug.Notification("We fall back. They give chase!")
+        endif
+    elseif ctl.PBattle3DPlan == ctl.PLAN_FEINT && ctl.PBattle3DPhase == 1
+        KeepFallingBack(ctl, ctl.POur3D)
+        bool turn = since > ctl.FEINT_BACK + ctl.FEINT_TURN
+        if !turn && !ctl.PBattle3DReady && ctl.PReserve3D.Length > 0 && ctl.PReserve3D[0]
+            int k = 0
+            while !turn && k < ctl.PEnemy3D.Length
+                turn = ctl.PEnemy3D[k] && !ctl.PEnemy3D[k].IsDead() && ctl.PEnemy3D[k].GetDistance(ctl.PReserve3D[0]) < 1500.0
+                k += 1
+            endwhile
+        endif
+        if turn
+            DPLC:Plugin.NoteDiagnostic("Battle #" + ctl.PBattle3DId + " 3D: feint turns on them")
+            ctl.PBattle3DPhase = 2
+            AddAll(ctl, ctl.POur3D, ctl.PReserve3D)
+            ctl.PReserve3D = new Actor[0]
+            StartFighting(ctl, ctl.POur3D, ctl.PEnemy3D)
+            StartFighting(ctl, ctl.PEnemy3D, ctl.POur3D)
+            Debug.Notification("Now! We turn on them!")
+        endif
+    elseif ctl.PBattle3DPlan == ctl.PLAN_SIEGE && Utility.GetCurrentRealTime() - ctl.PBattle3DLastSally > ctl.SIEGE_SALLY
+        ; A breakout: a third of the living try our lines.
+        ctl.PBattle3DLastSally = Utility.GetCurrentRealTime()
+        Actor[] sally = new Actor[0]
+        int k = 0
+        while k < ctl.PEnemy3D.Length && sally.Length * 3 < ctl.PEnemy3D.Length
+            if ctl.PEnemy3D[k] && !ctl.PEnemy3D[k].IsDead() && !ctl.PEnemy3D[k].IsInCombat()
+                sally.Add(ctl.PEnemy3D[k])
+            endif
+            k += 1
+        endwhile
+        if sally.Length > 0
+            StartFighting(ctl, sally, ctl.POur3D)
+            StartFighting(ctl, ctl.POur3D, sally)
+            Debug.Notification("They try to break out!")
+        endif
+    endif
+    return false
+EndFunction
+
+Function FallBack(DPLC:Controller ctl, Actor[] akGroup, float afSide, float afDistance) global
+    ObjectReference goal = DPLC:WorldData.SetMarker(ctl, None)
+    if goal && ctl.PBattle3DMarker
+        goal.SetPosition(ctl.PBattle3DMarker.GetPositionX() + afDistance * Math.Sin(afSide), ctl.PBattle3DMarker.GetPositionY() + afDistance * Math.Cos(afSide), ctl.PBattle3DMarker.GetPositionZ())
+        goal.MoveToNearestNavmeshLocation()
+    endif
+    ctl.PFallBackGoal = goal
+    WalkBack(ctl, akGroup)
+    if goal
+        if !ctl.PFallBackGoals
+            ctl.PFallBackGoals = new ObjectReference[0]
+        endif
+        ctl.PFallBackGoals.Add(goal)
+    endif
+EndFunction
+
+Function WalkBack(DPLC:Controller ctl, Actor[] akGroup) global
+    Var[] args = new Var[2]
+    args[0] = ctl.PFallBackGoal
+    args[1] = 1.0
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a && !DPLC:MoraleAndCrowd.RunOff(ctl, a, ctl.PFallBackGoal, ctl.FLEE_SPEED, true) && !a.IsDead()
+            a.SetValue(Game.GetAggressionAV(), 0.0)
+            a.SetValue(Game.GetConfidenceAV(), 0.0)
+            a.StopCombat()
+            if ctl.PFallBackGoal
+                a.CallFunctionNoWait("PathToReference", args)
+            endif
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function Withdraw(DPLC:Controller ctl, Actor[] akGroup, float afSide, float afDistance) global
+    ctl.PWithdrawGoal = DPLC:WorldData.SetMarker(ctl, ctl.PWithdrawGoal)
+    if !ctl.PWithdrawGoal || !ctl.PBattle3DMarker
+        return
+    endif
+    ctl.PWithdrawGoal.SetPosition(ctl.PBattle3DMarker.GetPositionX() + afDistance * Math.Sin(afSide), ctl.PBattle3DMarker.GetPositionY() + afDistance * Math.Cos(afSide), ctl.PBattle3DMarker.GetPositionZ())
+    ctl.PWithdrawGoal.MoveToNearestNavmeshLocation()
+    ctl.PWithdrawSince = Utility.GetCurrentRealTime()
+    ctl.PWithdrawTicks = 0
+    ctl.PWithdrawing = new Actor[0]
+    ctl.PWithdrawDone = new Actor[0]
+    Var[] args = new Var[2]
+    args[0] = ctl.PWithdrawGoal
+    args[1] = 1.0
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a
+            if !DPLC:MoraleAndCrowd.RunOff(ctl, a, ctl.PWithdrawGoal, ctl.WITHDRAW_SPEED, false)
+                a.CallFunctionNoWait("PathToReference", args)  ; without CK part Q
+            endif
+            ctl.PWithdrawing.Add(a)
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function KeepWithdrawing(DPLC:Controller ctl) global
+    if !ctl.PWithdrawing || ctl.PWithdrawing.Length == 0
+        return
+    endif
+    int k = ctl.PWithdrawing.Length
+    if !ctl.PWithdrawGoal || Utility.GetCurrentRealTime() - ctl.PWithdrawSince > ctl.WITHDRAW_MAX
+        ctl.PWithdrawing = new Actor[0]  ; those still short of it run on (the package holds them)
+        return
+    endif
+    while k > 0
+        k -= 1
+        if !ctl.PWithdrawing[k] || (ctl.PWithdrawDone && ctl.PWithdrawDone.Find(ctl.PWithdrawing[k]) >= 0)
+            ctl.PWithdrawing.Remove(k)
+        endif
+    endwhile
+    ctl.PWithdrawDone = new Actor[0]
+    ctl.PWithdrawTicks += 1
+    ; Seen in game 2026-11-14: let go every third tick to fire back, they ran back into
+    ; the fight and then off again. They now keep going until they are there.
+    bool fire = ctl.WITHDRAW_FIRE > 0 && ctl.PWithdrawTicks % ctl.WITHDRAW_FIRE == 0
+    k = 0
+    while k < ctl.PWithdrawing.Length
+        Var[] args = new Var[2]  ; one each: the thread reads it later
+        args[0] = ctl.PWithdrawing[k]
+        args[1] = fire
+        ctl.CallFunctionNoWait("WithdrawStep", args)
+        k += 1
+    endwhile
+EndFunction
+
+Function WithdrawStep(DPLC:Controller ctl, Actor akWho, bool abFire) global
+    ; Seen in game 2026-11-14: let go at the fall-back point, they went back into the
+    ; fight and back again. They stay on the running package there (it holds them at the
+    ; point, out of the fight) until they are out of sight and taken off (Linger).
+    if !akWho || akWho.IsDead() || akWho.IsDisabled() || akWho.GetDistance(ctl.PWithdrawGoal) < 500.0
+        if ctl.PWithdrawDone
+            ctl.PWithdrawDone.Add(akWho)
+        endif
+        return
+    endif
+    if abFire
+        DPLC:MoraleAndCrowd.StopRunning(ctl, akWho)  ; turn and fire for a tick
+    elseif !DPLC:MoraleAndCrowd.RunOff(ctl, akWho, ctl.PWithdrawGoal, ctl.WITHDRAW_SPEED, false)
+        Var[] args = new Var[2]
+        args[0] = ctl.PWithdrawGoal
+        args[1] = 1.0
+        akWho.CallFunctionNoWait("PathToReference", args)
+    endif
+EndFunction
+
+Function KeepFallingBack(DPLC:Controller ctl, Actor[] akGroup) global
+    Actor[] caught = new Actor[0]
+    bool onPackage = DPLC:MoraleAndCrowd.FleeCrowd(ctl) != None
+    int k = 0
+    while k < akGroup.Length
+        Actor a = akGroup[k]
+        if a
+            if onPackage
+                caught.Add(a)  ; RunOff skips those on their way
+            elseif !a.IsDead() && (a.IsInCombat() || (ctl.PFallBackGoal && a.GetDistance(ctl.PFallBackGoal) > 500.0))
+                caught.Add(a)
+            endif
+        endif
+        k += 1
+    endwhile
+    if caught.Length > 0
+        WalkBack(ctl, caught)
+    endif
+EndFunction
+
+Function StopFighting(DPLC:Controller ctl, Actor[] akGroup) global
+    int k = 0
+    while k < akGroup.Length
+        if akGroup[k] && !akGroup[k].IsDead()
+            akGroup[k].StopCombat()
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function ClearFallBackGoals(DPLC:Controller ctl) global
+    int k = 0
+    while ctl.PFallBackGoals && k < ctl.PFallBackGoals.Length
+        if ctl.PFallBackGoals[k]
+            ctl.PFallBackGoals[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PFallBackGoals = new ObjectReference[0]
+EndFunction
+
+Function EndBattle3D(DPLC:Controller ctl, bool abNow = false) global
+    int k = 0
+    while ctl.PReserve3D && k < ctl.PReserve3D.Length
+        KeepOrDelete(ctl, ctl.PReserve3D[k], abNow)
+        k += 1
+    endwhile
+    ctl.PReserve3D = new Actor[0]
+    k = 0
+    while k < ctl.POur3D.Length
+        KeepOrDelete(ctl, ctl.POur3D[k], abNow)
+        k += 1
+    endwhile
+    k = 0
+    while k < ctl.PEnemy3D.Length
+        KeepOrDelete(ctl, ctl.PEnemy3D[k], abNow)
+        k += 1
+    endwhile
+    ctl.POur3D = new Actor[0]
+    ctl.PEnemy3D = new Actor[0]
+    ctl.PBattle3DId = 0
+EndFunction
+
+Function KeepOrDelete(DPLC:Controller ctl, Actor akWho, bool abNow = false) global
+    if !akWho
+        return
+    endif
+    if akWho.IsDead()
+        if !ctl.PDead3D
+            ctl.PDead3D = new Actor[0]
+        endif
+        ctl.PDead3D.Add(akWho)
+    elseif abNow
+        akWho.Disable()
+        akWho.Delete()
+    else
+        Linger(ctl, akWho)
+    endif
+EndFunction
+
+Function Linger(DPLC:Controller ctl, Actor akWho) global
+    if !akWho
+        return
+    endif
+    if !ctl.PLingering
+        ctl.PLingering = new Actor[0]
+        ctl.PLingerSince = new float[0]
+    endif
+    if akWho.IsDead()
+        KeepOrDelete(ctl, akWho)
+        return
+    endif
+    if ctl.PLingering.Length >= 120  ; never grows without end
+        akWho.Disable()
+        akWho.Delete()
+        return
+    endif
+    akWho.StopCombat()  ; no EvaluatePackage: it would cancel a fall-back walk
+    ctl.PLingering.Add(akWho)
+    ctl.PLingerSince.Add(Utility.GetCurrentRealTime())
+EndFunction
+
+Function CheckLingering(DPLC:Controller ctl, Actor akPlayer) global
+    if !ctl.PLingering || ctl.PLingering.Length == 0
+        return
+    endif
+    float now = Utility.GetCurrentRealTime()
+    if ctl.PLingerCursor < 0 || ctl.PLingerCursor >= ctl.PLingering.Length
+        ctl.PLingerCursor = ctl.PLingering.Length - 1
+    endif
+    int k = ctl.PLingerCursor
+    int checked = 0
+    while k >= 0 && checked < ctl.LINGER_PER_TICK
+        checked += 1
+        Actor a = ctl.PLingering[k]
+        float since = now - ctl.PLingerSince[k]
+        bool go = !a || since < 0.0 || since > ctl.LINGER_MAX || akPlayer.GetDistance(a) > ctl.LINGER_FAR
+        if !go && since > ctl.LINGER_SEEN && !akPlayer.HasDetectionLOS(a)
+            go = true
+        endif
+        if a && a.IsDead()
+            ; Seen 2026-11-13 (USS Riptide): our men killed by the game's own Gunners after
+            ; the fight was won left the garrison's number as it was.
+            Faction mm = Game.GetFormFromFile(ctl.MINUTEMEN_FACTION, "Fallout4.esm") as Faction
+            if mm && a.IsInFaction(mm)
+                DPLC:Plugin.MenKilled(a.GetPositionX(), a.GetPositionY(), 1.0)
+            endif
+            KeepOrDelete(ctl, a)
+            go = true
+        elseif go && a
+            DPLC:MoraleAndCrowd.StopRunning(ctl, a)  ; the alias would keep it
+            a.Disable()
+            a.Delete()
+        endif
+        if go
+            ctl.PLingering.Remove(k)
+            ctl.PLingerSince.Remove(k)
+        endif
+        k -= 1
+    endwhile
+    ctl.PLingerCursor = k  ; -1: the next tick starts again from the end
+EndFunction
+
+Function ClearDead3D(DPLC:Controller ctl, Actor akPlayer) global
+    if !ctl.PDead3D || ctl.PDead3D.Length == 0 || (ctl.PBattle3DMarker && akPlayer.GetDistance(ctl.PBattle3DMarker) < ctl.BATTLE3D_LEAVE)
+        return
+    endif
+    int k = 0
+    while k < ctl.PDead3D.Length
+        if ctl.PDead3D[k]
+            ctl.PDead3D[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PDead3D = new Actor[0]
+EndFunction

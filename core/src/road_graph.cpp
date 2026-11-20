@@ -93,6 +93,7 @@ std::optional<Route> RoadGraph::findRoute(NodeIndex start, NodeIndex goal,
 
         for (EdgeIndex ei : adjacency_[cur]) {
             const RoadEdge& e = edges_[ei];
+            if (e.split) continue;
             const NodeIndex next = e.other(cur);
             if (closed[next]) continue;
             const double speed = speedForRoad(e.road);
@@ -149,6 +150,7 @@ std::vector<NodeIndex> RoadGraph::articulationPoints() const {
             const auto& adj = adjacency_[f.node];
             if (f.nextEdge < adj.size()) {
                 const EdgeIndex ei = adj[f.nextEdge++];
+                if (edges_[ei].split) continue;
                 const NodeIndex to = edges_[ei].other(f.node);
                 if (disc[to] == -1) {
                     parent[to] = f.node;
@@ -187,7 +189,7 @@ NodeIndex RoadGraph::nearestNode(Vec2 p, std::optional<NodeKind> kind,
     for (NodeIndex i = 0; i < nodes_.size(); ++i) {
         const RoadNode& node = nodes_[i];
         if (kind && node.kind != *kind) continue;
-        if (!faction.empty() && node.faction != faction) continue;
+        if (!faction.empty() && !sameId(node.faction, faction)) continue;
         const double d = distance(p, node.pos);
         if (d < bestDist) {
             bestDist = d;
@@ -201,6 +203,7 @@ EdgeIndex RoadGraph::nearestEdge(Vec2 p, double maxDist, Vec2* at) const {
     EdgeIndex best = kInvalidEdge;
     double bestDist = maxDist;
     for (EdgeIndex e = 0; e < edges_.size(); ++e) {
+        if (edges_[e].split) continue;
         const Vec2 a = nodes_[edges_[e].a].pos, b = nodes_[edges_[e].b].pos;
         const double dx = b.x - a.x, dy = b.y - a.y;
         const double len2 = dx * dx + dy * dy;
@@ -218,11 +221,13 @@ EdgeIndex RoadGraph::nearestEdge(Vec2 p, double maxDist, Vec2* at) const {
 
 NodeIndex RoadGraph::addRoadside(Vec2 p, const std::string& id, const std::string& name, double maxDist) {
     Vec2 q;
-    const EdgeIndex e = nearestEdge(p, maxDist, &q);
-    if (e == kInvalidEdge || find(id) != kInvalidNode) return kInvalidNode;
-    const RoadEdge road = edges_[e];
-    const RoadNode& a = nodes_[road.a];
-    const RoadNode& b = nodes_[road.b];
+    const EdgeIndex bestEdge = nearestEdge(p, maxDist, &q);
+    if (bestEdge == kInvalidEdge || id.empty() || find(id) != kInvalidNode) return kInvalidNode;
+    const RoadEdge road = edges_[bestEdge];
+    const NodeIndex aIdx = road.a;
+    const NodeIndex bIdx = road.b;
+    const RoadNode& a = nodes_[aIdx];
+    const RoadNode& b = nodes_[bIdx];
     const double along = distance(a.pos, q), total = std::max(1.0, distance(a.pos, b.pos));
     RoadNode n;
     n.id = id;
@@ -234,23 +239,51 @@ NodeIndex RoadGraph::addRoadside(Vec2 p, const std::string& id, const std::strin
     if (heading < 0.0) heading += 360.0;
     n.heading = heading;
     n.roadside = true;
+    const Biome inheritedBiome =
+        (a.biome != Biome::Rural) ? a.biome
+        : (b.biome == Biome::Highway || b.biome == Biome::Urban) ? b.biome
+                                                                 : Biome::Rural;
     const std::string aId = a.id, bId = b.id;
-    if (addNode(std::move(n)) == kInvalidNode) return kInvalidNode;
-    addEdge(id, aId, road.road, road.length * along / total);
-    addEdge(id, bId, road.road, road.length * (1.0 - along / total));
-    return find(id);
+    const NodeIndex newIdx = addNode(std::move(n));
+    if (newIdx == kInvalidNode) return kInvalidNode;
+    if (nodes_.back().biome == Biome::Rural) nodes_.back().biome = inheritedBiome;
+
+    // Replace the spanned edge in adjacency_ while keeping its EdgeIndex slot stable for saves.
+    edges_[bestEdge].split = true;
+    for (NodeIndex end : {aIdx, bIdx}) {
+        auto& adj = adjacency_[end];
+        adj.erase(std::remove(adj.begin(), adj.end(), bestEdge), adj.end());
+    }
+    const EdgeIndex e1 = addEdge(id, aId, road.road, road.length * along / total);
+    const EdgeIndex e2 = addEdge(id, bId, road.road, road.length * (1.0 - along / total));
+    if (e1 != kInvalidEdge) edges_[e1].splitOf = bestEdge;
+    if (e2 != kInvalidEdge) edges_[e2].splitOf = bestEdge;
+    return newIdx;
 }
 
 void RoadGraph::truncate(std::size_t nodes, std::size_t edges) {
     if (nodes >= nodes_.size() && edges >= edges_.size()) return;
-    for (std::size_t i = nodes; i < nodes_.size(); ++i) byId_.erase(idKey(nodes_[i].id));
-    if (nodes < nodes_.size()) {
-        nodes_.resize(nodes);
-        adjacency_.resize(nodes);
+    const std::size_t keepNodes = std::min(nodes, nodes_.size());
+    const std::size_t keepEdges = std::min(edges, edges_.size());
+    // Restore original parent edges before dropping the split segments created from them.
+    for (std::size_t ei = keepEdges; ei < edges_.size(); ++ei) {
+        const EdgeIndex parent = edges_[ei].splitOf;
+        if (parent != kInvalidEdge && parent < keepEdges) {
+            edges_[parent].split = false;
+        }
     }
-    if (edges < edges_.size()) edges_.resize(edges);
-    for (auto& adj : adjacency_)
-        adj.erase(std::remove_if(adj.begin(), adj.end(), [&](EdgeIndex e) { return e >= edges; }), adj.end());
+    for (std::size_t i = keepNodes; i < nodes_.size(); ++i) byId_.erase(idKey(nodes_[i].id));
+    nodes_.resize(keepNodes);
+    edges_.resize(keepEdges);
+    adjacency_.assign(keepNodes, {});
+    for (EdgeIndex ei = 0; ei < static_cast<EdgeIndex>(edges_.size()); ++ei) {
+        const RoadEdge& e = edges_[ei];
+        if (e.split) continue;
+        if (e.a < keepNodes && e.b < keepNodes) {
+            adjacency_[e.a].push_back(ei);
+            adjacency_[e.b].push_back(ei);
+        }
+    }
 }
 
 std::vector<NodeIndex> RoadGraph::destinationsFrom(NodeIndex origin) const {

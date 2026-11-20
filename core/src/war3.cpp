@@ -60,7 +60,7 @@ void LogisticsSim::stepRelief(double dt) {
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& z = zones[i];
             const int zi = static_cast<int>(i);
-            if (zi == b.zone || z.playerHeld || z.skipped || z.activity <= 0.0 || z.faction != b.faction) continue;
+            if (zi == b.zone || z.playerHeld || z.skipped || z.activity <= 0.0 || !sameId(z.faction, b.faction)) continue;
             if (zoneInBattle(zi) || reliefAway(zi) >= 0.5 || cutOff(zi)) continue;
             const double dist = distance(z.center, b.pos);
             if (dist > balance_.reliefRange) continue;
@@ -81,11 +81,11 @@ void LogisticsSim::stepRelief(double dt) {
         r.troops = std::floor(men);
         r.share = balance_.reliefShare;
         r.arrive = now_ + std::max(0.5, fromDist / balance_.reliefSpeed);
-        // Seen on the way: a manned post of ours near their road out, or recon on them.
+        // Seen on the way: a manned post or foothold of ours near their road out, or recon on them.
         for (const auto& cp : threat_.checkpoints())
             if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= 10000.0)
                 r.seen = true;
-        r.seen = r.seen || intelOn(from);
+        r.seen = r.seen || intelOn(from) || footholdNear(z.center, 10000.0);
         reliefs_.push_back(r);
         if (r.seen) {
             SimEvent e;
@@ -132,7 +132,7 @@ void LogisticsSim::stepRelief(double dt) {
 
 double LogisticsSim::feintBait(const std::string& faction) const {
     for (const auto& f : feintBait_)
-        if (f.first == faction) return f.second;
+        if (sameId(f.first, faction)) return f.second;
     return 0.5;
 }
 
@@ -147,7 +147,7 @@ double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone
     const Doctrine& d = balance_.doctrine(faction);
     if (d.feint <= 0.0 || fromZone < 0) return 1.0;
     for (const auto& f : feints_)
-        if (f.faction == faction && now_ < f.realAt) return 1.0;  // one at a time
+        if (sameId(f.faction, faction) && now_ < f.realAt) return 1.0;  // one at a time
     if (!rng_.chance(std::clamp(d.feint * (0.5 + feintBait(faction)), 0.0, 0.95))) return 1.0;
     auto& zones = threat_.zones();
     // The real target: another place of ours in reach. Their spies show them the
@@ -157,7 +157,9 @@ double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone
     for (std::size_t i = 0; i < zones.size(); ++i) {
         const auto& z = zones[i];
         const int zi = static_cast<int>(i);
-        if (zi == key || !z.playerHeld || z.skipped || z.underAttack || zoneInBattle(zi) || z.faction != faction) continue;
+        if (zi == key || !z.playerHeld || z.skipped || z.underAttack || zoneInBattle(zi) ||
+            !sameId(z.faction, faction))
+            continue;
         if (distance(z.center, pos) > balance_.feintRange) continue;
         targets.push_back({zi, zoneDefense(zi)});
     }
@@ -184,14 +186,16 @@ double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone
     f.realKey = targets[pick].key;
     f.fromZone = fromZone;
     f.realAt = now_ + balance_.feintDelayHours;
-    // Seen through: a manned post of ours near the feint, or recon on the sector.
+    // Seen through: a manned post or foothold of ours near the feint, or recon on the sector.
     for (const auto& cp : threat_.checkpoints())
         if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, pos) <= 8000.0)
             f.known = true;
-    f.known = f.known || intelOn(fromZone);
+    f.known = f.known || intelOn(fromZone) || footholdNear(pos, 8000.0);
     // Unless it was seen through, the automatic garrisons take the bait: half the
-    // real target's garrison hurries to the feint.
-    if (autoGarrison_ && !f.known && f.realKey < kSettlementKey && key < kSettlementKey) {
+    // real target's garrison hurries to the feint (never across an encirclement).
+    if (autoGarrison_ && !f.known && key >= 0 && f.realKey >= 0 &&
+        f.realKey < kSettlementKey && key < kSettlementKey &&
+        !cutOff(key) && !cutOff(f.realKey)) {
         auto& real = zones[static_cast<std::size_t>(f.realKey)];
         const double moved = std::floor(real.garrison * 0.5);
         if (moved >= 1.0) {
@@ -218,11 +222,14 @@ void LogisticsSim::stepFeints() {
         // The enemy learns: a bait taken makes the next feint likelier.
         bool found = false;
         for (auto& b : feintBait_)
-            if (b.first == f.faction) {
+            if (sameId(b.first, f.faction)) {
                 b.second = std::clamp(b.second + (f.baited ? 0.15 : -0.1), 0.0, 1.0);
                 found = true;
             }
         if (!found) feintBait_.emplace_back(f.faction, std::clamp(0.5 + (f.baited ? 0.15 : -0.1), 0.0, 1.0));
+        if (f.fromZone < 0 || static_cast<std::size_t>(f.fromZone) >= zones.size()) continue;
+        const auto& from = zones[static_cast<std::size_t>(f.fromZone)];
+        if (from.playerHeld || from.skipped || from.vacant || from.activity <= 0.0) continue;
         SimEvent e;
         e.type = EventType::FeintRevealed;
         e.time = now_;
@@ -231,7 +238,7 @@ void LogisticsSim::stepFeints() {
         if (realKey < kSettlementKey) {
             if (static_cast<std::size_t>(realKey) >= zones.size()) continue;
             auto& z = zones[static_cast<std::size_t>(realKey)];
-            if (!z.playerHeld || z.underAttack || zoneInBattle(realKey)) continue;
+            if (!z.playerHeld || z.skipped || z.underAttack || zoneInBattle(realKey)) continue;
             e.zone = realKey;
             e.pos = z.center;
             e.note = "It was a feint! The " + f.faction + " strike " + zoneName(realKey) + ".";
@@ -245,9 +252,6 @@ void LogisticsSim::stepFeints() {
             for (auto& st : settlements_)
                 if (st.node == node) s = &st;
             if (!s || s->occupied || s->underAttack || settlementInBattle(node)) continue;
-            if (f.fromZone < 0 || static_cast<std::size_t>(f.fromZone) >= zones.size()) continue;
-            const auto& from = zones[static_cast<std::size_t>(f.fromZone)];
-            if (from.playerHeld || from.activity <= 0.0) continue;
             e.node = node;
             e.zone = f.fromZone;
             e.pos = graph_.node(node).pos;
@@ -290,7 +294,6 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
     const bool low = supplies_ < balance_.supplyRunLow;
     const GameHours due = low ? nextSupplyRun_ - balance_.supplyRunHours * 0.75 : nextSupplyRun_;
     if (now_ < due) return out;
-    nextSupplyRun_ = now_ + balance_.supplyRunHours;
     struct Option { NodeIndex node; double cost; };
     std::vector<Option> options;
     for (const NodeIndex n : ownedSettlements_) {
@@ -299,13 +302,18 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
         for (const auto& s : settlements_)
             attacked |= s.node == n && s.underAttack;
         if (attacked) continue;
+        bool dup = false;
+        for (const auto& o : options) dup |= o.node == n;
+        if (dup) continue;
         const auto route = planRoute(graph_.node(n).id, balance_.artilleryNode, CarrierKind::Brahmin);
         if (!route || route->empty()) continue;
         options.push_back({n, route->cost});
     }
+    if (options.empty()) return out;  // avoid burning cooldown when no connected safe settlement exists
     std::sort(options.begin(), options.end(), [](const Option& a, const Option& b) { return a.cost < b.cost; });
-    for (std::size_t i = 0; i < options.size() && static_cast<int>(i) < balance_.supplyRunOrigins; ++i)
-        out.push_back(graph_.node(options[i].node).id);
+    for (const auto& o : options)
+        out.push_back(graph_.node(o.node).id);
+    nextSupplyRun_ = now_ + balance_.supplyRunHours;
     return out;
 }
 

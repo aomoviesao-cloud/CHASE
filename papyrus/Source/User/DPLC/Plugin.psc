@@ -381,3 +381,29 @@ string Function ThreatReport() global native
 string Function ConvoyReport() global native
 string Function StatsReport() global native
 string Function ChokepointReport() global native
+
+; ---------------------------------------------------------------- v25 biome / disguise / food / artillery / nerve / spy
+string[] Function PreviewRoadsideSite(float afX, float afY) global native
+bool Function RollbackRoadside(string asNode) global native
+string Function SiteBiome(string asId) global native
+int[] Function SitePieceForms(string asId) global native
+int[] Function SetPieceFormsFor(string asBiome, int aiTier, bool abBuilding) global native
+float[] Function SetPieceOffsetsFor(string asBiome, int aiTier, bool abBuilding) global native
+int[] Function PlanCheckpointSetForms(string asNode, int aiTier, bool abBuilding) global native
+Function RevealSite(string asId) global native
+Function RevealDisguisedSite(string asId) global native
+string Function LairWithLootInLocation(Location akLoc) global native
+bool Function IsSupplyFood(Form akForm) global native
+Form[] Function FilterSupplyFoods(Form[] akForms) global native
+Function SetArtilleryBatteries(string[] asNodes) global native
+bool Function DonateCastleShell(int aiCount) global native
+int Function TotalArtilleryShells() global native
+int Function ArsenalShells() global native
+bool Function EnemyCastleCovers(float afX, float afY) global native
+float Function MaxOrderSynths() global native
+float Function SynthTeleportCooldown() global native
+Function RecordCaptiveKilled(string asFaction, int aiCount) global native
+Function RecordNerveRoute(string asFaction) global native
+float Function Mercy() global native
+float Function FearOf(string asFaction) global native
+string[] Function SpyTargets() global native

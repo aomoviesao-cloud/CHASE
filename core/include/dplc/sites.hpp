@@ -26,6 +26,9 @@ enum class SiteRole : std::uint8_t {
 };
 const char* siteRoleName(SiteRole r);           // "town", "base", ...
 SiteRole siteRoleFromName(const std::string& s); // None if unknown
+inline bool isCombatSiteRole(SiteRole r) {
+    return r == SiteRole::Base || r == SiteRole::Watch;
+}
 
 // A piece placed by hand for a site in game (option C: curated layouts), relative
 // to the site's position: Fallout4.esm form, offset, heading.
@@ -40,6 +43,10 @@ struct Site {
     Vec2 pos;
     double z = 0.0;
     SiteRole role = SiteRole::None;
+    Biome biome = Biome::Rural;
+    bool disguised = false;         // hides real native faction under cover until revealed
+    std::string coverName;
+    std::string coverFaction;
     int kind = -1;                  // the map marker's type (its Pip-Boy icon), -1 unknown
     std::string marker;             // "Fallout4.esm|0xID" the map marker reference, optional
     std::string native;             // its own people ("raiders", "brotherhood", ...), "" none

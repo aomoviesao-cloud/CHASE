@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,6 +77,11 @@ struct Doctrine {
     // One of their fighters against one Minuteman (battles in rounds and forecasts): a
     // super mutant hits harder and takes more killing than a raider.
     double unitPower = 1.0;
+    // Nerve & captivity rules: mindless/mechanical/zealot enemies never rout; Gunners
+    // and zealots/creatures never surrender; Gunners take no prisoners.
+    bool noRout = false;
+    bool noSurrender = false;
+    bool noPrisoners = false;
 };
 
 // What a checkpoint costs and gives, by the danger of its site.
@@ -201,6 +207,28 @@ struct Balance {
     double checkpointLayoutHalfWidth = 376.0;  // a rural road
     std::vector<Vec2> checkpointGuardSpots{{520.0, -80.0}, {520.0, 80.0}, {-520.0, 0.0}, {300.0, 540.0}};
     Vec2 checkpointBrahminSpot{720.0, 420.0};
+    struct BiomeCheckpointKit {
+        double halfWidth = 376.0;
+        std::vector<Vec2> guardSpots;
+        Vec2 brahminSpot{720.0, 420.0};
+        std::vector<CheckpointTier> tiers;
+    };
+    std::map<std::string, BiomeCheckpointKit> checkpointBiomes;
+    const BiomeCheckpointKit* biomeKit(std::string_view biome) const {
+        for (const auto& [k, v] : checkpointBiomes) {
+            if (k.size() == biome.size() &&
+                std::equal(k.begin(), k.end(), biome.begin(), [](char a, char b) {
+                    return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                }))
+                return &v;
+        }
+        return nullptr;
+    }
+    const CheckpointTier* tierForBiome(std::string_view biome, std::size_t tier) const {
+        if (const auto* kit = biomeKit(biome); kit && tier < kit->tiers.size()) return &kit->tiers[tier];
+        if (tier < checkpointTiers.size()) return &checkpointTiers[tier];
+        return nullptr;
+    }
     // A checkpoint's tier, from its strength (posts keep no tier of their own).
     std::size_t tierOfStrength(double strength) const {
         std::size_t best = 0;
@@ -397,8 +425,16 @@ struct Balance {
     double siteEnemyBonusMax = 1.5;
     double siteAttention = 0.1;
     double siteAttentionRange = 15000.0;
-    double captiveLabour = 0.15;    // site growth per captive in the sector (at most x2)
+    double captiveLabour = 0.0;     // deprecated forced-labor field (0 = Minutemen POW parole/intel only)
     double captiveLossPerDay = 0.05;
+    // Nerve, mercy & fear: humane Minutemen internment yields parole/exchange + enemy fear/nerve effects.
+    double mercyDropOnKill = 0.20;
+    double mercyGainPerDay = 0.03;
+    double fearGainPerWin = 0.06;
+    double fearGainPerTake = 0.12;
+    double fearDecayPerDay = 0.02;
+    double captiveSwapRate = 0.25;
+    double captiveJoinShare = 0.15;
 
     // Escorts: power per person, + per player level, Minutemen progress bonus
     // (x (1 + progressBonus x escortProgressBonus)), gear counted up to escortGearCap
@@ -411,11 +447,19 @@ struct Balance {
     double escortGearCap = 15.0;
     double synthPerDay = 1.0;        // Institute production for a Director player
     double synthCap = 100.0;
+    double synthTeleportCap = 10.0;
+    double synthTeleportCooldownHours = 24.0;
+    double synthFearPerBattle = 0.10;
+    double synthFearDecayDays = 7.0;
+    double directorRecruitPenalty = 0.20;
+    double synthCounterGain = 0.15;
+    double synthCounterMax = 0.45;
+    double footholdCover = 0.50;
 
     // Morale 0..100 (escortMorale): base per kind, + Minutemen progress, + gear,
     // - Minutemen marching with synths. Below routMorale a beaten escort routs.
     double moraleMinutemen = 60.0;
-    double moraleSettler = 40.0;
+    double moraleSettler = 60.0;
     double moraleProgressBonus = 20.0;
     double moraleGearBonus = 10.0;
     double moraleMixedPenalty = 25.0;
@@ -429,13 +473,21 @@ struct Balance {
     double synthRaidPerDay = 0.05; // hostile Institute: raids anywhere, per caravan
     double synthRaidPower = 40.0;
     std::string artilleryNode = "castle";  // Minutemen artillery after Old Guns
-    double artilleryRange = 20000.0;
-    double artilleryPower = 10.0;
-    // Each shot uses a shell (counted by the game layer at the artillery node's
-    // workbench) and the guns reload for this long; without a spotter (a checkpoint
-    // near the target, or Railroad intel) a barrage does this share of its power.
+    double artilleryRange = 50000.0;
+    double artilleryMinRange = 2000.0;
+    double artilleryPower = 35.0;
+    // Each shot uses a shell (Castle arsenal or per-settlement battery) and the guns reload
+    // for artilleryReloadHours; without a spotter a barrage does artilleryNoSpotter of its power.
     double artilleryReloadHours = 12.0;
     double artilleryNoSpotter = 0.5;
+    double arsenalHoursPerShell = 4.0;
+    double arsenalCap = 10.0;
+    double batterySelfHoursPerShell = 12.0;
+    double batteryCap = 3.0;
+    double batteryLowShells = 1.0;
+    double enemyCastleHoursPerShell = 12.0;
+    double enemyCastleCap = 3.0;
+    double castleLostRecruitPenalty = 0.25;
     // An encirclement needs at least this many of ours per enemy.
     double encircleRatio = 1.5;
 
@@ -468,6 +520,9 @@ struct Balance {
     double raidSuppression = 0.3;     // a successful raid: enemy sector x (1 - this)
     double raidDays = 3.0;            // both x 0.5..1.5 by the share of their supply train killed
     double raidLootShare = 0.4;       // a won raid carries home this share of the sector's salvage
+    double raidCooldownHours = 24.0;
+    double siegeAttritionPerRound = 0.06;
+    double siegeMoraleDrain = 3.0;
     // Key that opens the command window: a Windows virtual-key code, as F4SE's
     // RegisterForKey takes (121 = F10, 0 = none). Seen 2026-11-13: 68 (a scan code
     // for F10) is the D key, so walking right opened the window.
@@ -516,7 +571,9 @@ struct Balance {
         {"cultists", 0.3, 0.0, 0.3, 0.05, 1.0, 0.2},  // Children of Atom: few, zealous
         {"synths", 0.2, 0.0, 0.2, 0.05, 1.4, 0.8},    // the Institute's synths in the field
         {"brotherhood", 0.1, 0.5, 0.5, 0.20, 1.6, 1.0},
+        {"railroad", 0.1, 0.4, 0.4, 0.10, 1.1, 1.0},
         {"institute", 0.2, 0.0, 0.2, 0.15, 1.4, 0.8},
+        {"triggermen", 0.3, 0.1, 0.3, 0.10, 0.9, 0.4},
         //  faction       resid retr rout  atk/d mult learn posts  infest drift night grow  glow  burn roam
         {"ghouls", 0.2, 0.0, 0.2, 0.0, 1.0, 0.0, 0, 0, 0, 1, 0.10, 2.0, 0.0, 0.15, 0.0, 0},
         {"mirelurks", 0.2, 0.0, 0.2, 0.0, 1.1, 0.0, 0, 0, 0, 1, 0.10, 1.0, 0.05, 0.0, 0.0, 0},
@@ -536,8 +593,8 @@ struct Balance {
         // Hall's mutants for certain on paper and were beaten in person)
         const std::pair<const char*, double> kUnit[] = {
             {"raiders", 0.9},   {"gunners", 1.2}, {"supermutants", 2.5}, {"cultists", 1.0}, {"synths", 1.4},
-            {"brotherhood", 2.0}, {"institute", 1.4}, {"ghouls", 0.7}, {"mirelurks", 1.5}, {"deathclaws", 6.0},
-            {"forged", 1.0}, {"critters", 0.5}, {"machines", 1.2}};
+            {"brotherhood", 2.0}, {"railroad", 1.2}, {"institute", 1.4}, {"triggermen", 1.0}, {"ghouls", 0.7},
+            {"mirelurks", 1.5}, {"deathclaws", 6.0}, {"forged", 1.0}, {"critters", 0.5}, {"machines", 1.2}};
         for (auto& d : v)
             for (const auto& u : kUnit)
                 if (d.faction == u.first) d.unitPower = u.second;
@@ -553,6 +610,15 @@ struct Balance {
             } else if (f == "cultists") {
                 d.cutLoss = 0.6;
                 d.cutBreakout = 2;
+            }
+            if (f == "ghouls" || f == "mirelurks" || f == "deathclaws" || f == "cultists" || f == "synths" ||
+                f == "machines" || f == "institute" || f == "critters") {
+                d.noRout = true;
+                d.noSurrender = true;
+            }
+            if (f == "gunners") {
+                d.noSurrender = true;
+                d.noPrisoners = true;
             }
         }
         return v;

@@ -327,28 +327,39 @@ int Function DispatchContents()
     if !IsDestination(origin, DestinationNode)
         DestinationNode = NextDestination(origin, "")  ; first available
     endif
-
-    Form[] items = GetInventoryItems()
-    if !items || items.Length == 0
-        Debug.Notification("The crate is empty. Mules do not carry ambition.")
-        return -6
+    if DestinationNode == ""
+        Debug.Notification("No reachable Minutemen settlement for a supply run.")
+        return -3
     endif
 
-    int[] counts = new int[items.Length]
+    Form[] items = new Form[0]
+    int[] counts = new int[0]
+    Form[] crateItems = GetInventoryItems()
     int i = 0
-    while i < items.Length
-        counts[i] = GetItemCount(items[i])
+    while crateItems && i < crateItems.Length
+        int c = GetItemCount(crateItems[i])
+        if crateItems[i] && c > 0
+            items.Add(crateItems[i])
+            counts.Add(c)
+        endif
         i += 1
     endwhile
-    ; The escort kit rides along as cargo (delivered, or taken in a raid).
+    ; The escort kit rides along as cargo (delivered, or taken in a raid), so EscortKit-only cargo can also dispatch.
     if EscortKit
         Form[] kit = EscortKit.GetInventoryItems()
         i = 0
-        while i < kit.Length
-            items.Add(kit[i])
-            counts.Add(EscortKit.GetItemCount(kit[i]))
+        while kit && i < kit.Length
+            int kc = EscortKit.GetItemCount(kit[i])
+            if kit[i] && kc > 0
+                items.Add(kit[i])
+                counts.Add(kc)
+            endif
             i += 1
         endwhile
+    endif
+    if items.Length == 0
+        Debug.Notification("The crate is empty. Mules do not carry ambition.")
+        return -6
     endif
 
     if EscortMinutemen > MinutemenAvailable()
@@ -361,9 +372,30 @@ int Function DispatchContents()
     float morale = CurrentMorale()
     int id = DPLC:Plugin.Dispatch("Supply run", origin, DestinationNode, Carrier, CarrierCount, power, items, counts, EscortMinutemen, EscortSynths, morale)
     if id > 0
-        RemoveAllItems()  ; the cargo is now on the road (owned by the simulation)
-        if EscortKit
-            EscortKit.RemoveAllItems()
+        DPLC:Controller ctl = DPLC_Controller as DPLC:Controller
+        Container locker = DPLC_EscortLocker
+        if !locker
+            locker = Game.GetFormFromFile(0x00002E05, "DPLC.esp") as Container
+        endif
+        if ctl && locker
+            ObjectReference transit = PlaceAtMe(locker, 1, true, true, false)
+            if transit
+                RemoveAllItems(transit, true)
+                if EscortKit
+                    EscortKit.RemoveAllItems(transit, true)
+                endif
+                ctl.TrackTransit(id, transit)
+            else
+                RemoveAllItems()
+                if EscortKit
+                    EscortKit.RemoveAllItems()
+                endif
+            endif
+        else
+            RemoveAllItems()  ; fallback when quest/locker missing
+            if EscortKit
+                EscortKit.RemoveAllItems()
+            endif
         endif
         if SettlerCount() > 0
             (DPLC_Controller as DPLC:Controller).SendSettlers(id, origin, EscortSettlers)

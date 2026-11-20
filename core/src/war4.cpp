@@ -5,6 +5,7 @@
 // site state at the end).
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #include "dplc/battle.hpp"
@@ -14,6 +15,7 @@ namespace dplc {
 
 namespace {
 const char* const kUs = "us";
+constexpr double kOwnSettlementReach = 2500.0;
 
 bool fightingKind(BattleKind k) {
     return k == BattleKind::ZoneDefense || k == BattleKind::CheckpointDefense || k == BattleKind::SettlementDefense ||
@@ -32,6 +34,22 @@ const char* firstStageWords(SiteRole r) {
         case SiteRole::Watch: return "a lookout is manned";
         default: return "it is ours";
     }
+}
+
+std::string niceFaction(const std::string& f) {
+    static const std::pair<const char*, const char*> kNames[] = {
+        {"supermutants", "Super mutants"},  {"cultists", "The Children of Atom"},
+        {"forged", "The Forged"},           {"brotherhood", "The Brotherhood"},
+        {"railroad", "The Railroad"},       {"institute", "The Institute"},
+        {"diamondcity", "Diamond City"},    {"bunkerhill", "Bunker Hill"},
+        {"atomcats", "The Atom Cats"},      {"vault81", "Vault 81"},
+        {"minutemen", "The Minutemen"},
+    };
+    for (const auto& n : kNames)
+        if (sameId(f, n.first)) return n.second;
+    std::string s = f;
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
 }
 }  // namespace
 
@@ -58,7 +76,7 @@ void LogisticsSim::resetV20() {
     captives_.clear();
 }
 
-// ---------------------------------------------------------------- captives
+// ---------------------------------------------------------------- captives & nerve
 
 int LogisticsSim::addCaptives(Vec2 p, double n) {
     if (n <= 0.0) return -1;
@@ -67,7 +85,7 @@ int LogisticsSim::addCaptives(Vec2 p, double n) {
     double bestDist = 0.0;
     for (std::size_t i = 0; i < zones.size(); ++i) {
         const auto& z = zones[i];
-        if (!z.playerHeld) continue;
+        if (!z.playerHeld || z.skipped) continue;
         const double d = std::max(0.0, distance(z.center, p) - z.radius);
         if (d > 15000.0) continue;
         if (best < 0 || d < bestDist) {
@@ -78,7 +96,7 @@ int LogisticsSim::addCaptives(Vec2 p, double n) {
     if (best < 0) return -1;
     const std::string& id = zones[static_cast<std::size_t>(best)].id;
     for (auto& c : captives_)
-        if (c.first == id) {
+        if (sameId(c.first, id)) {
             c.second += n;
             return best;
         }
@@ -90,8 +108,37 @@ double LogisticsSim::captivesIn(int zone) const {
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0.0;
     for (const auto& c : captives_)
-        if (c.first == zones[static_cast<std::size_t>(zone)].id) return c.second;
+        if (sameId(c.first, zones[static_cast<std::size_t>(zone)].id)) return c.second;
     return 0.0;
+}
+
+double LogisticsSim::fearOf(const std::string& faction) const {
+    if (faction.empty()) return 0.0;
+    const std::string key = idKey(faction);
+    if (const auto it = fearOfUs_.find(key); it != fearOfUs_.end()) return std::clamp(it->second, 0.0, 1.0);
+    for (const auto& [f, v] : fearOfUs_)
+        if (sameId(f, faction)) return std::clamp(v, 0.0, 1.0);
+    return 0.0;
+}
+
+void LogisticsSim::recordCaptiveKilled(const std::string& faction, int count) {
+    (void)faction;
+    if (count <= 0) return;
+    mercy_ = std::clamp(mercy_ - balance_.mercyDropOnKill * static_cast<double>(count), 0.0, 1.0);
+}
+
+void LogisticsSim::recordNerveRoute(const std::string& faction) {
+    if (faction.empty()) return;
+    const Doctrine& d = balance_.doctrine(faction);
+    if (d.noRout || d.infestation > 0.0) return;
+    double* existing = nullptr;
+    for (auto& [k, v] : fearOfUs_)
+        if (sameId(k, faction)) {
+            existing = &v;
+            break;
+        }
+    double& slot = existing ? *existing : fearOfUs_[idKey(faction)];
+    slot = std::clamp(slot + balance_.fearGainPerWin, 0.0, 1.0);
 }
 
 void LogisticsSim::saveV21(ByteWriter& w) const {
@@ -144,10 +191,13 @@ bool LogisticsSim::zoneRetaken(int zone) {
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
     auto& z = zones[static_cast<std::size_t>(zone)];
     if (!z.vacant) return false;
+    // Scattered pockets wait until swept or past their scatter cooldown before CheckVacantLairs can revive them.
+    if (z.sweepPending || z.strayUntil > now_) return false;
     z.vacant = false;
+    z.strayUntil = 0.0;
     z.modifier = std::max(z.modifier, 1.0);  // the game brought them all back
     updateZoneActivity();
-    threat_.rebuild();
+    rebuildThreat();
     return true;
 }
 
@@ -155,28 +205,36 @@ bool LogisticsSim::zoneEmptied(int zi) {
     if (zi < 0 || static_cast<std::size_t>(zi) >= threat_.zones().size() || zoneClearMethod(zi) == 0) return false;
     auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
     if (z.playerHeld || z.vacant || z.skipped || z.activity <= 0.0) return false;
+    for (const auto& b : battles_)
+        if (b.zone == zi && b.outcome == BattleOutcome::Ongoing && !waitingForDark(b)) return false;
     // Our night raid lying low there and the player cleared it first: an assault's men
     // walk in and hold it, a raid or feint goes home. No round is fought.
     double walkIn = 0.0;
     bool assault = false;
     for (auto& b : battles_) {
-        if (b.zone != zi || !waitingForDark(b)) continue;
-        manpower_ += b.minutemen;
-        synths_ += b.synths;
+        if (b.zone != zi || b.outcome != BattleOutcome::Ongoing || !waitingForDark(b)) continue;
         if (b.kind == BattleKind::Assault) {
             assault = true;
             walkIn += b.minutemen;
+            manpower_ += b.minutemen;
+        } else {
+            returnTroops(b.minutemen);
         }
+        returnSynths(b.synths);
         b.outcome = BattleOutcome::Withdrew;  // dropped at the next step, never finished
+        releaseBattlePostings(b.id);
+        battleEndedV19(b);
     }
-    if (zoneInBattle(zi)) return false;  // a real fight there (not one lying low)
     z.vacant = true;
     z.underAttack = false;
     z.playerDefending = false;
+    z.strayUntil = 0.0;
     markTight(z.faction);
     updateZoneActivity();
-    threat_.rebuild();
+    rebuildThreat();
+    freeCapturedSpiesIn(zi);
     if (assault) occupyVacant(zi, walkIn);
+    manpower_ = std::min(manpower_, manpowerLimit());
     return true;
 }
 
@@ -204,7 +262,7 @@ bool LogisticsSim::occupyVacant(int zone, double minutemen) {
     z.modifier = balance_.doctrine(z.faction).residual;  // stragglers, as after a fight
     z.strayUntil = 0.0;
     updateZoneActivity();
-    threat_.rebuild();
+    rebuildThreat();
     paySalvage(zone);
     SimEvent e;
     e.type = EventType::ZoneTaken;
@@ -238,6 +296,7 @@ void LogisticsSim::setFactionPeaceful(const std::string& faction, bool peaceful)
     else
         peaceful_.erase(it);
     updateZoneActivity();
+    rebuildThreat();
 }
 
 void LogisticsSim::saveV22(ByteWriter& w) const {
@@ -263,12 +322,98 @@ bool LogisticsSim::loadV22(ByteReader& r) {
 
 // ---------------------------------------------------------------- roadside posts
 
-std::string LogisticsSim::roadsideSite(Vec2 p) {
-    const NodeIndex near = graph_.nearestNode(p);
-    if (near != kInvalidNode && distance(graph_.node(near).pos, p) <= balance_.roadsideGap) {
-        const NodeKind kind = graph_.node(near).kind;
-        if (kind != NodeKind::Settlement && kind != NodeKind::Lair) return graph_.node(near).id;
+LogisticsSim::RoadsidePreview LogisticsSim::previewRoadside(Vec2 p) const {
+    RoadsidePreview out;
+    NodeIndex bestNode = kInvalidNode;
+    double bestNodeDist = balance_.roadsideGap;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
+        const RoadNode& node = graph_.node(n);
+        if (node.kind == NodeKind::Settlement || node.kind == NodeKind::Lair || siteTaken(n)) continue;
+        const double d = distance(node.pos, p);
+        if (d <= bestNodeDist) {
+            bestNodeDist = d;
+            bestNode = n;
+        }
     }
+    if (bestNode != kInvalidNode) {
+        out.existingNode = graph_.node(bestNode).id;
+        out.pos = graph_.node(bestNode).pos;
+        out.heading = siteHeading(bestNode);
+        out.valid = true;
+        return out;
+    }
+
+    EdgeIndex bestEdge = kInvalidEdge;
+    double bestEdgeDist = balance_.roadsideReach;
+    Vec2 bestAt;
+    for (EdgeIndex e = 0; e < graph_.edgeCount(); ++e) {
+        const RoadEdge& ed = graph_.edge(e);
+        if (ed.split) continue;
+        if (ed.a >= graph_.nodeCount() || ed.b >= graph_.nodeCount()) continue;
+        const Vec2 a = graph_.node(ed.a).pos;
+        const Vec2 b = graph_.node(ed.b).pos;
+        const double dx = b.x - a.x;
+        const double dy = b.y - a.y;
+        const double len2 = dx * dx + dy * dy;
+        const double t = len2 > 0.0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0, 1.0) : 0.0;
+        const Vec2 q{a.x + dx * t, a.y + dy * t};
+        const double d = distance(p, q);
+        if (d <= bestEdgeDist) {
+            bestEdgeDist = d;
+            bestEdge = e;
+            bestAt = q;
+        }
+    }
+    if (bestEdge != kInvalidEdge) {
+        const RoadEdge& ed = graph_.edge(bestEdge);
+        const Vec2 a = graph_.node(ed.a).pos;
+        const Vec2 b = graph_.node(ed.b).pos;
+        double heading = std::atan2(b.x - a.x, b.y - a.y) * 180.0 / 3.14159265358979323846;
+        if (heading < 0.0) heading += 360.0;
+        out.pos = bestAt;
+        out.heading = heading;
+        out.valid = true;
+    }
+    return out;
+}
+
+bool LogisticsSim::rollbackRoadside(const std::string& nodeId) {
+    const NodeIndex n = graph_.find(nodeId);
+    if (n == kInvalidNode || n < baseNodes_ || !graph_.node(n).roadside) return false;
+    if (n + 1 != graph_.nodeCount()) return false;
+    if (siteTaken(n)) return false;
+    for (const auto& s : settlements_)
+        if (s.node == n) return false;
+    for (const auto& b : battles_)
+        if (b.node == n) return false;
+    for (const auto& c : caravans_) {
+        if (c.origin == n || c.destination == n) return false;
+        for (const auto& step : c.route.steps)
+            if (step.from == n || step.to == n) return false;
+    }
+    std::size_t keepEdges = graph_.edgeCount();
+    while (keepEdges > baseEdges_) {
+        const RoadEdge& ed = graph_.edge(static_cast<EdgeIndex>(keepEdges - 1));
+        if (ed.a == n || ed.b == n)
+            --keepEdges;
+        else
+            break;
+    }
+    for (EdgeIndex e = 0; e < keepEdges; ++e) {
+        const RoadEdge& ed = graph_.edge(e);
+        if (ed.a == n || ed.b == n) return false;
+    }
+    graph_.truncate(n, keepEdges);
+    if (routeMemory_.size() > keepEdges) routeMemory_.resize(keepEdges);
+    if (lastDelivery_.size() > n) lastDelivery_.resize(n);
+    rebuildThreat();
+    return true;
+}
+
+std::string LogisticsSim::roadsideSite(Vec2 p) {
+    const RoadsidePreview preview = previewRoadside(p);
+    if (!preview.valid) return std::string();
+    if (!preview.existingNode.empty()) return preview.existingNode;
     NodeIndex named = kInvalidNode;
     double best = 0.0;
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
@@ -285,8 +430,8 @@ std::string LogisticsSim::roadsideSite(Vec2 p) {
         id = "road_" + std::to_string(k);
         if (graph_.find(id) == kInvalidNode) break;
     }
-    if (graph_.addRoadside(p, id, name, balance_.roadsideReach) == kInvalidNode) return std::string();
-    threat_.rebuild();
+    if (graph_.addRoadside(preview.pos, id, name, balance_.roadsideReach) == kInvalidNode) return std::string();
+    rebuildThreat();
     return id;
 }
 
@@ -297,6 +442,7 @@ bool LogisticsSim::buildRoadsidePost(const std::string& faction, bool tight) {
     Vec2 bestAt;
     for (EdgeIndex e = 0; e < graph_.edgeCount(); ++e) {
         const RoadEdge& ed = graph_.edge(e);
+        if (ed.split) continue;
         const Vec2 m = lerp(graph_.node(ed.a).pos, graph_.node(ed.b).pos, 0.5);
         // a road, not a crossroads: nothing else within the gap
         const NodeIndex near = graph_.nearestNode(m);
@@ -318,7 +464,11 @@ bool LogisticsSim::buildRoadsidePost(const std::string& faction, bool tight) {
     }
     if (best == kInvalidEdge) return false;
     const std::string id = roadsideSite(bestAt);
-    if (id.empty() || !addEnemyPost(id, faction)) return false;
+    if (id.empty()) return false;
+    if (!addEnemyPost(id, faction)) {
+        rollbackRoadside(id);
+        return false;
+    }
     emitPost(EventType::EnemyPostBuilt, graph_.find(id), faction, tight);
     return true;
 }
@@ -368,7 +518,7 @@ bool LogisticsSim::loadRoadside(ByteReader& r) {
             graph_.addEdge(id, other, static_cast<RoadKind>(std::min<std::uint8_t>(road, 3)), length);
         }
     }
-    threat_.rebuild();
+    rebuildThreat();
     return true;
 }
 
@@ -394,17 +544,126 @@ std::vector<std::string> LogisticsSim::sitesNear(Vec2 p, double radius) const {
 }
 
 void LogisticsSim::setSiteModPresent(const std::string& gate, bool present) {
+    bool changed = false;
     for (auto& s : sites_)
-        if (!s.skipWith.empty() && sameId(s.skipWith, gate)) s.skipped = present;
+        if (!s.skipWith.empty() && sameId(s.skipWith, gate) && s.skipped != present) {
+            s.skipped = present;
+            changed = true;
+        }
+    if (changed) rebuildThreat();
+}
+
+void LogisticsSim::revealSite(const std::string& siteId) {
+    if (!siteId.empty()) knownSites_.insert(idKey(siteId));
+}
+
+bool LogisticsSim::isSiteKnown(std::size_t siteIndex) const {
+    if (siteIndex >= sites_.size()) return false;
+    const Site& s = sites_[siteIndex];
+    if (s.skipped) return false;
+    if (knownSites_.count(idKey(s.id)) > 0) return true;
+    for (const auto& id : knownSites_)
+        if (sameId(id, s.id)) return true;
+    if (s.owner == kUs) return true;
+    if (watchCovers(s.pos)) return true;
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, s.pos) <= balance_.intelRange)
+            return true;
+    if (footholdNear(s.pos, balance_.intelRange)) return true;
+    for (const NodeIndex n : ownedSettlements_)
+        if (n < graph_.nodeCount() && !isOccupied(n) &&
+            (distance(graph_.node(n).pos, s.pos) <= balance_.homeRange ||
+             (!s.location.empty() && sameId(s.location, graph_.node(n).location))))
+            return true;
+    const auto& zones = threat_.zones();
+    for (std::size_t zi = 0; zi < zones.size(); ++zi) {
+        const auto& z = zones[zi];
+        if (z.skipped || distance(z.center, s.pos) > z.radius) continue;
+        if (z.playerHeld || intelOn(static_cast<int>(zi))) return true;
+    }
+    return false;
+}
+
+bool LogisticsSim::isSiteKnown(const std::string& siteId) const {
+    for (std::size_t i = 0; i < sites_.size(); ++i)
+        if (sameId(sites_[i].id, siteId)) return isSiteKnown(i);
+    return false;
+}
+
+void LogisticsSim::revealDisguisedSite(const std::string& siteId) {
+    if (!siteId.empty()) revealedDisguised_.insert(idKey(siteId));
+}
+
+bool LogisticsSim::isSiteDisguised(std::size_t siteIndex) const {
+    if (siteIndex >= sites_.size()) return false;
+    const Site& s = sites_[siteIndex];
+    if (!s.disguised) return false;
+    if (revealedDisguised_.count(idKey(s.id)) > 0) return false;
+    for (const auto& id : revealedDisguised_)
+        if (sameId(id, s.id)) return false;
+    return true;
+}
+
+bool LogisticsSim::isSiteDisguised(const std::string& siteId) const {
+    for (std::size_t i = 0; i < sites_.size(); ++i)
+        if (sameId(sites_[i].id, siteId)) return isSiteDisguised(i);
+    return false;
+}
+
+std::string LogisticsSim::siteDisplayName(std::size_t siteIndex) const {
+    if (siteIndex >= sites_.size()) return std::string();
+    const Site& s = sites_[siteIndex];
+    if (isSiteDisguised(siteIndex) && !s.coverName.empty()) return s.coverName;
+    return s.name;
+}
+
+std::string LogisticsSim::siteDisplayFaction(std::size_t siteIndex) const {
+    if (siteIndex >= sites_.size()) return std::string();
+    const Site& s = sites_[siteIndex];
+    if (isSiteDisguised(siteIndex)) return s.coverFaction;
+    if (!s.owner.empty()) return s.owner;
+    if (s.clearedInGame || s.gone) return std::string();
+    if (!s.native.empty() &&
+        std::any_of(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, s.native); }))
+        return std::string();
+    return s.native;
 }
 
 std::string LogisticsSim::siteOwnerAt(Vec2 p) const {
+    const auto& zones = threat_.zones();
+    for (const auto& z : zones)
+        if (!z.skipped && z.playerHeld && distance(z.center, p) <= z.radius) return kUs;
+    if (footholdNear(p, balance_.footholdReach)) return kUs;
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.postReach)
+            return kUs;
+    for (const NodeIndex n : ownedSettlements_)
+        if (n < graph_.nodeCount() && !isOccupied(n) && distance(graph_.node(n).pos, p) <= kOwnSettlementReach)
+            return kUs;
     const int cell = provinceAt(p);
     if (cell < 0 || static_cast<std::size_t>(cell) >= provinces_.size()) return std::string();
     const int o = provinces_[static_cast<std::size_t>(cell)];
-    if (o == 0) return kUs;
+    if (o == 0) {
+        // Ignore transient Assault battle-push visual codes inside an uncaptured enemy sector.
+        for (const auto& b : battles_) {
+            if (b.outcome == BattleOutcome::Ongoing && b.kind == BattleKind::Assault && b.zone >= 0 &&
+                static_cast<std::size_t>(b.zone) < zones.size()) {
+                const auto& z = zones[static_cast<std::size_t>(b.zone)];
+                if (!z.playerHeld && !z.skipped && distance(z.center, p) <= z.radius) {
+                    if (isFriendlyNative(z.faction) || balance_.doctrine(z.faction).infestation > 0.0)
+                        return std::string();
+                    return z.faction;
+                }
+            }
+        }
+        return kUs;
+    }
+    if (o >= 1 && o < kNativeBase) {
+        const auto zi = static_cast<std::size_t>(o - 1);
+        if (zi < zones.size() && zones[zi].playerHeld) return kUs;
+    }
     const std::string faction = provinceOwnerName(o);
-    if (faction.empty() || friendlyNative(faction)) return std::string();  // friends build for no one against us
+    if (faction.empty() || isFriendlyNative(faction)) return std::string();  // friends build for no one against us
     if (balance_.doctrine(faction).infestation > 0.0) return std::string();  // creatures build nothing
     return faction;
 }
@@ -412,14 +671,22 @@ std::string LogisticsSim::siteOwnerAt(Vec2 p) const {
 double LogisticsSim::siteStaff() const {
     double n = 0.0;
     for (const auto& s : sites_)
-        if (s.owner == kUs) n += std::floor(s.stage);
+        if (!s.skipped && s.owner == kUs) n += std::floor(s.stage);
+    return n;
+}
+
+double LogisticsSim::combatSiteStaff() const {
+    double n = 0.0;
+    for (const auto& s : sites_)
+        if (!s.skipped && s.owner == kUs && isCombatSiteRole(s.role)) n += std::floor(s.stage);
     return n;
 }
 
 double LogisticsSim::siteBonusNear(SiteRole role, Vec2 p, double range) const {
     double sum = 0.0;
     for (const auto& s : sites_)
-        if (s.owner == kUs && s.role == role && s.stage >= 1.0 && distance(s.pos, p) <= range) sum += std::floor(s.stage);
+        if (!s.skipped && s.owner == kUs && s.role == role && s.stage >= 1.0 && distance(s.pos, p) <= range)
+            sum += std::floor(s.stage);
     return sum;
 }
 
@@ -441,48 +708,71 @@ double LogisticsSim::factionSiteBonus(const std::string& faction) const {
     if (faction.empty()) return 1.0;
     double stages = 0.0;
     for (const auto& s : sites_)
-        if (!s.owner.empty() && s.owner != kUs && sameId(s.owner, faction)) stages += std::floor(s.stage);
+        if (!s.skipped && !s.owner.empty() && s.owner != kUs && sameId(s.owner, faction)) stages += std::floor(s.stage);
     return std::min(balance_.siteEnemyBonusMax, 1.0 + balance_.siteEnemyBonus * stages);
 }
 
 void LogisticsSim::stepSites(double dt) {
     if (dt <= 0.0) return;
     const double days = dt / 24.0;
-    // Captives slip away a little each day; a sector we no longer hold frees them.
+    // Humane Minutemen internment: POWs are paroled smoothly; non-fanatic/non-Gunner volunteers may join.
     for (auto& c : captives_) {
-        const int z = findZone(c.first);
-        if (z < 0 || !threat_.zones()[static_cast<std::size_t>(z)].playerHeld) c.second = 0.0;
-        c.second -= c.second * balance_.captiveLossPerDay * days;
+        const int zi = findZone(c.first);
+        if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].playerHeld) {
+            c.second = 0.0;
+            continue;
+        }
+        const double paroled = std::min(c.second, std::max(0.0, c.second * balance_.captiveLossPerDay * days));
+        c.second = std::max(0.0, c.second - paroled);
+        const std::string& fac = threat_.zones()[static_cast<std::size_t>(zi)].faction;
+        const Doctrine& d = balance_.doctrine(fac);
+        const bool volunteerOk =
+            !d.noSurrender && !d.noRout && !d.noPrisoners && d.infestation <= 0.0 && !sameId(fac, "gunners");
+        if (volunteerOk && paroled > 0.0 && balance_.captiveJoinShare > 0.0)
+            returnTroops(paroled * balance_.captiveJoinShare);
     }
     captives_.erase(std::remove_if(captives_.begin(), captives_.end(), [](const auto& c) { return c.second < 0.5; }),
                     captives_.end());
     if (sites_.empty() || provinceSide_ <= 0) return;
     const double top = balance_.siteMaxStage;
-    auto labourAt = [&](Vec2 p) {  // captives of the held sector p lies in
-        double n = 0.0;
-        const auto& zones = threat_.zones();
-        for (std::size_t i = 0; i < zones.size(); ++i)
-            if (zones[i].playerHeld && distance(zones[i].center, p) <= zones[i].radius) n += captivesIn(static_cast<int>(i));
-        return std::min(2.0, 1.0 + balance_.captiveLabour * n);
-    };
-    for (auto& s : sites_) {
+    std::vector<char> canProduce(sites_.size(), 0);
+
+    // Pass 1: ownership transitions, upkeep, growth/decay, and milestone events BEFORE production
+    // so starved sites actually decay when global supplies are depleted.
+    for (std::size_t si = 0; si < sites_.size(); ++si) {
+        auto& s = sites_[si];
         if (s.skipped || s.role == SiteRole::None) continue;
         const std::string owner = siteOwnerAt(s.pos);
         if (owner != s.owner) {
-            if (s.stage >= 1.0) {
+            if (s.owner.empty() || s.stage <= 0.0) {
+                s.owner = owner;
+                s.stage = 0.0;
+                s.since = now_;
+                continue;
+            }
+            // Decay gradually on ownership mismatch instead of wiping Stage-3 sites in a single tick.
+            const double before = s.stage;
+            const double decayRate = owner.empty() ? balance_.siteDecayPerDay : 2.0 * balance_.siteDecayPerDay;
+            s.stage = std::max(0.0, s.stage - decayRate * days);
+            if (s.owner == kUs && isCombatSiteRole(s.role) && std::floor(s.stage) < std::floor(before)) {
+                const double lost = std::floor(before) - std::floor(s.stage);
+                returnTroops(owner.empty() ? lost : lost * balance_.siteStaffBack);
+            }
+            if (before >= 1.0 && s.stage < 1.0) {
                 SimEvent e;
                 e.type = EventType::SiteLost;
                 e.time = now_;
                 e.pos = s.pos;
                 e.flag = s.owner == kUs;
                 e.faction = s.owner == kUs ? owner : s.owner;
-                e.note = s.owner == kUs ? s.name + " is lost." : s.name + ": the " + s.owner + " lose it.";
+                e.note = s.owner == kUs ? s.name + " is lost." : s.name + ": " + niceFaction(s.owner) + " lose it.";
                 emit(std::move(e));
             }
-            if (s.owner == kUs) returnTroops(std::floor(s.stage) * balance_.siteStaffBack);
-            s.owner = owner;
-            s.stage = 0.0;
-            s.since = now_;
+            if (s.stage <= 0.0) {
+                s.owner = owner;
+                s.stage = 0.0;
+                s.since = now_;
+            }
             continue;
         }
         if (owner.empty()) continue;
@@ -491,40 +781,25 @@ void LogisticsSim::stepSites(double dt) {
             fighting |= b.outcome == BattleOutcome::Ongoing && distance(b.pos, s.pos) <= 6000.0;
         const double before = s.stage;
         if (owner == kUs) {
-            const double upkeep = std::floor(s.stage) * balance_.siteSupplyPerStage * balance_.difficulty * days;
+            const double stBefore = std::floor(s.stage);
+            const double upkeep = stBefore * balance_.siteSupplyPerStage * balance_.difficulty * days;
             if (upkeep > 0.0 && supplies_ < upkeep) {
                 s.stage = std::max(0.0, s.stage - balance_.siteDecayPerDay * days);  // no supplies: it runs down
             } else {
                 supplies_ = std::max(0.0, supplies_ - upkeep);
                 const double safety = fighting ? 0.0 : std::clamp(1.0 - threat_.samplePoint(s.pos).value / 3.0, 0.0, 1.0);
-                double next = std::min(top, s.stage + balance_.siteGrowthPerDay * safety * supplyAt(s.pos) *
-                                                          labourAt(s.pos) * days);
-                if (std::floor(next) > std::floor(s.stage)) {  // each whole stage needs one of ours
+                double next = std::min(top, s.stage + balance_.siteGrowthPerDay * safety * supplyAt(s.pos) * days);
+                if (isCombatSiteRole(s.role) && std::floor(next) > stBefore) {
                     if (manpower_ >= 1.0)
                         manpower_ -= 1.0;
                     else
-                        next = std::floor(s.stage) + 0.999;
+                        next = stBefore + 0.999;
                 }
                 s.stage = next;
+                if (std::floor(s.stage) >= 1.0) canProduce[si] = 1;
             }
-            if (std::floor(s.stage) < std::floor(before))
-                returnTroops((std::floor(before) - std::floor(s.stage)) * balance_.siteStaffBack);
-            const double st = std::floor(s.stage);
-            if (st >= 1.0) {
-                switch (s.role) {
-                    case SiteRole::Town:
-                        manpower_ = std::min(manpowerLimit(), manpower_ + st * balance_.siteTownRecruits * days);
-                        supplies_ += st * balance_.siteTownSupplies * days;
-                        break;
-                    case SiteRole::Factory: weapons_ += st * balance_.siteFactoryWeapons * days; break;
-                    case SiteRole::Foundry:
-                        weapons_ += 2.0 * st * balance_.siteFactoryWeapons * days;
-                        supplies_ += st * balance_.siteTownSupplies * days;
-                        break;
-                    case SiteRole::Depot: supplies_ += st * balance_.siteDepotSupplies * days; break;
-                    default: break;  // base, hospital, watch work where they are needed
-                }
-            }
+            if (isCombatSiteRole(s.role) && std::floor(s.stage) < stBefore)
+                returnTroops(stBefore - std::floor(s.stage));  // peaceful supply decay returns 100%, no casualties
         } else {
             s.stage = std::min(top, s.stage + (fighting ? 0.0 : balance_.siteEnemyGrowth * days));
         }
@@ -541,8 +816,29 @@ void LogisticsSim::stepSites(double dt) {
                                        : s.name + " grows (" + siteRoleName(s.role) + ", stage " +
                                              std::to_string(static_cast<int>(s.stage)) + ").";
             else
-                e.note = "The " + owner + " dig in at " + s.name + ".";
+                e.note = niceFaction(owner) + " dig in at " + s.name + ".";
             emit(std::move(e));
+        }
+    }
+
+    // Pass 2: production across supplied active working our sites, order-independent.
+    for (std::size_t si = 0; si < sites_.size(); ++si) {
+        if (!canProduce[si]) continue;
+        const auto& s = sites_[si];
+        const double st = std::floor(s.stage);
+        if (st < 1.0) continue;
+        switch (s.role) {
+            case SiteRole::Town:
+                manpower_ = std::min(manpowerLimit(), manpower_ + st * balance_.siteTownRecruits * days);
+                supplies_ += st * balance_.siteTownSupplies * days;
+                break;
+            case SiteRole::Factory: weapons_ += st * balance_.siteFactoryWeapons * days; break;
+            case SiteRole::Foundry:
+                weapons_ += 2.0 * st * balance_.siteFactoryWeapons * days;
+                supplies_ += st * balance_.siteTownSupplies * days;
+                break;
+            case SiteRole::Depot: supplies_ += st * balance_.siteDepotSupplies * days; break;
+            default: break;
         }
     }
 }

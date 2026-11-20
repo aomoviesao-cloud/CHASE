@@ -1,0 +1,448 @@
+Scriptname DPLC:Events Hidden
+{Modular helper extracted from DPLC:Controller.}
+
+Function ProcessEvents(DPLC:Controller ctl) global
+    ctl.PSiteNotes = 0
+    int count = DPLC:Plugin.EventCount()
+    int i = 0
+    while i < count
+        int type = DPLC:Plugin.EventType(i)
+        int convoy = DPLC:Plugin.EventCaravan(i)
+        if type == ctl.EVENT_AMBUSH
+            if EndsInBatch(ctl, i, convoy, count)
+                ; Started and over within this tick (sleeping, waiting, catching up
+                ; after a load): report it, but do not flash the objective on and off.
+                Debug.Notification(DPLC:Plugin.EventMessage(i))
+            else
+                OnAmbush(ctl, i, convoy)
+            endif
+        elseif type == ctl.EVENT_REPELLED
+            if DPLC:Plugin.EventMarch(i)
+                Debug.Notification("Army #" + convoy + " beat off the attack and marches on.")
+            else
+                Debug.Notification("Convoy #" + convoy + " repelled the attack and is moving again.")
+            endif
+            if convoy == ctl.PActiveSOS
+                FireFlare(ctl, ctl.GreenFlareExplosion)
+                ClearSOS(ctl, true)
+            endif
+        elseif type == ctl.EVENT_RAIDED
+            string who = DPLC:Plugin.EventFaction(i)
+            if DPLC:Plugin.EventMarch(i)
+                Debug.Notification("Army #" + convoy + " was beaten on the march by the " + who + ".")
+            elseif DPLC:Plugin.EventNodeId(i) == ""  ; creatures carry nothing off
+                Debug.Notification("Convoy #" + convoy + " was overrun by " + who + ". The cargo lies on the road.")
+            else
+                Debug.Notification("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
+            endif
+            if DPLC:Plugin.EventFlag(i)
+                Debug.Notification("Convoy #" + convoy + "'s escort broke and ran.")
+            endif
+            ReturnSettlers(ctl, convoy, true)
+            ctl.DropTransit(convoy)
+            if convoy == ctl.PActiveSOS
+                ClearSOS(ctl, false)
+            endif
+        elseif type == ctl.EVENT_DELIVERED
+            ReturnSettlers(ctl, convoy, false)
+            string destNode = DPLC:Plugin.EventNodeId(i)
+            if !ctl.DeliverTransit(convoy, destNode)
+                DPLC:WorldData.GiveToNode(ctl, destNode, DPLC:WorldData.FormsOf(ctl, DPLC:Plugin.EventItemIDs(i)), DPLC:Plugin.EventCounts(i))
+            endif
+            Debug.Notification("Convoy #" + convoy + " delivered to " + DPLC:Plugin.NodeName(destNode) + ".")
+        elseif type == ctl.EVENT_CANCELLED
+            ReturnSettlers(ctl, convoy, false)
+            string origNode = DPLC:Plugin.EventNodeId(i)
+            if !ctl.DeliverTransit(convoy, origNode)
+                DPLC:WorldData.GiveToNode(ctl, origNode, DPLC:WorldData.FormsOf(ctl, DPLC:Plugin.EventItemIDs(i)), DPLC:Plugin.EventCounts(i))
+            endif
+            Debug.Notification("Convoy #" + convoy + " returned its cargo.")
+        elseif type >= ctl.EVENT_ZONE_TAKEN && type <= ctl.EVENT_COMMANDER_WOUNDED
+            DPLC:SettlementWar.OnWarEvent(ctl, i, type)
+        elseif type >= ctl.EVENT_SETTLEMENT_ATTACKED && type <= ctl.EVENT_UPRISING_CRUSHED
+            DPLC:SettlementWar.OnSettlementEvent(ctl, i, type)
+        elseif type == ctl.EVENT_ARTILLERY_FIRED
+            DPLC:SettlementWar.OnArtilleryFired(ctl, i)
+        elseif type == ctl.EVENT_CHECKPOINT_MOTHBALLED
+            Debug.Notification("Roads quiet: " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " post unmanned.")
+        elseif type == ctl.EVENT_CHECKPOINT_REMANNED
+            Debug.Notification("Enemy back: " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " post manned again.")
+        elseif type == ctl.EVENT_CHECKPOINT_BUILDING
+            Debug.Notification("Convoy #" + convoy + " is building the checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + ".")
+        elseif type == ctl.EVENT_CHECKPOINT_BUILT
+            Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " is ready.")
+        elseif type >= ctl.EVENT_ENEMY_POST_BUILT && type <= ctl.EVENT_DIVERSION_DRAWN
+            DPLC:SettlementWar.OnPostEvent(ctl, i, type)
+        elseif type == ctl.EVENT_ZONE_REINFESTED
+            Debug.Notification(DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i)) + ": the " + DPLC:Plugin.EventFaction(i) + " are back.")
+        elseif type == ctl.EVENT_SITE_TAKEN || type == ctl.EVENT_ENCIRCLEMENT
+            Debug.Notification(DPLC:Plugin.EventNote(i))
+        elseif type >= ctl.EVENT_SOLDIER_PROMOTED && type <= ctl.EVENT_SITE_LOST
+            DPLC:SettlementWar.OnWar2Event(ctl, i, type)
+        elseif type == ctl.EVENT_MARCH_ARRIVED
+            string place = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
+            if DPLC:Plugin.EventBattle(i) > 0
+                Debug.Notification("Army #" + convoy + " reached " + place + ". Battle #" + DPLC:Plugin.EventBattle(i) + " begins.")
+            elseif DPLC:Plugin.EventFlag(i)
+                Debug.Notification("Army #" + convoy + " reached " + place + ". Nobody there: the men hold it.")
+            else
+                Debug.Notification("Army #" + convoy + " reached " + place + ": nothing left to fight. The men go home.")
+            endif
+            DPLC:HolotapeUI.HoloClearMarker(ctl)
+            if convoy == ctl.PVisibleMarch
+                ; Seen in game 2026-11-08 (Kendall): the column vanished on arrival, in
+                ; the middle of a fight. It now joins the 3D battle (StartBattle3D).
+                ctl.PHandOver = ctl.PMarchers
+                ctl.PMarchers = new Actor[0]
+                ctl.PVisibleMarch = 0
+            endif
+        endif
+        i += 1
+    endwhile
+    if count > 0
+        DPLC:Plugin.ClearEvents(count)
+    endif
+EndFunction
+
+bool Function EndsInBatch(DPLC:Controller ctl, int aiFrom, int aiConvoy, int aiCount) global
+    int j = aiFrom + 1
+    while j < aiCount
+        int type = DPLC:Plugin.EventType(j)
+        if (type == ctl.EVENT_REPELLED || type == ctl.EVENT_RAIDED) && DPLC:Plugin.EventCaravan(j) == aiConvoy
+            return true
+        endif
+        j += 1
+    endwhile
+    return false
+EndFunction
+
+Function OnAmbush(DPLC:Controller ctl, int i, int aiConvoy) global
+    float[] pos = DPLC:Plugin.EventPosition(i)
+    if pos.Length < 3
+        return
+    endif
+    if ctl.PActiveSOS != 0 && ctl.PActiveSOSEngaged
+        ; The player is already fighting another ambush: just report this one.
+        Debug.Notification(DPLC:Plugin.EventMessage(i))
+        return
+    endif
+    ; SetPosition never changes cells, so first bring the marker into the Commonwealth
+    ; next to a persistent vanilla reference (placing it there the first time).
+    ObjectReference anchor = Game.GetFormFromFile(ctl.WorldAnchorID, "Fallout4.esm") as ObjectReference
+    if !anchor
+        Debug.Trace("DPLC: world anchor not found; SOS marker not placed")
+        Debug.Notification(DPLC:Plugin.EventMessage(i))
+        return
+    endif
+
+    CleanupSpawns(ctl)
+    ctl.PActiveSOS = aiConvoy
+    ctl.PActiveSOSFaction = DPLC:Plugin.EventFaction(i)
+    ctl.PActiveSOSGlowing = DPLC:Plugin.EventFlag(i)
+    ctl.PActiveSOSMarch = DPLC:Plugin.EventMarch(i)
+    if ctl.PActiveSOSGlowing
+        Debug.Notification("Convoy #" + aiConvoy + ": a Glowing One is with them!")
+    endif
+    ctl.PActiveSOSEngaged = false
+
+    if ctl.PSOSMarker
+        ctl.PSOSMarker.MoveTo(anchor)
+    else
+        ctl.PSOSMarker = anchor.PlaceAtMe(ctl.XMarkerHeading, 1, true)
+    endif
+    ctl.PSOSMarker.SetPosition(pos[0], pos[1], pos[2])
+    ctl.SOSAlias.ForceRefTo(ctl.PSOSMarker)
+    ctl.SetObjectiveDisplayed(ctl.SOS_OBJECTIVE, true, true)
+
+    ; The caravan holds long enough for the player to run there (scaled by escort
+    ; strength). Indoors the distance is unknown and the plugin uses a default.
+    Actor player = DPLC:WorldData.Me(ctl)
+    float distance = -1.0
+    if player.GetWorldSpace() == ctl.PSOSMarker.GetWorldSpace()
+        distance = player.GetDistance(ctl.PSOSMarker)
+    endif
+    float timescale = 20.0
+    GlobalVariable ts = Game.GetFormFromFile(ctl.TimeScaleID, "Fallout4.esm") as GlobalVariable
+    if ts
+        timescale = ts.GetValue()
+    endif
+    DPLC:Plugin.SetSOSDistance(aiConvoy, distance, timescale)
+
+    if ctl.RadioSOSSound
+        ctl.RadioSOSSound.Play(DPLC:WorldData.Me(ctl))
+    endif
+    Debug.MessageBox(DPLC:Plugin.EventMessage(i))
+
+    FireFlare(ctl, ctl.RedFlareExplosion)
+EndFunction
+
+Function FireFlare(DPLC:Controller ctl, Explosion akFlare) global
+    if akFlare && DPLC:WorldData.Me(ctl).GetDistance(ctl.PSOSMarker) < ctl.FlareVisibleDistance
+        ctl.PSOSMarker.PlaceAtMe(akFlare)
+    endif
+EndFunction
+
+Function UpdateActiveSOS(DPLC:Controller ctl) global
+    if ctl.PActiveSOS == 0
+        return
+    endif
+    Actor player = DPLC:WorldData.Me(ctl)
+
+    if !ctl.PActiveSOSEngaged
+        ; Flat distance: the spot's height comes from the road node and may be off
+        ; until the player is there (SpawnFight puts it on the ground).
+        float dx = ctl.PTickX - ctl.PSOSMarker.GetPositionX()
+        float dy = ctl.PTickY - ctl.PSOSMarker.GetPositionY()
+        if player.GetWorldSpace() == ctl.PSOSMarker.GetWorldSpace() && Math.Sqrt(dx * dx + dy * dy) <= ctl.EngageDistance && DPLC:Plugin.PlayerEngaged(ctl.PActiveSOS)
+            ctl.PActiveSOSEngaged = true
+            SpawnFight(ctl)
+        endif
+        return
+    endif
+
+    ; Engaged: decide the outcome from the living actors.
+    ; A convoy is lost with its Brahmin, an army when none of its men is left.
+    bool brahminAlive = false
+    int k = 0
+    while k < ctl.PSpawnedConvoy.Length
+        if ctl.PSpawnedConvoy[k] && !ctl.PSpawnedConvoy[k].IsDead() && (ctl.PActiveSOSMarch || ctl.PSpawnedConvoy[k].GetActorBase() == ctl.LvlBrahmin)
+            brahminAlive = true
+        endif
+        k += 1
+    endwhile
+    if !brahminAlive
+        DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, false, 0.0)
+        return  ; the Raided event clears the SOS
+    endif
+
+    UpdateSOSMorale(ctl)
+    int alive = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PSpawnedAttackers, ctl.PSOSMarker, ctl.PSOSBroken, ctl.FLEE_SOS)
+    if alive == 0
+        if ctl.PSOSBroken
+            DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PSpawnedAttackers, ctl.PSOSMarker, ctl.PActiveSOSFaction)
+        endif
+        ; Survival scales with how many guards made it.
+        int guardsAlive = 0
+        int guards = 0
+        k = 0
+        while k < ctl.PSpawnedConvoy.Length
+            if ctl.PSpawnedConvoy[k] && ctl.PSpawnedConvoy[k].GetActorBase() != ctl.LvlBrahmin
+                guards += 1
+                if !ctl.PSpawnedConvoy[k].IsDead()
+                    guardsAlive += 1
+                endif
+            endif
+            k += 1
+        endwhile
+        float survival = 1.0
+        if guards > 0
+            survival = 0.7 + 0.3 * (guardsAlive as float / guards as float)
+        endif
+        DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, true, survival)
+    endif
+EndFunction
+
+Function SpawnFight(DPLC:Controller ctl) global
+    ctl.PSpawnedAttackers = new Actor[0]
+    ctl.PSpawnedConvoy = new Actor[0]
+    ; The player is near, so the navmesh is loaded: stand the spot on walkable ground.
+    ctl.PSOSMarker.MoveToNearestNavmeshLocation()
+
+    if ctl.PActiveSOSMarch
+        ; An army on the march: its Minutemen (up to six of them in 3D), no Brahmin.
+        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+        int men = Math.Ceiling(DPLC:Plugin.ConvoyTroops(ctl.PActiveSOS))
+        if men > 6
+            men = 6
+        elseif men < 2
+            men = 2
+        endif
+        int m = 0
+        while soldier && m < men
+            ctl.PSpawnedConvoy.Add(ctl.PSOSMarker.PlaceActorAtMe(soldier))
+            m += 1
+        endwhile
+    else
+        ctl.PSpawnedConvoy.Add(ctl.PSOSMarker.PlaceActorAtMe(ctl.LvlBrahmin))
+        ctl.PSpawnedConvoy.Add(ctl.PSOSMarker.PlaceActorAtMe(ctl.LvlConvoyGuard))
+        ctl.PSpawnedConvoy.Add(ctl.PSOSMarker.PlaceActorAtMe(ctl.LvlConvoyGuard))
+    endif
+
+    int n = Utility.RandomInt(ctl.AttackersMin, ctl.AttackersMax)
+    if ctl.PActiveSOSFaction == "deathclaws"
+        n = 1  ; one is plenty
+    elseif ctl.PActiveSOSFaction == "ghouls"
+        n += 3  ; a swarm
+    endif
+    ctl.PSOSBroken = false
+    ctl.PSOSEscortBroken = false
+    ctl.PSOSWaveCalled = false
+    ctl.PSOSWave2 = 0
+    Actor guard = ctl.PSpawnedConvoy[1]
+    if ctl.PActiveSOSFaction == "gunners" && n >= 4
+        ctl.PSOSWave2 = n / 3  ; held back: the leader radios for them
+        n -= ctl.PSOSWave2
+    endif
+    ; Armies come from their sector's side, out of sight; creatures from all round.
+    float side = 360.0
+    if DPLC:MoraleAndCrowd.FactionBreaks(ctl, ctl.PActiveSOSFaction) || ctl.PActiveSOSFaction == "supermutants"
+        side = DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction)
+    endif
+    ctl.PSpawnedAttackers = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction, n, side, 1800.0, 2800.0, guard)
+    if ctl.PActiveSOSGlowing && ctl.PSpawnedAttackers.Length > 0
+        ; One of them is a Glowing One: it takes the first one's place.
+        ActorBase glow = Game.GetFormFromFile(0x000B7ED3, "Fallout4.esm") as ActorBase  ; LvlFeralGhoulGlowingOneAggro1024
+        Actor first = ctl.PSpawnedAttackers[0]
+        if glow && first
+            Actor one = first.PlaceActorAtMe(glow)
+            if one
+                one.StartCombat(guard)
+                first.Delete()
+                ctl.PSpawnedAttackers[0] = one
+            endif
+        endif
+    endif
+EndFunction
+
+Function UpdateSOSMorale(DPLC:Controller ctl) global
+    if !ctl.PSOSBroken && !ctl.PSOSWaveCalled && ctl.PSOSWave2 > 0 && ctl.PSpawnedAttackers.Length > 0 && ctl.PSpawnedAttackers[0] && !ctl.PSpawnedAttackers[0].IsDead() && DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PSpawnedAttackers) * 2 >= ctl.PSpawnedAttackers.Length
+        ctl.PSOSWaveCalled = true
+        Actor[] more = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction, ctl.PSOSWave2, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction), 2500.0, 3200.0, DPLC:WorldData.Me(ctl), ctl.PSpawnedAttackers.Length)
+        int k = 0
+        while k < more.Length
+            ctl.PSpawnedAttackers.Add(more[k])
+            k += 1
+        endwhile
+        Debug.Notification("The Gunner leader radios for help. More are coming!")
+    endif
+    if !ctl.PSOSBroken && (ctl.PSOSWaveCalled || ctl.PSOSWave2 == 0) && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, ctl.PSpawnedAttackers, ctl.PActiveSOSFaction, ctl.PActiveSOSFaction == "gunners")
+        ctl.PSOSBroken = true
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.PSpawnedAttackers, ctl.FLEE_SOS, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction), ctl.PActiveSOSFaction == "gunners")
+        DPLC:MoraleAndCrowd.AnnounceBreak(ctl, ctl.PActiveSOSFaction, ctl.PSpawnedAttackers[0] && ctl.PSpawnedAttackers[0].IsDead())
+    elseif !ctl.PSOSBroken && ctl.PActiveSOSFaction == "gunners" && ctl.PSpawnedAttackers.Length > 0 && ctl.PSpawnedAttackers[0] && ctl.PSpawnedAttackers[0].IsDead()
+        ctl.PSOSBroken = true  ; the leader fell before calling the second wave
+        ctl.PSOSWave2 = 0
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.PSpawnedAttackers, ctl.FLEE_SOS, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction), ctl.PActiveSOSFaction == "gunners")
+        DPLC:MoraleAndCrowd.AnnounceBreak(ctl, ctl.PActiveSOSFaction, true)
+    endif
+    ; Our escort: half the guards down and their morale low, the rest run.
+    if !ctl.PSOSEscortBroken
+        Actor[] guards = new Actor[0]
+        int g = 0
+        while g < ctl.PSpawnedConvoy.Length
+            if ctl.PSpawnedConvoy[g] && ctl.PSpawnedConvoy[g].GetActorBase() != ctl.LvlBrahmin
+                guards.Add(ctl.PSpawnedConvoy[g])
+            endif
+            g += 1
+        endwhile
+        float morale = DPLC:Plugin.ConvoyMorale(ctl.PActiveSOS)
+        if guards.Length > 0 && DPLC:MoraleAndCrowd.DeadIn(ctl, guards) * 2 >= guards.Length && morale >= 0.0 && morale < ctl.ESCORT_BREAK_MORALE
+            ctl.PSOSEscortBroken = true
+            DPLC:MoraleAndCrowd.BreakGroup(ctl, guards, ctl.FLEE_ESCORT, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction) + 180.0)
+            Debug.Notification("Our escort breaks and runs!")
+        endif
+    endif
+EndFunction
+
+Function ClearSOS(DPLC:Controller ctl, bool abWon) global
+    ctl.SetObjectiveDisplayed(ctl.SOS_OBJECTIVE, false)
+    ctl.SOSAlias.Clear()
+    ctl.PActiveSOS = 0
+    ctl.PActiveSOSFaction = ""
+    ctl.PActiveSOSEngaged = false
+    CleanupSpawns(ctl)
+EndFunction
+
+Function CleanupSpawns(DPLC:Controller ctl) global
+    ; Dead or alive, spawned actors are released so they never bloat the save.
+    int k = 0
+    while k < ctl.PSpawnedAttackers.Length
+        if ctl.PSpawnedAttackers[k]
+            ctl.PSpawnedAttackers[k].Delete()
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while k < ctl.PSpawnedConvoy.Length
+        if ctl.PSpawnedConvoy[k]
+            ctl.PSpawnedConvoy[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PSpawnedAttackers = new Actor[0]
+    ctl.PSpawnedConvoy = new Actor[0]
+EndFunction
+
+Function SendSettlers(DPLC:Controller ctl, int aiConvoy, string asHome, Actor[] akSettlers) global
+    if !ctl.PEscortActors
+        ctl.PEscortActors = new Actor[0]
+        ctl.PEscortConvoys = new int[0]
+        ctl.PEscortHomes = new string[0]
+    endif
+    int i = 0
+    while i < akSettlers.Length && ctl.PEscortActors.Length < 120
+        Actor a = akSettlers[i]
+        if a && !a.IsDead()
+            a.Disable()
+            ctl.PEscortActors.Add(a)
+            ctl.PEscortConvoys.Add(aiConvoy)
+            ctl.PEscortHomes.Add(asHome)
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function ReturnSettlers(DPLC:Controller ctl, int aiConvoy, bool abRaided) global
+    if !ctl.PEscortActors
+        return
+    endif
+    int i = ctl.PEscortConvoys.Length - 1
+    while i >= 0
+        if ctl.PEscortConvoys[i] == aiConvoy
+            Actor a = ctl.PEscortActors[i]
+            ObjectReference home = DPLC:WorldData.NodeRef(ctl, ctl.PEscortHomes[i])
+            if a
+                a.Enable()
+                if home
+                    a.MoveTo(home)
+                endif
+                if abRaided && Utility.RandomFloat() >= ctl.SETTLER_ESCAPE_CHANCE
+                    a.Kill()
+                endif
+            endif
+            ctl.PEscortActors.Remove(i)
+            ctl.PEscortConvoys.Remove(i)
+            ctl.PEscortHomes.Remove(i)
+        endif
+        i -= 1
+    endwhile
+EndFunction
+
+Function CheckRoadLoot(DPLC:Controller ctl) global
+    Actor player = DPLC:WorldData.Me(ctl)
+    if !ctl.PTickOutdoors
+        return
+    endif
+    float[] at = DPLC:Plugin.RoadLootNear(ctl.PTickX, ctl.PTickY, ctl.RoadLootRadius)
+    if at.Length < 2
+        return
+    endif
+    Form bagForm = Game.GetFormFromFile(0x0000000E, "Fallout4.esm")  ; LootBag
+    ctl.PRoadLootCursor = DPLC:WorldData.SetMarker(ctl, ctl.PRoadLootCursor)
+    if !bagForm || !ctl.PRoadLootCursor
+        return
+    endif
+    ctl.PRoadLootCursor.SetPosition(at[0], at[1], ctl.PTickZ)
+    ctl.PRoadLootCursor.MoveToNearestNavmeshLocation()
+    Form[] items = DPLC:WorldData.FormsOf(ctl, DPLC:Plugin.TakeRoadLootIDs(at[0], at[1], 50.0))
+    int[] counts = DPLC:Plugin.LastLootCounts()
+    ObjectReference bag = ctl.PRoadLootCursor.PlaceAtMe(bagForm, 1, false, false, true)
+    int i = 0
+    while bag && i < items.Length && i < counts.Length
+        if items[i] && counts[i] > 0
+            bag.AddItem(items[i], counts[i], true)
+        endif
+        i += 1
+    endwhile
+    Debug.Notification("C.H.A.S.E.: the lost convoy's cargo is near.")
+EndFunction

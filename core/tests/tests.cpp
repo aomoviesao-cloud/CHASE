@@ -955,6 +955,7 @@ TEST(enemies_learn_plans_and_tricks_backfire) {
 
     RoadGraph g = makeGraph();
     Balance b = quietBalance();
+    b.raidCooldownHours = 0.0;  // test back-to-back familiarity learning without cooldown delay
     LogisticsSim sim(g, b);
     sim.threat().zones().push_back(gunnerZone("gz", {40000, 0}));
     InfluenceZone rz = raiderZone();
@@ -965,6 +966,7 @@ TEST(enemies_learn_plans_and_tricks_backfire) {
     for (int i = 0; i < 3; ++i) {
         CHECK(sim.orderRaid(0, 5, 0, BattlePlan::Ambush).has_value());
         CHECK(sim.orderRaid(1, 5, 0, BattlePlan::Ambush).has_value());
+        sim.advance(6.0);  // finish each raid before ordering the next
     }
     // Gunners (learning 1.0) know the ambush by now; raiders (0.3) barely.
     CHECK(sim.planFamiliarity("gunners", BattlePlan::Ambush) > 0.5);
@@ -3720,10 +3722,16 @@ TEST(influence_encirclement_and_empty_places_taken) {
     CHECK(sim.threat().zones()[2].modifier < 0.95 && sim.threat().zones()[2].modifier > 0.85);  // 5% a day
     // The empty place has been nobody's for 2 days: still nobody's.
     CHECK(sim.siteTakenBy(0).empty());
+    // Influence alone claims ground without holding it (NCR rule: no passive SiteTaken flip).
     sim.advance(26.0);
     bool taken = false;
     for (auto& e : sim.drainEvents()) taken |= e.type == EventType::SiteTaken && e.flag;
-    CHECK(taken && sim.siteTakenBy(0) == "minutemen");
+    CHECK(!taken && sim.siteTakenBy(0).empty());
+    // Physically holding the place (via a manned roadside post) holds the site.
+    const std::string rs = sim.roadsideSite({20000, 16000});
+    CHECK(!rs.empty());
+    CHECK(sim.addCheckpoint(rs, 1.0, 2.0).has_value());
+    CHECK(sim.siteTakenBy(0) == "minutemen");
     // Saved by id.
     ByteWriter w;
     sim.save(w);
@@ -4035,6 +4043,161 @@ TEST(only_armies_ring_us_and_prisoners_come_back) {
     CHECK(out.breakOut(1));
     CHECK(!out.threat().zones()[1].playerHeld && out.manpower() >= pool + 4.0);
     CHECK(!out.breakOut(1));
+}
+
+TEST(v25_roadside_split_preview_and_rollback) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 201);
+    const std::size_t baseNodes = g.nodeCount();
+    const std::size_t baseEdges = g.edgeCount();
+
+    const auto preview = sim.previewRoadside({10000, 500});
+    CHECK(preview.valid && preview.existingNode.empty());
+    CHECK(g.nodeCount() == baseNodes);  // preview does not mutate graph
+
+    const std::string rs = sim.roadsideSite({10000, 500});
+    CHECK(!rs.empty() && g.nodeCount() == baseNodes + 1 && g.edgeCount() == baseEdges + 2);
+    const EdgeIndex parent = g.edgeCount() >= 2 ? g.edge(baseEdges).splitOf : kInvalidEdge;
+    CHECK(parent != kInvalidEdge && g.edge(parent).split);
+
+    CHECK(sim.rollbackRoadside(rs));
+    CHECK(g.nodeCount() == baseNodes && g.edgeCount() == baseEdges && !g.edge(parent).split);
+}
+
+TEST(v25_battle_zero_defenders_no_rout_siege_and_night_raid) {
+    Balance b;
+    Battle empty;
+    empty.minutemen = 0.0;
+    empty.synths = 0.0;
+    empty.enemy = 0.0;
+    empty.enemyMorale = 0.0;
+    empty.fixedDefense = 20.0;
+    empty.morale = 80.0;
+    CHECK(fightRound(empty, b) == BattleOutcome::Lost);
+
+    Battle feral;
+    feral.minutemen = 4.0;
+    feral.morale = 80.0;
+    feral.enemy = 10.0;
+    feral.enemyMorale = 0.0;
+    feral.enemyNoRout = true;
+    CHECK(fightRound(feral, b) == BattleOutcome::Ongoing);
+
+    Battle siege;
+    siege.minutemen = 10.0;
+    siege.morale = 90.0;
+    siege.enemy = 10.0;
+    siege.enemyMorale = 50.0;
+    siege.plan = BattlePlan::Siege;
+    fightRound(siege, b);
+    CHECK(siege.enemyMorale < 50.0);
+
+    bool backfire = false;
+    CHECK(planEffect(BattlePlan::NightRaid, 0.9, backfire) < 1.0 && backfire);
+}
+
+TEST(v25_artillery_network_castle_arsenal_and_enemy_guns) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.artilleryNode = "sanctuary";
+    b.artilleryRange = 50000.0;
+    b.artilleryMinRange = 1000.0;
+    b.arsenalHoursPerShell = 2.0;
+    b.arsenalCap = 5.0;
+    b.batterySelfHoursPerShell = 100.0;
+    b.batteryLowShells = 1.0;
+    b.batteryCap = 3.0;
+    LogisticsSim sim(g, b, 202);
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    sim.setArtillery(true);
+    sim.setArtilleryBatteries({"sanctuary", "depot"});  // sanctuary excluded as arsenal
+    CHECK(sim.artilleryBatteries().size() == 1 && sim.artilleryBatteries()[0].node == "depot");
+    CHECK(sim.donateCastleShell(2));
+    CHECK(sim.arsenalShells() == 2 && sim.totalArtilleryShells() >= 2);
+    sim.advance(4.0);  // arsenal produces + dispatches ammo run to depot
+    const bool hasAmmoRun = std::any_of(sim.caravans().begin(), sim.caravans().end(),
+                                        [](const Caravan& c) { return c.ammoRun; });
+    CHECK(hasAmmoRun);
+    sim.advance(24.0);  // delivery arrives at depot
+    CHECK(sim.artilleryBatteries()[0].shells >= 1.0);
+    // Enemy captures Castle: enemyCastleCovers works in range.
+    InfluenceZone gz = gunnerZone("gz", {0, 0});
+    gz.radius = 2000;
+    sim.threat().zones().push_back(gz);
+    sim.threat().rebuild();
+    CHECK(sim.attackSettlement("sanctuary"));
+    sim.withdrawSettlement("sanctuary");
+    CHECK(sim.enemyCastleCovers({10000, 0}));
+    CHECK(!sim.enemyCastleCovers({100000, 0}));
+}
+
+TEST(v25_nerve_mercy_fear_gunners_spies_synths_fog_and_save_v25) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.synthTeleportCooldownHours = 12.0;
+    b.synthTeleportCap = 5.0;
+    LogisticsSim sim(g, b, 203);
+    InfluenceZone gz = gunnerZone("gz", {40000, 0});
+    InfluenceZone mz = raiderZone();
+    mz.id = "mz";
+    mz.faction = "machines";
+    mz.center = {200000, 0};
+    sim.threat().zones() = {gz, mz};
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    sim.returnTroops(30.0);
+
+    // Mercy / Fear
+    const double startMercy = sim.mercy();
+    sim.recordCaptiveKilled("gunners", 2);
+    CHECK(sim.mercy() < startMercy);
+    sim.recordNerveRoute("raiders");
+    CHECK(sim.fearOf("raiders") > 0.0);
+
+    // Spy targets exclude machines
+    const auto targets = sim.spyTargets();
+    CHECK(std::find(targets.begin(), targets.end(), "gz") != targets.end());
+    CHECK(std::find(targets.begin(), targets.end(), "mz") == targets.end());
+
+    // Synth limits & counter
+    sim.setSynthProduction(true);
+    sim.advance(48.0);
+    CHECK(sim.maxOrderSynths() <= b.synthTeleportCap);
+
+    // Fog-of-war & disguised sites
+    Site mask;
+    mask.id = "east_prep";
+    mask.name = "East Boston Prep";
+    mask.pos = {150000, 150000};
+    mask.owner = "raiders";
+    mask.native = "raiders";
+    mask.disguised = true;
+    mask.coverName = "Traders Welcome";
+    mask.coverFaction = "";
+    sim.sites() = {mask};
+    CHECK(!sim.isSiteKnown(0));
+    sim.revealSite("east_prep");
+    CHECK(sim.isSiteKnown(0));
+    CHECK(sim.isSiteDisguised(0));
+    CHECK(sim.siteDisplayName(0) == "Traders Welcome");
+    sim.revealDisguisedSite("east_prep");
+    CHECK(!sim.isSiteDisguised(0));
+    CHECK(sim.siteDisplayName(0) == "East Boston Prep");
+
+    // v25 save/load round-trip
+    ByteWriter w;
+    sim.save(w);
+    RoadGraph g2 = makeGraph();
+    LogisticsSim back(g2, b, 204);
+    back.threat().zones() = {gz, mz};
+    back.sites() = {mask};
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(std::abs(back.mercy() - sim.mercy()) < 1e-9);
+    CHECK(std::abs(back.fearOf("raiders") - sim.fearOf("raiders")) < 1e-9);
+    CHECK(back.isSiteKnown(0) && !back.isSiteDisguised(0));
 }
 
 int main() {
