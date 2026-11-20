@@ -465,6 +465,7 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
         if (!sites[s].skipped) siteItem[s] = listedSites++;
     }
     const auto& cellSites = sim.provinceSites();
+    const auto& from = sim.provinceFrom();
     std::vector<std::string> rows;
     rows.reserve(static_cast<std::size_t>(side));
     for (int y = 0; y < side; ++y) {
@@ -478,6 +479,14 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
                                     0.0;
             if (cell < roads.size() && roads[cell] && (owner < 0 || owner >= LogisticsSim::kNativeBase || rabble)) {
                 owner = -1;
+            }
+            // a place in disguise (Thicket before Pull the Plug) shows what it pretends: its
+            // people's ground is nobody's on the map until it is revealed (seen 2026-11-20:
+            // only its card said so, its ground stayed raider red)
+            if (owner >= 0 && cell < from.size() && from[cell] >= 0 && sim.isSiteDisguised(static_cast<std::size_t>(from[cell]))) {
+                const std::string cover = sim.siteDisplayFaction(static_cast<std::size_t>(from[cell]));
+                const int code = cover.empty() ? -1 : sim.ownerCode(cover);
+                owner = code >= 0 ? code : -1;
             }
             if (x > 0) row += ' ';
             int site = -1;
@@ -708,8 +717,18 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
                                                sim.threat().samplePoint(posB).value));
             level = v < 2.0 ? 0 : v < 3.0 ? 1 : v < 4.0 ? 2 : 3;
         }
-        items.push_back("r|" + Num(posA.x) + "|" + Num(posA.y) + "|" + Num(posB.x) + "|" + Num(posB.y) + "|" +
-                        std::to_string(level));
+        // along the road as it runs on the map (road_paths.json), not straight from end to
+        // end (seen 2026-11-20: dashed lines cut across the map); points closer than
+        // 1200 apart are merged, so the line count stays low
+        const std::vector<Vec2> way = sim.edgePath(ei);
+        std::vector<Vec2> pts;
+        for (const Vec2& p : way)
+            if (pts.empty() || distance(pts.back(), p) >= 1200.0) pts.push_back(p);
+        if (!way.empty() && (pts.size() < 2 || distance(pts.back(), way.back()) > 1.0)) pts.push_back(way.back());
+        if (pts.size() < 2) pts = {posA, posB};
+        for (std::size_t k = 1; k < pts.size(); ++k)
+            items.push_back("r|" + Num(pts[k - 1].x) + "|" + Num(pts[k - 1].y) + "|" + Num(pts[k].x) + "|" + Num(pts[k].y) + "|" +
+                            std::to_string(level));
     }
 
     for (const auto& arrow : sim.mapArrows()) {

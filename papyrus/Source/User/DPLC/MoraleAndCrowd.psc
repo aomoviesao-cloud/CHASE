@@ -422,15 +422,19 @@ int Function StillFighting(DPLC:Controller ctl, Actor[] akGroup, ObjectReference
         since = BrokenFor(ctl, aiSlot)
     endif
     Actor player = DPLC:WorldData.Me(ctl)
+    ; read once: each ctl.X is a call into the Controller, per fighter per tick otherwise
+    float fled = ctl.FLED_DISTANCE
+    float giveUp = ctl.FLEE_GIVE_UP
+    float force = ctl.FLEE_FORCE
     int n = 0
     int k = 0
     while k < akGroup.Length
         Actor a = akGroup[k]
-        if a && !a.IsDead() && !a.IsDisabled() && (!abBroken || a.GetDistance(akCenter) < ctl.FLED_DISTANCE)
-            if abBroken && since >= ctl.FLEE_GIVE_UP && !player.HasDetectionLOS(a)
+        if a && !a.IsDead() && !a.IsDisabled() && (!abBroken || a.GetDistance(akCenter) < fled)
+            if abBroken && since >= giveUp && !player.HasDetectionLOS(a)
                 a.Disable(true)
                 DPLC:Plugin.NoteDiagnostic("A broken fighter stuck " + (since as int) + " s was taken off")
-            elseif abBroken && since >= ctl.FLEE_FORCE
+            elseif abBroken && since >= force
                 ; Seen 2026-11-15 at Hangman's Alley: cornered in the alley they stood still,
                 ; then vanished in front of the player. Cornered in view: they give up.
                 if !ctl.PCaptivesReady
@@ -443,10 +447,10 @@ int Function StillFighting(DPLC:Controller ctl, Actor[] akGroup, ObjectReference
                     ctl.PCaptivesAt = akCenter
                     DPLC:Plugin.NoteDiagnostic("A broken fighter cornered " + (since as int) + " s gave up")
                 endif
-            elseif abBroken && since < ctl.FLEE_GIVE_UP
+            elseif abBroken && since < giveUp
                 KeepRetreating(ctl, a, aiSlot, player)
                 n += 1
-            elseif abBroken && since >= ctl.FLEE_GIVE_UP && !a.IsInCombat()
+            elseif abBroken && since >= giveUp && !a.IsInCombat()
                 ; Seen 2026-11-13: cowering in view, they kept the fight going forever (the
                 ; player left, came back, and it started again). Beaten: not fighting.
             else

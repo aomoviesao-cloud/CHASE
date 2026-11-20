@@ -180,7 +180,9 @@ void LogisticsSim::updateZoneActivity() {
         } else if (isQuestFaction(z.faction)) {
             const FactionState* s = faction(z.faction);
             const FactionStanding st = s ? s->standing : FactionStanding::Absent;
-            a = st == FactionStanding::Hostile ? 1.0 : st == FactionStanding::Destroyed ? s->remnant : 0.0;
+            // its own seat falls with it; only troops in the field linger as a remnant
+            // (seen 2026-11-20: CIT stayed the Institute's after the Institute was destroyed)
+            a = st == FactionStanding::Hostile ? 1.0 : st == FactionStanding::Destroyed ? (z.home ? 0.0 : s->remnant) : 0.0;
         }
         if (std::fabs(a - z.activity) > 0.01 || (a == 0.0) != (z.activity == 0.0)) {
             z.activity = a;
@@ -3818,6 +3820,7 @@ void LogisticsSim::reset() {
         fresh.clearByArea = z.clearByArea;
         fresh.clearNever = z.clearNever;
         fresh.noFlank = z.noFlank;
+        fresh.home = z.home;
         z = fresh;
     }
     manpower_ = 0.0;

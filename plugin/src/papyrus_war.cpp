@@ -1670,7 +1670,11 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
         const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
         if (dx * dx + dy * dy > a_radius * a_radius) return;
         auto* npc = a->GetNPC();
-        if (!npc || !OfFaction(a, a_faction)) return;
+        // its faction, and any hostile turret there (seen 2026-11-20: a raiders' Mk III
+        // turret by the road, outside the place's Location and not in the faction, was
+        // left standing)
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!npc || !(OfFaction(a, a_faction) || (IsTurret(a) && player && a->GetHostileToActor(player)))) return;
         ++inside;
         if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
         if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) return;

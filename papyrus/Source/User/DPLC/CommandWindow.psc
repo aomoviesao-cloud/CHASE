@@ -548,9 +548,12 @@ Function RenderMap(DPLC:Controller ctl) global
     float renderStart = Utility.GetCurrentRealTime()
     float sinceScan = renderStart - ctl.PLastMarkerScan
     if sinceScan > 60.0 || sinceScan < 0.0
-        ; our camps first, here (30 markers, quick): seen in game 2026-11-15, the first
-        ; open of the map showed no You and What Army 2 camp until it was opened again
-        DPLC:WorldData.ScanFootholds(ctl)
+        ; our camps first, here, but only until they were read once since the load (seen
+        ; 2026-11-15: the first open showed no You and What Army 2 camp; 2026-11-20:
+        ; reading them on every open cost ~500 ms); after that the thread keeps them
+        if !DPLC:Plugin.FootholdsRead()
+            DPLC:WorldData.ScanFootholds(ctl)
+        endif
         DPLC:WorldData.ScanMapMarkers(ctl)  ; places found or lost since (a thread of its own, drawn again when done)
     endif
     string info = DPLC:Plugin.MapSummary()

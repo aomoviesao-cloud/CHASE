@@ -578,6 +578,9 @@ public:
     // The site (index in sites()) whose ground each cell is, -1 none: the map's
     // provinces inside a sector.
     const std::vector<int>& provinceSites() const { return provinceSites_; }
+    // The site whose people give each cell its holder (its grounds, where they stand, the
+    // land round them), -1 none: the map hides a disguised place's ground by it.
+    const std::vector<int>& provinceFrom() const { return provinceFrom_; }
     // A province owner: -1 nobody, 0 us, 1 + zone index (a sector's holder), or
     // kNativeBase + k for a place held by its own people (nativeNames()[k]).
     static constexpr int kNativeBase = 100;
@@ -1070,6 +1073,7 @@ private:
     std::vector<int> provinceSites_;  // per cell: the nearest site, -1 none
     std::vector<int> provincePeople_; // per cell: the site whose people stand there most, -1 none
     std::vector<std::int16_t> provinceWild_;  // per cell: owner code of stray creatures there, -1 none
+    std::vector<int> provinceFrom_;           // per cell: the site that holds it (stepProvinces), -1 none
     std::vector<int> siteZone_;       // per site: the sector it is the place of, -1 none
     std::vector<int> siteNative_;     // per site: index in nativeNames_, -1 none
     std::vector<std::string> nativeNames_;

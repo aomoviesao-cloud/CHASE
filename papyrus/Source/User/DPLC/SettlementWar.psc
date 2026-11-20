@@ -1264,6 +1264,11 @@ int Function KillAll(DPLC:Controller ctl, Actor[] targets, bool abTakeAway = fal
             DPLC:Plugin.NoteDiagnostic("Sweep step: " + a.GetFormID())  ; a crash here names the actor
             if abTakeAway || a.GetSitState() != 0 || a.HasKeyword(feral)  ; creatures: always taken away
                 a.Disable()
+                ; one with an enable parent cannot be disabled (seen 2026-11-20 at Andrew
+                ; Station: the same ones were "swept" every tick and the sweep never ended)
+                if !a.IsDisabled()
+                    a.Kill()
+                endif
             else
                 a.Kill()
             endif

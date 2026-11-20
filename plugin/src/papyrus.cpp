@@ -122,6 +122,7 @@ void ClearPapyrusCaches() {
     g_siteSeen.clear();
     InvalidateMapCaches();
     ClearSupplyRunsWaiting();
+    ClearFootholdsRead();
 }
 
 namespace {

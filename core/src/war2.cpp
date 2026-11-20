@@ -1039,11 +1039,30 @@ void LogisticsSim::stepProvinces(double dt) {
     const int cellCount = side * side;
     std::vector<std::int16_t> ground(static_cast<std::size_t>(cellCount));
     for (int cell = 0; cell < cellCount; ++cell) ground[static_cast<std::size_t>(cell)] = heldRaw(cell);
+    // which place gives each cell its holder (its grounds, or where its people stand)
+    provinceFrom_.assign(static_cast<std::size_t>(cellCount), -1);
+    for (int cell = 0; cell < cellCount; ++cell) {
+        const auto c = static_cast<std::size_t>(cell);
+        if (ground[c] < 0) continue;
+        const int nearSite = c < provinceSites_.size() ? provinceSites_[c] : -1;
+        const int folk = c < provincePeople_.size() ? provincePeople_[c] : -1;
+        const Vec2 at{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
+        if (nearSite >= 0) {
+            const auto ns = static_cast<std::size_t>(nearSite);
+            if (siteHolder[ns] == ground[c] && (siteLocal[ns] <= 0.0 || distance(sites_[ns].pos, at) <= siteLocal[ns])) {
+                provinceFrom_[c] = nearSite;
+                continue;
+            }
+        }
+        if (folk >= 0 && ownPeople[static_cast<std::size_t>(folk)] && siteHolder[static_cast<std::size_t>(folk)] == ground[c])
+            provinceFrom_[c] = folk;
+    }
     {
         struct Reach {
             double left;
             int cell;
             std::int16_t who;
+            int from;  // the site
             bool operator<(const Reach& o) const { return left < o.left; }
         };
         std::priority_queue<Reach> todo;
@@ -1061,7 +1080,7 @@ void LogisticsSim::stepProvinces(double dt) {
             const double land = std::min(balance_.landMax, balance_.landPerHead * std::sqrt(heads));
             auto seed = [&](Vec2 p, double left) {
                 const int c = provinceAt(p);
-                if (c >= 0) todo.push({left, c, siteHolder[s]});
+                if (c >= 0) todo.push({left, c, siteHolder[s], static_cast<int>(s)});
             };
             seed(site.pos, (siteLocal[s] > 0.0 ? siteLocal[s] : balance_.nativeReach) + land);
             for (const Vec2& p : site.people) seed(p, balance_.peopleReach + land);
@@ -1071,6 +1090,7 @@ void LogisticsSim::stepProvinces(double dt) {
         for (int cell = 0; cell < cellCount; ++cell)
             cleared[static_cast<std::size_t>(cell)] = ground[static_cast<std::size_t>(cell)] < 0 && noMansLand(cell);
         std::vector<std::int16_t> land(static_cast<std::size_t>(cellCount), -1);
+        std::vector<int> landFrom(static_cast<std::size_t>(cellCount), -1);
         const double diag = std::sqrt(cw * cw + ch * ch);
         while (!todo.empty()) {
             const Reach r = todo.top();
@@ -1080,7 +1100,10 @@ void LogisticsSim::stepProvinces(double dt) {
             best[c] = r.left;
             if (ground[c] >= 0 && ground[c] != r.who) continue;  // another's ground: no further
             if (cleared[c]) continue;
-            if (ground[c] < 0 && land[c] < 0) land[c] = r.who;
+            if (ground[c] < 0 && land[c] < 0) {
+                land[c] = r.who;
+                landFrom[c] = r.from;
+            }
             const int x = r.cell % side, y = r.cell / side;
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx) {
@@ -1088,11 +1111,14 @@ void LogisticsSim::stepProvinces(double dt) {
                     if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= side || ny >= side) continue;
                     const double left = r.left - (dx && dy ? diag : (dx ? cw : ch));
                     const auto n = static_cast<std::size_t>(ny * side + nx);
-                    if (left > best[n]) todo.push({left, ny * side + nx, r.who});
+                    if (left > best[n]) todo.push({left, ny * side + nx, r.who, r.from});
                 }
         }
         for (std::size_t c = 0; c < ground.size(); ++c)
-            if (ground[c] < 0 && land[c] >= 0) ground[c] = land[c];
+            if (ground[c] < 0 && land[c] >= 0) {
+                ground[c] = land[c];
+                provinceFrom_[c] = landFrom[c];
+            }
     }
     auto held = [&](int cell) -> std::int16_t { return ground[static_cast<std::size_t>(cell)]; };
     // The front moves while a sector is fought for (seen in game 2026-11-15: an assault

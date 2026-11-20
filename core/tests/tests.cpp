@@ -367,6 +367,17 @@ TEST(cleared_lair_is_no_mans_land) {
     CHECK(synths.threat().zones()[0].activity == 0.0);
     synths.setFactionStanding("institute", FactionStanding::Hostile);
     CHECK(synths.threat().zones()[0].activity == 1.0);
+    // a faction's own seat falls with it at once; its troops in the field linger
+    LogisticsSim seat(g, b);
+    InfluenceZone cit = zone("cit", "institute", {0, 0}, 4.0);
+    cit.home = true;
+    seat.threat().zones() = {cit, zone("post", "institute", {20000, 0}, 3.0)};
+    seat.threat().rebuild();
+    seat.setFactionStanding("institute", FactionStanding::Hostile);
+    CHECK(seat.threat().zones()[0].activity == 1.0);
+    seat.setFactionStanding("institute", FactionStanding::Destroyed);
+    CHECK(seat.threat().zones()[0].activity == 0.0);
+    CHECK(seat.threat().zones()[1].activity > 0.0);
 }
 
 TEST(cleared_lair_is_held_until_retaken) {

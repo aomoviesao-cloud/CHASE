@@ -239,6 +239,7 @@ int LogisticsSim::placeDangerAt(Vec2 p) const {
         if (site.skipped || site.gone || site.clearedInGame || site.people.empty() || sameId(site.native, "")) continue;
         // the cheap test first (the danger grid asks per cell): its people stand within 9000
         if (distance(site.pos, p) > 9000.0 + balance_.peopleReach + 1500.0) continue;
+        if (isSiteDisguised(s)) continue;  // shows what it pretends until revealed
         double d = 1e18;
         for (const Vec2& q : site.people) d = std::min(d, distance(q, p));
         if (d > balance_.peopleReach + 1500.0) continue;

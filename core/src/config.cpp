@@ -451,6 +451,7 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
             else report.warnings.push_back("zones.json: zone '" + zone.id + "': clear is \"area\" or \"none\"");
         }
         if (z.contains("flank") && z["flank"].is_boolean()) zone.noFlank = !z["flank"].get<bool>();
+        if (z.contains("home") && z["home"].is_boolean()) zone.home = z["home"].get<bool>();
         if (zone.radius <= 0.0 || zone.strength < 0.0 || zone.strength > kMaxThreat) {
             report.errors.push_back("zones.json: zone '" + zone.id +
                                     "' needs radius > 0 and strength 0..5");

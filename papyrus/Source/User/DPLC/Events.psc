@@ -202,10 +202,14 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
 
     ; Engaged: decide the outcome from the living actors.
     ; A convoy is lost with its Brahmin, an army when none of its men is left.
+    ; read once: each ctl.P... is a call into the Controller (seen 2026-11-20: ~300 ms a tick)
+    Actor[] convoy = ctl.PSpawnedConvoy
+    ActorBase brahmin = ctl.LvlBrahmin
+    bool march = ctl.PActiveSOSMarch
     bool brahminAlive = false
     int k = 0
-    while k < ctl.PSpawnedConvoy.Length
-        if ctl.PSpawnedConvoy[k] && !ctl.PSpawnedConvoy[k].IsDead() && (ctl.PActiveSOSMarch || ctl.PSpawnedConvoy[k].GetActorBase() == ctl.LvlBrahmin)
+    while convoy && k < convoy.Length
+        if convoy[k] && !convoy[k].IsDead() && (march || convoy[k].GetActorBase() == brahmin)
             brahminAlive = true
         endif
         k += 1
@@ -225,10 +229,10 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
         int guardsAlive = 0
         int guards = 0
         k = 0
-        while k < ctl.PSpawnedConvoy.Length
-            if ctl.PSpawnedConvoy[k] && ctl.PSpawnedConvoy[k].GetActorBase() != ctl.LvlBrahmin
+        while convoy && k < convoy.Length
+            if convoy[k] && convoy[k].GetActorBase() != brahmin
                 guards += 1
-                if !ctl.PSpawnedConvoy[k].IsDead()
+                if !convoy[k].IsDead()
                     guardsAlive += 1
                 endif
             endif
@@ -328,10 +332,12 @@ Function UpdateSOSMorale(DPLC:Controller ctl) global
     ; Our escort: half the guards down and their morale low, the rest run.
     if !ctl.PSOSEscortBroken
         Actor[] guards = new Actor[0]
+        Actor[] convoy = ctl.PSpawnedConvoy  ; read once (each ctl.P... is a call)
+        ActorBase brahmin = ctl.LvlBrahmin
         int g = 0
-        while g < ctl.PSpawnedConvoy.Length
-            if ctl.PSpawnedConvoy[g] && ctl.PSpawnedConvoy[g].GetActorBase() != ctl.LvlBrahmin
-                guards.Add(ctl.PSpawnedConvoy[g])
+        while convoy && g < convoy.Length
+            if convoy[g] && convoy[g].GetActorBase() != brahmin
+                guards.Add(convoy[g])
             endif
             g += 1
         endwhile

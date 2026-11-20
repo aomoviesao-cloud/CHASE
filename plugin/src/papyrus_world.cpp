@@ -879,10 +879,17 @@ bool FootholdOpposite(std::monostate, std::int32_t a_index) {
     return rt.Sim().footholds()[static_cast<std::size_t>(a_index)].opposite;
 }
 
+// Whether the game has told us which camps are up since this load (the map reads them
+// itself only before that: seen 2026-11-20, reading them on every open cost ~500 ms).
+bool g_footholdsRead = false;
+
+bool FootholdsRead(std::monostate) { return g_footholdsRead; }
+
 void SetFootholdsActive(std::monostate, std::int32_t a_start, std::vector<std::int32_t> a_active) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded() || a_start < 0) return;
+    g_footholdsRead = true;
     auto& camps = rt.Sim().footholds();
     bool changed = false;
     int on = 0;
@@ -1226,6 +1233,8 @@ void NoteDiagnostic(std::monostate, RE::BSFixedString a_line) {
 
 }  // namespace
 
+void ClearFootholdsRead() { g_footholdsRead = false; }
+
 void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     if (!a_vm) return;
 #define BIND_TASK(name) a_vm->BindNativeMethod(kScript, #name, name, true)
@@ -1284,6 +1293,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(FootholdPlugin);
     BIND_TASK(FootholdOpposite);
     BIND_TASK(SetFootholdsActive);
+    BIND_TASK(FootholdsRead);
     BIND_TASK(SetSitesGone);
     BIND_TASK(SetNativeGone);
     BIND_TASK(SetSitesSeen);

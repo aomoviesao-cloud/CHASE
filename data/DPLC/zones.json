@@ -100,8 +100,8 @@
     // Institute, robots), added at the end to preserve existing sector indices.
     {"id": "park_street", "faction": "triggermen", "center": [14878, -15941], "radius": 4000, "strength": 3, "name": "Park Street", "location": "Fallout4.esm|0x00042904"},
     {"id": "cambridge_pd", "faction": "brotherhood", "center": [-28908, 10172], "radius": 4000, "strength": 4, "name": "Cambridge PD", "location": "Fallout4.esm|0x0001FA4A"},
-    {"id": "old_north", "faction": "railroad", "center": [29037, 1093], "radius": 3000, "strength": 3, "name": "Old North", "location": "Fallout4.esm|0x00066EFD"},
-    {"id": "cit_rotunda", "faction": "institute", "center": [-16794, -2777], "radius": 4000, "strength": 4, "name": "CIT Ruins", "location": "Fallout4.esm|0x002263B9"},
+    {"id": "old_north", "faction": "railroad", "center": [29037, 1093], "radius": 3000, "strength": 3, "name": "Old North", "location": "Fallout4.esm|0x00066EFD", "home": true},
+    {"id": "cit_rotunda", "faction": "institute", "center": [-16794, -2777], "radius": 4000, "strength": 4, "name": "CIT Ruins", "location": "Fallout4.esm|0x002263B9", "home": true},
     {"id": "reeb_marina", "faction": "machines", "center": [58176, 37760], "radius": 4000, "strength": 3, "name": "Reeb Marina", "location": "Fallout4.esm|0x000527C2"}
   ]
 }
