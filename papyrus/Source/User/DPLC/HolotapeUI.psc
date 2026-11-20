@@ -1076,9 +1076,18 @@ Function UpdateArmyMarkers(DPLC:Controller ctl) global
         ctl.PArmyMarkers = new ObjectReference[3]
     endif
     ObjectReference anchor = None
+    ; read once: each ctl.X is a call into the Controller (the arrays are the same ones,
+    ; written below)
+    ObjectReference[] markers = ctl.PArmyMarkers
+    float[] markerX = ctl.PArmyMarkerX
+    float[] markerY = ctl.PArmyMarkerY
+    bool[] slotOn = ctl.PArmySlotOn
+    int markerCount = ctl.ARMY_MARKER_COUNT
+    int firstAlias = ctl.ARMY_MARKER_FIRST_ALIAS
+    float near = ctl.ARMY_MARKER_NEAR
     int shown = 0
     int k = 0
-    while k < ctl.ARMY_MARKER_COUNT
+    while k < markerCount
         float[] at = new float[0]
         if k < marches.Length
             at = DPLC:Plugin.ConvoyPosition(marches[k])
@@ -1086,44 +1095,44 @@ Function UpdateArmyMarkers(DPLC:Controller ctl) global
         ; Seen in game 2026-11-11: fast travel to the settlement an army had just left
         ; crashed on arrival. Near the player (the loaded area) there is no marker: the
         ; column itself is seen on the road (CheckMarchers); markers only far away.
-        if at.Length >= 3 && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) <= ctl.ARMY_MARKER_NEAR
+        if at.Length >= 3 && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) <= near
             at = new float[0]
         endif
         if at.Length >= 3
             ; Seen in game 2026-11-11: a crash as an army arrived, the marker having been
             ; moved every tick. It now moves only when the column has gone 2000 units,
             ; and never in the tick the army arrives (the slot is cleared first).
-            bool place = !ctl.PArmyMarkers[k]
-            float dx = ctl.PArmyMarkerX[k] - at[0]
-            float dy = ctl.PArmyMarkerY[k] - at[1]
-            if place || dx * dx + dy * dy > 4000000.0 || !ctl.PArmySlotOn[k]
+            bool place = !markers[k]
+            float dx = markerX[k] - at[0]
+            float dy = markerY[k] - at[1]
+            if place || dx * dx + dy * dy > 4000000.0 || !slotOn[k]
                 if !anchor
                     anchor = Game.GetFormFromFile(ctl.WorldAnchorID, "Fallout4.esm") as ObjectReference
                 endif
-                ReferenceAlias slot = ctl.GetAlias(ctl.ARMY_MARKER_FIRST_ALIAS + k) as ReferenceAlias
+                ReferenceAlias slot = ctl.GetAlias(firstAlias + k) as ReferenceAlias
                 if anchor && slot
                     if place
-                        ctl.PArmyMarkers[k] = anchor.PlaceAtMe(ctl.XMarkerHeading, 1, true)
+                        markers[k] = anchor.PlaceAtMe(ctl.XMarkerHeading, 1, true)
                     endif
-                    ctl.PArmyMarkers[k].MoveTo(anchor)  ; SetPosition alone never changes cells
-                    ctl.PArmyMarkers[k].SetPosition(at[0], at[1], at[2])
-                    ctl.PArmyMarkerX[k] = at[0]
-                    ctl.PArmyMarkerY[k] = at[1]
-                    if !ctl.PArmySlotOn[k]
-                        slot.ForceRefTo(ctl.PArmyMarkers[k])
-                        ctl.PArmySlotOn[k] = true
+                    markers[k].MoveTo(anchor)  ; SetPosition alone never changes cells
+                    markers[k].SetPosition(at[0], at[1], at[2])
+                    markerX[k] = at[0]
+                    markerY[k] = at[1]
+                    if !slotOn[k]
+                        slot.ForceRefTo(markers[k])
+                        slotOn[k] = true
                     endif
                 endif
             endif
-            if ctl.PArmySlotOn[k]
+            if slotOn[k]
                 shown += 1
             endif
-        elseif ctl.PArmySlotOn[k]
-            ReferenceAlias slot = ctl.GetAlias(ctl.ARMY_MARKER_FIRST_ALIAS + k) as ReferenceAlias
+        elseif slotOn[k]
+            ReferenceAlias slot = ctl.GetAlias(firstAlias + k) as ReferenceAlias
             if slot
                 slot.Clear()
             endif
-            ctl.PArmySlotOn[k] = false
+            slotOn[k] = false
         endif
         k += 1
     endwhile

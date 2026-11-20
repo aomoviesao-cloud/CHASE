@@ -315,6 +315,15 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
     ; so a third of the settlements each game minute; guns only once Old Guns is done.
     bool guns = QuestDone(ctl, ctl.MIN03_OLD_GUNS)
     int turn = ((Utility.GetCurrentGameTime() * 1440.0) as int) % 3
+    ; The rating actor values come from the game's WorkshopParent quest script, one of the
+    ; busiest scripts in the game: every property read there is a call that may wait for
+    ; it (seen 2026-11-20: minute ticks of 0.8-1.6 s). Read once, not per settlement.
+    WorkshopParentScript wp = None
+    ActorValue avSafety = None
+    ActorValue avSettlers = None
+    ActorValue avHappy = None
+    ActorValue avGuns = None
+    ActorValue avGunsDamaged = None
     int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
     int i = 0
     while i < count
@@ -322,20 +331,24 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
         WorkshopScript ws = NodeRef(ctl, node) as WorkshopScript
         if ws && ws.OwnedByPlayer
             owned.Add(node)
-            WorkshopParentScript wp = ws.WorkshopParent
-            if wp
-                if i % 3 == turn
-                    float defense = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingSafety].resourceValue)
-                    float settlers = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingPopulation].resourceValue)
-                    DPLC:Plugin.SetSettlementDefense(node, defense, settlers)
-                    DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingHappiness].resourceValue))
+            if !wp
+                wp = ws.WorkshopParent
+                if wp
+                    WorkshopDataScript:WorkshopRatingKeyword[] ratings = wp.WorkshopRatings
+                    avSafety = ratings[wp.WorkshopRatingSafety].resourceValue
+                    avSettlers = ratings[wp.WorkshopRatingPopulation].resourceValue
+                    avHappy = ratings[wp.WorkshopRatingHappiness].resourceValue
+                    avGuns = ratings[wp.WorkshopRatingArtillery].resourceValue
+                    avGunsDamaged = ratings[wp.WorkshopRatingDamageArtillery].resourceValue
                 endif
-                if guns
-                    float art = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingArtillery].resourceValue)
-                    float artDmg = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingDamageArtillery].resourceValue)
-                    if art - artDmg > 0.0
-                        batteries.Add(node)
-                    endif
+            endif
+            if avSafety
+                if i % 3 == turn
+                    DPLC:Plugin.SetSettlementDefense(node, ws.GetValue(avSafety), ws.GetValue(avSettlers))
+                    DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(avHappy))
+                endif
+                if guns && ws.GetValue(avGuns) - ws.GetValue(avGunsDamaged) > 0.0
+                    batteries.Add(node)
                 endif
             endif
         endif
@@ -348,7 +361,7 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
     float bonus = 0.0
     if IsGeneral(ctl)
         settlements = owned.Length
-        if QuestDone(ctl, ctl.MIN03_OLD_GUNS)
+        if guns  ; Old Guns done (read above)
             bonus += 0.5
         endif
         if !ctl.PDefendCastleDone && QuestDone(ctl, ctl.MINDEFENDCASTLE_DEFEND_THE_CASTLE)
@@ -360,7 +373,7 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
     endif
     DPLC:Plugin.SetRecruitment(settlements, bonus)
     DPLC:Plugin.SetSynthProduction(QuestDone(ctl, ctl.INST308_NUCLEAR_FAMILY) && !InstituteDestroyed(ctl))
-    DPLC:Plugin.SetArtillery(QuestDone(ctl, ctl.MIN03_OLD_GUNS))
+    DPLC:Plugin.SetArtillery(guns)
     DPLC:SettlementWar.UpdateShells(ctl)
     UpdateFactions(ctl)
 EndFunction

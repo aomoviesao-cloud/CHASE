@@ -116,40 +116,49 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     DPLC:Plugin.NoteDiagnostic("Held sector placing: " + DPLC:Plugin.ZoneName(aiZone))
     float[] at = DPLC:HolotapeUI.ZoneTargetPoint(ctl, aiZone)
     ctl.PHeldAnchor = DPLC:WorldData.SetMarker(ctl, ctl.PHeldAnchor)
-    if at.Length < 3 || !ctl.PHeldAnchor
+    ; read the Controller once: each ctl.X is a call (seen 2026-11-20: ~1 s to show a camp)
+    ObjectReference anchor = ctl.PHeldAnchor
+    if at.Length < 3 || !anchor
         return
     endif
+    int perPost = ctl.HELD_PER_POST
+    int maxPosts = ctl.HELD_POSTS
+    int maxMen = ctl.HELD_MAX
+    float snapMax = ctl.HELD_SNAP_MAX
+    float postGap = ctl.HELD_POST_GAP
     ctl.PHeldX = at[0]
     ctl.PHeldY = at[1]
-    ctl.PHeldAnchor.SetPosition(at[0], at[1], at[2])
-    ctl.PHeldAnchor.MoveToNearestNavmeshLocation()
+    anchor.SetPosition(at[0], at[1], at[2])
+    anchor.MoveToNearestNavmeshLocation()
     ctl.PHeldShown = aiZone
-    ctl.PHeldCamp = new ObjectReference[0]
+    ObjectReference[] camp = new ObjectReference[0]
+    ctl.PHeldCamp = camp  ; the same array: added to below
     ; Seen in game 2026-11-12 (Mass Bay): the whole garrison stood in one spot. Now the
     ; main camp holds the flag and the men are shared among outposts spread across
     ; the sector (one more post for every HELD_PER_POST men, up to HELD_POSTS).
     float garrison = DPLC:Plugin.ZoneGarrison(aiZone)
-    int posts = 1 + (garrison as int) / ctl.HELD_PER_POST
-    if posts > ctl.HELD_POSTS
-        posts = ctl.HELD_POSTS
+    int posts = 1 + (garrison as int) / perPost
+    if posts > maxPosts
+        posts = maxPosts
     endif
     ObjectReference[] spots = new ObjectReference[1]
-    spots[0] = ctl.PHeldAnchor
+    spots[0] = anchor
     ; Seen 2026-11-13 (Back Street Apparel): our men took long to appear. They are put at
     ; the camp first; the outposts are found and built afterwards.
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     int men = Math.Ceiling(garrison)
-    if men > ctl.HELD_MAX
-        men = ctl.HELD_MAX
+    if men > maxMen
+        men = maxMen
     endif
-    ctl.PHeldMen = new Actor[0]
+    Actor[] heldMen = new Actor[0]
+    ctl.PHeldMen = heldMen  ; the same array: added to below
     int m = 0
     while soldier && m < men
-        Actor man = ctl.PHeldAnchor.PlaceActorAtMe(soldier)
+        Actor man = anchor.PlaceActorAtMe(soldier)
         if man
-            man.MoveTo(ctl.PHeldAnchor, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
+            man.MoveTo(anchor, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
             man.MoveToNearestNavmeshLocation()
-            ctl.PHeldMen.Add(man)
+            heldMen.Add(man)
         endif
         m += 1
     endwhile
@@ -176,17 +185,17 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
                 float wantY = area[1] + reach * Math.Cos(angle)
                 spot.SetPosition(wantX, wantY, at[2])
                 spot.MoveToNearestNavmeshLocation()
-                good = DPLC:WorldData.FlatDistance(ctl, spot, wantX, wantY) <= ctl.HELD_SNAP_MAX
+                good = DPLC:WorldData.FlatDistance(ctl, spot, wantX, wantY) <= snapMax
                 ; not on top of another post (on a bridge they all snap to the same deck)
                 int o = 0
                 while good && o < spots.Length
-                    good = spots[o].GetDistance(spot) >= ctl.HELD_POST_GAP
+                    good = spots[o].GetDistance(spot) >= postGap
                     o += 1
                 endwhile
                 tries += 1
             endwhile
             if spot && good
-                ctl.PHeldCamp.Add(spot)
+                camp.Add(spot)
                 spots.Add(spot)
             elseif spot
                 spot.Delete()
@@ -194,7 +203,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
             p += 1
         endwhile
     endif
-    PlaceCampPiece(ctl, ctl.PHeldAnchor, 0x0016BD74, 0.0, 260.0, 0.0)     ; the flag (checkpoint "Small post")
+    PlaceCampPiece(ctl, anchor, 0x0016BD74, 0.0, 260.0, 0.0)     ; the flag (checkpoint "Small post")
     int s = 0
     while s < spots.Length
         PlaceCampPiece(ctl, spots[s], 0x00072A0C, 220.0, 0.0, 90.0)    ; sandbag walls
@@ -203,11 +212,11 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     endwhile
     ; then the men already standing at the camp walk to their outposts' places
     int k = 0
-    while spots.Length > 1 && k < ctl.PHeldMen.Length
+    while spots.Length > 1 && k < heldMen.Length
         ObjectReference post = spots[k % spots.Length]
-        if post != ctl.PHeldAnchor && ctl.PHeldMen[k]
-            ctl.PHeldMen[k].MoveTo(post, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
-            ctl.PHeldMen[k].MoveToNearestNavmeshLocation()
+        if post != anchor && heldMen[k]
+            heldMen[k].MoveTo(post, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
+            heldMen[k].MoveToNearestNavmeshLocation()
         endif
         k += 1
     endwhile
@@ -228,26 +237,26 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
         Form tool = Game.GetFormFromFile(tools[k], "Fallout4.esm")
         ObjectReference spot = None
         if tool
-            spot = ctl.PHeldAnchor.PlaceAtMe(tool)
+            spot = anchor.PlaceAtMe(tool)
         endif
-        Actor worker = ctl.PHeldAnchor.PlaceActorAtMe(prisoner)
+        Actor worker = anchor.PlaceActorAtMe(prisoner)
         if spot && worker
-            spot.MoveTo(ctl.PHeldAnchor, -450.0 + k * 300.0, -550.0, 0.0)
+            spot.MoveTo(anchor, -450.0 + k * 300.0, -550.0, 0.0)
             spot.MoveToNearestNavmeshLocation()
-            ctl.PHeldCamp.Add(spot)
+            camp.Add(spot)
             worker.RemoveFromAllFactions()
             worker.SetValue(Game.GetAggressionAV(), 0.0)
             worker.SetValue(Game.GetConfidenceAV(), 0.0)
             worker.StopCombat()
             worker.MoveTo(spot)
             worker.SnapIntoInteraction(spot)
-            ctl.PHeldMen.Add(worker)
+            heldMen.Add(worker)
         elseif worker
             worker.Delete()
         endif
         k += 1
     endwhile
-    DPLC:Plugin.NoteDiagnostic("Held sector shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + ctl.PHeldMen.Length + " men, " + working + " captives at work")
+    DPLC:Plugin.NoteDiagnostic("Held sector shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + heldMen.Length + " men, " + working + " captives at work")
 EndFunction
 
 Function PlaceCampPiece(DPLC:Controller ctl, ObjectReference akAt, int aiForm, float afX, float afY, float afRot) global

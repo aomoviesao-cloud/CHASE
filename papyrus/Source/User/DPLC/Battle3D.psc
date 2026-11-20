@@ -165,34 +165,39 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     if RunPlan3D(ctl, player)
         return  ; the plan settled it (hit and run pulled out)
     endif
+    ; read once: each ctl.X is a call into the Controller (these do not change below)
+    string side3D = ctl.PBattle3DFaction
+    int plan = ctl.PBattle3DPlan
+    ObjectReference marker = ctl.PBattle3DMarker
+    int battle = ctl.PBattle3DId
     ; Seen in game 2026-11-11 (encircle at the USS Riptide): men set down on the far
     ; side stood still, their enemy out of sight across the water. Every few ticks
     ; those not fighting walk in on the target (not while a plan holds them back).
     ctl.PCloseInTicks += 1
     if ctl.PCloseInTicks >= 3
         ctl.PCloseInTicks = 0
-        bool closing = ctl.PBattle3DPlan == ctl.PLAN_ENCIRCLE || ctl.PBattle3DPlan == ctl.PLAN_FRONTAL
-        closing = closing || ((ctl.PBattle3DPlan == ctl.PLAN_FLANK || ctl.PBattle3DPlan == ctl.PLAN_BARRAGE) && ctl.PBattle3DPhase >= 1)
+        bool closing = plan == ctl.PLAN_ENCIRCLE || plan == ctl.PLAN_FRONTAL
+        closing = closing || ((plan == ctl.PLAN_FLANK || plan == ctl.PLAN_BARRAGE) && ctl.PBattle3DPhase >= 1)
         if closing && !ctl.POur3DBroken
             CloseIn(ctl, ctl.POur3D)
         endif
     endif
     ; Morale on both sides. Encircled, they cannot run (unless they saw it coming).
-    bool trapped = ctl.PBattle3DPlan == ctl.PLAN_ENCIRCLE && !ctl.PBattle3DReady
-    if !ctl.PEnemy3DBroken && !trapped && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, ctl.PEnemy3D, ctl.PBattle3DFaction, ctl.PBattle3DFaction == "gunners")
+    bool trapped = plan == ctl.PLAN_ENCIRCLE && !ctl.PBattle3DReady
+    if !ctl.PEnemy3DBroken && !trapped && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, ctl.PEnemy3D, side3D, side3D == "gunners")
         ctl.PEnemy3DBroken = true
         DPLC:MoraleAndCrowd.TakeCaptives(ctl, false, false)  ; those close by give up, the rest run
-        bool orderly = ctl.PBattle3DFaction == "gunners" && !GunnersRout(ctl)
-        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.PEnemy3D, ctl.FLEE_ENEMY3D, ctl.PBattle3DMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PBattle3DMarker, ctl.PBattle3DFaction), orderly)
-        if ctl.PBattle3DFaction == "gunners" && !orderly
+        bool orderly = side3D == "gunners" && !GunnersRout(ctl)
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.PEnemy3D, ctl.FLEE_ENEMY3D, marker, DPLC:MoraleAndCrowd.SideOfHome(ctl, marker, side3D), orderly)
+        if side3D == "gunners" && !orderly
             Debug.Notification("The Gunners' line falls apart. They scatter!")
         else
-            DPLC:MoraleAndCrowd.AnnounceBreak(ctl, ctl.PBattle3DFaction, ctl.PBattle3DFaction == "gunners" && ctl.PEnemy3D[0] && ctl.PEnemy3D[0].IsDead())
+            DPLC:MoraleAndCrowd.AnnounceBreak(ctl, side3D, side3D == "gunners" && ctl.PEnemy3D[0] && ctl.PEnemy3D[0].IsDead())
         endif
     endif
     if !ctl.POur3DBroken && ctl.POur3D.Length > 0 && DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.POur3D) * 2 >= ctl.POur3D.Length && now3D[5] < ctl.ESCORT_BREAK_MORALE
         ctl.POur3DBroken = true
-        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.POur3D, ctl.FLEE_OURS3D, ctl.PBattle3DMarker, ctl.PBattle3DOurSide)
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.POur3D, ctl.FLEE_OURS3D, marker, ctl.PBattle3DOurSide)
         Debug.Notification("Our men break and run!")
     endif
     float oursLost = 0.0
@@ -206,25 +211,25 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     ShowLosses3D(ctl, oursLost, enemyLost)
     oursLost -= ctl.PBattle3DOursShown  ; the result reports only what is not yet shown
     enemyLost -= ctl.PBattle3DEnemyShown
-    int theirs = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PEnemy3D, ctl.PBattle3DMarker, ctl.PEnemy3DBroken, ctl.FLEE_ENEMY3D)
-    int ours = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.POur3D, ctl.PBattle3DMarker, ctl.POur3DBroken, ctl.FLEE_OURS3D) + (ctl.PReserve3D.Length - DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PReserve3D))
+    int theirs = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PEnemy3D, marker, ctl.PEnemy3DBroken, ctl.FLEE_ENEMY3D)
+    int ours = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.POur3D, marker, ctl.POur3DBroken, ctl.FLEE_OURS3D) + (ctl.PReserve3D.Length - DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PReserve3D))
     if theirs == 0
         DPLC:MoraleAndCrowd.TakeCaptives(ctl, true, true)  ; won: the living near it give up, the game's own too
         if ctl.PEnemy3DBroken
-            DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PEnemy3D, ctl.PBattle3DMarker, ctl.PBattle3DFaction)
+            DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PEnemy3D, marker, side3D)
         endif
-        DPLC:Plugin.ResolveBattle3D(ctl.PBattle3DId, oursLost, ctl.PBattle3DEnemy, 1)
+        DPLC:Plugin.ResolveBattle3D(battle, oursLost, ctl.PBattle3DEnemy, 1)
         EndBattle3D(ctl)
     elseif ours == 0
         int result = 2
         if ctl.POur3DBroken
             result = 3
         endif
-        DPLC:Plugin.ResolveBattle3D(ctl.PBattle3DId, oursLost, enemyLost, result)
+        DPLC:Plugin.ResolveBattle3D(battle, oursLost, enemyLost, result)
         EndBattle3D(ctl)
-    elseif player.GetDistance(ctl.PBattle3DMarker) > ctl.BATTLE3D_LEAVE || !outdoors
-        DPLC:Plugin.ResolveBattle3D(ctl.PBattle3DId, oursLost, enemyLost, 0)  ; he left: the rounds go on
-        Debug.Notification("You left battle #" + ctl.PBattle3DId + ". The men fight on without you.")
+    elseif player.GetDistance(marker) > ctl.BATTLE3D_LEAVE || !outdoors
+        DPLC:Plugin.ResolveBattle3D(battle, oursLost, enemyLost, 0)  ; he left: the rounds go on
+        Debug.Notification("You left battle #" + battle + ". The men fight on without you.")
         EndBattle3D(ctl)
     endif
 EndFunction

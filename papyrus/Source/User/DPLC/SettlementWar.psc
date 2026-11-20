@@ -40,12 +40,14 @@ Function CatchUpCleared(DPLC:Controller ctl) global
     endwhile
     int zones = DPLC:Plugin.ZoneCount()
     int done = 0
-    while zones > 0 && done < ctl.CLEARED_SCAN_PER_MINUTE
-        if ctl.PClearedScanAt >= zones
-            ctl.PClearedScanAt = 0
+    int perMinute = ctl.CLEARED_SCAN_PER_MINUTE  ; read once (each ctl.X is a call)
+    int at = ctl.PClearedScanAt
+    while zones > 0 && done < perMinute
+        if at >= zones
+            at = 0
         endif
-        int z = ctl.PClearedScanAt
-        ctl.PClearedScanAt += 1
+        int z = at
+        at += 1
         done += 1
         if DPLC:Plugin.ZoneClearMethod(z) == 1 && !DPLC:Plugin.ZoneVacant(z)
             Location loc = DPLC:HolotapeUI.ZoneLocation(ctl, z)
@@ -54,6 +56,7 @@ Function CatchUpCleared(DPLC:Controller ctl) global
             endif
         endif
     endwhile
+    ctl.PClearedScanAt = at
 EndFunction
 
 Function CheckVacantLairs(DPLC:Controller ctl) global
@@ -585,11 +588,12 @@ Function CheckDefenseHere(DPLC:Controller ctl) global
     endif
     ctl.PDefendScanAt = here
     ctl.PDefendRescan = false
+    string defending = ctl.PDefendNode  ; read once (each ctl.X is a call)
     int count = DPLC:Plugin.DestinationCount("")
     int i = 0
     while i < count
         string node = DPLC:Plugin.DestinationAt("", i)
-        if node != ctl.PDefendNode && DefenseOn(ctl, node) && DPLC:Plugin.LocationWithin(here, DPLC:WorldData.NodeLocation(ctl, node))
+        if node != defending && DefenseOn(ctl, node) && DPLC:Plugin.LocationWithin(here, DPLC:WorldData.NodeLocation(ctl, node))
             DPLC:Plugin.NoteDiagnostic("Player is at " + node + " under attack: defending it")
             StartDefense(ctl, node, DPLC:WorldData.NodeLocation(ctl, node), true)
             return
@@ -1175,6 +1179,11 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
     endif
     Actor player = DPLC:WorldData.Me(ctl)
     float today = Utility.GetCurrentGameTime()
+    ; read once: each ctl.X is a call into the Controller
+    float[] lastKill = ctl.PZoneSweepLastKill  ; the same array: written below
+    float loaded = ctl.ZONE_SWEEP_LOADED
+    float nearBy = ctl.ZONE_SWEEP_NEAR
+    float doneDays = ctl.SWEEP_DONE_DAYS
     int i = 0
     while i < zones.Length
         int zone = zones[i]
@@ -1183,7 +1192,7 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
         if area.Length >= 3
             away = DPLC:WorldData.PlayerDist(ctl, area[0], area[1]) - area[2]
         endif
-        if area.Length >= 3 && zone < 128 && away <= ctl.ZONE_SWEEP_LOADED
+        if area.Length >= 3 && zone < 128 && away <= loaded
             ; Its faction around the centre (seen 2026-11-12 at Back Street Apparel: by the
             ; Location alone the raiders outside it were never swept), plus whatever
             ; hostile stands in its Location (turrets).
@@ -1195,18 +1204,18 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
             endif
             int killed = KillAll(ctl, targets, IsCreatureFaction(ctl, DPLC:Plugin.ZoneFaction(zone)))
             if killed > 0
-                if ctl.PZoneSweepLastKill[zone] <= 0.0
+                if lastKill[zone] <= 0.0
                     DPLC:Plugin.NoteDiagnostic("Sweep started: zone " + DPLC:Plugin.ZoneName(zone))
                 endif
-                ctl.PZoneSweepLastKill[zone] = today
-            elseif away > ctl.ZONE_SWEEP_NEAR
+                lastKill[zone] = today
+            elseif away > nearBy
                 ; loaded from afar: kills only; done is decided close by (all of it loaded)
-            elseif ctl.PZoneSweepLastKill[zone] > 0.0 && today - ctl.PZoneSweepLastKill[zone] >= ctl.SWEEP_DONE_DAYS
+            elseif lastKill[zone] > 0.0 && today - lastKill[zone] >= doneDays
                 DPLC:Plugin.ZoneSwept(zone)
-                ctl.PZoneSweepLastKill[zone] = 0.0
+                lastKill[zone] = 0.0
                 DPLC:Plugin.NoteDiagnostic("Sweep done: zone " + DPLC:Plugin.ZoneName(zone))
-            elseif ctl.PZoneSweepLastKill[zone] <= 0.0
-                ctl.PZoneSweepLastKill[zone] = today  ; nobody there now: count from here
+            elseif lastKill[zone] <= 0.0
+                lastKill[zone] = today  ; nobody there now: count from here
             endif
         endif
         i += 1
