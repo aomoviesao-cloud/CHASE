@@ -39,6 +39,7 @@ extern std::vector<std::int8_t> g_siteSeen;
 // Implemented in papyrus_map.cpp; clears/invalidates map caches and exposes faction-masking helper
 std::string MapSide(const LogisticsSim& sim, const std::string& faction);
 void InvalidateMapCaches();
+void ClearSupplyRunsWaiting();  // on a load / new game
 
 // Implemented in papyrus.cpp; registered as Runtime::SetCacheClearCallback(&ClearPapyrusCaches)
 void ClearPapyrusCaches();

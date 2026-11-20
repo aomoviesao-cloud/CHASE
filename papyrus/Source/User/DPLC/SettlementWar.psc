@@ -1418,8 +1418,9 @@ Function CheckLairs(DPLC:Controller ctl) global
     string lair = ""
     if ctl.PTickOutdoors
         lair = DPLC:Plugin.LairWithLootNear(ctl.PTickX, ctl.PTickY, ctl.LairScanRadius)
-    endif
-    if lair == ""
+    elseif DPLC:Plugin.LairWithLootNear(ctl.PTickX, ctl.PTickY, 1000000000.0) != ""
+        ; indoors, and some lair holds cargo: which Location are we in (a main-thread
+        ; call, so not every tick outdoors)
         Location curLoc = player.GetCurrentLocation()
         if curLoc
             lair = DPLC:Plugin.LairWithLootInLocation(curLoc)

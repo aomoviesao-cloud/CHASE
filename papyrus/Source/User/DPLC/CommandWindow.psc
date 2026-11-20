@@ -111,7 +111,12 @@ Function OpenWindow(DPLC:Controller ctl, int aiScreen) global
         DPLC:Plugin.NoteDiagnostic("Command window: reading clicks from the window")
         while UI.IsMenuOpen(ctl.WINDOW_MENU)
             Utility.WaitMenuMode(0.1)
-            int code = UI.Get(ctl.WINDOW_MENU, "root1.clickHead") as int
+            ; the window may close between the check and the read: None then (not a click)
+            int code = 0
+            var head = UI.Get(ctl.WINDOW_MENU, "root1.clickHead")
+            if head
+                code = head as int
+            endif
             bool draw = false
             bool closed = false
             while code > 0 && !closed
@@ -121,7 +126,11 @@ Function OpenWindow(DPLC:Controller ctl, int aiScreen) global
                     closed = true
                 else
                     draw = draw || r == 1
-                    code = UI.Get(ctl.WINDOW_MENU, "root1.clickHead") as int
+                    head = UI.Get(ctl.WINDOW_MENU, "root1.clickHead")
+                    code = 0
+                    if head
+                        code = head as int
+                    endif
                 endif
             endwhile
             if draw && !closed && UI.IsMenuOpen(ctl.WINDOW_MENU)

@@ -1304,11 +1304,12 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SetAliasText);
     BIND_TASK(NodeName);
     BIND_TASK(NodePosition);
-    BIND_MAIN(LairWithLootNear);
-    BIND_MAIN(LairWithLootInLocation);
-    BIND_MAIN(RoadLootNear);
-    BIND_MAIN(TakeRoadLootIDs);
-    BIND_MAIN(TakeLootItemIDs);
+    // the simulation's data only (under its mutex): off the main thread, no frame wait
+    BIND_TASK(LairWithLootNear);
+    BIND_MAIN(LairWithLootInLocation);  // reads the Location's parents
+    BIND_TASK(RoadLootNear);
+    BIND_TASK(TakeRoadLootIDs);
+    BIND_TASK(TakeLootItemIDs);
     BIND_TASK(LastLootCounts);
     BIND_MAIN(IsSupplyFood);
     BIND_MAIN(FilterSupplyFoods);

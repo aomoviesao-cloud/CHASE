@@ -121,6 +121,7 @@ void ClearPapyrusCaches() {
     g_lost3D.clear();
     g_siteSeen.clear();
     InvalidateMapCaches();
+    ClearSupplyRunsWaiting();
 }
 
 namespace {

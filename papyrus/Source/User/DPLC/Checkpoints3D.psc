@@ -251,6 +251,9 @@ Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global
         while i < ctl.PSetRefs.Length
             Actor body = ctl.PSetRefs[i] as Actor
             if abKeepDead && body && body.IsDead()
+                if !ctl.PSetCorpses  ; None until the first body is kept
+                    ctl.PSetCorpses = new Actor[0]
+                endif
                 ctl.PSetCorpses.Add(body)
             elseif ctl.PSetRefs[i]
                 ctl.PSetRefs[i].Disable()

@@ -310,6 +310,11 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
     ; themselves with their Defense rating and settlers when attacked.
     string[] owned = new string[0]
     string[] batteries = new string[0]
+    ; Each rating read waits for a frame; seen 2026-11-19 at 5 x 24 settlements a minute
+    ; (minute ticks of 1.3 s, worst 8.5 s): defense, settlers and happiness change slowly,
+    ; so a third of the settlements each game minute; guns only once Old Guns is done.
+    bool guns = QuestDone(ctl, ctl.MIN03_OLD_GUNS)
+    int turn = ((Utility.GetCurrentGameTime() * 1440.0) as int) % 3
     int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
     int i = 0
     while i < count
@@ -319,14 +324,18 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
             owned.Add(node)
             WorkshopParentScript wp = ws.WorkshopParent
             if wp
-                float defense = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingSafety].resourceValue)
-                float settlers = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingPopulation].resourceValue)
-                DPLC:Plugin.SetSettlementDefense(node, defense, settlers)
-                DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingHappiness].resourceValue))
-                float art = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingArtillery].resourceValue)
-                float artDmg = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingDamageArtillery].resourceValue)
-                if art - artDmg > 0.0
-                    batteries.Add(node)
+                if i % 3 == turn
+                    float defense = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingSafety].resourceValue)
+                    float settlers = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingPopulation].resourceValue)
+                    DPLC:Plugin.SetSettlementDefense(node, defense, settlers)
+                    DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingHappiness].resourceValue))
+                endif
+                if guns
+                    float art = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingArtillery].resourceValue)
+                    float artDmg = ws.GetValue(wp.WorkshopRatings[wp.WorkshopRatingDamageArtillery].resourceValue)
+                    if art - artDmg > 0.0
+                        batteries.Add(node)
+                    endif
                 endif
             endif
         endif

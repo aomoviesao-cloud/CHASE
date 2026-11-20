@@ -883,12 +883,22 @@ RE::BSFixedString OrderProblem(std::monostate, std::int32_t a_kind, RE::BSFixedS
     return rt.Sim().orderProblem(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan)).c_str();
 }
 
+// One run a call (a tick): each reads a workbench's whole inventory in Papyrus, and seen
+// 2026-11-19 several due at once over large settlement inventories held a tick 4-7 s.
+// The others wait here for the next ticks (not saved: after a load they come with the
+// next due time).
+std::vector<std::string> g_supplyRunsWaiting;
+
 std::vector<RE::BSFixedString> NextSupplyRuns(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     std::vector<RE::BSFixedString> out;
     if (!rt.Loaded()) return out;
-    for (const auto& id : rt.Sim().nextSupplyRuns()) out.emplace_back(id.c_str());
+    if (g_supplyRunsWaiting.empty()) g_supplyRunsWaiting = rt.Sim().nextSupplyRuns();
+    if (!g_supplyRunsWaiting.empty()) {
+        out.emplace_back(g_supplyRunsWaiting.front().c_str());
+        g_supplyRunsWaiting.erase(g_supplyRunsWaiting.begin());
+    }
     return out;
 }
 
@@ -909,6 +919,8 @@ std::string MapSide(const LogisticsSim& sim, const std::string& faction) {
     const Doctrine& d = sim.balance().doctrine(faction);
     return d.infestation > 0.0 || d.roaming > 0.0 ? std::string("wild") : faction;
 }
+
+void ClearSupplyRunsWaiting() { g_supplyRunsWaiting.clear(); }
 
 void InvalidateMapCaches() {
     g_mapDirty = true;
