@@ -37,6 +37,7 @@ Function BringIn(DPLC:Controller ctl, int aiBattle) global
     ctl.PCmdActor = a
     ctl.PCmdBattle = aiBattle
     ctl.PCmdDown = false
+    ArmUp(ctl, a, who)
     Attack(ctl, a)
     Debug.Notification(name + " leads the men in person.")
     DPLC:Plugin.NoteDiagnostic("Field commander " + name + " joins battle #" + aiBattle)
@@ -58,6 +59,14 @@ Function Watch(DPLC:Controller ctl) global
             endif
         elseif !a.IsInCombat()
             Attack(ctl, a)
+            ; he leads from the front (seen 2026-11-21 at Faneuil Hall: he stayed at the back)
+            ObjectReference marker = ctl.PBattle3DMarker
+            if marker && a.GetDistance(marker) > ctl.CMD_FRONT
+                Var[] args = new Var[2]
+                args[0] = marker
+                args[1] = 1.0  ; run
+                a.CallFunctionNoWait("PathToReference", args)
+            endif
         endif
         return
     endif
@@ -136,6 +145,32 @@ bool Function QuestNeedsThem(DPLC:Controller ctl) global
         i += 1
     endwhile
     return false
+EndFunction
+
+; Seen 2026-11-21 at Faneuil Hall: Preston came with no gun in his hands (his musket can
+; be gone from his inventory, taken while he was a companion). His own musket for him, a
+; laser musket for Ronnie, and cells for it, if none is in hand.
+Function ArmUp(DPLC:Controller ctl, Actor akWho, int aiWho) global
+    if akWho.GetEquippedWeapon()
+        return
+    endif
+    int gunId = 0x0001DACF  ; LaserMusket
+    if aiWho == 1
+        gunId = 0x00062AA6  ; CompPrestonLaserMusket
+    endif
+    Weapon gun = Game.GetFormFromFile(gunId, "Fallout4.esm") as Weapon
+    Ammo cells = Game.GetFormFromFile(0x000C1897, "Fallout4.esm") as Ammo  ; AmmoFusionCell
+    if !gun
+        return
+    endif
+    if akWho.GetItemCount(gun) == 0
+        akWho.AddItem(gun, 1, true)
+    endif
+    if cells && akWho.GetItemCount(cells) < 30
+        akWho.AddItem(cells, 30, true)
+    endif
+    akWho.EquipItem(gun, false, true)
+    DPLC:Plugin.NoteDiagnostic("Field commander had no gun in hand: armed")
 EndFunction
 
 Function Attack(DPLC:Controller ctl, Actor akWho) global

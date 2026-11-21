@@ -1182,6 +1182,9 @@ Function ClearDead3D(DPLC:Controller ctl, Actor akPlayer) global
     if !ctl.PDead3D || ctl.PDead3D.Length == 0 || (ctl.PBattle3DMarker && akPlayer.GetDistance(ctl.PBattle3DMarker) < ctl.BATTLE3D_LEAVE)
         return
     endif
+    if ctl.PSOSMarker && akPlayer.GetDistance(ctl.PSOSMarker) < ctl.BATTLE3D_LEAVE
+        return  ; the bodies of an ambush lie there until he has left too
+    endif
     int k = 0
     while k < ctl.PDead3D.Length
         if ctl.PDead3D[k]

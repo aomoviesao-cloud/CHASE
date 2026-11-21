@@ -1269,7 +1269,11 @@ int Function KillAll(DPLC:Controller ctl, Actor[] targets, bool abTakeAway = fal
     ActorValue temper = Game.GetAggressionAV()
     while k < targets.Length
         Actor a = targets[k]
-        if a && !a.IsDead() && !a.IsDisabled() && a.GetValue(temper) > 0.0  ; captives and workers stay
+        bool asleep = a && a.IsDisabled()  ; lying in wait for a trigger: it wakes up dead
+        if asleep && !a.IsDead()
+            a.Kill()
+            killed += 1
+        elseif a && !a.IsDead() && a.GetValue(temper) > 0.0  ; captives and workers stay
             ; Seen 2026-11-11 and 2026-11-12: the game crashed while a sweep killed feral
             ; ghouls at Lexington and Kendall (DPLC.log stopped before "Sweep killed"),
             ; never with raiders. Ghouls there lie in ambush furniture; one using

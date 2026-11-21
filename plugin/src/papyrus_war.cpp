@@ -1663,8 +1663,12 @@ std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, 
             ++named;
             return;
         }
-        if (Gone(a) || Calmed(a) ||
-            (!a->GetHostileToActor(player) && !OfFaction(a, a_faction) && !IsTurret(a))) {
+        // One of its faction lying in wait (disabled until a trigger wakes it: seen
+        // 2026-11-21 at Revere Beach Station, 18 ferals "not hostile", up later) is one of
+        // them; taken off for good (deleted) or calmed (a captive) is not.
+        const bool mine = OfFaction(a, a_faction);
+        if (a->IsDeleted() || (a->IsDisabled() && !mine) || Calmed(a) ||
+            (!a->GetHostileToActor(player) && !mine && !IsTurret(a))) {
             ++friendly;
             return;
         }
@@ -1709,9 +1713,11 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
         if (!npc || !(OfFaction(a, a_faction) || (IsTurret(a) && player && a->GetHostileToActor(player)))) return;
         ++inside;
         if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
-        if (Gone(a) || Calmed(a)) return;
-        // held by a quest: only if it is one of its enemies (hostile to the player)
-        if (InQuest(a) && !(player && a->GetHostileToActor(player))) return;
+        // lying in wait (disabled) counts; deleted or calmed (a captive) does not
+        if (a->IsDeleted() || Calmed(a)) return;
+        // held by a quest: only if it is one of its enemies, hostile to the player (one a
+        // quest keeps disabled waits for that quest: left alone)
+        if (InQuest(a) && (a->IsDisabled() || !(player && a->GetHostileToActor(player)))) return;
         out.push_back(a);
     });
     if (inside > 0) {

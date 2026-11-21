@@ -26,6 +26,8 @@ Group Ambush
     int Property AttackersMin = 3 Auto Const
     int Property AttackersMax = 6 Auto Const
     float Property EngageDistance = 4000.0 Auto Const
+    float Property SOS_SPAWN_DIST = 6500.0 AutoReadOnly  ; an ambush is set up in 3D this far out (before he sees it)
+    float Property SOS_WALK_ON = 2500.0 AutoReadOnly     ; a saved convoy walks on this far, then goes unseen
 EndGroup
 
 Group Loot
@@ -468,7 +470,8 @@ int ReportPage = 0
 int Property PRESTON_REF = 0x0001A4D7 AutoReadOnly
 int Property RONNIE_REF = 0x00055EC9 AutoReadOnly
 int Property CURRENT_COMPANION_FACTION = 0x00023C01 AutoReadOnly
-float Property CMD_JOIN_DIST = 2200.0 AutoReadOnly   ; set down this far behind our men
+float Property CMD_JOIN_DIST = 1600.0 AutoReadOnly   ; set down this far out, with the front of our men
+float Property CMD_FRONT = 1200.0 AutoReadOnly       ; idle farther than this from the target: he runs in
 float Property CMD_HOME_UNSEEN = 4000.0 AutoReadOnly ; sent home once this far from the player
 Actor CmdActor             ; who came (None: nobody)
 ObjectReference CmdHome    ; where they stood before (a marker placed there)

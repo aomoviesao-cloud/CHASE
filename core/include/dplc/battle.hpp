@@ -97,6 +97,9 @@ struct Battle {
     // first goes in; < 0 not yet), what each is worth in troops, and how many there were
     // then (v27).
     double insideHeads = -1.0;
+    // enemyInside when the battle began (v28): what the game's own people inside stand for
+    // before any fight there (none of them found dead until the war's rounds fought inside).
+    double insideOriginal = 0.0;
     double insideWeight = 0.0;
     double insideStartHeads = 0.0;
     double enemyMorale = 60.0;

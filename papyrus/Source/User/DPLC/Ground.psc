@@ -47,11 +47,14 @@ float[] Function Place(ObjectReference akRef, bool abMan = true, bool abWhere = 
     akRef.SetPosition(x, y, g)
     if abMan
         akRef.MoveToNearestNavmeshLocation()
-        float[] now = DPLC:Plugin.RefSpot(akRef)
-        if now.Length >= 3
+        float[] now = DPLC:Plugin.RefSpot(akRef)  ; [x, y, z, ground, on a known surface]
+        if now.Length >= 5
             float dx = now[0] - x
             float dy = now[1] - y
-            if now[2] > g + 150.0 || now[2] < g - 300.0 || dx * dx + dy * dy > 250.0 * 250.0
+            ; up on something: fine when that is a known surface (a street or a yard laid
+            ; over the land, from below which it was set), not a roof
+            bool up = now[2] > g + 150.0 && now[4] < 0.5
+            if up || now[2] < g - 300.0 || dx * dx + dy * dy > 250.0 * 250.0
                 akRef.SetPosition(x, y, g)  ; the navmesh was a roof, a pit or elsewhere: the ground here
             else
                 out[0] = now[0]

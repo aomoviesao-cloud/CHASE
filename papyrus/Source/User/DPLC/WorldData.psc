@@ -14,6 +14,7 @@ Function ScanMapMarkersNow(DPLC:Controller ctl) global
     int start = 0
     while start < n
         int[] ids = DPLC:Plugin.SiteMarkerIds(start)
+        string[] files = DPLC:Plugin.SiteMarkerFiles(start)  ; a DLC's place has its marker there
         if ids.Length == 0
             start = n
         else
@@ -23,7 +24,11 @@ Function ScanMapMarkersNow(DPLC:Controller ctl) global
             while k < ids.Length
                 seen[k] = 1
                 if ids[k] != 0
-                    ObjectReference m = Game.GetFormFromFile(ids[k], "Fallout4.esm") as ObjectReference
+                    string file = "Fallout4.esm"
+                    if k < files.Length && files[k] != ""
+                        file = files[k]
+                    endif
+                    ObjectReference m = Game.GetFormFromFile(ids[k], file) as ObjectReference
                     if m && m.IsDisabled()
                         seen[k] = 0
                         gone[k] = 1

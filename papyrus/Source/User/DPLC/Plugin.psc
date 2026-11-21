@@ -200,7 +200,8 @@ bool Function BreakOut(string asZoneId) global native  ; our men cut off there b
 string[] Function MapDanger() global native  ; per province row a digit per cell: 0 quiet, 1..3 dangerous (every road is coloured by it)
 string[] Function MapLines() global native  ; roads by safety, march arrows, watch rings, 30 a string joined by ';'
 int Function SiteCount() global native
-int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
+int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs (in their plugins) of sites aiStart.. (100 at most), 0 none
+string[] Function SiteMarkerFiles(int aiStart) global native  ; the plugin of each, matching SiteMarkerIds
 Function SetSitesSeen(int aiStart, int[] aiSeen) global native  ; 1 the Pip-Boy shows it, 0 not
 int[] Function SiteLocationIds(int aiStart) global native  ; Location form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
 Function SetSitesCleared(int aiStart, int[] aiCleared) global native  ; 1 the game has cleared its Location
@@ -271,7 +272,7 @@ int Function GroupDead(Actor[] akGroup) global native   ; how many are dead, in 
 float[] Function GroupStatus(Actor[] akGroup, ObjectReference akCenter, float afNear) global native  ; [dead, alive, alive within afNear, leader dead]
 float[] Function GroupDistances(Actor[] akGroup, ObjectReference akFrom) global native  ; each one's distance, -1 None, -2 dead
 int[] Function GroupIdleFar(Actor[] akGroup, ObjectReference akCenter, float afFar) global native  ; indices: alive, not fighting, farther than afFar
-float[] Function RefSpot(ObjectReference akRef) global native  ; [x, y, z, real ground there or -1000000]
+float[] Function RefSpot(ObjectReference akRef) global native  ; [x, y, z, real ground there or -1000000, 1 if on a known surface now]
 int Function GroupAlive(Actor[] akGroup) global native  ; alive and not disabled  ; [x, y, z, 1 if in the Commonwealth outdoors]
 Function PerfStart() global native
 Function PerfMark(string asPart) global native

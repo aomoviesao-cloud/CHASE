@@ -154,7 +154,15 @@ Function OnAmbush(DPLC:Controller ctl, int i, int aiConvoy) global
     else
         ctl.PSOSMarker = anchor.PlaceAtMe(ctl.XMarkerHeading, 1, true)
     endif
-    ctl.PSOSMarker.SetPosition(pos[0], pos[1], pos[2])
+    ; Its height from the real ground (ground.json, along the roads too), not the height
+    ; between two road nodes (seen 2026-11-21: the SOS marker stood under the ground until
+    ; the player came); the navmesh puts it right once the place is loaded (SpawnFight).
+    float z = pos[2]
+    float g = DPLC:Plugin.GroundAt(pos[0], pos[1], pos[2] + 300.0)
+    if g > -999998.0
+        z = g
+    endif
+    ctl.PSOSMarker.SetPosition(pos[0], pos[1], z)
     ctl.SOSAlias.ForceRefTo(ctl.PSOSMarker)
     ctl.SetObjectiveDisplayed(ctl.SOS_OBJECTIVE, true, true)
 
@@ -197,7 +205,9 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
         ; until the player is there (SpawnFight puts it on the ground).
         float dx = ctl.PTickX - ctl.PSOSMarker.GetPositionX()
         float dy = ctl.PTickY - ctl.PSOSMarker.GetPositionY()
-        if player.GetWorldSpace() == ctl.PSOSMarker.GetWorldSpace() && Math.Sqrt(dx * dx + dy * dy) <= ctl.EngageDistance && DPLC:Plugin.PlayerEngaged(ctl.PActiveSOS)
+        ; set up before the player can see it (seen 2026-11-21: the convoy and its attackers
+        ; appeared when he was right there)
+        if player.GetWorldSpace() == ctl.PSOSMarker.GetWorldSpace() && Math.Sqrt(dx * dx + dy * dy) <= ctl.SOS_SPAWN_DIST && DPLC:Plugin.PlayerEngaged(ctl.PActiveSOS)
             ctl.PActiveSOSEngaged = true
             SpawnFight(ctl)
         endif
@@ -373,7 +383,44 @@ Function ClearSOS(DPLC:Controller ctl, bool abWon) global
     ctl.PActiveSOS = 0
     ctl.PActiveSOSFaction = ""
     ctl.PActiveSOSEngaged = false
-    CleanupSpawns(ctl)
+    ; Seen 2026-11-21: once saved, the convoy vanished in front of the player. It goes on
+    ; its way and is taken off unseen; the dead lie there until he has left.
+    LetSpawnsGo(ctl, abWon)
+EndFunction
+
+Function LetSpawnsGo(DPLC:Controller ctl, bool abWon) global
+    Actor[] convoy = ctl.PSpawnedConvoy
+    Actor[] attackers = ctl.PSpawnedAttackers
+    ObjectReference goal = ctl.PSOSMarker
+    if abWon && goal && convoy.Length > 0
+        ; a little way on, away from where the attackers came from
+        float away = DPLC:MoraleAndCrowd.SideOfHome(ctl, goal, ctl.PActiveSOSFaction) + 180.0
+        goal.SetPosition(goal.GetPositionX() + ctl.SOS_WALK_ON * Math.Sin(away), goal.GetPositionY() + ctl.SOS_WALK_ON * Math.Cos(away), goal.GetPositionZ())
+        DPLC:Ground.Settle(goal)
+    endif
+    Var[] args = new Var[2]
+    args[0] = goal
+    args[1] = 0.0  ; walk
+    int k = 0
+    while k < convoy.Length
+        Actor a = convoy[k]
+        if a
+            DPLC:Battle3D.Linger(ctl, a)  ; the dead go to the bodies kept for now
+            if abWon && goal && !a.IsDead()
+                a.CallFunctionNoWait("PathToReference", args)
+            endif
+        endif
+        k += 1
+    endwhile
+    k = 0
+    while k < attackers.Length
+        if attackers[k]
+            DPLC:Battle3D.Linger(ctl, attackers[k])
+        endif
+        k += 1
+    endwhile
+    ctl.PSpawnedAttackers = new Actor[0]
+    ctl.PSpawnedConvoy = new Actor[0]
 EndFunction
 
 Function CleanupSpawns(DPLC:Controller ctl) global

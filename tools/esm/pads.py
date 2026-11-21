@@ -24,6 +24,23 @@ sites = sites['sites'] if isinstance(sites, dict) else sites
 road_forms = {int(p['form'], 16) for p in json.loads(strip_comments(open(pieces_path).read()))['roadPieces']}
 places = [(n['id'], n['pos'][0], n['pos'][1], True, n['pos'][2] if len(n['pos']) > 2 else None) for n in nodes]
 places += [(s['id'], s['pos'][0], s['pos'][1], False, s.get('z')) for s in sites if 'pos' in s]
+# and along every road as the map draws it (data/DPLC/road_paths.json), every 2800: an
+# ambush on the road stands on the ground too (seen 2026-11-21: the SOS marker sat under
+# the ground, at a height between two nodes)
+import os
+paths_file = os.path.join(os.path.dirname(roads_path), 'road_paths.json')
+if os.path.exists(paths_file):
+    for road in json.loads(strip_comments(open(paths_file, encoding='utf-8').read())).get('paths', []):
+        pts = road.get('points', [])
+        left = 0.0
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            seg = math.hypot(bx - ax, by - ay)
+            t = left
+            while t < seg:
+                f = t / seg
+                places.append((f"road:{road['a']}:{road['b']}:{len(places)}", ax + (bx - ax) * f, ay + (by - ay) * f, False, None))
+                t += 2800.0
+            left = t - seg
 
 SOLID = {b'STAT', b'SCOL', b'MSTT', b'FURN', b'CONT', b'TREE', b'DOOR', b'FLOR', b'TERM', b'ACTI'}
 GROUND = re.compile(r'Cliff|Shrub|Bush|Fern|Grass|Weed|Ivy|Vine|Leaves|Decal|Plant|Moss|Roots|Dirt|Mud|Puddle', re.I)
@@ -144,10 +161,15 @@ def add(base, x, y, z, heading, scale):
         return
     tall = f[6] - f[5]
     wide = min(f[2], f[3])
-    # a slab, a lot, a deck laid on the ground; or something broad and low walked on
-    # (a courtyard, a dirt mound, a ground chunk): the Castle's yard is 1540 across, 203 high
-    if (tall < 64 and max(f[2], f[3]) >= 100) or (wide >= 200 and tall <= 300 and tall <= 0.5 * wide):
+    # a slab, a lot, a deck laid on the ground: a floor (its top is where one stands)
+    if tall < 64 and max(f[2], f[3]) >= 100:
         floors.append(f)
+    # something broad and low walked over (a courtyard, a dirt mound, a ground chunk: the
+    # Castle's yard is 1540 across, 203 high): no obstacle, and no floor either, as its
+    # box top is its highest point, not where one stands (seen 2026-11-21: a mound 1540
+    # across put Neponset's pad 123 over the grass)
+    elif wide >= 200 and tall <= 300 and tall <= 0.5 * wide:
+        pass
     elif max(f[2], f[3]) >= 20 and tall >= 40:
         if typ == b'TREE' or TREE.search(edid):
             f[0], f[1] = x, y

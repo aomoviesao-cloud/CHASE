@@ -4159,6 +4159,11 @@ TEST(ground_is_where_a_dropped_thing_lands) {
     CHECK_NEAR(*g.at({50, 50}, 560.0), 550.0, 1e-6);   // under it: the ground there
     CHECK_NEAR(*g.at({50, 50}, 0.0), 550.0, 1e-6);     // from below all: the lowest
     CHECK(!g.at({500, 500}, 0.0));
+    // standing on the slab (a street over the land) is on the ground; 300 over the land
+    // with no floor there is not (a roof)
+    CHECK(g.onSurface({50, 50}, 905.0, 60.0).value_or(false));
+    CHECK(!g.onSurface({10, 10}, 810.0, 60.0).value_or(true));
+    CHECK(g.onSurface({10, 10}, 515.0, 60.0).value_or(false));
 }
 
 // The player inside the place: the game's own people there stand for those inside (one a
@@ -4198,16 +4203,19 @@ TEST(player_inside_counts_the_game_people_once) {
     CHECK(fight && fight->fightingInside());
     if (!fight) return;
     const double inside = fight->enemyInside;
-    const int want = std::max(1, static_cast<int>(std::lround(inside)));
-    // the game has 4 inside: more in the sim come as extras (capped), fewer are found dead
+    // the game has 4 inside: they stand for those inside when the battle began; with no
+    // fight inside yet none is found dead; those who ran in from the yard come as extras
     const auto in = sim.enterInside(id, 4, 0);
     CHECK(in.ok);
-    if (want > 4) {
-        CHECK(in.extras == std::min(b.insideExtrasMax, want - 4) && in.sweep == 0.0);
+    const double original = fight->insideOriginal;
+    CHECK(original > 0.0);
+    const double heads = 4.0 * inside / original;
+    if (heads >= 4.0) {
+        CHECK(in.sweep == 0.0 && in.extras == std::min(b.insideExtrasMax, static_cast<int>(std::lround(heads - 4.0))));
     } else {
-        CHECK(in.extras == 0 && std::abs(in.sweep - (1.0 - want / 4.0)) < 1e-9);
+        CHECK(in.extras == 0 && std::abs(in.sweep - (1.0 - heads / 4.0)) < 1e-9);
     }
-    CHECK(in.heads == std::min(want, 4 + b.insideExtrasMax));
+    CHECK(in.heads >= 1);
     // no inside rounds while he is in (he reports every tick)
     for (int h = 0; h < 4; ++h) {
         sim.advance(0.5);

@@ -272,6 +272,18 @@ std::optional<double> GroundMap::at(Vec2 p, double z) const {
     return under > -1e17 ? under : lowest;
 }
 
+std::optional<bool> GroundMap::onSurface(Vec2 p, double z, double tolerance) const {
+    const auto land = landAt(p);
+    if (!land) return std::nullopt;
+    if (std::abs(*land - z) <= tolerance) return true;
+    for (const auto& f : floors) {
+        const auto& s = f.shape;
+        if (std::abs(p.x - s.center.x) > s.halfX + s.halfY || std::abs(p.y - s.center.y) > s.halfX + s.halfY) continue;
+        if (std::abs(s.zMax - z) <= tolerance && contains(s, p)) return true;
+    }
+    return false;
+}
+
 std::optional<double> GroundMap::waterAt(Vec2 p) const {
     const double span = step * (n - 1);
     for (const auto& g : grids)

@@ -708,13 +708,17 @@ std::vector<float> RefSpot(std::monostate, RE::TESObjectREFR* a_ref) {
     constexpr float kUnknown = -1000000.0f;
     if (!a_ref) return {};
     const auto& p = a_ref->data.location;
-    std::vector<float> out{p.x, p.y, p.z, kUnknown};
+    // [4]: 1 when it stands on a known surface now (the land or a floor within 60): a
+    // street laid over the land is ground, not a roof (seen 2026-11-21: men set from below
+    // the street were put back under it)
+    std::vector<float> out{p.x, p.y, p.z, kUnknown, 0.0f};
     const auto* cell = a_ref->GetParentCell();
     if (!cell || !cell->IsExterior() || !cell->worldSpace || cell->worldSpace->GetFormID() != 0x3C) return out;
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     const auto& ground = rt.Ground();
     const Vec2 at{static_cast<double>(p.x), static_cast<double>(p.y)};
+    if (const auto on = ground.onSurface(at, static_cast<double>(p.z), 60.0); on && *on) out[4] = 1.0f;
     const auto g = ground.at(at, static_cast<double>(p.z));
     if (!g) return out;
     if (const auto water = ground.waterAt(at); water && *g < *water + 10.0) return out;
@@ -886,10 +890,25 @@ std::vector<std::int32_t> SiteMarkerIds(std::monostate, std::int32_t a_start) {
         std::int32_t id = 0;
         std::string file;
         std::uint32_t parsed = 0;
-        if (ParseFormString(sites[i].marker, file, parsed) && _stricmp(file.c_str(), "Fallout4.esm") == 0) {
-            id = static_cast<std::int32_t>(parsed);
-        }
+        if (ParseFormString(sites[i].marker, file, parsed)) id = static_cast<std::int32_t>(parsed);  // any plugin (SiteMarkerFiles)
         out.push_back(id);
+    }
+    return out;
+}
+
+// The plugin of each site's map marker, matching SiteMarkerIds (a DLC's place: seen
+// 2026-11-21, the Nuka-World Transit Center was named on the map before it was found).
+std::vector<RE::BSFixedString> SiteMarkerFiles(std::monostate, std::int32_t a_start) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded() || a_start < 0) return out;
+    const auto& sites = rt.Sim().sites();
+    for (std::size_t i = static_cast<std::size_t>(a_start);
+         i < sites.size() && out.size() < static_cast<std::size_t>(kSiteBatch); ++i) {
+        std::string file;
+        std::uint32_t parsed = 0;
+        out.emplace_back(ParseFormString(sites[i].marker, file, parsed) ? file.c_str() : "Fallout4.esm");
     }
     return out;
 }
@@ -1385,6 +1404,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(SiteCount);
     BIND_TASK(SiteMarkerIds);
     BIND_TASK(SiteLocationIds);
+    BIND_TASK(SiteMarkerFiles);
     BIND_TASK(SetSitesCleared);
     BIND_TASK(FootholdCount);
     BIND_TASK(FootholdEnableIds);

@@ -215,13 +215,13 @@ Function Report(DPLC:Controller ctl, Cell akRoom) global
     int k = 0
     while roomEmpty && k < ctl.PInsideTargets.Length
         Actor a = ctl.PInsideTargets[k]
-        roomEmpty = !(a && !a.IsDead() && a.GetParentCell() == akRoom)
+        roomEmpty = !(a && !a.IsDead() && !a.IsDisabled() && a.GetParentCell() == akRoom)  ; one lying in wait is not standing there
         k += 1
     endwhile
     k = 0
     while roomEmpty && k < ctl.PInsideExtras.Length
         Actor x = ctl.PInsideExtras[k]
-        roomEmpty = !(x && !x.IsDead() && x.GetParentCell() == akRoom)
+        roomEmpty = !(x && !x.IsDead() && !x.IsDisabled() && x.GetParentCell() == akRoom)
         k += 1
     endwhile
     int r = DPLC:Plugin.InsideReport(ctl.PInsideBattle, kills, ours, roomEmpty)

@@ -73,6 +73,9 @@ struct GroundMap {
     std::optional<double> at(Vec2 p, double z) const;
     std::optional<double> landAt(Vec2 p) const;
     std::optional<double> waterAt(Vec2 p) const;  // the water level there (the nearest grid's)
+    // A known surface (the landscape or a floor) within tolerance of z at p: standing at z
+    // there is on the ground (a street laid over the land), not on a roof. Empty off the grids.
+    std::optional<bool> onSurface(Vec2 p, double z, double tolerance) const;
     const GroundGrid* nodeGrid(const std::string& id) const;
     bool empty() const { return grids.empty(); }
 };
