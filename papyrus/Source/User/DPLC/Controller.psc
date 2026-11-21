@@ -511,6 +511,7 @@ bool Property PCmdDown
 EndProperty
 ; The player inside the place of an assault (Inside3D, 2026-11-21).
 int Property INSIDE_SQUAD_ALIAS = 23 AutoReadOnly  ; ref collection with a follow package (CK part S)
+int Property POST_GUARDS_ALIAS = 24 AutoReadOnly  ; ref collection with a sandbox package: men at posts live there (CK part T)
 float Property INSIDE_SQUAD_LEFT_BEHIND = 1500.0 AutoReadOnly  ; an idle man this far off steps up behind him
 float Property INSIDE_SQUAD_RUN_FROM = 400.0 AutoReadOnly  ; an idle man this far from his goal runs to it
 int InsideBattle = 0        ; the battle whose place he is in (0: none)
@@ -776,6 +777,35 @@ string SetNode = ""
 int SetStage = 0
 string SetFaction = ""
 int SetKilledByUs = 0      ; of an enemy post's soldiers, killed by the player, companions or our men
+; Hands up, then kneeling bound (MoraleAndCrowd.HandsUp / RestrainLater, 2026-11-21).
+float Property CAPTIVE_HANDS_UP = 6.0 AutoReadOnly  ; seconds with hands up before kneeling bound
+Actor[] RestrainWho
+float[] RestrainAt
+Actor[] Sandboxed  ; in the PostGuards collection (MoraleAndCrowd.Sandbox)
+Actor[] Property PSandboxed
+    Actor[] Function Get()
+        return Sandboxed
+    EndFunction
+    Function Set(Actor[] v)
+        Sandboxed = v
+    EndFunction
+EndProperty
+Actor[] Property PRestrainWho
+    Actor[] Function Get()
+        return RestrainWho
+    EndFunction
+    Function Set(Actor[] v)
+        RestrainWho = v
+    EndFunction
+EndProperty
+float[] Property PRestrainAt
+    float[] Function Get()
+        return RestrainAt
+    EndFunction
+    Function Set(float[] v)
+        RestrainAt = v
+    EndFunction
+EndProperty
 ObjectReference DebugPrefab  ; DPLC:Debug.Prefab's last one
 ObjectReference Property PDebugPrefab
     ObjectReference Function Get()

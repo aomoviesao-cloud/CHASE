@@ -159,6 +159,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
             man.MoveTo(anchor, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
             DPLC:Ground.Settle(man)
             heldMen.Add(man)
+            DPLC:MoraleAndCrowd.Sandbox(ctl, man, true)  ; they live there
         endif
         m += 1
     endwhile
@@ -292,6 +293,7 @@ Function HideHeld(DPLC:Controller ctl) global
     int k = 0
     while ctl.PHeldMen && k < ctl.PHeldMen.Length
         if ctl.PHeldMen[k]
+            DPLC:MoraleAndCrowd.Sandbox(ctl, ctl.PHeldMen[k], false)  ; out of the collection, or it stays in the save
             ctl.PHeldMen[k].Disable()
             ctl.PHeldMen[k].Delete()
         endif
@@ -361,6 +363,11 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
         PlaceCampAt(ctl, 0x00001E02, 220.0, 380.0, 0.0)  ; a barricade, no Minutemen flag
         Actor[] guards = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PCampAnchor, "gunners", 2, 360.0, 150.0, 500.0, None, 2)
         DPLC:Battle3D.AddAll(ctl, ctl.PCampMen, guards)
+        int g = 0
+        while g < guards.Length
+            DPLC:MoraleAndCrowd.Sandbox(ctl, guards[g], true)  ; theirs live at their camp too
+            g += 1
+        endwhile
     else
         PlaceCampAt(ctl, 0x0016BD74, 220.0, 380.0, 0.0)  ; our flag
         ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
@@ -371,6 +378,7 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
                 man.MoveTo(ctl.PCampAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
                 DPLC:Ground.Settle(man)
                 ctl.PCampMen.Add(man)
+                DPLC:MoraleAndCrowd.Sandbox(ctl, man, true)  ; they live at the camp
             endif
             k += 1
         endwhile

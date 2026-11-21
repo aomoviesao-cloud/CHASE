@@ -156,6 +156,97 @@ bool Function CanSurrender(DPLC:Controller ctl, Actor akWho, string asFaction) g
     return false
 EndFunction
 
+; Men at a post, a held sector or a camp, ours or theirs, live there (2026-11-21): in the
+; PostGuards collection (CK part T) their package lets them sit, cook, smoke and stand
+; guard at the furniture round them; a fight breaks it at once. Without the CK part:
+; nothing (they stand as before).
+Function Sandbox(DPLC:Controller ctl, Actor akWho, bool abOn) global
+    if !akWho
+        return
+    endif
+    ; who is in it, kept here: taking out one never put in costs nothing (most men are
+    ; deleted by code paths that do not know)
+    Actor[] inIt = ctl.PSandboxed
+    int at = -1
+    if inIt
+        at = inIt.Find(akWho)
+    endif
+    if !abOn && at < 0
+        return
+    endif
+    RefCollectionAlias crowd = ctl.GetAlias(ctl.POST_GUARDS_ALIAS) as RefCollectionAlias
+    if !crowd
+        return
+    endif
+    if abOn
+        if at >= 0
+            return
+        endif
+        if !inIt
+            inIt = new Actor[0]
+            ctl.PSandboxed = inIt
+        endif
+        if inIt.Length < 120
+            crowd.AddRef(akWho)
+            inIt.Add(akWho)
+            akWho.EvaluatePackage()
+        endif
+    else
+        crowd.RemoveRef(akWho)
+        inIt.Remove(at)
+    endif
+EndFunction
+
+; Giving up looks like it (2026-11-21): hands up at once (the game's cower, as when the
+; player intimidates someone), then down on the knees, hands tied, a few seconds later.
+; Only those built like people (humans, ghouls who are not feral); others just stop.
+Function HandsUp(DPLC:Controller ctl, Actor akWho) global
+    if !akWho || akWho.IsDead()
+        return
+    endif
+    Race r = akWho.GetRace()
+    bool person = r == Game.GetFormFromFile(0x00013746, "Fallout4.esm") as Race || r == Game.GetFormFromFile(0x000EAFB6, "Fallout4.esm") as Race  ; HumanRace, GhoulRace
+    if !person
+        return
+    endif
+    Idle cower = Game.GetFormFromFile(0x0022C668, "Fallout4.esm") as Idle  ; cowerStart
+    if cower
+        akWho.PlayIdle(cower)
+    endif
+    if !ctl.PRestrainWho
+        ctl.PRestrainWho = new Actor[0]
+        ctl.PRestrainAt = new float[0]
+    endif
+    if ctl.PRestrainWho.Find(akWho) < 0 && ctl.PRestrainWho.Length < 64
+        ctl.PRestrainWho.Add(akWho)
+        ctl.PRestrainAt.Add(Utility.GetCurrentRealTime())
+    endif
+EndFunction
+
+; Every tick: those who put their hands up a while ago kneel, hands tied.
+Function RestrainLater(DPLC:Controller ctl) global
+    Actor[] who = ctl.PRestrainWho
+    if !who || who.Length == 0
+        return
+    endif
+    float[] at = ctl.PRestrainAt
+    float now = Utility.GetCurrentRealTime()
+    float wait = ctl.CAPTIVE_HANDS_UP
+    int k = who.Length - 1
+    while k >= 0
+        if k >= at.Length || now - at[k] >= wait || now < at[k]
+            if who[k] && !who[k].IsDead()
+                who[k].SetRestrained(true)
+            endif
+            who.Remove(k)
+            if k < at.Length
+                at.Remove(k)
+            endif
+        endif
+        k -= 1
+    endwhile
+EndFunction
+
 bool Function GiveUp(DPLC:Controller ctl, Actor akWho, bool abOurs) global
     if !akWho || akWho.IsDead()
         return false
@@ -165,7 +256,7 @@ bool Function GiveUp(DPLC:Controller ctl, Actor akWho, bool abOurs) global
         akWho.RemoveFromAllFactions()
         akWho.SetValue(Game.GetAggressionAV(), 0.0)
         akWho.SetValue(Game.GetConfidenceAV(), 0.0)
-        akWho.SetRestrained(true)
+        HandsUp(ctl, akWho)  ; then kneeling, hands tied (RestrainLater)
         ctl.PCaptivesOurs.Add(akWho)
     else
         ctl.PCaptivesVanilla.Add(akWho)  ; calmed and taken away in CheckCaptives
@@ -273,7 +364,7 @@ Function CheckCaptives(DPLC:Controller ctl, Actor akPlayer) global
                     a.RemoveFromFaction(ctl.PCaptivesFaction)  ; only the battle's faction
                 endif
                 a.StopCombat()
-                a.SetRestrained(true)
+                HandsUp(ctl, a)  ; then kneeling, hands tied (RestrainLater)
                 DPLC:Battle3D.StopFighting(ctl, ctl.POur3D)
             elseif !akPlayer.HasDetectionLOS(a) || akPlayer.GetDistance(a) > ctl.PLACE_SHOW
                 DPLC:Plugin.NoteDiagnostic("Captive away: " + a.GetFormID())

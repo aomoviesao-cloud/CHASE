@@ -4173,8 +4173,9 @@ TEST(player_inside_counts_the_game_people_once) {
     RoadGraph g = makeGraph();
     Balance b;
     for (auto& d : b.doctrines) d.attackPerDay = 0.0;
-    auto setup = [&](LogisticsSim& sim, double strength) {
+    auto setup = [&](LogisticsSim& sim, double strength, const char* faction = "raiders") {
         InfluenceZone camp = raiderZone();
+        camp.faction = faction;
         camp.location = "Fallout4.esm|0x5";
         camp.strength = strength;
         sim.threat().zones() = {camp};
@@ -4265,6 +4266,19 @@ TEST(player_inside_counts_the_game_people_once) {
             CHECK(out.insideReport(id2, n, 0.0, false) == (someLeft ? 1 : 2));
             if (someLeft) CHECK(out.insideReport(id2, 0, 0.0, true) == 2);
         }
+    }
+
+    // Super mutants never give up (lore): with one left and none in the room, the place
+    // is not theirs to yield; only all dead takes it.
+    LogisticsSim mutants(g, b, 189);
+    const auto id3 = setup(mutants, 9.0, "supermutants");
+    CHECK(id3 != 0u);
+    const auto m = mutants.enterInside(id3, 6, 0);
+    if (m.ok && m.heads >= 2) {
+        const Battle* f4 = mutants.battle(id3);
+        const int n = f4 ? std::max(0, static_cast<int>(std::ceil(f4->insideHeads)) - 1) : 0;
+        CHECK(mutants.insideReport(id3, n, 0.0, true) == 1);  // one still in there somewhere
+        CHECK(mutants.insideReport(id3, 1, 0.0, true) == 2);  // all dead
     }
 }
 

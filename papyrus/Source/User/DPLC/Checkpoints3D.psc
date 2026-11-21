@@ -299,6 +299,7 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
                 man.SetAngle(0.0, 0.0, plan[3])
                 ctl.PSetRefs.Add(man)
                 ctl.PSetSoldiers.Add(man)
+                DPLC:MoraleAndCrowd.Sandbox(ctl, man, true)  ; they live at the post (sit, cook, keep watch)
                 if owner != ""
                     ctl.RegisterForRemoteEvent(man, "OnDeath")  ; who killed them: ours to take only if we did
                 endif
@@ -329,11 +330,15 @@ Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global
         while i < ctl.PSetRefs.Length
             Actor body = ctl.PSetRefs[i] as Actor
             if abKeepDead && body && body.IsDead()
+                DPLC:MoraleAndCrowd.Sandbox(ctl, body, false)
                 if !ctl.PSetCorpses  ; None until the first body is kept
                     ctl.PSetCorpses = new Actor[0]
                 endif
                 ctl.PSetCorpses.Add(body)
             elseif ctl.PSetRefs[i]
+                if body
+                    DPLC:MoraleAndCrowd.Sandbox(ctl, body, false)  ; out of the collection, or it stays in the save
+                endif
                 ctl.PSetRefs[i].Disable()
                 ctl.PSetRefs[i].Delete()
             endif

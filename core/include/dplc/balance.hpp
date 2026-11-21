@@ -622,6 +622,7 @@ struct Balance {
             } else if (f == "supermutants") {
                 d.cutLoss = 0.4;
                 d.cutBreakout = 2;
+                d.noSurrender = true;  // lore: a super mutant never gives up
             } else if (f == "cultists") {
                 d.cutLoss = 0.6;
                 d.cutBreakout = 2;

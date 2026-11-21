@@ -302,6 +302,7 @@ Function GiveUp(DPLC:Controller ctl) global
             a.StopCombat()
             a.SetValue(temper, 0.0)
             a.EvaluatePackage()
+            DPLC:MoraleAndCrowd.HandsUp(ctl, a)  ; hands up, then kneeling, hands tied
             given += 1
         endif
         k += 1

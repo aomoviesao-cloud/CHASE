@@ -118,6 +118,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     Actor player = DPLC:WorldData.Me(ctl)
     bool outdoors = ctl.PTickOutdoors
     CheckLingering(ctl, player)
+    DPLC:MoraleAndCrowd.RestrainLater(ctl)  ; hands up a while ago: down on the knees now
     DPLC:MoraleAndCrowd.TidyFleeCrowd(ctl)
     KeepWithdrawing(ctl)
     if ctl.PBattle3DId == 0
@@ -1094,6 +1095,7 @@ Function KeepOrDelete(DPLC:Controller ctl, Actor akWho, bool abNow = false) glob
     if !akWho
         return
     endif
+    DPLC:MoraleAndCrowd.Sandbox(ctl, akWho, false)  ; out of the PostGuards collection, or it stays in the save
     if akWho.IsDead()
         if !ctl.PDead3D
             ctl.PDead3D = new Actor[0]
@@ -1119,6 +1121,7 @@ Function Linger(DPLC:Controller ctl, Actor akWho) global
         KeepOrDelete(ctl, akWho)
         return
     endif
+    DPLC:MoraleAndCrowd.Sandbox(ctl, akWho, false)  ; deleted later: out of the collection now
     if ctl.PLingering.Length >= 120  ; never grows without end
         akWho.Disable()
         akWho.Delete()

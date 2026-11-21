@@ -2881,7 +2881,11 @@ int LogisticsSim::insideReport(std::uint32_t id, int kills, double oursLost, boo
         }
         if (b.enemyOutside() >= 0.5) return 1;  // the yard is not won yet: the battle goes on there
         const bool allDead = b.enemyInside < 0.5;
-        const bool giveUp = cellEmpty && b.insideStartHeads > 0.0 &&
+        // the last few give up, unless their kind never does (super mutants, synths,
+        // ferals, zealots, machines, creatures: all of them must die)
+        const Doctrine& d = balance_.doctrine(b.faction);
+        const bool canGiveUp = !d.noSurrender && !d.noRout;
+        const bool giveUp = canGiveUp && cellEmpty && b.insideStartHeads > 0.0 &&
                             b.insideHeads <= std::max(1.0, b.insideStartHeads * balance_.insideGiveUpShare);
         if (!allDead && !giveUp) return 1;
         b.enemyRouted = false;  // the last few gave up: taken, not gone elsewhere
