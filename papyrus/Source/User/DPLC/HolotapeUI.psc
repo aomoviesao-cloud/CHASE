@@ -19,6 +19,14 @@ Function HoloRun(DPLC:Controller ctl, int aiPage, int aiItem) global
     elseif aiPage == 4
         id += 49
     endif
+    ; the holotape as a launcher (CK part R): Command window (the tab used last), War map
+    if aiPage == 0 && aiItem == 1
+        DPLC:CommandWindow.OpenWindow(ctl, ctl.PWindowScreen)
+        return
+    elseif aiPage == 0 && aiItem == 2
+        DPLC:CommandWindow.OpenWindow(ctl, ctl.WINDOW_MAP)
+        return
+    endif
     if aiPage == 0 && aiItem == 6
         screen = ctl.WINDOW_GARRISONS
     elseif aiPage == 7
