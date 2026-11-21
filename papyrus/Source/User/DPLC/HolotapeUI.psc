@@ -1,189 +1,27 @@
 Scriptname DPLC:HolotapeUI Hidden
 {Modular helper extracted from DPLC:Controller.}
 
+; The holotape is a launcher (CK part R): Command window (the tab used last), War map,
+; Post where I stand. Every menu it had is a tab of the command window.
 Function HoloRun(DPLC:Controller ctl, int aiPage, int aiItem) global
-    DPLC:WorldData.ReadPlayerSpot(ctl)  ; the menus use the player's position too
-    ; The holotape's menus open the command window at their tab (2026-11-21: everything
-    ; is in the window; the message boxes below only if the window does not load).
-    if aiPage == 1 || aiPage == 5
-        DPLC:CommandWindow.OpenWindow(ctl, ctl.WINDOW_ORDER)
-        return
-    elseif aiPage == 2 || aiPage == 6
-        DPLC:CommandWindow.OpenWindow(ctl, ctl.WINDOW_BATTLES)
-        return
-    endif
-    int screen = -1
-    int id = aiItem
-    if aiPage == 3
-        id += 39
-    elseif aiPage == 4
-        id += 49
-    endif
-    ; the holotape as a launcher (CK part R): Command window (the tab used last), War map
-    if aiPage == 0 && aiItem == 1
-        DPLC:CommandWindow.OpenWindow(ctl, ctl.PWindowScreen)
-        return
-    elseif aiPage == 0 && aiItem == 2
+    DPLC:WorldData.ReadPlayerSpot(ctl)  ; the window uses the player's position too
+    ctl.PHoloPageNow = aiPage
+    ctl.PHoloItemNow = aiItem
+    if aiPage == 0 && aiItem == 2
         DPLC:CommandWindow.OpenWindow(ctl, ctl.WINDOW_MAP)
-        return
+    elseif aiPage == 0 && aiItem == 4
+        ctl.PPostsPick = 2  ; a post where I stand
+        DPLC:CommandWindow.OpenWindow(ctl, ctl.WINDOW_POSTS)
+    else
+        DPLC:CommandWindow.OpenWindow(ctl, ctl.PWindowScreen)
     endif
-    if aiPage == 0 && aiItem == 6
-        screen = ctl.WINDOW_GARRISONS
-    elseif aiPage == 7
-        screen = ctl.WINDOW_COMMAND
-        if aiItem >= 1 && aiItem <= 3  ; the morning report, named soldiers, army: Reports
-            screen = ctl.WINDOW_REPORTS
-            ctl.PReportKind = aiItem - 1
-            ctl.PReportPage = 0
-        elseif aiItem == 5
-            screen = ctl.WINDOW_GARRISONS
-        endif
-    elseif aiPage == 3 && id >= 40 && id <= 45
-        screen = ctl.WINDOW_REPORTS
-        int[] kinds = new int[6]  ; sectors, battles, threat, convoys, chokepoints, statistics
-        kinds[0] = 3
-        kinds[1] = 4
-        kinds[2] = 5
-        kinds[3] = 6
-        kinds[4] = 7
-        kinds[5] = 8
-        ctl.PReportKind = kinds[id - 40]
-        ctl.PReportPage = 0
-    elseif (aiPage == 0 && aiItem == 4) || (aiPage == 4 && id >= 50 && id <= 55)
-        screen = ctl.WINDOW_POSTS
-        if aiPage == 0
-            ctl.PPostsPick = 2  ; a post where I stand
-        elseif id == 53 || id == 54
-            ctl.PPostsPick = 1  ; our posts
-        endif
-    endif
-    if screen >= 0
-        ctl.PHoloPageNow = aiPage
-        ctl.PHoloItemNow = aiItem
-        DPLC:CommandWindow.OpenWindow(ctl, screen)
-        return
-    endif
-    HoloRunBoxes(ctl, aiPage, aiItem)
 EndFunction
 
-; The holotape's own message boxes (before the window had every page, and when it
-; does not load).
+; When the window does not load: the message boxes it replaced.
 Function HoloRunBoxes(DPLC:Controller ctl, int aiPage, int aiItem) global
-    int id = aiItem
-    if aiPage == 3
-        id += 39
-    elseif aiPage == 4
-        id += 49
-    elseif aiPage == 7
-        HoloCommandPage(ctl, aiItem)  ; CK part K: spies, front commander, reports
-        return
+    if aiPage == 0 && aiItem == 4
+        HoloCheckpointHere(ctl)
     endif
-    if aiPage == 0 && aiItem == 6
-        HoloGarrisons(ctl)
-        return
-    endif
-    ; 4 checkpoint here; 10-12 kind; 13 next target; 14 next plan; 15-19 troops;
-    ; 20 send; 21 clear marker; 22 kind enemy post; 23 kind feint; 30 next battle;
-    ; 31 next plan; 32 send plan; 33 retreat; 34-36 commander; 40-45 reports;
-    ; 50 next site; 51 build; 52 automatic; 53 next own post; 54 blow it up.
-    if id == 4
-        HoloCheckpointHere(ctl)  ; 2026-11-12: anywhere on a road
-    elseif id == 55
-        HoloNextTier(ctl)        ; Checkpoints item 6 (CK part O)
-    elseif id >= 10 && id <= 12
-        HoloSetKind(ctl, id - 10)
-    elseif id == 22
-        HoloSetKind(ctl, ctl.ORDER_POST)
-    elseif id == 23
-        HoloSetKind(ctl, ctl.ORDER_DIVERSION)
-    elseif id == 53
-        HoloNextOwnPost(ctl)
-    elseif id == 54
-        HoloScuttle(ctl)
-    elseif id == 13
-        HoloNextTarget(ctl)
-    elseif id == 14
-        HoloNextPlan(ctl)
-    elseif id == 15
-        HoloSetTroops(ctl, 5)
-    elseif id == 16
-        HoloSetTroops(ctl, 10)
-    elseif id == 17
-        HoloSetTroops(ctl, 20)
-    elseif id == 18
-        HoloSetTroops(ctl, -1)
-    elseif id == 19
-        HoloSetTroops(ctl, -2)
-    elseif id == 20
-        HoloSend(ctl)
-    elseif id == 21
-        HoloClearMarker(ctl)
-    elseif id == 30
-        HoloNextBattle(ctl)
-    elseif id == 31
-        HoloNextBattlePlan(ctl)
-    elseif id == 32
-        HoloSendBattlePlan(ctl)
-    elseif id == 33
-        HoloRetreat(ctl)
-    elseif id >= 34 && id <= 36
-        ctl.PCommanderNow = id - 34
-        DPLC:Terminal.SetCommander(ctl.PCommanderNow)
-        Debug.MessageBox("C.H.A.S.E.: field commander set.")
-    elseif id == 40
-        DPLC:Terminal.ShowSectors()
-    elseif id == 41
-        DPLC:Terminal.ShowBattles()
-    elseif id == 42
-        DPLC:Terminal.ShowThreat()
-    elseif id == 43
-        DPLC:Terminal.ShowConvoys()
-    elseif id == 44
-        DPLC:Terminal.ShowChokepoints()
-    elseif id == 45
-        DPLC:Terminal.ShowStats()
-    elseif id == 50
-        HoloNextSite(ctl)
-    elseif id == 51
-        HoloBuildSite(ctl)
-    elseif id == 52
-        HoloToggleAutoCheckpoints(ctl)
-    endif
-EndFunction
-
-Function HoloOrderPage(DPLC:Controller ctl, int aiItem) global
-    if aiItem >= 1 && aiItem <= 3
-        HoloSetKind(ctl, aiItem - 1)
-        return
-    elseif aiItem == 4
-        HoloSetKind(ctl, ctl.ORDER_POST)
-        return
-    elseif aiItem == 5
-        HoloSetKind(ctl, ctl.ORDER_DIVERSION)
-        return
-    elseif aiItem == 6 || aiItem == 7
-        HoloStepTarget(ctl, aiItem * 2 - 13)  ; 6 -> -1, 7 -> +1
-        return
-    elseif aiItem == 8 || aiItem == 9
-        HoloStepPlan(ctl, aiItem * 2 - 17)  ; 8 -> -1, 9 -> +1
-        return
-    elseif aiItem == 10
-        HoloNextCommander(ctl)
-    elseif aiItem == 11
-        HoloStepTroops(ctl, -5)
-    elseif aiItem == 12
-        HoloStepTroops(ctl, 5)
-    elseif aiItem == 13
-        ctl.POrderTroops = -2
-    elseif aiItem == 14
-        HoloSend(ctl)
-        return
-    elseif aiItem == 16
-        HoloClearMarker(ctl)
-        Debug.MessageBox("C.H.A.S.E.: target marker cleared.")
-        return
-    endif
-    ShowOrder(ctl)
 EndFunction
 
 Function HoloBattlePage(DPLC:Controller ctl, int aiItem) global
@@ -243,23 +81,6 @@ Function RefreshOrderTargets(DPLC:Controller ctl) global
             ctl.POrderIndex = i
         endif
     endif
-EndFunction
-
-Function HoloStepTarget(DPLC:Controller ctl, int aiStep) global
-    RefreshOrderTargets(ctl)
-    if ctl.POrderTargetIds && ctl.POrderTargetIds.Length > 0
-        ctl.POrderIndex = (ctl.POrderIndex + aiStep) % ctl.POrderTargetIds.Length
-        if ctl.POrderIndex < 0
-            ctl.POrderIndex += ctl.POrderTargetIds.Length
-        endif
-    endif
-    MarkOrderTarget(ctl)
-    ShowOrder(ctl)
-EndFunction
-
-Function HoloStepPlan(DPLC:Controller ctl, int aiStep) global
-    ctl.POrderPlan = StepInList(ctl, DPLC:Plugin.OrderPlans(ctl.POrderKind), ctl.POrderPlan, aiStep, ctl.PLAN_COUNT)
-    ShowOrder(ctl)
 EndFunction
 
 Function HoloStepTroops(DPLC:Controller ctl, int aiDelta) global
@@ -323,135 +144,6 @@ Function MarkBattle(DPLC:Controller ctl, int aiBattle) global
     endif
     ShowMarker(ctl, ref, loc)
     RefreshOrderObjective(ctl)
-EndFunction
-
-Function HoloGarrisons(DPLC:Controller ctl) global
-    if !ctl.DPLC_GarrisonMenu
-        Debug.MessageBox("C.H.A.S.E.: the garrison menu is missing from DPLC.esp.")
-        return
-    endif
-    bool done = false
-    while !done
-        string[] places = DPLC:Plugin.GarrisonPlaces()
-        if places.Length == 0
-            Debug.MessageBox("C.H.A.S.E.: no sector or settlement of ours can hold soldiers.")
-            return
-        endif
-        if ctl.PGarrisonIndex >= places.Length
-            ctl.PGarrisonIndex = 0
-        endif
-        string id = places[ctl.PGarrisonIndex]
-        bool sector = ctl.PGarrisonIndex < DPLC:Plugin.GarrisonSectorCount()
-        int zone = -1
-        Location loc = None
-        float stationed = 0.0
-        if sector
-            zone = DPLC:Plugin.FindZone(id)
-            loc = ZoneNameLocation(ctl, zone)
-            stationed = DPLC:Plugin.ZoneGarrison(zone)
-        else
-            loc = DPLC:WorldData.NodeLocation(ctl, id)
-            stationed = DPLC:Plugin.SettlementGarrison(id)
-        endif
-        LocationAlias where = ctl.GetAlias(ctl.ORDER_LOCATION_ALIAS) as LocationAlias
-        if where && loc
-            where.ForceLocationTo(loc)
-        endif
-        DPLC:Plugin.SetAliasText(ctl, ctl.ORDER_LOCATION_ALIAS, loc)
-        int pick = ctl.DPLC_GarrisonMenu.Show(stationed, DPLC:Plugin.Manpower())
-        float move = 0.0
-        if pick == 0
-            move = -10.0
-        elseif pick == 1
-            move = -1.0
-        elseif pick == 2
-            move = 1.0
-        elseif pick == 3
-            move = 10.0
-        elseif pick == 4
-            move = Math.Floor(DPLC:Plugin.Manpower())
-        elseif pick == 5
-            move = -stationed
-        elseif pick == 6
-            ctl.PGarrisonIndex = (ctl.PGarrisonIndex + 1) % places.Length
-        else
-            done = true
-        endif
-        if move != 0.0
-            if sector
-                DPLC:Plugin.AssignGarrison(zone, move)
-            else
-                DPLC:Plugin.AssignSettlementGarrison(id, move)
-            endif
-        endif
-    endwhile
-EndFunction
-
-Function HoloCommandPage(DPLC:Controller ctl, int aiItem) global
-    if aiItem == 1
-        Debug.MessageBox(DPLC:Plugin.DailyReportText())
-    elseif aiItem == 2
-        Debug.MessageBox(DPLC:Plugin.RosterReportText())
-    elseif aiItem == 3
-        float[] n = DPLC:Plugin.ArmyNumbers()
-        if n.Length >= 6
-            Debug.MessageBox("ARMY AND ARSENAL\nArmy: " + (n[0] as int) + " Minutemen\nReserve: " + (n[1] as int) + " of " + (n[2] as int) + "\nWeapon kits: " + (n[3] as int) + " (" + ((n[5] * 100.0) as int) + "% armed)\nSupplies: " + (n[4] as int) + "\nBring weapons, ammo and aid to The Castle by convoy.")
-        endif
-    elseif aiItem == 4
-        int stance = (DPLC:Plugin.FrontStanceNow() + 1) % 4
-        DPLC:Plugin.SetFrontStance(stance)
-        string[] names = new string[4]
-        names[0] = "off: you give every order"
-        names[1] = "ATTACK: armies go out on their own"
-        names[2] = "HOLD: keep what we have"
-        names[3] = "FALL BACK: save garrisons that cannot hold"
-        Debug.MessageBox("Front commander: " + names[stance])
-    elseif aiItem == 5
-        DPLC:Plugin.SetAutoGarrison(!DPLC:Plugin.AutoGarrisonOn())
-        if DPLC:Plugin.AutoGarrisonOn()
-            Debug.MessageBox("Automatic garrisons: ON. The front gets men, the rear keeps few.")
-        else
-            Debug.MessageBox("Automatic garrisons: OFF. Use the Garrisons box.")
-        endif
-    elseif aiItem == 6
-        ctl.PSpyMissionNow = (ctl.PSpyMissionNow + 1) % 6
-        RefreshSpyTargets(ctl)
-        ShowSpyOrder(ctl, "")
-    elseif aiItem == 7
-        RefreshSpyTargets(ctl)
-        if ctl.PSpyTargets && ctl.PSpyTargets.Length > 0
-            ctl.PSpyTargetIndex = (ctl.PSpyTargetIndex + 1) % ctl.PSpyTargets.Length
-        endif
-        ShowSpyOrder(ctl, "")
-    elseif aiItem == 8
-        string target = SpyTarget(ctl)
-        if ctl.PSpyMissionNow != 5 && target == ""
-            ShowSpyOrder(ctl, "No target for this mission.")
-            return
-        endif
-        int agent = DPLC:Plugin.SendSpy(ctl.PSpyMissionNow, target)
-        if agent > 0
-            ShowSpyOrder(ctl, "The agent is on the way. Report in about a day.")
-        else
-            ShowSpyOrder(ctl, "Refused: no free agent, or not a valid target.")
-        endif
-    elseif aiItem == 9
-        DPLC:Plugin.SetQuartermaster(!DPLC:Plugin.QuartermasterOn())
-        string arsenal = DPLC:Plugin.NodeName(DPLC:Plugin.ArsenalNode())
-        if DPLC:Plugin.QuartermasterOn()
-            float[] info = DPLC:Plugin.SupplyRunInfo()
-            string text = "QUARTERMASTER: ON\nSupply runs to " + arsenal + " by\nthemselves, from the settlements\nwith the safest roads.\n"
-            text += "They take food, water and aid\nfrom the workbench, never weapons,\narmor or ammo.\n"
-            if info.Length >= 4
-                text += "Kept at home: " + ((info[1] * 100.0) as int) + "% of each item.\n"
-                text += "Escort: " + (info[0] as int) + " soldiers per run.\n"
-                text += "Arsenal supplies now: " + (info[3] as int)
-            endif
-            Debug.MessageBox(text)
-        else
-            Debug.MessageBox("QUARTERMASTER: OFF\nSend supplies to " + arsenal + "\nwith a convoy crate yourself.")
-        endif
-    endif
 EndFunction
 
 Function CheckSupplyRuns(DPLC:Controller ctl) global
@@ -545,47 +237,11 @@ string Function SpyTarget(DPLC:Controller ctl) global
     return ctl.PSpyTargets[ctl.PSpyTargetIndex]
 EndFunction
 
-Function ShowSpyOrder(DPLC:Controller ctl, string asNote) global
-    string target = SpyTarget(ctl)
-    string text = "SPY MISSION: " + DPLC:Plugin.SpyMissionName(ctl.PSpyMissionNow) + "\n"
-    if ctl.PSpyMissionNow == 5
-        text += "Target: their spies among our settlers\n"
-    elseif target == ""
-        text += "Target: none\n"
-    elseif ctl.PSpyMissionNow == 2
-        text += "Target: " + DPLC:Plugin.NodeName(target) + "\n"
-    else
-        text += "Target: " + DPLC:Plugin.ZoneName(DPLC:Plugin.FindZone(target)) + "\n"
-    endif
-    float chance = DPLC:Plugin.SpyChanceNow(ctl.PSpyMissionNow)
-    if chance < 0.0
-        text += "No agent free."
-    else
-        text += "Chance: about " + ((chance * 100.0) as int) + " percent. Caught if it fails: maybe."
-    endif
-    if asNote != ""
-        text += "\n" + asNote
-    endif
-    Debug.MessageBox(text)
-EndFunction
-
 int Function BuildTier(DPLC:Controller ctl, string asSite) global
     if ctl.PChosenTier >= 0 && ctl.PChosenTier < DPLC:Plugin.TierCount()
         return ctl.PChosenTier
     endif
     return DPLC:Plugin.SiteTier(asSite)
-EndFunction
-
-Function HoloNextTier(DPLC:Controller ctl) global
-    ctl.PChosenTier += 1
-    if ctl.PChosenTier >= DPLC:Plugin.TierCount()
-        ctl.PChosenTier = -1
-    endif
-    if CurrentSite(ctl) == ""
-        HoloNextSite(ctl)
-    else
-        ShowSite(ctl)
-    endif
 EndFunction
 
 Function HoloCheckpointHere(DPLC:Controller ctl) global
@@ -748,54 +404,6 @@ Function HoloBuildSite(DPLC:Controller ctl) global
     Debug.MessageBox("Construction convoy #" + id + " left " + DPLC:Plugin.NodeName(payer) + " for " + DPLC:Plugin.NodeName(site) + ".\n" + troops + " soldiers. Then " + (DPLC:Plugin.CheckpointBuildHours() as int) + " h to build.")
 EndFunction
 
-Function HoloNextOwnPost(DPLC:Controller ctl) global
-    Actor player = DPLC:WorldData.Me(ctl)
-    string current = ""
-    if ctl.POwnPostIds && ctl.POwnPostIndex < ctl.POwnPostIds.Length
-        current = ctl.POwnPostIds[ctl.POwnPostIndex]
-    endif
-    ctl.POwnPostIds = DPLC:Plugin.OwnCheckpoints(ctl.PTickX, ctl.PTickY)
-    ctl.POwnPostIndex = 0
-    if ctl.POwnPostIds.Length == 0
-        HoloClearMarker(ctl)
-        Debug.MessageBox("C.H.A.S.E.: we hold no checkpoint.")
-        return
-    endif
-    if current != ""
-        ctl.POwnPostIndex = (ctl.POwnPostIds.Find(current) + 1) % ctl.POwnPostIds.Length
-    endif
-    string post = ctl.POwnPostIds[ctl.POwnPostIndex]
-    ShowMarker(ctl, PlaceOrderMarker(ctl, DPLC:Plugin.NodePosition(post)), DPLC:WorldData.NodeLocation(ctl, post))
-    Debug.MessageBox("Our post at " + DPLC:Plugin.NodeName(post) + " (" + (ctl.POwnPostIndex + 1) + " of " + ctl.POwnPostIds.Length + "), " + DPLC:Plugin.CheckpointTroopsAt(post) + " men.\nBlow it up: nothing is left for the enemy; the men come home.")
-EndFunction
-
-Function HoloScuttle(DPLC:Controller ctl) global
-    if !ctl.POwnPostIds || ctl.POwnPostIndex >= ctl.POwnPostIds.Length
-        HoloNextOwnPost(ctl)
-        return
-    endif
-    string post = ctl.POwnPostIds[ctl.POwnPostIndex]
-    if DPLC:Plugin.ScuttleCheckpoint(post)
-        HoloClearMarker(ctl)
-        ctl.POwnPostIds = new string[0]
-        if post == ctl.PSetNode
-            DPLC:Checkpoints3D.ClearCheckpointSet(ctl)  ; it is gone in 3D too
-        endif
-    else
-        Debug.MessageBox("C.H.A.S.E.: " + DPLC:Plugin.NodeName(post) + " is not ours any more.")
-    endif
-EndFunction
-
-Function HoloToggleAutoCheckpoints(DPLC:Controller ctl) global
-    bool on = !DPLC:Plugin.AutoCheckpoints()
-    DPLC:Plugin.SetAutoCheckpoints(on)
-    if on
-        Debug.MessageBox("Automatic checkpoints: ON.\nAt most one a day, on the most dangerous chokepoint: a convoy brings materials from a nearby workbench.")
-    else
-        Debug.MessageBox("Automatic checkpoints: OFF.\nThe ones already built stay; quiet ones are left unmanned.")
-    endif
-EndFunction
-
 Function GiveHolotape(DPLC:Controller ctl) global
     if ctl.DPLC_ChaseHolotape && !ctl.PHolotapeGiven
         ctl.PHolotapeGiven = true
@@ -803,44 +411,6 @@ Function GiveHolotape(DPLC:Controller ctl) global
             DPLC:WorldData.Me(ctl).AddItem(ctl.DPLC_ChaseHolotape)
         endif
     endif
-EndFunction
-
-Function HoloSetKind(DPLC:Controller ctl, int aiKind) global
-    ctl.POrderKind = aiKind
-    Actor player = DPLC:WorldData.Me(ctl)
-    ctl.POrderTargetIds = DPLC:Plugin.OrderTargets(aiKind, ctl.PTickX, ctl.PTickY)
-    ctl.POrderIndex = 0
-    int[] plans = DPLC:Plugin.OrderPlans(aiKind)
-    if plans.Length > 0 && plans.Find(ctl.POrderPlan) < 0
-        ctl.POrderPlan = plans[0]  ; the old plan does not suit this kind of order
-    endif
-    MarkOrderTarget(ctl)
-    ShowOrder(ctl)
-EndFunction
-
-Function HoloNextTarget(DPLC:Controller ctl) global
-    if !ctl.POrderTargetIds || ctl.POrderTargetIds.Length == 0
-        HoloSetKind(ctl, ctl.POrderKind)
-        return
-    endif
-    ctl.POrderIndex = (ctl.POrderIndex + 1) % ctl.POrderTargetIds.Length
-    MarkOrderTarget(ctl)
-    ShowOrder(ctl)
-EndFunction
-
-Function HoloNextPlan(DPLC:Controller ctl) global
-    int[] plans = DPLC:Plugin.OrderPlans(ctl.POrderKind)
-    if plans.Length == 0
-        ctl.POrderPlan = (ctl.POrderPlan + 1) % ctl.PLAN_COUNT
-    else
-        ctl.POrderPlan = plans[(plans.Find(ctl.POrderPlan) + 1) % plans.Length]  ; Find -1 -> the first
-    endif
-    ShowOrder(ctl)
-EndFunction
-
-Function HoloSetTroops(DPLC:Controller ctl, int aiPreset) global
-    ctl.POrderTroops = aiPreset
-    ShowOrder(ctl)
 EndFunction
 
 string Function OrderTarget(DPLC:Controller ctl) global
@@ -989,63 +559,6 @@ string Function RaidHint(DPLC:Controller ctl, string asTarget) global
         hint += "\nAn assault would likely take it (about " + ((take * 100.0) as int) + " percent)."
     endif
     return hint
-EndFunction
-
-Function HoloSend(DPLC:Controller ctl) global
-    string target = OrderTarget(ctl)
-    if target == ""
-        ShowOrder(ctl)
-        return
-    endif
-    float troops = OrderTroopCount(ctl)
-    string problem = DPLC:Plugin.OrderProblem(ctl.POrderKind, target, troops, 0.0, ctl.POrderPlan)
-    if problem != ""
-        Debug.MessageBox("C.H.A.S.E.: cannot send. " + problem)
-        return
-    endif
-    float chance = DPLC:Plugin.ForecastOrder(ctl.POrderKind, target, troops, 0.0, ctl.POrderPlan)
-    if chance < 0.0
-        Debug.MessageBox("C.H.A.S.E.: order refused. No troops to send, or it is already under way.")
-        return
-    endif
-    if chance < ctl.LOW_CHANCE
-        Debug.MessageBox("WARNING: about " + ((chance * 100.0) as int) + " percent. This order is likely to fail.")
-    endif
-    if ctl.DPLC_OrderConfirmMenu
-        Location loc = OrderTargetLocation(ctl, target)
-        LocationAlias where = ctl.GetAlias(ctl.ORDER_LOCATION_ALIAS) as LocationAlias
-        if where && loc
-            where.ForceLocationTo(loc)
-            DPLC:Plugin.SetAliasText(ctl, ctl.ORDER_LOCATION_ALIAS, loc)
-        endif
-        if ctl.DPLC_OrderConfirmMenu.Show(troops, chance * 100.0) != 0
-            return  ; Cancel
-        endif
-    endif
-    ; The army marches from the nearest settlement and fights on arrival;
-    ; the target marker stays so the player can meet it there.
-    int id = DPLC:Plugin.StartMarch(ctl.POrderKind, target, troops, 0.0, ctl.POrderPlan)
-    if id == -999999  ; no man's land and nowhere to march from: held at once
-        Debug.MessageBox(OrderTargetName(ctl, target) + ": nobody holds it. " + (troops as int) + " Minutemen take it without a fight.")
-        return
-    endif
-    if id == 0
-        Debug.MessageBox("C.H.A.S.E.: order refused.")
-        return
-    endif
-    MarkOrderTarget(ctl)
-    RefreshOrderObjective(ctl)
-    if id > 0
-        float hours = DPLC:Plugin.MarchHoursLeft(id)
-        string dark = ""
-        if ctl.POrderPlan == ctl.PLAN_NIGHT && !DPLC:Battle3D.IsNight(ctl, hours)
-            dark = "\nThey lie low there until dark (20:00)."
-        endif
-        Debug.MessageBox(OrderKindName(ctl, ctl.POrderKind) + " on " + OrderTargetName(ctl, target) + ": army #" + id + " (" + (troops as int) + " Minutemen) is marching.\nArrives in about " + (Math.Ceiling(hours) as int) + " h." + dark + " Be there to lead it.")
-        return
-    endif
-    id = -id  ; no settlement to march from: the battle started at once
-    Debug.MessageBox(OrderKindName(ctl, ctl.POrderKind) + " on " + OrderTargetName(ctl, target) + " under way (#" + id + ", " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(ctl.POrderKind, target, ctl.POrderPlan)) + ", " + (troops as int) + " Minutemen).")
 EndFunction
 
 Function MarkOrderTarget(DPLC:Controller ctl) global
@@ -1262,29 +775,6 @@ int Function OrderBattle(DPLC:Controller ctl) global
     return ids[ctl.POrderBattleIndex]
 EndFunction
 
-Function HoloNextBattle(DPLC:Controller ctl) global
-    int[] ids = DPLC:Plugin.BattleIds()
-    if ids.Length == 0
-        ctl.POrderBattleIndex = -1
-        ShowMarches(ctl)
-        return
-    endif
-    ctl.POrderBattleIndex = (ctl.POrderBattleIndex + 1) % ids.Length
-    int battle = ids[ctl.POrderBattleIndex]
-    string place = DPLC:Plugin.BattlePlace(battle)
-    Location loc = DPLC:WorldData.NodeLocation(ctl, place)
-    if !loc
-        loc = ZoneLocation(ctl, DPLC:Plugin.BattleZone(battle))  ; a sector with no lair node
-    endif
-    ObjectReference ref = DPLC:WorldData.NodeRef(ctl, place)
-    if !ref
-        ref = PlaceOrderMarker(ctl, DPLC:Plugin.BattlePosition(battle))  ; never the game's Location marker
-    endif
-    ShowMarker(ctl, ref, loc)
-    RefreshOrderObjective(ctl)
-    ShowBattle(ctl, battle, "")
-EndFunction
-
 Function ShowMarches(DPLC:Controller ctl) global
     int[] marches = DPLC:Plugin.MarchIds()
     if marches.Length == 0
@@ -1347,32 +837,3 @@ Function ShowBattle(DPLC:Controller ctl, int aiBattle, string asNote) global
     Debug.MessageBox(text)
 EndFunction
 
-Function HoloNextBattlePlan(DPLC:Controller ctl) global
-    ctl.POrderBattlePlan = (ctl.POrderBattlePlan + 1) % ctl.PLAN_COUNT
-    int battle = OrderBattle(ctl)
-    if battle <= 0
-        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
-        return
-    endif
-    ShowBattle(ctl, battle, "")
-EndFunction
-
-Function HoloSendBattlePlan(DPLC:Controller ctl) global
-    int battle = OrderBattle(ctl)
-    string note = DPLC:Battle3D.SendBattlePlan(ctl, battle, ctl.POrderBattlePlan)
-    if note == ""
-        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
-        return
-    endif
-    ShowBattle(ctl, battle, note)
-EndFunction
-
-Function HoloRetreat(DPLC:Controller ctl) global
-    int battle = OrderBattle(ctl)
-    string note = DPLC:Battle3D.SendRetreat(ctl, battle)
-    if note == ""
-        Debug.MessageBox("C.H.A.S.E.: no battle under way.")
-        return
-    endif
-    ShowBattle(ctl, battle, note)
-EndFunction

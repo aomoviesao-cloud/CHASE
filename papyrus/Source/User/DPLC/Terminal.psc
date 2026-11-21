@@ -4,30 +4,6 @@ Scriptname DPLC:Terminal extends ObjectReference
  authored in the Creation Kit; live data is shown with message boxes because holotape
  text cannot hold dynamic strings. See docs/CHASE_TERMINAL.md.}
 
-Function ShowThreat() global
-    Debug.MessageBox(DPLC:Plugin.ThreatReport())
-EndFunction
-
-Function ShowConvoys() global
-    Debug.MessageBox(DPLC:Plugin.ConvoyReport())
-EndFunction
-
-Function ShowStats() global
-    Debug.MessageBox(DPLC:Plugin.StatsReport())
-EndFunction
-
-Function ShowChokepoints() global
-    Debug.MessageBox(DPLC:Plugin.ChokepointReport())
-EndFunction
-
-Function ShowSectors() global
-    Debug.MessageBox(DPLC:Plugin.WarReport())
-EndFunction
-
-Function ShowBattles() global
-    Debug.MessageBox(DPLC:Plugin.BattleReport())
-EndFunction
-
 ; ---------------------------------------------------------------- checkpoints
 ; Checkpoint establishment runs exclusively through the construction-convoy pipeline
 ; (DPLC:HoloMenu.Run(0, 4) -> DPLC:Controller.HoloCheckpointHere). The legacy

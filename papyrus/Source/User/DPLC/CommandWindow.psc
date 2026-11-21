@@ -168,8 +168,8 @@ EndFunction
 Function WindowFailed(DPLC:Controller ctl) global
     DPLC:Plugin.NoteDiagnostic("Command window did not load; message boxes instead")
     UI.CloseMenu(ctl.WINDOW_MENU)
-    if ctl.PWindowScreen >= ctl.WINDOW_GARRISONS && ctl.PHoloPageNow >= 0
-        DPLC:HolotapeUI.HoloRunBoxes(ctl, ctl.PHoloPageNow, ctl.PHoloItemNow)  ; the holotape's own message boxes
+    if ctl.PWindowScreen == ctl.WINDOW_POSTS && ctl.PHoloPageNow == 0 && ctl.PHoloItemNow == 4
+        DPLC:HolotapeUI.HoloRunBoxes(ctl, ctl.PHoloPageNow, ctl.PHoloItemNow)  ; Post where I stand, by message boxes
     elseif ctl.PWindowScreen == ctl.WINDOW_BATTLES
         DPLC:HolotapeUI.HoloBattlePage(ctl, 0)
     else
