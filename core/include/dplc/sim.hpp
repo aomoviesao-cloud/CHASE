@@ -551,6 +551,8 @@ public:
     double combatSiteStaff() const;
     // POWs / captives held safely after surrendering near p: adds intel & accelerates prisoner swaps.
     int addCaptives(Vec2 p, double n);
+    // The sector an assault under way is taking at p (its circle + 3000), -1 none.
+    int assaultTaking(Vec2 p) const;
     double captivesIn(int zone) const;
     // Nerve, mercy & fear reputation (v25).
     double fearOf(const std::string& faction) const;

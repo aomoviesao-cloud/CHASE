@@ -93,6 +93,10 @@ int LogisticsSim::addCaptives(Vec2 p, double n) {
             bestDist = d;
         }
     }
+    // None held near: the sector our assault is taking there (seen 2026-11-21 at Easy City
+    // Downs: those who gave up in the 3D fight were counted a moment before the sector
+    // was ours, "to sector -1", and went nowhere).
+    if (best < 0) best = assaultTaking(p);
     if (best < 0) return -1;
     const std::string& id = zones[static_cast<std::size_t>(best)].id;
     for (auto& c : captives_)
@@ -102,6 +106,18 @@ int LogisticsSim::addCaptives(Vec2 p, double n) {
         }
     captives_.emplace_back(id, n);
     return best;
+}
+
+int LogisticsSim::assaultTaking(Vec2 p) const {
+    const auto& zones = threat_.zones();
+    for (const auto& b : battles_) {
+        if (b.outcome != BattleOutcome::Ongoing || b.kind != BattleKind::Assault || b.zone < 0 ||
+            static_cast<std::size_t>(b.zone) >= zones.size())
+            continue;
+        const auto& z = zones[static_cast<std::size_t>(b.zone)];
+        if (distance(z.center, p) <= z.radius + 3000.0) return b.zone;
+    }
+    return -1;
 }
 
 double LogisticsSim::captivesIn(int zone) const {
@@ -731,7 +747,11 @@ void LogisticsSim::stepSites(double dt) {
     for (auto& c : captives_) {
         const int zi = findZone(c.first);
         if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].playerHeld) {
-            c.second = 0.0;
+            // still being taken: they wait for it; lost (or gone): they are let go
+            const bool taking = zi >= 0 && std::any_of(battles_.begin(), battles_.end(), [&](const Battle& b) {
+                return b.outcome == BattleOutcome::Ongoing && b.kind == BattleKind::Assault && b.zone == zi;
+            });
+            if (!taking) c.second = 0.0;
             continue;
         }
         const double paroled = std::min(c.second, std::max(0.0, c.second * balance_.captiveLossPerDay * days));

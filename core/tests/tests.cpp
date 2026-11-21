@@ -3712,6 +3712,23 @@ TEST(captives_work_and_raids_are_for_armies) {
     sim.threat().zones()[0].playerHeld = false;
     sim.advance(1.0);
     CHECK(sim.captivesIn(0) == 0.0);
+
+    // Taken in the fight a moment before the sector is ours (Easy City Downs, 2026-11-21):
+    // they go to the sector the assault is taking, and work there once it is won.
+    LogisticsSim raid(g, b, 133);
+    raid.threat().zones() = {raiderZone()};
+    raid.threat().rebuild();
+    raid.returnTroops(60.0);
+    const auto id = raid.sendOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 60.0, 0.0, BattlePlan::Frontal);
+    CHECK(id.has_value() && raid.takeBattle3D(*id));
+    const Vec2 at = raid.threat().zones()[0].center;
+    CHECK(raid.addCaptives(at, 2.0) == 0);
+    raid.advance(0.5);  // still being taken: they wait
+    CHECK_NEAR(raid.captivesIn(0), 2.0, 1e-9);
+    CHECK(id && raid.resolveBattle3D(*id, 0.0, 1000.0, 1));
+    raid.advance(0.5);
+    CHECK(raid.threat().zones()[0].playerHeld);
+    CHECK(raid.captivesIn(0) > 1.5);
 }
 
 // Influence spreads along the roads; a sector whose every road to its own crosses our
