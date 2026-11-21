@@ -262,6 +262,15 @@ struct Balance {
     // Fighting inside their place (the yard taken, the rest hold the rooms): no guns,
     // and they fight as 1 + this as many.
     double insideDefenseEdge = 0.5;
+    // The player inside their place: more of theirs than the game's own people there
+    // come as extras, at most this many; the last of them (this share of those inside when
+    // the player first went in) give up once none of theirs stands where the player is;
+    // the hourly inside rounds wait this long after the last word from inside.
+    int insideExtrasMax = 6;
+    double insideGiveUpShare = 0.2;
+    double insideHoldHours = 1.0;
+    // Our men who follow the player inside (the rest hold the yard).
+    int insideSquadMax = 5;
     double checkpointDefense = 15.0; // defense of a full-strength checkpoint in the sector
     double garrisonLossOnWin = 0.2;  // share of the garrison lost holding an even fight
     double garrisonSurviveOnLoss = 0.3; // share that escapes when the sector falls

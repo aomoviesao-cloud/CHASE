@@ -325,6 +325,11 @@ bool Function LairSwept(string asLair) global native
 int Function SweepPendingCount() global native
 bool Function RequestSweep(string asLair) global native  ; console tests: a held lair waits for a sweep again
 int[] Function SweepTargets(Location akLair, Faction akFaction = None) global native  ; form ids: hostile now, of akFaction, or turrets
+int[] Function InsideBattleHere() global native  ; the player inside an assault's place: [battle, game's people inside, Location id], [] if not
+float[] Function EnterInside(int aiBattle, int aiGameHeads, int aiExtrasAlive) global native  ; [ok, share found dead, extras, heads alive]
+int Function InsideReport(int aiBattle, int aiKills, float afOursLost, bool abCellEmpty) global native  ; 0 gone, 1 goes on, 2 the place is ours
+bool Function LeaveInside(int aiBattle) global native  ; the player came out: the hourly rounds go on
+int Function InsideSquadMax() global native  ; our men who follow the player in (balance.json)
 ; Sectors with no lair node: which wait for a sweep, their area and faction, the
 ; generic enemies of a faction around a centre, and closing the sweep.
 int[] Function SweepZones() global native

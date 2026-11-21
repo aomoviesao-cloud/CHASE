@@ -90,6 +90,15 @@ struct Battle {
     double enemyInside = 0.0;
     double enemyOutside() const { return std::max(0.0, enemy - std::min(enemyInside, enemy)); }
     bool fightingInside() const { return enemyInside >= 0.5 && enemyOutside() < 0.5; }
+    // The player inside their place (its interior): the game's own fight there decides,
+    // no hourly inside rounds meanwhile (refreshed by the game layer; not saved).
+    GameHours playerInsideUntil = -1.0;
+    // How many of the game's people inside stand for `enemyInside` (set when the player
+    // first goes in; < 0 not yet), what each is worth in troops, and how many there were
+    // then (v27).
+    double insideHeads = -1.0;
+    double insideWeight = 0.0;
+    double insideStartHeads = 0.0;
     double enemyMorale = 60.0;
     bool enemyRouted = false;
     bool enemyNoRout = false; // mindless, mechanical or zealot enemies fight to the death

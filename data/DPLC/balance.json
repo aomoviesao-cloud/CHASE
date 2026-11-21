@@ -39,6 +39,13 @@
   // An assault on a place whose people stay partly inside: the yard first, then inside,
   // where there are no guns and they fight as 1 + insideDefenseEdge as many.
   "insideDefenseEdge": 0.5,
+  // The player inside: extras when the sector is stronger than the game's own people
+  // there (at most insideExtrasMax); the last insideGiveUpShare of them give up once none
+  // stands where the player is; insideSquadMax of our men follow him in.
+  "insideExtrasMax": 6,
+  "insideGiveUpShare": 0.2,
+  "insideHoldHours": 1.0,
+  "insideSquadMax": 5,
   "checkpointDefense": 15,
   "garrisonLossOnWin": 0.2,
   "garrisonSurviveOnLoss": 0.3,

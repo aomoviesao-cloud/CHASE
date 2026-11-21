@@ -506,6 +506,129 @@ bool Property PCmdDown
         CmdDown = v
     EndFunction
 EndProperty
+; The player inside the place of an assault (Inside3D, 2026-11-21).
+int Property INSIDE_SQUAD_ALIAS = 23 AutoReadOnly  ; ref collection with a follow package (CK part S)
+float Property INSIDE_SQUAD_LEFT_BEHIND = 1500.0 AutoReadOnly  ; an idle man this far off steps up behind him
+int InsideBattle = 0        ; the battle whose place he is in (0: none)
+int InsideLastBattle = 0    ; the last one he was in (extras remembered for it)
+int InsideExtrasLeft = 0    ; its extras alive when he came out (deleted then)
+int InsideExtrasPending = 0 ; extras still to place (in the next room with theirs)
+float InsideSweep = 0.0     ; share of the game's people found dead in each new room
+Location InsideLoc
+Faction InsideFaction
+string InsideSide = ""
+Cell[] InsideCells          ; rooms seen since he came in
+Actor[] InsideTargets       ; the game's own of theirs, alive when seen
+Actor[] InsideExtras
+Actor[] InsideSquad
+int Property PInsideBattle
+    int Function Get()
+        return InsideBattle
+    EndFunction
+    Function Set(int v)
+        InsideBattle = v
+    EndFunction
+EndProperty
+int Property PInsideLastBattle
+    int Function Get()
+        return InsideLastBattle
+    EndFunction
+    Function Set(int v)
+        InsideLastBattle = v
+    EndFunction
+EndProperty
+int Property PInsideExtrasLeft
+    int Function Get()
+        return InsideExtrasLeft
+    EndFunction
+    Function Set(int v)
+        InsideExtrasLeft = v
+    EndFunction
+EndProperty
+int Property PInsideExtrasPending
+    int Function Get()
+        return InsideExtrasPending
+    EndFunction
+    Function Set(int v)
+        InsideExtrasPending = v
+    EndFunction
+EndProperty
+float Property PInsideSweep
+    float Function Get()
+        return InsideSweep
+    EndFunction
+    Function Set(float v)
+        InsideSweep = v
+    EndFunction
+EndProperty
+Location Property PInsideLoc
+    Location Function Get()
+        return InsideLoc
+    EndFunction
+    Function Set(Location v)
+        InsideLoc = v
+    EndFunction
+EndProperty
+Faction Property PInsideFaction
+    Faction Function Get()
+        return InsideFaction
+    EndFunction
+    Function Set(Faction v)
+        InsideFaction = v
+    EndFunction
+EndProperty
+string Property PInsideSide
+    string Function Get()
+        return InsideSide
+    EndFunction
+    Function Set(string v)
+        InsideSide = v
+    EndFunction
+EndProperty
+Cell[] Property PInsideCells
+    Cell[] Function Get()
+        if !InsideCells
+            InsideCells = new Cell[0]
+        endif
+        return InsideCells
+    EndFunction
+    Function Set(Cell[] v)
+        InsideCells = v
+    EndFunction
+EndProperty
+Actor[] Property PInsideTargets
+    Actor[] Function Get()
+        if !InsideTargets
+            InsideTargets = new Actor[0]
+        endif
+        return InsideTargets
+    EndFunction
+    Function Set(Actor[] v)
+        InsideTargets = v
+    EndFunction
+EndProperty
+Actor[] Property PInsideExtras
+    Actor[] Function Get()
+        if !InsideExtras
+            InsideExtras = new Actor[0]
+        endif
+        return InsideExtras
+    EndFunction
+    Function Set(Actor[] v)
+        InsideExtras = v
+    EndFunction
+EndProperty
+Actor[] Property PInsideSquad
+    Actor[] Function Get()
+        if !InsideSquad
+            InsideSquad = new Actor[0]
+        endif
+        return InsideSquad
+    EndFunction
+    Function Set(Actor[] v)
+        InsideSquad = v
+    EndFunction
+EndProperty
 int PostsPick = 0      ; the Posts tab shows: 0 the site picked to build at, 1 our post picked
 int HoloPageNow = -1   ; the holotape item that opened the window (message boxes if it fails)
 int HoloItemNow = 0
@@ -2580,6 +2703,9 @@ Event OnTimer(int aiTimerID)
     DPLC:Battle3D.CheckBattle3D(self)
     if CmdActor  ; Preston or Ronnie came to the fight (Commander3D)
         DPLC:Commander3D.Watch(self)
+    endif
+    if InsideBattle != 0 || !TickOutdoors  ; the player inside an assault's place (Inside3D)
+        DPLC:Inside3D.Check(self)
     endif
     DPLC:Plugin.PerfMark("Battle3D")
     DPLC:DistantFX.CheckDistantBattle(self)

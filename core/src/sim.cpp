@@ -2801,6 +2801,92 @@ bool LogisticsSim::fightBattleRound(Battle& b) const {
     return false;
 }
 
+static void takeLosses(Battle& b, double oursLost, double enemyLost);
+
+LogisticsSim::InsideEntry LogisticsSim::enterInside(std::uint32_t id, int gameHeads, int extrasAlive) {
+    InsideEntry out;
+    for (auto& b : battles_) {
+        if (b.id != id || b.outcome != BattleOutcome::Ongoing || b.enemyInside < 0.5) continue;
+        b.playerInsideUntil = now_ + balance_.insideHoldHours;
+        const double e = std::min(b.enemyInside, b.enemy);
+        if (b.insideHeads < 0.0 || b.insideWeight <= 0.0) {
+            // First time in: one of theirs a head. Fewer than the game's own people: the
+            // rest were killed (in the yard rounds' wake); more: extras, up to a cap.
+            const int people = std::max(1, gameHeads);
+            const int want = std::max(1, static_cast<int>(std::lround(e)));
+            if (want <= people) {
+                out.sweep = 1.0 - static_cast<double>(want) / people;
+            } else {
+                out.extras = std::min(std::max(0, balance_.insideExtrasMax), want - people);
+            }
+            const int heads = std::min(want, people + out.extras);
+            b.insideHeads = heads;
+            b.insideStartHeads = heads;
+            b.insideWeight = e / heads;
+        } else {
+            // Back in: our men's rounds while the player was out killed some (everywhere
+            // inside alike); the extras deleted at the way out come back, as many as live.
+            const double now = e / b.insideWeight;
+            const double before = std::max(b.insideHeads, 1e-9);
+            out.sweep = std::clamp(1.0 - now / before, 0.0, 1.0);
+            out.extras = std::max(0, static_cast<int>(std::lround(extrasAlive * (1.0 - out.sweep))));
+            b.insideHeads = std::max(0.0, now);
+        }
+        out.heads = static_cast<int>(std::lround(b.insideHeads));
+        out.ok = true;
+        return out;
+    }
+    return out;
+}
+
+int LogisticsSim::insideReport(std::uint32_t id, int kills, double oursLost, bool cellEmpty) {
+    for (auto& b : battles_) {
+        if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
+        b.playerInsideUntil = now_ + balance_.insideHoldHours;
+        if (oursLost > 0.0) takeLosses(b, oursLost, 0.0);
+        if (kills > 0 && b.insideHeads > 0.0) {
+            const int n = std::min(kills, static_cast<int>(std::ceil(b.insideHeads)));
+            const double lost = std::min(b.enemyInside, n * b.insideWeight);
+            b.insideHeads = std::max(0.0, b.insideHeads - n);
+            b.enemyInside = std::max(0.0, b.enemyInside - lost);
+            b.enemy = std::max(0.0, b.enemy - lost);
+            if (b.startEnemy > 0.0) b.enemyMorale = std::max(0.0, b.enemyMorale - 50.0 * lost / b.startEnemy);
+        }
+        if (b.insideHeads >= 0.0 && b.insideHeads < 0.5) {  // every one of them inside is dead
+            b.enemy = std::max(0.0, b.enemy - b.enemyInside);
+            b.enemyInside = 0.0;
+        }
+        if (b.ours() < 0.5) {
+            b.outcome = BattleOutcome::Lost;
+            finishBattle(b);
+            return 1;
+        }
+        if (b.enemyOutside() >= 0.5) return 1;  // the yard is not won yet: the battle goes on there
+        const bool allDead = b.enemyInside < 0.5;
+        const bool giveUp = cellEmpty && b.insideStartHeads > 0.0 &&
+                            b.insideHeads <= std::max(1.0, b.insideStartHeads * balance_.insideGiveUpShare);
+        if (!allDead && !giveUp) return 1;
+        b.enemyRouted = false;  // the last few gave up: taken, not gone elsewhere
+        b.enemy = 0.0;
+        b.enemyInside = 0.0;
+        b.outcome = BattleOutcome::Won;
+        b.note = allDead ? "The place is cleared." : "The last of them inside give up.";
+        finishBattle(b);
+        return 2;
+    }
+    return 0;
+}
+
+bool LogisticsSim::leaveInside(std::uint32_t id) {
+    for (auto& b : battles_) {
+        if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
+        b.playerInsideUntil = -1.0;
+        b.nextRound = std::max(b.nextRound, now_ + 1.0);
+        return true;
+    }
+    return false;
+}
+
 std::uint32_t LogisticsSim::startBattle(Battle b) {
     b.id = nextBattleId_++;
     // An assault on a place whose people stay partly inside: those inside wait there
@@ -3752,7 +3838,8 @@ void LogisticsSim::stepBattles() {
             if (b.kind == BattleKind::Uprising)
                 for (auto& st : settlements_)
                     if (st.node == b.node) rebels = &st;
-            if ((rebels && rebels->playerDefending) || b.in3D) {  // the 3D fight decides meanwhile
+            // the 3D fight decides meanwhile (in the yard, or the player inside the place)
+            if ((rebels && rebels->playerDefending) || b.in3D || (b.fightingInside() && b.playerInsideUntil > now_)) {
                 b.nextRound = now_ + 1.0;
                 break;
             }
@@ -4263,6 +4350,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV24(w);
     saveV25(w);
     saveV26(w);
+    saveV27(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4699,6 +4787,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 25 && !loadV25(r)) return fail();
     for (auto& s : sites_) s.peopleBack = false;
     if (version >= 26 && !loadV26(r)) return fail();
+    if (version >= 27 && !loadV27(r)) return fail();
     updateZoneActivity();  // vacant sectors carry no threat
     rebuildThreat();
 
@@ -5040,6 +5129,34 @@ bool LogisticsSim::loadV26(ByteReader& r) {
         if (!r.u32(id) || !r.f64(inside)) return false;
         for (auto& b : battles_)
             if (b.id == id) b.enemyInside = std::clamp(inside, 0.0, b.enemy);
+    }
+    return true;
+}
+
+// v27: the game's people inside a place that the inside of an assault stands for.
+void LogisticsSim::saveV27(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(battles_.size()));
+    for (const auto& b : battles_) {
+        w.u32(b.id);
+        w.f64(b.insideHeads);
+        w.f64(b.insideWeight);
+        w.f64(b.insideStartHeads);
+    }
+}
+
+bool LogisticsSim::loadV27(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0;
+        double heads = -1.0, weight = 0.0, start = 0.0;
+        if (!r.u32(id) || !r.f64(heads) || !r.f64(weight) || !r.f64(start)) return false;
+        for (auto& b : battles_) {
+            if (b.id != id) continue;
+            b.insideHeads = heads;
+            b.insideWeight = std::max(0.0, weight);
+            b.insideStartHeads = std::max(0.0, start);
+        }
     }
     return true;
 }

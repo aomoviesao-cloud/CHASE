@@ -4112,6 +4112,105 @@ TEST(assault_fights_the_yard_then_inside) {
     CHECK(sim.zoneInsideShare(0) == 0.0);
 }
 
+// The player inside the place: the game's own people there stand for those inside (one a
+// head; fewer in the sim = some found dead, more = extras), no hourly inside rounds while
+// he is in, each kill counts once, all dead (or the last few giving up) takes the place.
+TEST(player_inside_counts_the_game_people_once) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    auto setup = [&](LogisticsSim& sim, double strength) {
+        InfluenceZone camp = raiderZone();
+        camp.location = "Fallout4.esm|0x5";
+        camp.strength = strength;
+        sim.threat().zones() = {camp};
+        sim.threat().rebuild();
+        Site den;
+        den.id = "den";
+        den.name = "Den";
+        den.pos = {40000, 0};
+        den.location = "Fallout4.esm|0x5";
+        den.native = "raiders";
+        den.people = {{40000, 500}};
+        den.folkOut = 3;
+        den.folkIn = 6;
+        sim.sites() = {den};
+        sim.markProvincesStale();
+        sim.ensureProvinces();
+        sim.returnTroops(60.0);
+        const auto id = sim.sendOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 60.0, 0.0, BattlePlan::Frontal);
+        if (!id || !sim.takeBattle3D(*id) || !sim.resolveBattle3D(*id, 0.0, 1000.0, 1)) return 0u;
+        return *id;
+    };
+    LogisticsSim sim(g, b, 186);
+    const auto id = setup(sim, 9.0);
+    CHECK(id != 0u);
+    const Battle* fight = sim.battle(id);
+    CHECK(fight && fight->fightingInside());
+    if (!fight) return;
+    const double inside = fight->enemyInside;
+    const int want = std::max(1, static_cast<int>(std::lround(inside)));
+    // the game has 4 inside: more in the sim come as extras (capped), fewer are found dead
+    const auto in = sim.enterInside(id, 4, 0);
+    CHECK(in.ok);
+    if (want > 4) {
+        CHECK(in.extras == std::min(b.insideExtrasMax, want - 4) && in.sweep == 0.0);
+    } else {
+        CHECK(in.extras == 0 && std::abs(in.sweep - (1.0 - want / 4.0)) < 1e-9);
+    }
+    CHECK(in.heads == std::min(want, 4 + b.insideExtrasMax));
+    // no inside rounds while he is in (he reports every tick)
+    for (int h = 0; h < 4; ++h) {
+        sim.advance(0.5);
+        CHECK(sim.insideReport(id, 0, 0.0, false) == 1);
+    }
+    fight = sim.battle(id);
+    CHECK(fight && std::abs(fight->enemyInside - inside) < 1e-9);
+    // a kill counts once; saved and loaded, the count holds
+    CHECK(sim.insideReport(id, 1, 1.0, false) == 1);
+    fight = sim.battle(id);
+    CHECK(fight && std::abs(fight->insideHeads - (in.heads - 1)) < 1e-9);
+    CHECK(fight && fight->enemyInside < inside);
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b, 186);
+    InfluenceZone camp = raiderZone();
+    camp.location = "Fallout4.esm|0x5";
+    back.threat().zones() = {camp};
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    const Battle* again = back.battle(id);
+    CHECK(again && std::abs(again->insideHeads - (in.heads - 1)) < 1e-9 && again->insideStartHeads == in.heads);
+    // the rest killed: the place is ours
+    CHECK(sim.insideReport(id, in.heads - 1, 0.0, true) == 2);
+    CHECK(sim.battle(id) == nullptr || sim.battle(id)->outcome == BattleOutcome::Won);
+
+    // He leaves: our men's rounds go on; back in, those they killed meanwhile are found dead.
+    LogisticsSim out(g, b, 187);
+    const auto id2 = setup(out, 30.0);
+    CHECK(id2 != 0u);
+    const auto first = out.enterInside(id2, 6, 0);
+    CHECK(first.ok && first.heads >= 1);
+    CHECK(out.leaveInside(id2));
+    out.advance(2.0);
+    const Battle* f2 = out.battle(id2);
+    if (f2 && f2->outcome == BattleOutcome::Ongoing && f2->enemyInside >= 0.5) {
+        const auto second = out.enterInside(id2, 6, 2);
+        CHECK(second.ok && second.sweep > 0.0 && second.heads < first.heads);
+        CHECK(second.extras <= 2);
+        // the last few give up once none stands where he is
+        const Battle* f3 = out.battle(id2);
+        CHECK(f3 != nullptr);
+        if (f3) {
+            const double giveUp = std::max(1.0, f3->insideStartHeads * b.insideGiveUpShare);
+            const int n = std::max(0, static_cast<int>(std::ceil(f3->insideHeads - giveUp)));
+            const bool someLeft = f3->insideHeads - n >= 0.5;
+            CHECK(out.insideReport(id2, n, 0.0, false) == (someLeft ? 1 : 2));
+            if (someLeft) CHECK(out.insideReport(id2, 0, 0.0, true) == 2);
+        }
+    }
+}
+
 // A friendly people's grounds are what the game draws as its Location (exterior cells),
 // not only 2000 round its marker: an army's sector covering them does not take them.
 TEST(friendly_town_holds_its_location_cells) {

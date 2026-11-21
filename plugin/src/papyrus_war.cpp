@@ -1703,6 +1703,79 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
     return IdsOf(out);
 }
 
+// The player inside the place of an assault whose people hold out inside (an interior
+// cell whose Location is the sector's Location or within it): [battle id, the game's own
+// people inside (sites.json folk of the places with that Location), that Location's form
+// id in Fallout4.esm]. Empty when not. Runs on the main thread (bound false).
+std::vector<std::int32_t> InsideBattleHere(std::monostate) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return {};
+    const auto* cell = player->GetParentCell();
+    const RE::BGSLocation* here = player->GetCurrentLocation();
+    if (!cell || cell->IsExterior() || !here) return {};
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& sim = rt.Sim();
+    const auto& zones = sim.threat().zones();
+    for (const auto& b : sim.battles()) {
+        if (b.outcome != dplc::BattleOutcome::Ongoing || b.kind != dplc::BattleKind::Assault || b.enemyInside < 0.5 ||
+            b.zone < 0 || static_cast<std::size_t>(b.zone) >= zones.size())
+            continue;
+        const std::string& where = zones[static_cast<std::size_t>(b.zone)].location;
+        std::string file;
+        std::uint32_t id = 0;
+        if (!ParseFormString(where, file, id) || _stricmp(file.c_str(), "Fallout4.esm") != 0) continue;
+        const auto* loc = RE::TESForm::GetFormByID<RE::BGSLocation>(id);
+        if (!loc || !Within(here, loc)) continue;
+        int heads = 0;
+        for (const auto& s : sim.sites())
+            if (!s.skipped && s.location == where) heads += s.folkIn;
+        return {static_cast<std::int32_t>(b.id), heads, static_cast<std::int32_t>(id)};
+    }
+    return {};
+}
+
+// [ok, share of the game's people inside already dead, extras to spawn, heads alive now].
+std::vector<float> EnterInside(std::monostate, std::int32_t a_battle, std::int32_t a_gameHeads, std::int32_t a_extrasAlive) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_battle <= 0) return {};
+    const auto in = rt.Sim().enterInside(static_cast<std::uint32_t>(a_battle), a_gameHeads, a_extrasAlive);
+    if (!in.ok) return {};
+    Log("Battle #" + std::to_string(a_battle) + ": the player goes in (" + std::to_string(a_gameHeads) +
+        " of the game's people inside, " + std::to_string(static_cast<int>(std::lround(in.sweep * 100.0))) +
+        "% found dead, " + std::to_string(in.extras) + " extras, " + std::to_string(in.heads) + " alive)");
+    return {1.0f, static_cast<float>(in.sweep), static_cast<float>(in.extras), static_cast<float>(in.heads)};
+}
+
+// 0 no such battle, 1 it goes on, 2 the place is ours.
+std::int32_t InsideReport(std::monostate, std::int32_t a_battle, std::int32_t a_kills, float a_oursLost, bool a_cellEmpty) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_battle <= 0) return 0;
+    const int r = rt.Sim().insideReport(static_cast<std::uint32_t>(a_battle), a_kills, a_oursLost, a_cellEmpty);
+    if (a_kills > 0 || a_oursLost > 0.0f || r == 2)
+        Log("Battle #" + std::to_string(a_battle) + " inside: " + std::to_string(a_kills) + " of theirs killed, " +
+            std::to_string(static_cast<int>(a_oursLost)) + " of ours lost" + (r == 2 ? ", the place is ours" : ""));
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    return r;
+}
+
+bool LeaveInside(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_battle <= 0) return false;
+    Log("Battle #" + std::to_string(a_battle) + ": the player came out");
+    return rt.Sim().leaveInside(static_cast<std::uint32_t>(a_battle));
+}
+
+std::int32_t InsideSquadMax(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().balance().insideSquadMax : 0;
+}
+
 // Runs on the main thread (bound false).
 std::int32_t AlliesNear(std::monostate, RE::TESFaction* a_faction, RE::TESObjectREFR* a_center, float a_radius) {
     auto* lists = RE::ProcessLists::GetSingleton();
@@ -2018,6 +2091,11 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SweepTargets);
     BIND_MAIN(SweepTargetsNear);
     BIND_MAIN(AlliesNear);
+    BIND_MAIN(InsideBattleHere);
+    BIND(EnterInside);
+    BIND(InsideReport);
+    BIND(LeaveInside);
+    BIND(InsideSquadMax);
     BIND(SetRecruitment);
     BIND_MAIN(GroupDead);
     BIND_MAIN(GroupAlive);

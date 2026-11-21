@@ -741,6 +741,25 @@ public:
     // One round of a battle whose enemy is partly inside: the yard first, then inside.
     // True when this round took the yard (the rest hold out inside).
     bool fightBattleRound(Battle& b) const;
+    // The player inside the place of an assault (its interior). gameHeads: how many of
+    // the game's own people live inside (sites.json folk); extrasAlive: how many spawned
+    // extras were alive when the player last left (deleted then). What the game layer
+    // sets up: the share of the game's people inside already dead (killed meanwhile by
+    // our men's hourly rounds) and how many extras to spawn (the sector is stronger than
+    // its people, at most Balance::insideExtrasMax). heads = how many should be alive now.
+    struct InsideEntry {
+        bool ok = false;
+        double sweep = 0.0;
+        int extras = 0;
+        int heads = 0;
+    };
+    InsideEntry enterInside(std::uint32_t battle, int gameHeads, int extrasAlive);
+    // While the player is inside: kills of theirs and our men lost there; cellEmpty = no
+    // one of theirs alive where the player stands. 0 = no such battle, 1 = it goes on,
+    // 2 = the place is ours (all dead, or the last few gave up: Balance::insideGiveUpShare).
+    int insideReport(std::uint32_t battle, int kills, double oursLost, bool cellEmpty);
+    // The player came out: the hourly rounds go on with who is left.
+    bool leaveInside(std::uint32_t battle);
     const std::vector<Battle>& battles() const { return battles_; }
     const Battle* battle(std::uint32_t id) const;
 
@@ -903,7 +922,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 26;  // 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 27;  // 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1178,6 +1197,8 @@ private:
     bool loadV25(ByteReader& r);
     void saveV26(ByteWriter& w) const;
     bool loadV26(ByteReader& r);
+    void saveV27(ByteWriter& w) const;
+    bool loadV27(ByteReader& r);
     void resetV25();
     void stepV25(double dt);
     void rebuildThreat();

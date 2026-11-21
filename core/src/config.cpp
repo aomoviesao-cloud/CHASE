@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <tuple>
 
 #include <nlohmann/json.hpp>
 
@@ -582,6 +583,15 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "maxZoneModifier", out.maxZoneModifier, report, 1.0);
     readNumber(j, "troopPower", out.troopPower, report);
     readNumber(j, "insideDefenseEdge", out.insideDefenseEdge, report);
+    readNumber(j, "insideGiveUpShare", out.insideGiveUpShare, report, 1.0);
+    readNumber(j, "insideHoldHours", out.insideHoldHours, report);
+    for (const auto& [key, field, hi] : {std::tuple<const char*, int*, int>{"insideExtrasMax", &out.insideExtrasMax, 12},
+                                         {"insideSquadMax", &out.insideSquadMax, 8}}) {
+        if (!j.contains(key) || !j[key].is_number_integer()) continue;
+        const int v = j[key].get<int>();
+        *field = std::clamp(v, 0, hi);
+        if (v != *field) report.warnings.push_back(std::string("balance.json: ") + key + " kept to 0.." + std::to_string(hi));
+    }
     readNumber(j, "checkpointDefense", out.checkpointDefense, report);
     readNumber(j, "garrisonLossOnWin", out.garrisonLossOnWin, report);
     readNumber(j, "garrisonSurviveOnLoss", out.garrisonSurviveOnLoss, report);
