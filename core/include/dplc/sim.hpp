@@ -393,6 +393,9 @@ public:
     // The player killed its soldiers in 3D: it is ours, manned from the pool (tier
     // troops); nobody to man it = it is destroyed. False if no enemy post there.
     bool postClearedByPlayer(const std::string& nodeId);
+    // Its soldiers in 3D were killed by others (creatures, another gang), none by us:
+    // the post is overrun and left a wreck, nobody's. False if no enemy post there.
+    bool postOverrunInGame(const std::string& nodeId);
     // We blow up our own post: gone, the soldiers come back (a raid on it ends with
     // them falling back in order). False if none of ours there.
     bool scuttleCheckpoint(const std::string& nodeId);

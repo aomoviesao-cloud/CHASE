@@ -325,6 +325,8 @@ bool Function LairSwept(string asLair) global native
 int Function SweepPendingCount() global native
 bool Function RequestSweep(string asLair) global native  ; console tests: a held lair waits for a sweep again
 int[] Function SweepTargets(Location akLair, Faction akFaction = None) global native  ; form ids: hostile now, of akFaction, or turrets
+int[] Function PostGroundFoes(float afX, float afY, float afRadius, string asOwner) global native  ; others hostile on a post's ground ("" ours)
+bool Function PostOverrunInGame(string asNode) global native  ; its soldiers killed by others, none by us: a wreck
 int[] Function InsideBattleHere() global native  ; the player inside an assault's place: [battle, game's people inside, Location id], [] if not
 float[] Function EnterInside(int aiBattle, int aiGameHeads, int aiExtrasAlive) global native  ; [ok, share found dead, extras, heads alive]
 int Function InsideReport(int aiBattle, int aiKills, float afOursLost, bool abCellEmpty) global native  ; 0 gone, 1 goes on, 2 the place is ours

@@ -467,6 +467,17 @@ bool PostClearedByPlayer(std::monostate, RE::BSFixedString a_node) {
     return ok;
 }
 
+bool PostOverrunInGame(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().postOverrunInGame(a_node.c_str());
+    if (ok) {
+        Log("Enemy post at " + std::string(a_node.c_str()) + " overrun by others in 3D: a wreck");
+        InvalidateMapCaches();
+    }
+    return ok;
+}
+
 bool ScuttleCheckpoint(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1627,6 +1638,10 @@ bool Gone(RE::Actor* a_actor) {
     return a_actor->IsDisabled() || a_actor->IsDeleted();
 }
 
+bool InQuest(RE::Actor* a_actor) {
+    return a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
+}
+
 std::vector<std::int32_t> IdsOf(const std::vector<RE::Actor*>& a_actors) {
     std::vector<std::int32_t> out;
     out.reserve(a_actors.size());
@@ -1648,22 +1663,28 @@ std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, 
             ++named;
             return;
         }
-        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) {
-            ++quest;
-            return;
-        }
         if (Gone(a) || Calmed(a) ||
             (!a->GetHostileToActor(player) && !OfFaction(a, a_faction) && !IsTurret(a))) {
             ++friendly;
             return;
+        }
+        // A generic one hostile to the player held by a quest is one of its enemies to
+        // kill (a radiant "clear the place"): it goes like the rest (seen 2026-11-21 at
+        // Andrew Station: five such raiders were left standing after the place was ours).
+        if (InQuest(a)) {
+            if (!a->GetHostileToActor(player)) {
+                ++friendly;  // held by a quest and not against the player: left alone
+                return;
+            }
+            ++quest;
         }
         out.push_back(a);
     });
     if (inside > 0) {
         const std::string line = "Sweep " + std::string(RE::TESFullName::GetFullName(*a_lair)) + ": " +
                                  std::to_string(inside) + " alive inside, " + std::to_string(out.size()) +
-                                 " to kill, skipped " + std::to_string(named) + " named/essential, " +
-                                 std::to_string(quest) + " in quests, " + std::to_string(friendly) + " not hostile";
+                                 " to kill (" + std::to_string(quest) + " of them in quests), skipped " +
+                                 std::to_string(named) + " named/essential, " + std::to_string(friendly) + " not hostile";
         static std::string last;
         if (line != last) Log(line);
         last = line;
@@ -1688,8 +1709,9 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
         if (!npc || !(OfFaction(a, a_faction) || (IsTurret(a) && player && a->GetHostileToActor(player)))) return;
         ++inside;
         if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
-        if (a->extraList && a->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) return;
         if (Gone(a) || Calmed(a)) return;
+        // held by a quest: only if it is one of its enemies (hostile to the player)
+        if (InQuest(a) && !(player && a->GetHostileToActor(player))) return;
         out.push_back(a);
     });
     if (inside > 0) {
@@ -1774,6 +1796,33 @@ std::int32_t InsideSquadMax(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     return rt.Loaded() ? rt.Sim().balance().insideSquadMax : 0;
+}
+
+RE::TESFaction* NativeFaction(const std::string& a_native);
+
+// A post's ground is its owner's: generic ones there hostile to the player and not of the
+// owner's faction (a_owner "" = ours: anyone hostile to the player) - the place's
+// creatures, another gang - are found dead when its set comes up (seen 2026-11-21 at
+// Neponset Park: the place's mirelurks killed the Gunners' new post). Runs on the main
+// thread (bound false).
+std::vector<std::int32_t> PostGroundFoes(std::monostate, float a_x, float a_y, float a_radius, RE::BSFixedString a_owner) {
+    std::vector<RE::Actor*> out;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return {};
+    const auto* owner = std::string_view(a_owner.c_str()).empty() ? nullptr : NativeFaction(a_owner.c_str());
+    const auto* ours = RE::TESForm::GetFormByID<RE::TESFaction>(0x00068043);  // MinutemenFaction
+    ForLoadedActors([&](RE::Actor* a) {
+        const float dx = a->data.location.x - a_x, dy = a->data.location.y - a_y;
+        if (dx * dx + dy * dy > a_radius * a_radius) return;
+        const auto* npc = a->GetNPC();
+        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected() || Gone(a) || Calmed(a)) return;
+        if (!a->GetHostileToActor(player) || (owner && OfFaction(a, owner)) || (ours && OfFaction(a, ours))) return;
+        out.push_back(a);
+    });
+    if (!out.empty())
+        Log("Post ground at " + std::to_string(static_cast<int>(a_x)) + ", " + std::to_string(static_cast<int>(a_y)) +
+            " (" + std::string(owner ? a_owner.c_str() : "ours") + "): " + std::to_string(out.size()) + " others found dead");
+    return IdsOf(out);
 }
 
 // Runs on the main thread (bound false).
@@ -2092,6 +2141,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SweepTargetsNear);
     BIND_MAIN(AlliesNear);
     BIND_MAIN(InsideBattleHere);
+    BIND_MAIN(PostGroundFoes);
+    BIND(PostOverrunInGame);
     BIND(EnterInside);
     BIND(InsideReport);
     BIND(LeaveInside);

@@ -197,9 +197,16 @@ Function CheckCheckpointSet(DPLC:Controller ctl) global
     if ctl.PSetNode != ""
         float[] at = DPLC:Plugin.NodePosition(ctl.PSetNode)
         bool far = !outdoors || at.Length < 3 || DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) > ranges[1]
-        if !far && ctl.PSetFaction != "" && SetSoldiersDead(ctl) && DPLC:Plugin.PostClearedByPlayer(ctl.PSetNode)
-            ClearCheckpointSet(ctl, true)  ; ours now: our set goes up, their dead stay for now
-            return
+        if !far && ctl.PSetFaction != "" && SetSoldiersDead(ctl)
+            ; Ours only if we killed some of them (the player, his companions, our men);
+            ; killed by others (creatures, another gang), it is overrun: a wreck.
+            if ctl.PSetKilledByUs > 0 && DPLC:Plugin.PostClearedByPlayer(ctl.PSetNode)
+                ClearCheckpointSet(ctl, true)  ; ours now: our set goes up, their dead stay for now
+                return
+            elseif ctl.PSetKilledByUs == 0 && DPLC:Plugin.PostOverrunInGame(ctl.PSetNode)
+                ClearCheckpointSet(ctl, true)
+                return
+            endif
         endif
         if !far && DPLC:Plugin.CheckpointStage(ctl.PSetNode) == ctl.PSetStage && DPLC:Plugin.CheckpointFaction(ctl.PSetNode) == ctl.PSetFaction
             return
@@ -287,6 +294,9 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
                 man.SetAngle(0.0, 0.0, plan[3])
                 ctl.PSetRefs.Add(man)
                 ctl.PSetSoldiers.Add(man)
+                if owner != ""
+                    ctl.RegisterForRemoteEvent(man, "OnDeath")  ; who killed them: ours to take only if we did
+                endif
             endif
             k += 1
         endwhile
@@ -298,6 +308,13 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     ctl.PSetNode = asNode
     ctl.PSetStage = stage
     ctl.PSetFaction = owner
+    ctl.PSetKilledByUs = 0
+    ; The post's ground is its owner's: others hostile standing there (the place's
+    ; creatures, another gang) are found dead as it comes up.
+    Actor[] others = DPLC:SettlementWar.ActorsOf(ctl, DPLC:Plugin.PostGroundFoes(plan[0], plan[1], ctl.POST_GROUND, owner))
+    if others.Length > 0
+        DPLC:SettlementWar.KillAll(ctl, others)
+    endif
     DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + " (" + owner + "): stage " + stage + ", tier " + tier + ", " + ctl.PSetRefs.Length + " refs, heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
 EndFunction
 
@@ -333,6 +350,17 @@ Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global
     ctl.PSetNode = ""
     ctl.PSetStage = 0
     ctl.PSetFaction = ""
+EndFunction
+
+; One of an enemy post's soldiers died (Controller's OnDeath): by us?
+Function SetSoldierDied(DPLC:Controller ctl, Actor akDead, Actor akKiller) global
+    if !akKiller || !ctl.PSetSoldiers || ctl.PSetSoldiers.Find(akDead) < 0
+        return
+    endif
+    Faction ours = Game.GetFormFromFile(ctl.MINUTEMEN_FACTION, "Fallout4.esm") as Faction
+    if akKiller == DPLC:WorldData.Me(ctl) || akKiller.IsPlayerTeammate() || (ours && akKiller.IsInFaction(ours))
+        ctl.PSetKilledByUs += 1
+    endif
 EndFunction
 
 bool Function SetSoldiersDead(DPLC:Controller ctl) global

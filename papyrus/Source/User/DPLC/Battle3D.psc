@@ -133,9 +133,12 @@ Function CheckBattle3D(DPLC:Controller ctl) global
                 ; s[7]: those of theirs inside the place; with only them left the fight is
                 ; inside, not in the yard (nothing to spawn outdoors)
                 bool yardLeft = s.Length < 8 || s[4] - s[7] >= 0.5
-                if ids[i] != ctl.PBattle3DLeft && s.Length >= 7 && s[6] < 0.5 && yardLeft && KindIn3D(ctl, s[2] as int) && DPLC:WorldData.PlayerDist(ctl, s[0], s[1]) <= ctl.BATTLE3D_TAKE
+                bool near = s.Length >= 7 && DPLC:WorldData.PlayerDist(ctl, s[0], s[1]) <= ctl.BATTLE3D_TAKE
+                if ids[i] != ctl.PBattle3DLeft && s.Length >= 7 && s[6] < 0.5 && yardLeft && KindIn3D(ctl, s[2] as int) && near
                     StartBattle3D(ctl, ids[i], s, player)
                     return
+                elseif near && !yardLeft && s[7] >= 0.5
+                    YardTakenSweep(ctl, ids[i])
                 endif
                 i += 1
             endwhile
@@ -237,6 +240,26 @@ Function CheckBattle3D(DPLC:Controller ctl) global
         DPLC:Plugin.ResolveBattle3D(battle, oursLost, enemyLost, 0)  ; he left: the rounds go on
         Debug.Notification("You left battle #" + battle + ". The men fight on without you.")
         EndBattle3D(ctl)
+    endif
+EndFunction
+
+; The yard was won while the player was away (the war's rounds): the game's own of theirs
+; still standing outdoors round the place lost it, they are found dead (seen 2026-11-21 at
+; Andrew Station: "they hold out inside", and the raiders were still in the yard).
+Function YardTakenSweep(DPLC:Controller ctl, int aiBattle) global
+    int zone = DPLC:Plugin.BattleZone(aiBattle)
+    float[] area = DPLC:Plugin.ZoneArea(zone)
+    if area.Length < 3
+        return
+    endif
+    Faction who = Game.GetFormFromFile(DPLC:SettlementWar.FactionFormOf(ctl, DPLC:Plugin.BattleFactionOf(aiBattle)), "Fallout4.esm") as Faction
+    if !who
+        return
+    endif
+    Actor[] targets = DPLC:SettlementWar.ActorsOf(ctl, DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2] * 1.5 + 1500.0, who))
+    int killed = DPLC:SettlementWar.KillAll(ctl, targets, DPLC:SettlementWar.IsCreatureFaction(ctl, DPLC:Plugin.BattleFactionOf(aiBattle)))
+    if killed > 0
+        DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + ": the yard was ours already, " + killed + " of theirs outdoors found dead")
     endif
 EndFunction
 
@@ -416,8 +439,9 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     ; the ones spawned for the battle. Those already there count: only the rest come.
     Faction home = Game.GetFormFromFile(DPLC:SettlementWar.FactionFormOf(ctl, ctl.PBattle3DFaction), "Fallout4.esm") as Faction
     int already = 0
+    Actor[] there = new Actor[0]
     if home
-        Actor[] there = DPLC:SettlementWar.ActorsOf(ctl, DPLC:Plugin.SweepTargetsNear(afState[0], afState[1], 3000.0, home))
+        there = DPLC:SettlementWar.ActorsOf(ctl, DPLC:Plugin.SweepTargetsNear(afState[0], afState[1], 3000.0, home))
         int t = 0
         while t < there.Length
             if there[t] && !there[t].IsDead()
@@ -425,6 +449,26 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
             endif
             t += 1
         endwhile
+    endif
+    ; More of the game's own standing there than the war has left in the yard (our men's
+    ; rounds before the player came): the rest are found dead, so the yard holds what the
+    ; war counts (at least two come, to be watched).
+    int keep = theirCount - 2
+    if keep < 0
+        keep = 0
+    endif
+    if already > keep
+        Actor[] dead = new Actor[0]
+        int d = 0
+        while d < there.Length && dead.Length < already - keep
+            if there[d] && !there[d].IsDead()
+                dead.Add(there[d])
+            endif
+            d += 1
+        endwhile
+        int gone = DPLC:SettlementWar.KillAll(ctl, dead, DPLC:SettlementWar.IsCreatureFaction(ctl, ctl.PBattle3DFaction))
+        DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: " + gone + " of the game's own found dead (the war has " + theirCount + " in the yard)")
+        already -= gone
     endif
     theirCount -= already
     if theirCount > cap + 1

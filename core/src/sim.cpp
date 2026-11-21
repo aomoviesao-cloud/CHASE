@@ -918,6 +918,19 @@ bool LogisticsSim::postClearedByPlayer(const std::string& nodeId) {
     return true;
 }
 
+bool LogisticsSim::postOverrunInGame(const std::string& nodeId) {
+    const NodeIndex n = graph_.find(nodeId);
+    auto& posts = threat_.enemyPosts();
+    auto it = std::find_if(posts.begin(), posts.end(), [&](const Checkpoint& p) { return p.node == n; });
+    if (n == kInvalidNode || it == posts.end()) return false;
+    const std::string faction = it->faction;
+    posts.erase(it);
+    markTight(faction);
+    rebuildThreat();
+    emitPost(EventType::EnemyPostGone, n, faction, true);
+    return true;
+}
+
 // ---------------------------------------------------------------- creatures
 
 bool LogisticsSim::isNight(GameHours t) const {

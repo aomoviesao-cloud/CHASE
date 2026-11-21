@@ -157,8 +157,9 @@ Function BehindPlayer(DPLC:Controller ctl, Actor[] akMen, Actor akPlayer) global
     endwhile
 EndFunction
 
-; Without the follow package (CK part S) they still fight: each one idle goes for one of
-; theirs alive in the room, or comes to the player when left far behind.
+; Each one idle runs at one of theirs alive in the room (seen 2026-11-21: the follow
+; package alone had them walk in behind the player), or runs up to the player when left
+; behind; far behind, steps up behind him.
 Function KeepSquadClose(DPLC:Controller ctl, Actor akPlayer) global
     Actor[] men = ctl.PInsideSquad
     Actor foe = None
@@ -178,16 +179,28 @@ Function KeepSquadClose(DPLC:Controller ctl, Actor akPlayer) global
         endif
         t += 1
     endwhile
+    Var[] toFoe = new Var[2]
+    toFoe[0] = foe
+    toFoe[1] = 1.0  ; run
+    Var[] toPlayer = new Var[2]
+    toPlayer[0] = akPlayer
+    toPlayer[1] = 1.0
     int k = 0
     while k < men.Length
         Actor man = men[k]
         if man && !man.IsDead() && !man.IsInCombat()
-            if foe
-                man.StartCombat(foe)
-            elseif man.GetDistance(akPlayer) > ctl.INSIDE_SQUAD_LEFT_BEHIND
+            float away = man.GetDistance(akPlayer)
+            if away > ctl.INSIDE_SQUAD_LEFT_BEHIND
                 Actor[] one = new Actor[1]
                 one[0] = man
                 BehindPlayer(ctl, one, akPlayer)
+            elseif foe
+                man.StartCombat(foe)
+                if man.GetDistance(foe) > ctl.INSIDE_SQUAD_RUN_FROM
+                    man.CallFunctionNoWait("PathToReference", toFoe)
+                endif
+            elseif away > ctl.INSIDE_SQUAD_RUN_FROM
+                man.CallFunctionNoWait("PathToReference", toPlayer)
             endif
         endif
         k += 1

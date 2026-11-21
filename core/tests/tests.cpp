@@ -2476,6 +2476,16 @@ TEST(gunner_checkpoints_detours_capture_scuttle_and_feints) {
     LogisticsSim empty(g, b, 6);
     CHECK(empty.addEnemyPost("n1", "gunners", 0));
     CHECK(empty.postClearedByPlayer("n1") && !empty.postAt("n1"));
+    // Its soldiers killed by others (mirelurks of the place), none by us: a wreck, not ours.
+    LogisticsSim overrun(g, b, 8);
+    overrun.returnTroops(20.0);
+    CHECK(overrun.addEnemyPost("n1", "gunners", 1));
+    drained(overrun, EventType::EnemyPostGone);
+    const double poolBefore = overrun.manpower();
+    CHECK(overrun.postOverrunInGame("n1") && !overrun.postAt("n1"));
+    CHECK(drained(overrun, EventType::EnemyPostGone) == 1);
+    CHECK_NEAR(overrun.manpower(), poolBefore, 1e-9);
+    CHECK(!overrun.postOverrunInGame("n1"));
 
     // They build by themselves inside their sector; when the war is tight, forward too;
     // cut off from their sector, a post withers and goes.

@@ -583,7 +583,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "maxZoneModifier", out.maxZoneModifier, report, 1.0);
     readNumber(j, "troopPower", out.troopPower, report);
     readNumber(j, "insideDefenseEdge", out.insideDefenseEdge, report);
-    readNumber(j, "insideGiveUpShare", out.insideGiveUpShare, report, 1.0);
+    readNumber(j, "insideGiveUpShare", out.insideGiveUpShare, report);
+    out.insideGiveUpShare = std::min(out.insideGiveUpShare, 1.0);
     readNumber(j, "insideHoldHours", out.insideHoldHours, report);
     for (const auto& [key, field, hi] : {std::tuple<const char*, int*, int>{"insideExtrasMax", &out.insideExtrasMax, 12},
                                          {"insideSquadMax", &out.insideSquadMax, 8}}) {

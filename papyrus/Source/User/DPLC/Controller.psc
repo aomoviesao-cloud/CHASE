@@ -509,6 +509,7 @@ EndProperty
 ; The player inside the place of an assault (Inside3D, 2026-11-21).
 int Property INSIDE_SQUAD_ALIAS = 23 AutoReadOnly  ; ref collection with a follow package (CK part S)
 float Property INSIDE_SQUAD_LEFT_BEHIND = 1500.0 AutoReadOnly  ; an idle man this far off steps up behind him
+float Property INSIDE_SQUAD_RUN_FROM = 400.0 AutoReadOnly  ; an idle man this far from his goal runs to it
 int InsideBattle = 0        ; the battle whose place he is in (0: none)
 int InsideLastBattle = 0    ; the last one he was in (extras remembered for it)
 int InsideExtrasLeft = 0    ; its extras alive when he came out (deleted then)
@@ -771,6 +772,16 @@ Actor[] SetCorpses
 string SetNode = ""
 int SetStage = 0
 string SetFaction = ""
+int SetKilledByUs = 0      ; of an enemy post's soldiers, killed by the player, companions or our men
+float Property POST_GROUND = 1200.0 AutoReadOnly  ; a post's ground: others hostile in it are found dead as it comes up
+int Property PSetKilledByUs
+    int Function Get()
+        return SetKilledByUs
+    EndFunction
+    Function Set(int v)
+        SetKilledByUs = v
+    EndFunction
+EndProperty
 ObjectReference SetAnchor  ; two persistent markers, placed once and moved
 ObjectReference SetCursor
 float TickX = 0.0
@@ -2745,6 +2756,10 @@ EndEvent
 
 Event OnKeyDown(int aiKeyCode)
     DPLC:CommandWindow.HandleKeyDown(self, aiKeyCode)
+EndEvent
+
+Event Actor.OnDeath(Actor akSender, Actor akKiller)
+    DPLC:Checkpoints3D.SetSoldierDied(self, akSender, akKiller)  ; an enemy post's soldier
 EndEvent
 
 Function OnDplcMenu(float afList, float afIndex)
