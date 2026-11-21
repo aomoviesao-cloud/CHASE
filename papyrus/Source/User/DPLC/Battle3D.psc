@@ -188,9 +188,26 @@ Function CheckBattle3D(DPLC:Controller ctl) global
             CloseIn(ctl, ctl.POur3D)
         endif
     endif
+    ; Each group counted once a tick, in one DLL call each (seen 2026-11-21: asking every
+    ; fighter in turn cost 0.4-0.55 s a tick, each call waiting for a frame).
+    Actor[] enemy3D = ctl.PEnemy3D
+    Actor[] our3D = ctl.POur3D
+    Actor[] reserve3D = ctl.PReserve3D
+    float fled = ctl.FLED_DISTANCE
+    float[] es = DPLC:Plugin.GroupStatus(enemy3D, marker, fled)  ; [dead, alive, near, leader dead]
+    float[] os = DPLC:Plugin.GroupStatus(our3D, marker, fled)
+    int enemyDead = 0
+    int ourDead = 0
+    if es.Length >= 4
+        enemyDead = es[0] as int
+    endif
+    if os.Length >= 4
+        ourDead = os[0] as int
+    endif
     ; Morale on both sides. Encircled, they cannot run (unless they saw it coming).
     bool trapped = plan == ctl.PLAN_ENCIRCLE && !ctl.PBattle3DReady
-    if !ctl.PEnemy3DBroken && !trapped && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, ctl.PEnemy3D, side3D, side3D == "gunners")
+    bool enemyBreaks = DPLC:MoraleAndCrowd.FactionBreaks(ctl, side3D) && enemy3D.Length > 0 && ((side3D == "gunners" && es.Length >= 4 && es[3] > 0.5) || enemyDead * 2 >= enemy3D.Length)
+    if !ctl.PEnemy3DBroken && !trapped && enemyBreaks
         ctl.PEnemy3DBroken = true
         DPLC:MoraleAndCrowd.TakeCaptives(ctl, false, false)  ; those close by give up, the rest run
         bool orderly = side3D == "gunners" && !GunnersRout(ctl)
@@ -198,27 +215,44 @@ Function CheckBattle3D(DPLC:Controller ctl) global
         if side3D == "gunners" && !orderly
             Debug.Notification("The Gunners' line falls apart. They scatter!")
         else
-            DPLC:MoraleAndCrowd.AnnounceBreak(ctl, side3D, side3D == "gunners" && ctl.PEnemy3D[0] && ctl.PEnemy3D[0].IsDead())
+            DPLC:MoraleAndCrowd.AnnounceBreak(ctl, side3D, side3D == "gunners" && es.Length >= 4 && es[3] > 0.5)
         endif
     endif
-    if !ctl.POur3DBroken && ctl.POur3D.Length > 0 && DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.POur3D) * 2 >= ctl.POur3D.Length && now3D[5] < ctl.ESCORT_BREAK_MORALE
+    bool ourBroken = ctl.POur3DBroken
+    if !ourBroken && our3D.Length > 0 && ourDead * 2 >= our3D.Length && now3D[5] < ctl.ESCORT_BREAK_MORALE
         ctl.POur3DBroken = true
-        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.POur3D, ctl.FLEE_OURS3D, marker, ctl.PBattle3DOurSide)
+        ourBroken = true
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, our3D, ctl.FLEE_OURS3D, marker, ctl.PBattle3DOurSide)
         Debug.Notification("Our men break and run!")
     endif
     float oursLost = 0.0
     float enemyLost = 0.0
-    if ctl.POur3D.Length > 0
-        oursLost = ctl.PBattle3DOurs * (DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.POur3D) as float / ctl.POur3D.Length as float)
+    if our3D.Length > 0
+        oursLost = ctl.PBattle3DOurs * (ourDead as float / our3D.Length as float)
     endif
-    if ctl.PEnemy3D.Length > 0
-        enemyLost = ctl.PBattle3DEnemy * (DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PEnemy3D) as float / ctl.PEnemy3D.Length as float)
+    if enemy3D.Length > 0
+        enemyLost = ctl.PBattle3DEnemy * (enemyDead as float / enemy3D.Length as float)
     endif
     ShowLosses3D(ctl, oursLost, enemyLost)
     oursLost -= ctl.PBattle3DOursShown  ; the result reports only what is not yet shown
     enemyLost -= ctl.PBattle3DEnemyShown
-    int theirs = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PEnemy3D, marker, ctl.PEnemy3DBroken, ctl.FLEE_ENEMY3D)
-    int ours = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.POur3D, marker, ctl.POur3DBroken, ctl.FLEE_OURS3D) + (ctl.PReserve3D.Length - DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PReserve3D))
+    ; Still fighting: alive and not taken off; a broken group goes one by one (who ran,
+    ; who gave up, who is still near), as before.
+    int theirs = 0
+    if ctl.PEnemy3DBroken
+        theirs = DPLC:MoraleAndCrowd.StillFighting(ctl, enemy3D, marker, true, ctl.FLEE_ENEMY3D)
+    elseif es.Length >= 4
+        theirs = es[1] as int
+    endif
+    int ours = 0
+    if ourBroken
+        ours = DPLC:MoraleAndCrowd.StillFighting(ctl, our3D, marker, true, ctl.FLEE_OURS3D)
+    elseif os.Length >= 4
+        ours = os[1] as int
+    endif
+    if reserve3D.Length > 0
+        ours += reserve3D.Length - DPLC:MoraleAndCrowd.DeadIn(ctl, reserve3D)
+    endif
     if theirs == 0
         DPLC:MoraleAndCrowd.TakeCaptives(ctl, true, true)  ; won: the living near it give up, the game's own too
         if ctl.PEnemy3DBroken
@@ -678,8 +712,11 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
                 endif
                 float dist = Utility.RandomFloat(afMin, afMax)
                 man.MoveTo(ctl.PBattle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-                DPLC:Ground.Settle(man)
-                float d = DPLC:WorldData.FlatDistance(ctl, man, cx, cy)
+                float[] at = DPLC:Ground.Place(man)  ; where he ended up, no more calls to ask
+                float d = 0.0
+                if at.Length >= 2
+                    d = Math.Sqrt((at[0] - cx) * (at[0] - cx) + (at[1] - cy) * (at[1] - cy))
+                endif
                 good = d >= afMin * 0.6 && d <= afMax * 1.4
                 tries += 1
             endwhile
@@ -714,12 +751,10 @@ Function CloseIn(DPLC:Controller ctl, Actor[] akGroup) global
     Var[] args = new Var[2]
     args[0] = ctl.PBattle3DMarker
     args[1] = 1.0
+    int[] loafers = DPLC:Plugin.GroupIdleFar(akGroup, ctl.PBattle3DMarker, 1000.0)  ; one call, not three a man
     int k = 0
-    while k < akGroup.Length
-        Actor a = akGroup[k]
-        if a && !a.IsDead() && !a.IsInCombat() && a.GetDistance(ctl.PBattle3DMarker) > 1000.0
-            a.CallFunctionNoWait("PathToReference", args)
-        endif
+    while k < loafers.Length
+        akGroup[loafers[k]].CallFunctionNoWait("PathToReference", args)
         k += 1
     endwhile
 EndFunction
@@ -1099,20 +1134,29 @@ Function CheckLingering(DPLC:Controller ctl, Actor akPlayer) global
         return
     endif
     float now = Utility.GetCurrentRealTime()
-    if ctl.PLingerCursor < 0 || ctl.PLingerCursor >= ctl.PLingering.Length
-        ctl.PLingerCursor = ctl.PLingering.Length - 1
-    endif
-    int k = ctl.PLingerCursor
-    int checked = 0
-    while k >= 0 && checked < ctl.LINGER_PER_TICK
-        checked += 1
-        Actor a = ctl.PLingering[k]
-        float since = now - ctl.PLingerSince[k]
-        bool go = !a || since < 0.0 || since > ctl.LINGER_MAX || akPlayer.GetDistance(a) > ctl.LINGER_FAR
-        if !go && since > ctl.LINGER_SEEN && !akPlayer.HasDetectionLOS(a)
-            go = true
+    ; Where each one is, in one DLL call (seen 2026-11-21: after a battle each tick still
+    ; took 0.2-0.4 s, three waiting calls a man); line of sight only for a few a tick.
+    Actor[] lingering = ctl.PLingering
+    float[] since0 = ctl.PLingerSince
+    float[] dist = DPLC:Plugin.GroupDistances(lingering, akPlayer)
+    float far = ctl.LINGER_FAR
+    float maxAge = ctl.LINGER_MAX
+    float seenAge = ctl.LINGER_SEEN
+    int looks = ctl.LINGER_PER_TICK
+    int k = lingering.Length - 1
+    while k >= 0
+        Actor a = lingering[k]
+        float since = now - since0[k]
+        float d = 0.0
+        if k < dist.Length
+            d = dist[k]
         endif
-        if a && a.IsDead()
+        bool go = !a || since < 0.0 || since > maxAge || d > far
+        if !go && d > -1.5 && since > seenAge && looks > 0
+            looks -= 1
+            go = !akPlayer.HasDetectionLOS(a)
+        endif
+        if a && d < -1.5  ; dead
             ; Seen 2026-11-13 (USS Riptide): our men killed by the game's own Gunners after
             ; the fight was won left the garrison's number as it was.
             Faction mm = Game.GetFormFromFile(ctl.MINUTEMEN_FACTION, "Fallout4.esm") as Faction
@@ -1127,12 +1171,11 @@ Function CheckLingering(DPLC:Controller ctl, Actor akPlayer) global
             a.Delete()
         endif
         if go
-            ctl.PLingering.Remove(k)
-            ctl.PLingerSince.Remove(k)
+            lingering.Remove(k)
+            since0.Remove(k)
         endif
         k -= 1
     endwhile
-    ctl.PLingerCursor = k  ; -1: the next tick starts again from the end
 EndFunction
 
 Function ClearDead3D(DPLC:Controller ctl, Actor akPlayer) global

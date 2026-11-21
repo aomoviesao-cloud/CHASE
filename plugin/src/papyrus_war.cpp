@@ -1879,6 +1879,55 @@ std::int32_t GroupAlive(std::monostate, std::vector<RE::Actor*> a_group) {
     return n;
 }
 
+// A 3D group at a glance, in one call (seen 2026-11-21: the battle tick took 0.4-0.55 s,
+// as Papyrus asked each fighter IsDead / IsDisabled / GetDistance in turn, each call
+// waiting for a frame): [dead, alive (not taken off), alive within a_near of the centre,
+// the first one (the leader) dead 0/1]. Runs on the main thread (bound false).
+std::vector<float> GroupStatus(std::monostate, std::vector<RE::Actor*> a_group, RE::TESObjectREFR* a_center, float a_near) {
+    float dead = 0.0f, alive = 0.0f, near = 0.0f;
+    const bool hasCenter = a_center != nullptr;
+    const RE::NiPoint3 c = hasCenter ? a_center->data.location : RE::NiPoint3{};
+    for (auto* a : a_group) {
+        if (!a) continue;
+        if (a->IsDead(false)) {
+            dead += 1.0f;
+            continue;
+        }
+        if (a->IsDisabled()) continue;
+        alive += 1.0f;
+        if (!hasCenter || a->data.location.GetDistance(c) < a_near) near += 1.0f;
+    }
+    const bool leaderDead = !a_group.empty() && a_group[0] && a_group[0]->IsDead(false);
+    return {dead, alive, near, leaderDead ? 1.0f : 0.0f};
+}
+
+// Each one's distance from a_from, -1 if gone (None) and -2 if dead, in one call. Runs on
+// the main thread (bound false).
+std::vector<float> GroupDistances(std::monostate, std::vector<RE::Actor*> a_group, RE::TESObjectREFR* a_from) {
+    std::vector<float> out;
+    out.reserve(a_group.size());
+    for (auto* a : a_group) {
+        if (!a) out.push_back(-1.0f);
+        else if (a->IsDead(false)) out.push_back(-2.0f);
+        else out.push_back(a_from ? a->data.location.GetDistance(a_from->data.location) : 0.0f);
+    }
+    return out;
+}
+
+// Of a group, those alive, not taken off, not fighting and farther than a_far from the
+// centre (indices): the ones to walk in. Runs on the main thread (bound false).
+std::vector<std::int32_t> GroupIdleFar(std::monostate, std::vector<RE::Actor*> a_group, RE::TESObjectREFR* a_center, float a_far) {
+    std::vector<std::int32_t> out;
+    if (!a_center) return out;
+    const RE::NiPoint3 c = a_center->data.location;
+    for (std::size_t i = 0; i < a_group.size(); ++i) {
+        auto* a = a_group[i];
+        if (!a || a->IsDead(false) || a->IsDisabled() || a->IsInCombat()) continue;
+        if (a->data.location.GetDistance(c) > a_far) out.push_back(static_cast<std::int32_t>(i));
+    }
+    return out;
+}
+
 // The game's faction of a place's people (as SettlementWar.FactionFormOf).
 RE::TESFaction* NativeFaction(const std::string& a_native) {
     static const std::pair<const char*, RE::TESFormID> kForms[] = {
@@ -2150,6 +2199,9 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SetRecruitment);
     BIND_MAIN(GroupDead);
     BIND_MAIN(GroupAlive);
+    BIND_MAIN(GroupStatus);
+    BIND_MAIN(GroupIdleFar);
+    BIND_MAIN(GroupDistances);
     BIND_MAIN(PlayerSpot);
     BIND_MAIN(LookAtClearedSites);
 #undef BIND_MAIN

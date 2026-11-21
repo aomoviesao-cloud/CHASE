@@ -700,6 +700,28 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
     return out;
 }
 
+// Where a reference stands and the real ground there (ground.json, from just above it),
+// in one call: [x, y, z, ground or -1000000 when unknown: indoors, another worldspace, off
+// the grids, under water]. Runs on the main thread (bound false); replaces six Papyrus
+// calls per placed thing, each waiting for a frame.
+std::vector<float> RefSpot(std::monostate, RE::TESObjectREFR* a_ref) {
+    constexpr float kUnknown = -1000000.0f;
+    if (!a_ref) return {};
+    const auto& p = a_ref->data.location;
+    std::vector<float> out{p.x, p.y, p.z, kUnknown};
+    const auto* cell = a_ref->GetParentCell();
+    if (!cell || !cell->IsExterior() || !cell->worldSpace || cell->worldSpace->GetFormID() != 0x3C) return out;
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& ground = rt.Ground();
+    const Vec2 at{static_cast<double>(p.x), static_cast<double>(p.y)};
+    const auto g = ground.at(at, static_cast<double>(p.z));
+    if (!g) return out;
+    if (const auto water = ground.waterAt(at); water && *g < *water + 10.0) return out;
+    out[3] = static_cast<float>(*g);
+    return out;
+}
+
 // A form id written as text ("0016997F", "0x0016997F", or decimal with a leading "#"):
 // the console hands 0x... numbers to cgf as 0. 0 if unreadable.
 std::int32_t ParseFormId(std::monostate, RE::BSFixedString a_text) {
@@ -1349,6 +1371,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(PlanCheckpointSetForms);
     BIND_TASK(GroundAt);
     BIND_TASK(ParseFormId);
+    BIND_MAIN(RefSpot);
     BIND_TASK(BuildRefusal);
     BIND_MAIN(DispatchBuild);
     BIND_TASK(CheckpointSites);

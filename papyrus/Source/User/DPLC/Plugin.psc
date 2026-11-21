@@ -268,6 +268,10 @@ int[] Function VacantZones() global native
 ; Tick timer: PerfStart, PerfMark(part just finished) after each part, PerfEnd.
 float[] Function PlayerSpot() global native
 int Function GroupDead(Actor[] akGroup) global native   ; how many are dead, in one call
+float[] Function GroupStatus(Actor[] akGroup, ObjectReference akCenter, float afNear) global native  ; [dead, alive, alive within afNear, leader dead]
+float[] Function GroupDistances(Actor[] akGroup, ObjectReference akFrom) global native  ; each one's distance, -1 None, -2 dead
+int[] Function GroupIdleFar(Actor[] akGroup, ObjectReference akCenter, float afFar) global native  ; indices: alive, not fighting, farther than afFar
+float[] Function RefSpot(ObjectReference akRef) global native  ; [x, y, z, real ground there or -1000000]
 int Function GroupAlive(Actor[] akGroup) global native  ; alive and not disabled  ; [x, y, z, 1 if in the Commonwealth outdoors]
 Function PerfStart() global native
 Function PerfMark(string asPart) global native

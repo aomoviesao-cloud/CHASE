@@ -4,41 +4,61 @@ Scriptname DPLC:Ground Hidden
  Fallout4.esm: the landscape and the floors laid on it). Men then step onto the navmesh
  there, but never up onto a roof or off somewhere else (seen at Neponset Park: a Gunner on
  a house roof, pieces in the air). Where the ground is not known (indoors, another
- worldspace, off the data, under water) the navmesh decides, as before.}
-
-; The real ground at x, y from just above z, or a value below -999998 when not known.
-; Outdoors in the Commonwealth only (akWhere tells where).
-float Function GroundAt(ObjectReference akWhere, float afX, float afY, float afZ) global
-    if !akWhere || akWhere.IsInInterior() || akWhere.GetWorldSpace() != Game.GetFormFromFile(0x0000003C, "Fallout4.esm") as WorldSpace
-        return -1000000.0
-    endif
-    return DPLC:Plugin.GroundAt(afX, afY, afZ)
-EndFunction
+ worldspace, off the data, under water) the navmesh decides, as before.
+ Each Papyrus call on a reference waits for a frame: where it stands and the ground there
+ come in one DLL call (RefSpot), so a man costs about 4 frames, not 11.}
 
 ; akRef is already set down roughly where it should be (SetPosition / MoveTo).
 ; abMan: an actor or a marker men walk to (onto the navmesh); else a piece (on the ground).
 ; Returns true when the real ground was known.
 bool Function Settle(ObjectReference akRef, bool abMan = true) global
+    float[] at = Place(akRef, abMan, false)
+    return at.Length >= 4 && at[3] > 0.5
+EndFunction
+
+; As Settle, and where it ended up: [x, y, z, 1 if the real ground was known, else 0]
+; (empty for None), so the caller needs no more calls to ask.
+float[] Function Place(ObjectReference akRef, bool abMan = true, bool abWhere = true) global
+    float[] empty = new float[0]
     if !akRef
-        return false
+        return empty
     endif
-    float x = akRef.GetPositionX()
-    float y = akRef.GetPositionY()
-    float z = akRef.GetPositionZ()
-    float g = GroundAt(akRef, x, y, z)
-    if g < -999998.0 || Math.Abs(g - z) > 600.0  ; not known, or far from where it was set (a bridge deck)
+    float[] at = DPLC:Plugin.RefSpot(akRef)  ; [x, y, z, ground]
+    if at.Length < 4 || at[3] < -999998.0 || Math.Abs(at[3] - at[2]) > 600.0
+        ; not known, or far from where it was set (a bridge deck)
         akRef.MoveToNearestNavmeshLocation()
-        return false
+        if !abWhere  ; the caller does not ask where (Settle): no more calls
+            return empty
+        endif
+        float[] moved = DPLC:Plugin.RefSpot(akRef)
+        if moved.Length >= 4
+            moved[3] = 0.0
+        endif
+        return moved
     endif
+    float x = at[0]
+    float y = at[1]
+    float g = at[3]
+    float[] out = new float[4]
+    out[0] = x
+    out[1] = y
+    out[2] = g
+    out[3] = 1.0
     akRef.SetPosition(x, y, g)
     if abMan
         akRef.MoveToNearestNavmeshLocation()
-        float dx = akRef.GetPositionX() - x
-        float dy = akRef.GetPositionY() - y
-        float nz = akRef.GetPositionZ()
-        if nz > g + 150.0 || nz < g - 300.0 || dx * dx + dy * dy > 250.0 * 250.0
-            akRef.SetPosition(x, y, g)  ; the navmesh was a roof, a pit or elsewhere: the ground here
+        float[] now = DPLC:Plugin.RefSpot(akRef)
+        if now.Length >= 3
+            float dx = now[0] - x
+            float dy = now[1] - y
+            if now[2] > g + 150.0 || now[2] < g - 300.0 || dx * dx + dy * dy > 250.0 * 250.0
+                akRef.SetPosition(x, y, g)  ; the navmesh was a roof, a pit or elsewhere: the ground here
+            else
+                out[0] = now[0]
+                out[1] = now[1]
+                out[2] = now[2]
+            endif
         endif
     endif
-    return true
+    return out
 EndFunction
