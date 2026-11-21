@@ -132,6 +132,8 @@ package
          this.info.x = INFO_X;
          this.info.y = LIST_Y;
          this.addChild(this.info);
+         this.tabBar = new Sprite();
+         this.addChild(this.tabBar);
          this.DrawFrames();
          this.addEventListener(Event.ENTER_FRAME, this.onFirstFrame);
       }
@@ -358,11 +360,90 @@ package
          }
       }
 
+      // ---- tabs
+      //   root1.SetTabs(names, current): a row of tabs under the title; a click or the
+      //   number key sends list -3 with the tab's index, the controller's Start the next
+      //   one (when no button uses Start).
+      private var tabBar:Sprite;
+      private var tabNames:Array = [];
+      private var tabCur:int = -1;
+      private static const TAB_Y:Number = 107;
+      private static const TAB_H:Number = 23;
+
+      public function SetTabs(param1:Array, param2:Number) : void
+      {
+         this.tabNames = [];
+         var k:int = 0;
+         while (param1 != null && k < param1.length)
+         {
+            this.tabNames.push(Str(param1[k]));
+            k++;
+         }
+         this.tabCur = int(param2);
+         while (this.tabBar.numChildren > 0)
+         {
+            this.tabBar.removeChildAt(0);
+         }
+         if (this.tabNames.length == 0)
+         {
+            return;
+         }
+         var w:Number = (1216 - LIST_X[0]) / this.tabNames.length;
+         var me:Workshop_CaravanMenu = this;
+         var i:int = 0;
+         while (i < this.tabNames.length)
+         {
+            var tab:Sprite = new Sprite();
+            tab.x = LIST_X[0] - 8 + i * w;
+            tab.y = TAB_Y;
+            tab.graphics.beginFill(0xFFFFFF, i == this.tabCur ? 0.22 : 0.0);
+            tab.graphics.drawRect(2, 0, w - 4, TAB_H);
+            tab.graphics.endFill();
+            var label:TextField = this.MakeText(2, 0, w - 4, TAB_H, false, 15);
+            var fmt:TextFormat = label.defaultTextFormat;
+            fmt.align = "center";
+            label.defaultTextFormat = fmt;
+            TextFieldEx.setTextAutoSize(label, "shrink");
+            GlobalFunc.SetText(label, (i + 1) + " " + String(this.tabNames[i]).toUpperCase(), false);
+            label.alpha = i == this.tabCur ? 1 : GlobalFunc.DIMMED_ALPHA;
+            tab.addChild(label);
+            tab.buttonMode = true;
+            tab.addEventListener(MouseEvent.CLICK, this.TabClick(i));
+            this.tabBar.addChild(tab);
+            i++;
+         }
+      }
+
+      private function TabClick(param1:int) : Function
+      {
+         var me:Workshop_CaravanMenu = this;
+         return function(e:Event):void { me.Send(-3, param1); };
+      }
+
+      // The info panel takes the room of the lists hidden to its left (a page with one
+      // list shows its text wide, as a report).
+      private var infoX:Number = INFO_X;
+      private var infoW:Number = INFO_W;
+
+      private function PlaceInfo(param1:Boolean, param2:Boolean) : void
+      {
+         this.infoX = INFO_X;
+         if (!this.mapMode && !param2)
+         {
+            this.infoX = param1 ? LIST_X[1] : LIST_X[2];
+         }
+         this.infoW = INFO_X + INFO_W - this.infoX;
+         this.info.x = this.infoX;
+      }
+
       public function Show(param1:String, param2:String, param3:String, param4:Array, param5:Number, param6:String, param7:Array, param8:Number, param9:String, param10:Array, param11:Number, param12:Array) : void
       {
          this.shownOnce = true;
          this.SetMapMode(false);
          GlobalFunc.SetText(this.Header_tf, param1 == null ? "" : param1.toUpperCase(), false);
+         var second:Boolean = param6 != null && param6 != "";
+         var third:Boolean = param9 != null && param9 != "";
+         this.PlaceInfo(!second && !third, third);
          this.FillInfo(param2 == null ? "" : param2);
          this.Fill(0, param3, param4, int(param5));
          this.Fill(1, param6, param7, int(param8));
@@ -421,8 +502,8 @@ package
          var i:int = this.mapMode ? 3 : 0;
          while (i < 4)
          {
-            var x:Number = i < 3 ? LIST_X[i] - 8 : INFO_X - 8;
-            var w:Number = (i < 3 ? LIST_W : INFO_W) + 12;
+            var x:Number = i < 3 ? LIST_X[i] - 8 : this.infoX - 8;
+            var w:Number = (i < 3 ? LIST_W : this.infoW) + 12;
             if (i == 3 || (this.lists.length > i && (this.lists[i] as BSScrollingList).visible))
             {
                g.lineStyle(2, 0xFFFFFF, 1);
@@ -465,7 +546,7 @@ package
          }
          if (param2)
          {
-            var head:TextField = this.MakeText(0, 0, INFO_W, 60, true, headSize);
+            var head:TextField = this.MakeText(0, 0, this.infoW, 60, true, headSize);
             head.autoSize = "left";
             GlobalFunc.SetText(head, param1.toUpperCase(), false);
             return {"objs": [head], "h": head.textHeight + headGap, "blank": false};
@@ -475,12 +556,13 @@ package
          {
             var bar:Shape = new Shape();
             bar.graphics.beginFill(0xFFFFFF, 0.12);
-            bar.graphics.drawRect(0, 0, INFO_W, barH);
+            var kvW:Number = Math.min(this.infoW, 420);
+            bar.graphics.drawRect(0, 0, kvW, barH);
             bar.graphics.endFill();
             var label:TextField = this.MakeText(6, param3 ? 0 : 1, 128, rowH, false, kvSize);
             TextFieldEx.setTextAutoSize(label, "shrink");
             GlobalFunc.SetText(label, param1.substr(0, colon), false);
-            var value:TextField = this.MakeText(138, param3 ? 0 : 1, INFO_W - 144, rowH, false, kvSize);
+            var value:TextField = this.MakeText(138, param3 ? 0 : 1, kvW - 144, rowH, false, kvSize);
             var right:TextFormat = value.defaultTextFormat;
             right.align = "right";
             value.defaultTextFormat = right;
@@ -488,7 +570,7 @@ package
             GlobalFunc.SetText(value, param1.substr(colon + 2), false);
             return {"objs": [bar, label, value], "h": rowStep, "blank": false};
          }
-         var para:TextField = this.MakeText(0, 0, INFO_W, 200, true, paraSize);
+         var para:TextField = this.MakeText(0, 0, this.infoW, 200, true, paraSize);
          para.autoSize = "left";
          GlobalFunc.SetText(para, param1, false);
          return {"objs": [para], "h": para.textHeight + paraGap, "blank": false};
@@ -832,6 +914,15 @@ package
          else if (code >= 65 && code <= 90)
          {
             name = String.fromCharCode(code);
+         }
+         else if ((code >= 49 && code <= 57) || (code >= 97 && code <= 105))  // a number: that tab
+         {
+            var tabKey:int = code >= 97 ? int(code) - 97 : int(code) - 49;
+            if (tabKey < this.tabNames.length)
+            {
+               this.Send(-3, tabKey);
+            }
+            return;
          }
          this.KeyAction(name);
       }
@@ -1253,6 +1344,10 @@ package
             this.MapSetup();
          }
          this.mapMode = param1;
+         if (param1)
+         {
+            this.PlaceInfo(false, true);  // the card back in its column beside the map
+         }
          this.mapView.visible = param1;
          this.mapKey.visible = param1;
          if (!param1)
@@ -4226,6 +4321,10 @@ package
          if (i >= 0)
          {
             this.Send(0, i);
+         }
+         else if (param1 == "START" && this.tabNames.length > 0)  // the next tab
+         {
+            this.Send(-3, (this.tabCur + 1) % this.tabNames.length);
          }
          else if (param1 == "B")
          {

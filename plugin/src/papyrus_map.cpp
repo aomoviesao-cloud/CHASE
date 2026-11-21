@@ -947,6 +947,33 @@ void InvalidateMapCaches() {
     for (auto& layer : g_mapCache) layer.clear();
 }
 
+// A long text as lines of at most a_width characters (split at spaces), for the command
+// window's pages: Papyrus has no way to split a string.
+std::vector<RE::BSFixedString> TextLines(std::monostate, RE::BSFixedString a_text, std::int32_t a_width) {
+    std::vector<RE::BSFixedString> out;
+    const std::size_t width = static_cast<std::size_t>(std::clamp(a_width, 10, 400));
+    const std::string text = a_text.c_str();
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        while (line.size() > width) {
+            std::size_t cut = line.rfind(' ', width);
+            if (cut == std::string::npos || cut == 0) cut = width;
+            out.emplace_back(line.substr(0, cut).c_str());
+            line = line.substr(cut);
+            while (!line.empty() && line.front() == ' ') line.erase(0, 1);
+        }
+        out.emplace_back(line.c_str());
+        if (end >= text.size()) break;
+        start = end + 1;
+    }
+    while (!out.empty() && out.back().empty()) out.pop_back();
+    return out;
+}
+
 void RegisterPapyrusMap(RE::BSScript::IVirtualMachine* a_vm) {
 #define BIND(name) a_vm->BindNativeMethod(kScript, #name, name, true)
     BIND(MapData);
@@ -960,6 +987,7 @@ void RegisterPapyrusMap(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapDanger);
     BIND(MenuKey);
     BIND(TargetNames);
+    BIND(TextLines);
     BIND(PlanNames);
     BIND(OrderTargets);
     BIND(ForecastOrder);

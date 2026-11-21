@@ -168,11 +168,14 @@ EndFunction
 Function WindowFailed(DPLC:Controller ctl) global
     DPLC:Plugin.NoteDiagnostic("Command window did not load; message boxes instead")
     UI.CloseMenu(ctl.WINDOW_MENU)
-    if ctl.PWindowScreen == ctl.WINDOW_BATTLES
+    if ctl.PWindowScreen >= ctl.WINDOW_GARRISONS && ctl.PHoloPageNow >= 0
+        DPLC:HolotapeUI.HoloRunBoxes(ctl, ctl.PHoloPageNow, ctl.PHoloItemNow)  ; the holotape's own message boxes
+    elseif ctl.PWindowScreen == ctl.WINDOW_BATTLES
         DPLC:HolotapeUI.HoloBattlePage(ctl, 0)
     else
         DPLC:HolotapeUI.ShowOrder(ctl)
     endif
+    ctl.PHoloPageNow = -1
 EndFunction
 
 Function CloseWindow(DPLC:Controller ctl) global
@@ -213,6 +216,13 @@ int Function HandleClick(DPLC:Controller ctl, int aiList, int aiIndex) global
     elseif aiList == -2
         CloseWindow(ctl)
         return 2
+    elseif aiList == -3  ; a tab
+        if aiIndex >= 0 && aiIndex < ctl.WINDOW_TABS && aiIndex != ctl.PWindowScreen
+            ctl.PWindowScreen = aiIndex
+            ctl.PWindowNote = ""
+            return 1
+        endif
+        return 0
     elseif aiList == 15  ; local site card opened in SWF: clear stale marker selection without redraw
         ctl.PMapSelLayer = -1
         ctl.PMapSelIndex = -1
@@ -270,10 +280,36 @@ EndFunction
 
 Function WindowRender(DPLC:Controller ctl) global
     DPLC:WorldData.ReadPlayerSpot(ctl)  ; targets nearest first
-    if ctl.PWindowScreen == ctl.WINDOW_BATTLES
+    int screen = ctl.PWindowScreen
+    if screen < 0 || screen >= ctl.WINDOW_TABS
+        screen = ctl.WINDOW_ORDER
+        ctl.PWindowScreen = screen
+    endif
+    ; the tabs (2026-11-21: every holotape menu has its page here)
+    string[] tabs = new string[7]
+    tabs[0] = "Orders"
+    tabs[1] = "Battles"
+    tabs[2] = "Map"
+    tabs[3] = "Garrisons"
+    tabs[4] = "Posts"
+    tabs[5] = "Command"
+    tabs[6] = "Reports"
+    Var[] args = new Var[2]
+    args[0] = Rows(ctl, tabs)
+    args[1] = screen as float
+    UI.Invoke(ctl.WINDOW_MENU, "root1.SetTabs", args)
+    if screen == ctl.WINDOW_BATTLES
         RenderBattles(ctl)
-    elseif ctl.PWindowScreen == ctl.WINDOW_MAP
+    elseif screen == ctl.WINDOW_MAP
         RenderMap(ctl)
+    elseif screen == ctl.WINDOW_GARRISONS
+        DPLC:WindowPages.RenderGarrisons(ctl)
+    elseif screen == ctl.WINDOW_POSTS
+        DPLC:WindowPages.RenderPosts(ctl)
+    elseif screen == ctl.WINDOW_COMMAND
+        DPLC:WindowPages.RenderCommand(ctl)
+    elseif screen == ctl.WINDOW_REPORTS
+        DPLC:WindowPages.RenderReports(ctl)
     else
         RenderOrder(ctl)
     endif
@@ -316,8 +352,6 @@ Function RenderOrder(DPLC:Controller ctl) global
     b.Add("C|R3|Commander")
     b.Add("Enter|X|Send order")
     b.Add("X|Select|Clear marker")
-    b.Add("B|Y|Battles")
-    b.Add("M|Start|Map")
     b.Add("Tab|B|Close")
     string title = "C.H.A.S.E. Orders"
     WindowShow(ctl, title, OrderInfo(ctl), "Order", OrderKindNames(ctl), ctl.POrderKind, "Target", targets, pick, "Plan", plans, planIds.Find(ctl.POrderPlan), b)
@@ -447,8 +481,6 @@ Function RenderBattles(DPLC:Controller ctl) global
     b.Add("E|R2|Reinforce +5")
     b.Add("C|R3|Commander")
     b.Add("R|Select|Retreat")
-    b.Add("B|Y|Orders")
-    b.Add("M|Start|Map")
     b.Add("Tab|B|Close")
     string[] empty = new string[0]
     string title = "C.H.A.S.E. Battles"
@@ -465,6 +497,10 @@ EndFunction
 
 Function WindowRow(DPLC:Controller ctl, int aiList, int aiIndex) global
     ctl.PWindowNote = ""
+    if ctl.PWindowScreen >= ctl.WINDOW_GARRISONS
+        DPLC:WindowPages.PagesRow(ctl, aiList, aiIndex)
+        return
+    endif
     if ctl.PWindowScreen == ctl.WINDOW_BATTLES
         int[] ids = DPLC:Plugin.BattleIds()
         if aiList == 1 && aiIndex >= 0 && aiIndex < ids.Length
@@ -494,6 +530,9 @@ EndFunction
 
 bool Function WindowButton(DPLC:Controller ctl, int aiIndex) global
     ctl.PWindowNote = ""
+    if ctl.PWindowScreen >= ctl.WINDOW_GARRISONS
+        return DPLC:WindowPages.PagesButton(ctl, aiIndex)
+    endif
     if ctl.PWindowScreen == ctl.WINDOW_BATTLES
         int battle = DPLC:HolotapeUI.OrderBattle(ctl)
         if aiIndex == 0
@@ -509,10 +548,6 @@ bool Function WindowButton(DPLC:Controller ctl, int aiIndex) global
         elseif aiIndex == 3
             ctl.PWindowNote = DPLC:Battle3D.SendRetreat(ctl, battle)
             WindowToast(ctl, ctl.PWindowNote)
-        elseif aiIndex == 4
-            ctl.PWindowScreen = ctl.WINDOW_ORDER
-        elseif aiIndex == 5
-            ctl.PWindowScreen = ctl.WINDOW_MAP
         else
             CloseWindow(ctl)
             return true
@@ -533,10 +568,6 @@ bool Function WindowButton(DPLC:Controller ctl, int aiIndex) global
     elseif aiIndex == 5
         DPLC:HolotapeUI.HoloClearMarker(ctl)
         ctl.PWindowNote = "Target marker cleared."
-    elseif aiIndex == 6
-        ctl.PWindowScreen = ctl.WINDOW_BATTLES
-    elseif aiIndex == 7
-        ctl.PWindowScreen = ctl.WINDOW_MAP
     else
         CloseWindow(ctl)
         return true
@@ -585,8 +616,6 @@ Function RenderMap(DPLC:Controller ctl) global
     if act != ""
         b.Add("Enter|X|" + act)
     endif
-    b.Add("O|Y|Orders")
-    b.Add("B|Select|Battles")
     b.Add("Tab|B|Close")
     Var[] args = new Var[15]
     args[0] = "C.H.A.S.E. War Map"
@@ -667,10 +696,6 @@ bool Function MapButton(DPLC:Controller ctl, int aiIndex) global
         return true
     elseif shift == 1 && aiIndex == 3
         MapOrder(ctl)
-    elseif aiIndex == 3 + shift
-        ctl.PWindowScreen = ctl.WINDOW_ORDER
-    elseif aiIndex == 4 + shift
-        ctl.PWindowScreen = ctl.WINDOW_BATTLES
     else
         CloseWindow(ctl)
         return true

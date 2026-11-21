@@ -213,6 +213,7 @@ bool Function FootholdOpposite(int aiIndex) global native  ; on while the marker
 Function SetFootholdsActive(int aiStart, int[] aiActive) global native  ; 1 the camp is there (ours)
 bool Function FootholdsRead() global native  ; the camps were read since this load
 string[] Function TargetNames(int aiMode, string[] asIds) global native  ; 0 sectors, 1 nodes, 2 enemy posts "Name (faction)"
+string[] Function TextLines(string asText, int aiWidth) global native  ; a long text as lines of at most aiWidth characters
 string[] Function PlanNames(int[] aiPlans) global native
 int Function HudColor() global native  ; the player's HUD colour 0xRRGGBB (Fallout4Prefs.ini)
 int Function MenuKey() global native  ; balance.json menuKey: the key that opens the command window, 0 none

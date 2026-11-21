@@ -454,6 +454,58 @@ float Property WINDOW_WAIT = 6.0 AutoReadOnly  ; the window says "ready" within 
 int Property WINDOW_ORDER = 0 AutoReadOnly
 int Property WINDOW_BATTLES = 1 AutoReadOnly
 int Property WINDOW_MAP = 2 AutoReadOnly
+; the window's other tabs (2026-11-21: everything the holotape did, in the window)
+int Property WINDOW_GARRISONS = 3 AutoReadOnly
+int Property WINDOW_POSTS = 4 AutoReadOnly
+int Property WINDOW_COMMAND = 5 AutoReadOnly
+int Property WINDOW_REPORTS = 6 AutoReadOnly
+int Property WINDOW_TABS = 7 AutoReadOnly
+int Property REPORT_LINES = 14 AutoReadOnly  ; lines of a report on one page
+int ReportKind = 0
+int ReportPage = 0
+int PostsPick = 0      ; the Posts tab shows: 0 the site picked to build at, 1 our post picked
+int HoloPageNow = -1   ; the holotape item that opened the window (message boxes if it fails)
+int HoloItemNow = 0
+int Property PReportKind
+    int Function Get()
+        return ReportKind
+    EndFunction
+    Function Set(int v)
+        ReportKind = v
+    EndFunction
+EndProperty
+int Property PReportPage
+    int Function Get()
+        return ReportPage
+    EndFunction
+    Function Set(int v)
+        ReportPage = v
+    EndFunction
+EndProperty
+int Property PPostsPick
+    int Function Get()
+        return PostsPick
+    EndFunction
+    Function Set(int v)
+        PostsPick = v
+    EndFunction
+EndProperty
+int Property PHoloPageNow
+    int Function Get()
+        return HoloPageNow
+    EndFunction
+    Function Set(int v)
+        HoloPageNow = v
+    EndFunction
+EndProperty
+int Property PHoloItemNow
+    int Function Get()
+        return HoloItemNow
+    EndFunction
+    Function Set(int v)
+        HoloItemNow = v
+    EndFunction
+EndProperty
 int WindowScreen = 0
 bool WindowWanted = false
 bool WindowReady = false

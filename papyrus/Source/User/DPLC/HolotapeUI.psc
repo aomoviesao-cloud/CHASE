@@ -3,8 +3,8 @@ Scriptname DPLC:HolotapeUI Hidden
 
 Function HoloRun(DPLC:Controller ctl, int aiPage, int aiItem) global
     DPLC:WorldData.ReadPlayerSpot(ctl)  ; the menus use the player's position too
-    int id = aiItem
-    ; The order and battle pages open the command window instead of message boxes.
+    ; The holotape's menus open the command window at their tab (2026-11-21: everything
+    ; is in the window; the message boxes below only if the window does not load).
     if aiPage == 1 || aiPage == 5
         DPLC:CommandWindow.OpenWindow(ctl, ctl.WINDOW_ORDER)
         return
@@ -12,6 +12,56 @@ Function HoloRun(DPLC:Controller ctl, int aiPage, int aiItem) global
         DPLC:CommandWindow.OpenWindow(ctl, ctl.WINDOW_BATTLES)
         return
     endif
+    int screen = -1
+    int id = aiItem
+    if aiPage == 3
+        id += 39
+    elseif aiPage == 4
+        id += 49
+    endif
+    if aiPage == 0 && aiItem == 6
+        screen = ctl.WINDOW_GARRISONS
+    elseif aiPage == 7
+        screen = ctl.WINDOW_COMMAND
+        if aiItem >= 1 && aiItem <= 3  ; the morning report, named soldiers, army: Reports
+            screen = ctl.WINDOW_REPORTS
+            ctl.PReportKind = aiItem - 1
+            ctl.PReportPage = 0
+        elseif aiItem == 5
+            screen = ctl.WINDOW_GARRISONS
+        endif
+    elseif aiPage == 3 && id >= 40 && id <= 45
+        screen = ctl.WINDOW_REPORTS
+        int[] kinds = new int[6]  ; sectors, battles, threat, convoys, chokepoints, statistics
+        kinds[0] = 3
+        kinds[1] = 4
+        kinds[2] = 5
+        kinds[3] = 6
+        kinds[4] = 7
+        kinds[5] = 8
+        ctl.PReportKind = kinds[id - 40]
+        ctl.PReportPage = 0
+    elseif (aiPage == 0 && aiItem == 4) || (aiPage == 4 && id >= 50 && id <= 55)
+        screen = ctl.WINDOW_POSTS
+        if aiPage == 0
+            ctl.PPostsPick = 2  ; a post where I stand
+        elseif id == 53 || id == 54
+            ctl.PPostsPick = 1  ; our posts
+        endif
+    endif
+    if screen >= 0
+        ctl.PHoloPageNow = aiPage
+        ctl.PHoloItemNow = aiItem
+        DPLC:CommandWindow.OpenWindow(ctl, screen)
+        return
+    endif
+    HoloRunBoxes(ctl, aiPage, aiItem)
+EndFunction
+
+; The holotape's own message boxes (before the window had every page, and when it
+; does not load).
+Function HoloRunBoxes(DPLC:Controller ctl, int aiPage, int aiItem) global
+    int id = aiItem
     if aiPage == 3
         id += 39
     elseif aiPage == 4
