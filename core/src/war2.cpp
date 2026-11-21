@@ -760,6 +760,21 @@ bool LogisticsSim::friendlyNative(const std::string& faction) {
     return false;
 }
 
+bool LogisticsSim::friendHoldsZone(const InfluenceZone& z) const {
+    if (z.vacant || z.skipped || z.playerHeld) return false;
+    if (!sameId(z.faction, "brotherhood") && !sameId(z.faction, "railroad") && !sameId(z.faction, "institute")) return false;
+    const FactionStanding st = standingOf(z.faction);
+    return st == FactionStanding::Friendly || st == FactionStanding::Neutral;
+}
+
+bool LogisticsSim::nativeGone(const std::string& native) const {
+    if (native.empty()) return false;
+    if (std::any_of(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, native); }))
+        return true;
+    const bool quest = sameId(native, "brotherhood") || sameId(native, "railroad") || sameId(native, "institute");
+    return quest && standingOf(native) == FactionStanding::Destroyed;
+}
+
 bool LogisticsSim::isFriendlyNative(const std::string& faction) const {
     if (std::any_of(peaceful_.begin(), peaceful_.end(), [&](const std::string& p) { return sameId(p, faction); }))
         return true;
@@ -949,6 +964,7 @@ void LogisticsSim::stepProvinces(double dt) {
     // stand outdoors (provincePeople_). One rule for every place (seen 2026-11-15: a raider
     // brewery whose people stay inside was drawn as a wide camp, downtown left empty).
     std::vector<char> ownPeople(sites_.size(), 0);
+    std::vector<char> friendGround(sites_.size(), 0);  // a friendly people's home: its grounds before our camps
     std::vector<char> zoneHasSite(zones.size(), 0);
     for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s)
         if (siteZone_[s] >= 0 && static_cast<std::size_t>(siteZone_[s]) < zones.size()) zoneHasSite[static_cast<std::size_t>(siteZone_[s])] = 1;
@@ -963,24 +979,31 @@ void LogisticsSim::stepProvinces(double dt) {
         for (const auto& z : zones)
             ours |= z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius;
         // a camp of ours (war5.cpp) or a post: ours round it only (seen 2026-11-15: the camp
-        // at Peabody House took all of Peabody's ground and stood ringed by the front)
-        const bool camp = !ours && (footholdNear(site.pos, balance_.footholdReach) || postNear(site.pos));
+        // at Peabody House took all of Peabody's ground and stood ringed by the front); not
+        // the home of a friendly people (seen 2026-11-21: Peabody House became ours)
+        const bool friendlyPeople = !site.native.empty() && !site.cleared() && isFriendlyNative(site.native) &&
+                                    !nativeGone(site.native) && s < siteNative_.size() && siteNative_[s] >= 0;
+        const bool camp = !ours && !friendlyPeople && (footholdNear(site.pos, balance_.footholdReach) || postNear(site.pos));
         const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
         if (ours || camp) {
             siteHolder[s] = 0;
             if (camp) siteLocal[s] = balance_.footholdReach;
-        } else if (site.clearedInGame) {
+        } else if (site.cleared()) {
             siteHolder[s] = -1;
         } else if (zi >= 0) {
             const auto& z = zones[static_cast<std::size_t>(zi)];
-            siteHolder[s] = z.playerHeld ? 0 : (z.vacant || z.activity <= 0.0) ? -1 : static_cast<std::int16_t>(1 + zi);
-            if (siteHolder[s] > 0 && rabble(z)) siteLocal[s] = balance_.nativeReach;  // raiders hold their camp, not the land
+            const bool friendHome = friendHoldsZone(z);
+            siteHolder[s] = z.playerHeld ? 0
+                            : friendHome || (!z.vacant && z.activity > 0.0) ? static_cast<std::int16_t>(1 + zi)
+                                                                            : -1;
+            // raiders hold their camp, not the land; a faction at peace with us its place
+            if (siteHolder[s] > 0 && (rabble(z) || friendHome)) siteLocal[s] = balance_.nativeReach;
             ownPeople[s] = siteHolder[s] > 0;
-        } else if (s < siteNative_.size() && siteNative_[s] >= 0 &&
-                   std::none_of(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, site.native); })) {
+        } else if (s < siteNative_.size() && siteNative_[s] >= 0 && !nativeGone(site.native)) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
             siteLocal[s] = balance_.nativeReach;
             ownPeople[s] = 1;
+            friendGround[s] = friendlyPeople;
         }
         // an empty place someone took since (war5.cpp)
         if (siteHolder[s] == -1 && s < siteHold_.size() && !siteHold_[s].takenBy.empty()) {
@@ -1002,8 +1025,11 @@ void LogisticsSim::stepProvinces(double dt) {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
         for (const auto& z : zones)
             if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
-        if (footholdNear(c, balance_.footholdReach) || postNear(c)) return 0;  // round a camp or post of ours
         const int site = static_cast<std::size_t>(cell) < provinceSites_.size() ? provinceSites_[static_cast<std::size_t>(cell)] : -1;
+        if (site >= 0 && friendGround[static_cast<std::size_t>(site)] &&
+            distance(sites_[static_cast<std::size_t>(site)].pos, c) <= siteLocal[static_cast<std::size_t>(site)])
+            return siteHolder[static_cast<std::size_t>(site)];  // a friendly people's grounds, though our camp is near
+        if (footholdNear(c, balance_.footholdReach) || postNear(c)) return 0;  // round a camp or post of ours
         if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) {
             const auto si = static_cast<std::size_t>(site);
             if (siteLocal[si] <= 0.0 || distance(sites_[si].pos, c) <= siteLocal[si]) return siteHolder[si];

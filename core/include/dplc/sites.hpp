@@ -53,7 +53,12 @@ struct Site {
     std::vector<Vec2> people;       // where its people stand outdoors (its ground), empty: all inside
     int folkOut = 0, folkIn = 0;    // how many they are, outdoors and inside (Fallout4.esm)
     bool clearedInGame = false;     // runtime, from the game (its Location cleared), not saved
-    bool gone = false;              // runtime: its map marker is off in the game (the ship moved on), not saved
+    // Its people seen standing outdoors again since the game called its Location cleared
+    // (the game keeps the flag while the outdoor cells respawn: seen 2026-11-21, super
+    // mutants in front of the Gwinnett Restaurant while the map said nobody's). Saved v26.
+    bool peopleBack = false;
+    bool cleared() const { return clearedInGame && !peopleBack; }
+    bool gone = false;             // runtime: its map marker is off in the game (the ship moved on), not saved
     std::string location;         // "Fallout4.esm|0xID" LCTN, optional
     std::string skipWith;           // left out while this plugin is loaded (as zones)
     std::vector<SitePiece> pieces;  // curated layout; empty = laid out by the game layer

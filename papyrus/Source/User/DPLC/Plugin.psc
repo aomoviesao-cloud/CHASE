@@ -29,7 +29,7 @@ Function SetArtillery(bool abOn) global native
 float Function Synths() global native
 bool Function CancelConvoy(int aiConvoy) global native
 bool Function PlayerEngaged(int aiConvoy) global native
-bool Function ResolveByPlayer(int aiConvoy, bool abWon, float afCargoSurvival) global native
+bool Function ResolveByPlayer(int aiConvoy, bool abWon, float afCargoSurvival, bool abCarrierLost = false) global native  ; carrier lost: won, the cargo stays on the road
 ; Fresh SOS: the player's distance to it (-1 if unknown) and the timescale. The caravan
 ; then holds for the player's run time x margin x escort strength. Returns the hold
 ; in game hours, or -1.
@@ -203,6 +203,7 @@ int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs i
 Function SetSitesSeen(int aiStart, int[] aiSeen) global native  ; 1 the Pip-Boy shows it, 0 not
 int[] Function SiteLocationIds(int aiStart) global native  ; Location form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
 Function SetSitesCleared(int aiStart, int[] aiCleared) global native  ; 1 the game has cleared its Location
+int Function LookAtClearedSites() global native  ; cleared places near the player: their people back outdoors? (changed count)
 Function SetSitesGone(int aiStart, int[] aiGone) global native  ; 1 its map marker is off (moved on, destroyed): no ground
 Function SetNativeGone(string asNative, bool abGone) global native  ; a place's people done away with (Ironsides dead): their places hold nothing
 int Function FootholdCount() global native  ; camps another mod gives the Minutemen (footholds.json)

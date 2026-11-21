@@ -171,11 +171,33 @@ void LogisticsSim::syncClearedSectors() {
     const auto& zones = threat_.zones();
     for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s) {
         const int zi = siteZone_[s];
-        if (!sites_[s].clearedInGame || zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) continue;
+        if (!sites_[s].cleared() || zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) continue;
         const auto& z = zones[static_cast<std::size_t>(zi)];
         if (z.vacant || z.playerHeld || z.activity <= 0.0 || sites_[s].location.empty() || !sameId(sites_[s].location, z.location)) continue;
         zoneEmptied(zi);
     }
+}
+
+bool LogisticsSim::notePeopleSeen(std::size_t s, int alive) {
+    if (s >= sites_.size()) return false;
+    Site& site = sites_[s];
+    if (site.skipped || site.gone || !site.clearedInGame || site.people.empty()) return false;
+    const bool back = alive > 0;
+    if (back == site.peopleBack) return false;
+    site.peopleBack = back;
+    mapProvinceSites();
+    const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
+    const auto& zones = threat_.zones();
+    if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() && !site.location.empty() &&
+        sameId(site.location, zones[static_cast<std::size_t>(zi)].location)) {
+        if (back)
+            zoneRetaken(zi);  // its sector is back with them
+        else
+            syncClearedSectors();
+    }
+    markProvincesStale();
+    rebuildThreat();
+    return true;
 }
 
 void LogisticsSim::rebuildThreat() {
@@ -209,11 +231,9 @@ void LogisticsSim::rebuildThreat() {
     };
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         const Site& site = sites_[s];
-        if (site.skipped || site.gone || site.clearedInGame || site.people.empty() || sameId(site.native, "")) continue;
+        if (site.skipped || site.gone || site.cleared() || site.people.empty() || sameId(site.native, "")) continue;
         if (isFriendlyNative(site.native) || siteEmpty(s) || siteHeldByUs(s)) continue;
-        if (std::any_of(nativesGone_.begin(), nativesGone_.end(),
-                        [&](const std::string& n) { return sameId(n, site.native); }))
-            continue;
+        if (nativeGone(site.native)) continue;
         if (std::any_of(peaceful_.begin(), peaceful_.end(),
                         [&](const std::string& n) { return sameId(n, site.native); }))
             continue;
@@ -236,7 +256,7 @@ int LogisticsSim::placeDangerAt(Vec2 p) const {
     const auto& zones = threat_.zones();
     for (std::size_t s = 0; s < sites_.size() && level < 3; ++s) {
         const Site& site = sites_[s];
-        if (site.skipped || site.gone || site.clearedInGame || site.people.empty() || sameId(site.native, "")) continue;
+        if (site.skipped || site.gone || site.cleared() || site.people.empty() || sameId(site.native, "")) continue;
         // the cheap test first (the danger grid asks per cell): its people stand within 9000
         if (distance(site.pos, p) > 9000.0 + balance_.peopleReach + 1500.0) continue;
         if (isSiteDisguised(s)) continue;  // shows what it pretends until revealed
@@ -244,7 +264,7 @@ int LogisticsSim::placeDangerAt(Vec2 p) const {
         for (const Vec2& q : site.people) d = std::min(d, distance(q, p));
         if (d > balance_.peopleReach + 1500.0) continue;
         if (isFriendlyNative(site.native) || siteEmpty(s)) continue;
-        if (std::any_of(nativesGone_.begin(), nativesGone_.end(), [&](const std::string& n) { return sameId(n, site.native); })) continue;
+        if (nativeGone(site.native)) continue;
         if (std::any_of(peaceful_.begin(), peaceful_.end(), [&](const std::string& n) { return sameId(n, site.native); })) continue;
         if (factionHazardScale(*this, site.native) <= 0.0) continue;
         // ours now (a camp, post, held sector or settlement there): not theirs to make dangerous
@@ -322,11 +342,11 @@ bool LogisticsSim::siteEmpty(std::size_t s) const {
         if (cp.manned() && cp.node < graph_.nodeCount() &&
             distance(graph_.node(cp.node).pos, site.pos) <= balance_.postReach)
             return false;
-    if (site.clearedInGame) return true;
+    if (site.cleared()) return true;
     const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
     if (zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) return false;
     const auto& z = zones[static_cast<std::size_t>(zi)];
-    return !z.playerHeld && (z.vacant || z.activity <= 0.0);
+    return !z.playerHeld && (z.vacant || z.activity <= 0.0) && !friendHoldsZone(z);
 }
 
 // ---------------------------------------------------------------- influence

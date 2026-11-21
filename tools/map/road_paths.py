@@ -16,7 +16,13 @@ STEP = 2            # searched at half the texture's resolution
 MARGIN = 40         # around the straight line's box, in search pixels
 COST_ROAD, COST_LAND, COST_WATER = 1.0, 7.0, 14.0
 MAX_DETOUR = 2.4    # longer than this x the straight line: keep the straight line
-MAX_OFF_ROAD = 0.45  # more of the way off the roads than this: keep the straight line
+MAX_OFF_ROAD = 0.45  # more of the way off the roads than this: try the loose rule below
+# Seen 2026-11-21: 37 of 106 roads drawn as straight red lines across buildings and hills
+# (dirt tracks and lair spurs the map texture does not show). A way over land beats a
+# straight line: kept if not much longer and not across the water (a boat link stays a
+# straight line).
+MAX_DETOUR_LOOSE = 3.0
+MAX_WATER = 0.2
 EPS = 1.2           # line tolerance, texture pixels
 # the war map's world <-> texture transform (Workshop_CaravanMenu.as W2T)
 WORLD_W, NW_X, NW_Y = 253952.0, -135168.0, 106496.0
@@ -71,11 +77,16 @@ def main():
         line = math.hypot(tb[0] - ta[0], tb[1] - ta[1])
         if not path:
             straight += 1
+            print('straight: %s - %s (no way found)' % (a, b), file=sys.stderr)
             continue
         length = sum(math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]) for i in range(len(path) - 1)) * STEP
         off = sum(1 for x, y in path if not road_s[y, x]) / len(path)
-        if line > 1 and (length > MAX_DETOUR * line or off > MAX_OFF_ROAD):
+        water = sum(1 for x, y in path if wet_s[y, x] and not road_s[y, x]) / len(path)
+        strict = length <= MAX_DETOUR * line and off <= MAX_OFF_ROAD
+        loose = length <= MAX_DETOUR_LOOSE * line and water <= MAX_WATER
+        if line > 1 and not strict and not loose:
             straight += 1
+            print('straight: %s - %s (detour %.1f, off road %.0f%%, water %.0f%%)' % (a, b, length / line, off * 100, water * 100), file=sys.stderr)
             continue
         pts = [ta] + [((x + 0.5) * STEP, (y + 0.5) * STEP) for x, y in path[1:-1]] + [tb]
         pts = worldmap.simplify_open(pts, EPS)

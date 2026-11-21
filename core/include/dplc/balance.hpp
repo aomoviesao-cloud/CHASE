@@ -164,6 +164,9 @@ struct Balance {
     int autoCheckpointMinThreat = 2;
     double autoCheckpointReserve = 10.0;
     double autoCheckpointCooldownHours = 24.0;
+    // No nearby workbench could pay: tried again after this long (each try reads the
+    // workbenches' stores, seen 2026-11-21: up to 8 s a try, once a game hour).
+    double autoCheckpointRetryHours = 6.0;
     double autoCheckpointQuietDays = 7.0;
     // Chosen and automatic checkpoints go up by convoy from the paying settlement (it
     // can be ambushed), then take this long to build.

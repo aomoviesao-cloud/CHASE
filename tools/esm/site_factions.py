@@ -42,6 +42,9 @@ TURRET_OWNERS = ('dmnd', 'diamondcity', 'raider', 'gunner', 'minutem', 'settler'
 # votes weigh by fighting strength (as Doctrine::unitPower in the sim).
 # (Not the armies and towns: a Brotherhood squad of a Railroad quest would outvote the
 # Railroad's own HQ.)
+PEOPLE_RACES = {0x00013746, 0x000EAFB6}  # HumanRace, GhoulRace
+RESIDENT = 'resident'  # a named person of no faction: settlers where no other side is counted
+QUEST_ACTOR = re.compile(r'(MQ|Mq|RE|DN|MS|POI)[0-9A-Z_]')  # quest, random-encounter, dungeon actors
 POWER = {'raiders': 0.9, 'supermutants': 2.5, 'ghouls': 0.7, 'mirelurks': 1.5, 'deathclaws': 6.0,
          'critters': 0.5, 'machines': 1.2}
 # places where the head count is not the story (the owner's word, the lore)
@@ -59,7 +62,8 @@ OVERRIDES = {
     'uss_constitution_2_2': 'ironsides',
     'general_atomics_galleria': 'robots',     # the Galleria's shop robots, friendly unless the Director turns them
     'swan_s_pond': 'supermutants',            # Swan, the behemoth in the pond (not placed in the open)
-    'museum_of_witchcraft': 'deathclaws',     # the deathclaw (not placed: an encounter); the Gunners are its dead
+    'museum_of_witchcraft': 'deathclaws',
+    'crater_of_atom': 'cultists',             # the Children of Atom (their own records carry no faction we read)     # the deathclaw (not placed: an encounter); the Gunners are its dead
     # no source found and the count is a quest's few: left to nobody rather than guessed
     'weatherby_savings_loan': '',
     'fort_hagen_filling_station': '',
@@ -83,6 +87,7 @@ def body(p, size, flags):
 
 fac_edid = {}        # FACT fid -> EditorID
 npc = {}             # NPC_ fid -> (edid, [faction fids], template fid)
+npc_race = {}        # NPC_ fid -> RNAM race fid
 lvln = {}            # LVLN fid -> (edid, [entry fids])
 cell_loc = {}        # CELL fid -> XLCN location fid
 actors = []          # (base fid, cell fid, world, x, y)
@@ -112,6 +117,8 @@ def walk(start, end, world, cell):
                     facs.append(struct.unpack_from('<I', v)[0])
                 elif t == b'TPLT' and len(v) >= 4:
                     tpl = struct.unpack_from('<I', v)[0]
+                elif t == b'RNAM' and len(v) >= 4:
+                    npc_race[fid] = struct.unpack_from('<I', v)[0]
             npc[fid] = (edid, facs, tpl)
         elif typ == b'LVLN':
             edid, entries = '', []
@@ -189,6 +196,14 @@ def side_of(fid, depth=0):
         if not side:
             votes = collections.Counter(s for s in (side_of(e, depth + 1) for e in entries) if s)
             side = votes.most_common(1)[0][0] if votes else ''
+    # A named person of no faction who lives there (seen 2026-11-21: the Peabodys at
+    # Peabody House, Trudy and Patrick at Drumlin Diner counted for nobody, so a camp of
+    # ours took their homes): a resident, a settler where nobody else is counted (below).
+    # Only people (human or ghoul, not children), only by the placed actor's own record,
+    # never through a generic template; not a quest's or an encounter's actors, nor bodies.
+    if (not side and depth == 0 and fid in npc and not generic and npc_race.get(fid) in PEOPLE_RACES and
+            not QUEST_ACTOR.match(npc[fid][0]) and not any(w in own for w in ('corpse', 'cryo', 'dead'))):
+        side = RESIDENT
     memo[(fid, depth == 0)] = side
     return side
 
@@ -236,6 +251,10 @@ counts = collections.Counter()
 for k, (i, sid, x, y, loc) in enumerate(sites):
     heads_here = collections.Counter(by_loc.get(loc, []))
     heads_here.update(outvotes.get(k, {}))
+    # residents are settlers only where no other side is counted
+    residents = heads_here.pop(RESIDENT, 0)
+    if residents and not heads_here:
+        heads_here['settlers'] = residents
     votes = collections.Counter({s: n * POWER.get(s, 1.0) for s, n in heads_here.items()})
     native = OVERRIDES.get(sid, votes.most_common(1)[0][0] if votes else '')
     if sid in SHOW:
@@ -261,6 +280,8 @@ CREATURES = WILD | {'critters'}
 wild = set()
 outdoor = [(ax, ay, side) for cellpeople in grid.values() for ax, ay, side in cellpeople]
 for ax, ay, side in outdoor:
+    if side == RESIDENT:
+        side = 'settlers'  # a resident stands for the settlers of the place
     best, bd = None, FAR
     for k, (i, sid, x, y, loc) in enumerate(sites):
         # creatures are one "wild" on the map: the insects round Lake Quannapowitt are
@@ -284,7 +305,7 @@ for k, (i, sid, x, y, loc) in enumerate(sites):
     pts = sorted(people.get(k, ())) if native else []
     # "folk": how many they are, [outdoors, inside its Location] (a big gang holds more
     # land round it than a small one, seen 2026-11-15: the map was mostly nobody's)
-    inside = sum(1 for s in by_loc.get(loc, []) if s == native) if native else 0
+    inside = sum(1 for s in by_loc.get(loc, []) if s == native or (s == RESIDENT and native == 'settlers')) if native else 0
     folk = [heads.get(k, 0), inside] if native else [0, 0]
     if sid in SHOW:
         print(sid, 'people', len(pts), 'folk', folk, file=sys.stderr)

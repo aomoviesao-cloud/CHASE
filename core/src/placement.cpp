@@ -115,6 +115,7 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
         return roadA != roadB ? roadA : area(a) > area(b);
     });
     r.plan.pieces.resize(layout.size());
+    std::vector<Footprint> pieceFoot(layout.size());
     for (std::size_t i : order) {
         const SetPiece& p = layout[i];
         PieceShape shape = i < shapes.size() ? shapes[i] : PieceShape{};
@@ -145,7 +146,48 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
             r.moved += bestMove;
         else
             r.missing += 1.0 + area(i) / 20000.0;  // a missing tower weighs more than a sandbag
+        if (best.placed) pieceFoot[i] = planned.back();
         r.plan.pieces[i] = best;
+    }
+    // A panel of a fence or wall line whose neighbours in the line were all left out
+    // stands alone, guarding nothing (seen 2026-11-21 at Drumlin Diner: 4 of 16 pieces cut,
+    // lone fence panels left standing): it is left out too.
+    auto thin = [&](std::size_t i) {
+        if (i >= shapes.size()) return false;
+        const double lo = std::min(shapes[i].halfX, shapes[i].halfY), hi = std::max(shapes[i].halfX, shapes[i].halfY);
+        return hi >= 2.5 * lo && hi >= 48.0;
+    };
+    auto linked = [&](std::size_t i, std::size_t j) {
+        double turn = std::fmod(std::abs(layout[i].rot - layout[j].rot), 180.0);
+        if (std::min(turn, 180.0 - turn) > 5.0) return false;
+        const auto& si = shapes[i];
+        const auto& sj = shapes[j];
+        // the line runs along each panel's long axis, in layout space
+        const Vec2 axis = si.halfX >= si.halfY ? headingRight(layout[i].rot) : headingForward(layout[i].rot);
+        const Vec2 d{layout[j].x - layout[i].x, layout[j].y - layout[i].y};
+        const double len = std::sqrt(dot(d, d));
+        const double reach = std::max(si.halfX, si.halfY) + std::max(sj.halfX, sj.halfY) + 40.0;
+        return len > 1.0 && len <= reach && std::abs(dot(d, axis)) >= 0.8 * len;
+    };
+    std::vector<std::size_t> lone;
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        if (!r.plan.pieces[i].placed || !thin(i)) continue;
+        bool inLine = false, neighbour = false;
+        for (std::size_t j = 0; j < layout.size() && !neighbour; ++j) {
+            if (j == i || !thin(j) || !linked(i, j)) continue;
+            inLine = true;
+            neighbour = r.plan.pieces[j].placed;
+        }
+        if (inLine && !neighbour) lone.push_back(i);
+    }
+    for (std::size_t i : lone) {
+        r.plan.pieces[i].placed = false;
+        r.missing += 1.0 + area(i) / 20000.0;
+    }
+    if (!lone.empty()) {
+        planned.clear();  // the guards' spots may use their ground
+        for (std::size_t i = 0; i < layout.size(); ++i)
+            if (r.plan.pieces[i].placed) planned.push_back(pieceFoot[i]);
     }
     const PieceShape body{40.0, 40.0, 0.0, 0.0, 120.0};
     for (const Vec2& g : guardSpots) {

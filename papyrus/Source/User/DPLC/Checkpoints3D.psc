@@ -114,11 +114,67 @@ int Function SendBuildConvoy(DPLC:Controller ctl, string asSite, string asPayer,
     return id
 EndFunction
 
+; The settlements near each site pay together. Seen 2026-11-21: a try over 9 sites took
+; up to 8 s, each site reading the same workbenches' stores again: each workbench's count
+; of a component is read once per try (benches, parts, counts kept side by side).
+bool Function PayableCached(DPLC:Controller ctl, string asSite, string[] akBenches, int[] akParts, int[] akCounts) global
+    int tier = DPLC:Plugin.SiteTier(asSite)
+    int[] parts = DPLC:Plugin.TierComponents(tier)
+    int[] need = DPLC:Plugin.TierCounts(tier)
+    string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
+    if suppliers.Length == 0
+        return false
+    endif
+    int k = 0
+    while k < parts.Length
+        int total = 0
+        int s = 0
+        while s < suppliers.Length && total < need[k]
+            int at = -1
+            int c = 0
+            while c < akBenches.Length && at < 0
+                if akBenches[c] == suppliers[s] && akParts[c] == parts[k]
+                    at = c
+                endif
+                c += 1
+            endwhile
+            if at < 0
+                int have = 0
+                ObjectReference bench = DPLC:WorldData.NodeRef(ctl, suppliers[s])
+                Component part = CheckpointComponent(ctl, parts[k])
+                if bench && part
+                    have = bench.GetComponentCount(part)
+                endif
+                if akBenches.Length < 120
+                    akBenches.Add(suppliers[s])
+                    akParts.Add(parts[k])
+                    akCounts.Add(have)
+                endif
+                total += have
+            else
+                total += akCounts[at]
+            endif
+            s += 1
+        endwhile
+        if total < need[k]
+            return false
+        endif
+        k += 1
+    endwhile
+    return true
+EndFunction
+
 Function CheckAutoCheckpoint(DPLC:Controller ctl) global
     string[] sites = DPLC:Plugin.NextAutoCheckpoints()
+    string[] benches = new string[0]
+    int[] parts = new int[0]
+    int[] counts = new int[0]
     int i = 0
     while i < sites.Length
-        string payer = CheckpointPayer(ctl, sites[i])
+        string payer = ""
+        if PayableCached(ctl, sites[i], benches, parts, counts)
+            payer = CheckpointPayer(ctl, sites[i])  ; the first supplier, checked once more as it pays
+        endif
         if payer != ""
             int id = SendBuildConvoy(ctl, sites[i], payer, true)
             if id > 0

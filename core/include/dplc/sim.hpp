@@ -337,7 +337,9 @@ public:
     // The player reached the ambush; the 3D layer takes over the fight.
     bool playerEngaged(CaravanId id);
     // The 3D fight is over. survival = fraction of cargo that made it.
-    bool resolveByPlayer(CaravanId id, bool won, double survival);
+    // carrierLost: won, but its Brahmin fell: the convoy cannot go on, its cargo is left
+    // where it stood (road loot) and the escort goes home.
+    bool resolveByPlayer(CaravanId id, bool won, double survival, bool carrierLost = false);
     // The game layer reports how far the player is from a fresh SOS; the deadline
     // becomes now() + sosHoldHours. Returns the new hold, or nothing if the caravan
     // is not waiting for help.
@@ -619,6 +621,11 @@ public:
     int placeDangerAt(Vec2 p) const;
     // A sector whose own place the game says is cleared is empty (also hourly).
     void syncClearedSectors();
+    // The game layer looked where a cleared place's people stood outdoors (the player
+    // near): `alive` of its side standing there. Some alive: they are back (the game
+    // keeps the cleared flag while outdoor cells respawn); none: cleared again. True if
+    // that changed the place.
+    bool notePeopleSeen(std::size_t site, int alive);
     // A road as the War Map shows it: 0 ours (our influence, quiet), 1..3 dangerous
     // (by its Threat Index), -1 nothing to show. influence() first.
     int roadState(EdgeIndex e) const;
@@ -887,7 +894,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 25;  // 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 26;  // 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -978,6 +985,14 @@ private:
     void computeInfluence();
     void checkEncirclement();
     bool siteEmpty(std::size_t s) const;  // nobody holds it (cleared, or its sector empty)
+    // A quest faction at peace with us (friendly or neutral, not destroyed) still holds
+    // its sector's place, though the sector makes no war (seen 2026-11-21: Old North
+    // Church, the Railroad's, showed "nobody holds it").
+    bool friendHoldsZone(const InfluenceZone& z) const;
+    // A place's own people the game or the war has done away with: setNativeGone, or a
+    // quest faction destroyed (seen 2026-11-21: the Prydwen down, Brotherhood places
+    // still coloured).
+    bool nativeGone(const std::string& native) const;
     bool cutOff(int zone) const { return encircledDays(zone) > 0.0; }
     std::vector<std::int16_t> influence_;   // not saved
     std::vector<char> ourRoads_;            // per cell: one of our quiet roads crosses it (not saved)
@@ -1151,6 +1166,8 @@ private:
     // fog-of-war/disguised sites, raid cooldowns, rebuilt unified threat map.
     void saveV25(ByteWriter& w) const;
     bool loadV25(ByteReader& r);
+    void saveV26(ByteWriter& w) const;
+    bool loadV26(ByteReader& r);
     void resetV25();
     void stepV25(double dt);
     void rebuildThreat();

@@ -296,11 +296,16 @@ bool PlayerEngaged(std::monostate, std::int32_t a_id) {
     return rt.Loaded() && rt.Sim().playerEngaged(static_cast<CaravanId>(a_id));
 }
 
-bool ResolveByPlayer(std::monostate, std::int32_t a_id, bool a_won, float a_survival) {
+bool ResolveByPlayer(std::monostate, std::int32_t a_id, bool a_won, float a_survival, bool a_carrierLost) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return false;
-    const bool ok = rt.Sim().resolveByPlayer(static_cast<CaravanId>(a_id), a_won, a_survival);
+    const bool ok = rt.Sim().resolveByPlayer(static_cast<CaravanId>(a_id), a_won, a_survival, a_carrierLost);
+    Log("SOS convoy #" + std::to_string(a_id) + " resolved in 3D: " +
+        (a_won ? (a_carrierLost ? "attackers beaten, the Brahmin fell: cargo left on the road"
+                                : "attackers beaten, cargo kept " + std::to_string(static_cast<int>(a_survival * 100.0f)) + "%")
+               : "overrun") +
+        (ok ? "" : " (the convoy was no longer under attack)"));
     for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
     if (ok) InvalidateMapCaches();
     return ok;

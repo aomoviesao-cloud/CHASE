@@ -1746,6 +1746,95 @@ std::int32_t GroupAlive(std::monostate, std::vector<RE::Actor*> a_group) {
     return n;
 }
 
+// The game's faction of a place's people (as SettlementWar.FactionFormOf).
+RE::TESFaction* NativeFaction(const std::string& a_native) {
+    static const std::pair<const char*, RE::TESFormID> kForms[] = {
+        {"gunners", 0x00058303},    {"supermutants", 0x00058305}, {"ghouls", 0x00077C6C},
+        {"mirelurks", 0x0002689D},  {"deathclaws", 0x0001E722},   {"forged", 0x0013101D},
+        {"cultists", 0x0002FB84},   {"synths", 0x00083B31},       {"machines", 0x00058304},
+        {"triggermen", 0x00083AD0}, {"brotherhood", 0x0005DE41},  {"railroad", 0x000994F6},
+        {"institute", 0x0005E558},  {"critters", 0x00022B31},     {"raiders", 0x0001CBED}};
+    for (const auto& [name, id] : kForms)
+        if (_stricmp(name, a_native.c_str()) == 0) return RE::TESForm::GetFormByID<RE::TESFaction>(id);
+    return nullptr;
+}
+
+// Places the game calls cleared whose people stood outdoors near the player: are they
+// back? (Seen 2026-11-21: the game kept the Gwinnett Restaurant's Location cleared while
+// super mutants stood in front of it again.) Some of theirs alive where they stand: back;
+// none: cleared again. Only within lookRange of the player outdoors, so their cells are
+// loaded. Returns how many places changed. Runs on the main thread (bound false).
+std::int32_t LookAtClearedSites(std::monostate) {
+    constexpr float kLookRange = 3000.0f;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return 0;
+    const auto* cell = player->GetParentCell();
+    if (!cell || !cell->IsExterior() || !cell->worldSpace || cell->worldSpace->GetFormID() != 0x3C) return 0;
+    const auto& me = player->data.location;
+    struct Look {
+        std::size_t site;
+        std::string name, native;
+        std::vector<dplc::Vec2> people;
+    };
+    std::vector<Look> looks;
+    float reach = 1800.0f;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return 0;
+        const auto& sim = rt.Sim();
+        reach = static_cast<float>(sim.balance().peopleReach);
+        const auto& sites = sim.sites();
+        for (std::size_t s = 0; s < sites.size(); ++s) {
+            const auto& site = sites[s];
+            if (site.skipped || site.gone || !site.clearedInGame || site.people.empty() || site.native.empty() ||
+                sim.isFriendlyNative(site.native))
+                continue;
+            bool near = false;
+            for (const auto& q : site.people) {
+                const double dx = q.x - me.x, dy = q.y - me.y;
+                near |= dx * dx + dy * dy <= kLookRange * kLookRange;
+            }
+            if (near) looks.push_back({s, site.name, site.native, site.people});
+        }
+    }
+    if (looks.empty()) return 0;
+    std::vector<int> alive(looks.size(), 0);
+    for (std::size_t i = 0; i < looks.size(); ++i) {
+        auto* faction = NativeFaction(looks[i].native);
+        if (!faction) {
+            alive[i] = -1;  // a side the game has no faction for: leave it as it is
+            continue;
+        }
+        ForLoadedActors([&](RE::Actor* a) {
+            if (Gone(a) || Calmed(a) || !OfFaction(a, faction)) return;
+            for (const auto& q : looks[i].people) {
+                const float dx = a->data.location.x - static_cast<float>(q.x), dy = a->data.location.y - static_cast<float>(q.y);
+                if (dx * dx + dy * dy <= reach * reach) {
+                    ++alive[i];
+                    return;
+                }
+            }
+        });
+    }
+    std::int32_t changed = 0;
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    for (std::size_t i = 0; i < looks.size(); ++i) {
+        if (alive[i] < 0 || !rt.Sim().notePeopleSeen(looks[i].site, alive[i])) continue;
+        ++changed;
+        Log(alive[i] > 0 ? looks[i].name + ": cleared in the game, but " + std::to_string(alive[i]) + " of its " +
+                               looks[i].native + " stand outdoors again: theirs again"
+                         : looks[i].name + ": none of its " + looks[i].native + " left outdoors: cleared again");
+    }
+    if (changed > 0) {
+        for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+        InvalidateMapCaches();
+    }
+    return changed;
+}
+
 // [x, y, z, outdoors (1: in the Commonwealth worldspace)] of the player; runs on the main thread (bound false).
 std::vector<float> PlayerSpot(std::monostate) {
     auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1921,6 +2010,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(GroupDead);
     BIND_MAIN(GroupAlive);
     BIND_MAIN(PlayerSpot);
+    BIND_MAIN(LookAtClearedSites);
 #undef BIND_MAIN
 #undef BIND
 }

@@ -547,12 +547,32 @@ bool LogisticsSim::playerEngaged(CaravanId id) {
     return true;
 }
 
-bool LogisticsSim::resolveByPlayer(CaravanId id, bool won, double survival) {
+bool LogisticsSim::resolveByPlayer(CaravanId id, bool won, double survival, bool carrierLost) {
     Caravan* c = findCaravan(id);
     if (!c || (c->state != CaravanState::Relieved && c->state != CaravanState::UnderAttack))
         return false;
     c->state = CaravanState::Relieved;  // mark 3D resolution so resolveAmbush uses actual survival
     resolveAmbush(*c, won, std::clamp(survival, 0.0, 1.0), now_);
+    // Seen 2026-11-21: the player killed every attacker, the Brahmin fell in the fight and
+    // the convoy counted as raided. Its cargo now stays on the road for the player.
+    if (won && carrierLost && !c->march && !c->ammoRun &&
+        std::find(finished_.begin(), finished_.end(), c->id) == finished_.end()) {
+        if (!c->cargo.empty()) {
+            LootEntry entry;
+            entry.lair = kInvalidNode;  // where it stood
+            entry.pos = caravanPos(*c);
+            entry.cargo = c->cargo;
+            entry.created = now_;
+            entry.expires = now_ + balance_.lootExpiryDays * 24.0;
+            loot_.push_back(std::move(entry));
+            c->cargo = Cargo{};
+        }
+        returnTroops(c->escortTroops);
+        returnSynths(c->escortSynths);
+        finished_.push_back(c->id);
+        for (auto& e : events_)
+            if (e.type == EventType::AmbushRepelled && e.caravan == c->id) e.flag = true;  // left on the road
+    }
     removeFinished();
     return true;
 }
@@ -1106,8 +1126,8 @@ std::vector<std::string> LogisticsSim::nextAutoCheckpoints() {
         out.push_back(id);
     }
     if (!out.empty()) {
-        // Short retry wait (1h) so immediate repeat calls respect cooldown without wasting 24h if no payer affords it.
-        const double retryWait = std::min(1.0, std::max(0.0, balance_.autoCheckpointCooldownHours));
+        // A shorter wait (autoCheckpointRetryHours) if no payer affords it; a build starts the full cooldown.
+        const double retryWait = std::clamp(balance_.autoCheckpointRetryHours, 0.0, std::max(0.0, balance_.autoCheckpointCooldownHours));
         autoCheckpointTried_ = now_ - std::max(0.0, balance_.autoCheckpointCooldownHours - retryWait);
     }
     return out;
@@ -4164,6 +4184,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV23(w);
     saveV24(w);
     saveV25(w);
+    saveV26(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4598,6 +4619,8 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 23 && !loadV23(r)) return fail();
     if (version >= 24 && !loadV24(r)) return fail();
     if (version >= 25 && !loadV25(r)) return fail();
+    for (auto& s : sites_) s.peopleBack = false;
+    if (version >= 26 && !loadV26(r)) return fail();
     updateZoneActivity();  // vacant sectors carry no threat
     rebuildThreat();
 
@@ -4905,6 +4928,27 @@ bool LogisticsSim::loadV25(ByteReader& r) {
         }
     }
 
+    return true;
+}
+
+// v26: places the game calls cleared whose people were seen back outdoors (by id).
+void LogisticsSim::saveV26(ByteWriter& w) const {
+    std::uint32_t back = 0;
+    for (const auto& s : sites_) back += s.peopleBack ? 1u : 0u;
+    w.u32(back);
+    for (const auto& s : sites_)
+        if (s.peopleBack) w.str(s.id);
+}
+
+bool LogisticsSim::loadV26(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id;
+        if (!r.str(id, 256)) return false;
+        for (auto& s : sites_)
+            if (s.id == id) s.peopleBack = true;
+    }
     return true;
 }
 

@@ -832,12 +832,20 @@ void SetSitesCleared(std::monostate, std::int32_t a_start, std::vector<std::int3
     if (!rt.Loaded() || a_start < 0) return;
     auto& sites = rt.Sim().sites();
     bool changed = false;
+    std::string nowCleared, notCleared;  // logged: which places the game calls cleared
     for (std::size_t k = 0; k < a_cleared.size() && static_cast<std::size_t>(a_start) + k < sites.size(); ++k) {
         const bool c = a_cleared[k] != 0;
         auto& s = sites[static_cast<std::size_t>(a_start) + k];
-        changed |= s.clearedInGame != c;
+        if (s.clearedInGame == c) continue;
+        changed = true;
         s.clearedInGame = c;
+        if (!c) s.peopleBack = false;  // the game brought them back itself
+        if (s.skipped || s.native.empty()) continue;
+        std::string& list = c ? nowCleared : notCleared;
+        list += (list.empty() ? "" : ", ") + s.name + (c && s.peopleBack ? " (its people seen back)" : "");
     }
+    if (!nowCleared.empty()) Log("Places the game calls cleared: " + nowCleared);
+    if (!notCleared.empty()) Log("Places no longer cleared in the game: " + notCleared);
     if (changed) {
         rt.Sim().markProvincesStale();
         rt.Sim().syncClearedSectors();  // their sectors empty at once, not after a game hour

@@ -198,6 +198,8 @@
   "autoCheckpointMinThreat": 2,
   "autoCheckpointReserve": 10,
   "autoCheckpointCooldownHours": 24,
+  // No nearby workbench could pay: tried again after autoCheckpointRetryHours.
+  "autoCheckpointRetryHours": 6,
   "autoCheckpointQuietDays": 7,
   "checkpointBuildHours": 6,
   // 3D sets ("built", "building" per tier): Fallout4.esm base objects placed when

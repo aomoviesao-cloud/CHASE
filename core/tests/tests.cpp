@@ -1,4 +1,4 @@
-﻿#include <algorithm>
+#include <algorithm>
 #include <cstdio>
 #include <set>
 
@@ -1979,6 +1979,24 @@ TEST(player_can_take_over_a_fight) {
     c = sim.caravan(r.id);
     CHECK(c && c->state == CaravanState::EnRoute);
     CHECK(c->cargo.countOf(CargoCategory::Weapons) <= 10);
+
+    // Won, but the Brahmin fell: the convoy ends there and its cargo lies on the road
+    // (not a raid, nothing goes to a lair).
+    LogisticsSim two(g, b, 8);
+    two.threat().zones().push_back(raiderZone());
+    two.threat().rebuild();
+    auto r2 = two.dispatch(order("sanctuary", "depot", someCargo(100, 10)));
+    two.advance(2.0);
+    CHECK(two.playerEngaged(r2.id));
+    const auto raidedBefore = two.stats().raided;
+    two.drainEvents();
+    CHECK(two.resolveByPlayer(r2.id, true, 1.0, true));
+    CHECK(two.caravan(r2.id) == nullptr);
+    CHECK(two.stats().raided == raidedBefore);
+    bool leftOnRoad = false;
+    for (const auto& e : two.drainEvents()) leftOnRoad |= e.type == EventType::AmbushRepelled && e.flag;
+    CHECK(leftOnRoad);
+    CHECK(two.roadLootNear({20000, 0}, 1e9).has_value());
 }
 
 TEST(sleeping_equals_playing) {
@@ -2327,6 +2345,26 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     SetPlan walkway = planCheckpointSet(spot, 0, layout, shapes, {front}, guards, 300);
     CHECK(walkway.pieces[1].placed);
     CHECK(walkway.pieces[1].pos.x < 0 || walkway.pieces[1].pos.x + 30 <= 560 - 5 - 150 + 1e-6);
+
+    // A fence line of three panels: with both ends cut, the middle one would stand alone,
+    // so it is left out too; with one end cut, the other two still make a line.
+    {
+        RoadSpot straight;
+        straight.found = true;
+        straight.halfWidth = 300;
+        straight.slides = {0.0};
+        const std::vector<SetPiece> fence{{0x72A0C, 440, 0, 90, 0}, {0x72A0C, 440, -155, 90, 0}, {0x72A0C, 440, 155, 90, 0}};
+        const std::vector<PieceShape> panel(3, PieceShape{60, 15, 0, 0, 100});
+        const Footprint below{{440, -1076}, 2000, 1000, 0, 0, 150};  // low walls up to the middle panel
+        const Footprint above{{440, 1076}, 2000, 1000, 0, 0, 150};
+        SetPlan whole = planCheckpointSet(straight, 0, fence, panel, {}, {}, 300);
+        CHECK(whole.pieces[0].placed && whole.pieces[1].placed && whole.pieces[2].placed);
+        SetPlan oneEnd = planCheckpointSet(straight, 0, fence, panel, {below}, {}, 300);
+        CHECK(oneEnd.pieces[0].placed && oneEnd.pieces[2].placed);  // the cut end may move, the rest stand
+        SetPlan bothEnds = planCheckpointSet(straight, 0, fence, panel, {below, above}, {}, 300);
+        CHECK(!bothEnds.pieces[1].placed && !bothEnds.pieces[2].placed);
+        CHECK(!bothEnds.pieces[0].placed);  // no lone panel
+    }
 
     // A slot with variants: each site gets one of them, always the same one, and the
     // sites do not all look alike.
@@ -3978,6 +4016,107 @@ TEST(fighters_count_by_strength_and_gone_places_hold_nothing) {
     raiders.markProvincesStale();
     raiders.ensureProvinces();
     CHECK(raiders.placeDangerAt({10000, 0}) == 0);
+    // cleared in the game: nobody's, no danger; its people seen standing outdoors again
+    // (the game keeps the Location cleared while outdoor cells respawn): theirs again,
+    // and that is saved; seen gone again: cleared
+    raiders.sites() = {yard};
+    raiders.sites()[0].clearedInGame = true;
+    raiders.markProvincesStale();
+    raiders.ensureProvinces();
+    CHECK(raiders.placeDangerAt({10000, 0}) == 0);
+    CHECK(raiders.siteDisplayFaction(0).empty());
+    CHECK(!raiders.notePeopleSeen(0, 0));  // nothing new
+    CHECK(raiders.notePeopleSeen(0, 3));
+    CHECK(raiders.placeDangerAt({10000, 0}) == 2);
+    CHECK(raiders.siteDisplayFaction(0) == "raiders");
+    {
+        ByteWriter w;
+        raiders.save(w);
+        RoadGraph g3 = makeGraph();
+        LogisticsSim loaded(g3, b, 183);
+        loaded.threat().zones() = {raiderZone()};
+        loaded.sites() = {yard};
+        loaded.sites()[0].clearedInGame = true;
+        ByteReader r(w.data());
+        CHECK(loaded.load(r) && r.atEnd());
+        CHECK(loaded.sites()[0].peopleBack);
+        CHECK(loaded.placeDangerAt({10000, 0}) == 2);
+    }
+    CHECK(raiders.notePeopleSeen(0, 0));
+    CHECK(raiders.placeDangerAt({10000, 0}) == 0);
+    // a place the game no longer calls cleared needs no look
+    raiders.sites()[0].clearedInGame = false;
+    CHECK(!raiders.notePeopleSeen(0, 2));
+}
+
+// A quest faction at peace with us keeps its own place (its sector makes no war, yet the
+// place is not nobody's); a destroyed one holds nothing, its seat nor its people's places.
+TEST(friendly_faction_keeps_its_place_destroyed_one_holds_nothing) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 184);
+    InfluenceZone hq = raiderZone();
+    hq.id = "old_north";
+    hq.name = "Old North Church";
+    hq.faction = "railroad";
+    hq.home = true;
+    hq.location = "Fallout4.esm|0x1";
+    sim.threat().zones() = {hq};
+    sim.threat().rebuild();
+    Site church;
+    church.id = "old_north_church";
+    church.name = "Old North Church";
+    church.pos = {40000, 0};
+    church.location = "Fallout4.esm|0x1";
+    Site airport = church;
+    airport.id = "airport";
+    airport.name = "Airport";
+    airport.pos = {60000, 20000};
+    airport.location.clear();
+    airport.native = "brotherhood";
+    airport.people = {{60000, 20000}};
+    sim.sites() = {church, airport};
+    sim.setFactionStanding("railroad", FactionStanding::Friendly);
+    sim.setFactionStanding("brotherhood", FactionStanding::Friendly);
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    const auto churchCell = static_cast<std::size_t>(sim.provinceAt({40000, 0}));
+    const auto airportCell = static_cast<std::size_t>(sim.provinceAt({60000, 20000}));
+    CHECK(sim.threat().zones()[0].activity <= 0.0);  // no war with friends
+    CHECK(sim.provinces()[churchCell] == 1);         // yet the church is the Railroad's
+    CHECK(sim.provinceOwnerName(sim.provinces()[churchCell]) == "railroad");
+    CHECK(sim.provinces()[airportCell] == LogisticsSim::kNativeBase);
+    // only round the place, not its whole sector
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({40000, 9000}))] != 1);
+    // destroyed: the seat and the Brotherhood's places hold nothing
+    sim.setFactionStanding("railroad", FactionStanding::Destroyed);
+    sim.setFactionStanding("brotherhood", FactionStanding::Destroyed);
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[churchCell] != 1);
+    CHECK(sim.provinces()[airportCell] != LogisticsSim::kNativeBase);
+    CHECK(sim.siteDisplayFaction(1).empty());
+
+    // Settlers at home keep their grounds though a camp of ours stands next door (the camp
+    // keeps its own ground round it)
+    Site farm;
+    farm.id = "peabody";
+    farm.name = "Peabody House";
+    farm.pos = {20000, 20000};
+    farm.native = "settlers";
+    farm.people = {{20000, 20000}};
+    farm.folkOut = 2;
+    sim.sites() = {farm};
+    Foothold camp;
+    camp.id = "camp";
+    camp.pos = {22900, 20000};
+    camp.active = true;
+    sim.footholds() = {camp};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({20000, 20000}))] == LogisticsSim::kNativeBase);
+    CHECK(sim.provinces()[static_cast<std::size_t>(sim.provinceAt({22900, 20000}))] == 0);
 }
 
 // Only an army can ring us (raiders cannot); our men hold while the General is there,

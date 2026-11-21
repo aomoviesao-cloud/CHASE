@@ -61,6 +61,10 @@ EndFunction
 
 Function CheckVacantLairs(DPLC:Controller ctl) global
     CatchUpCleared(ctl)
+    ; The game keeps a place's Location cleared while its outdoor cells respawn (seen
+    ; 2026-11-21 at the Gwinnett Restaurant): look whether its people stand there again
+    ; (the DLL looks only with the player outdoors, and redraws the map if it changed).
+    DPLC:Plugin.LookAtClearedSites()
     string[] lairs = DPLC:Plugin.VacantLairs()
     int i = 0
     while i < lairs.Length

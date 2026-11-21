@@ -565,6 +565,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "checkpointCover", out.checkpointCover, report);
     readNumber(j, "autoCheckpointReserve", out.autoCheckpointReserve, report);
     readNumber(j, "autoCheckpointCooldownHours", out.autoCheckpointCooldownHours, report);
+    readNumber(j, "autoCheckpointRetryHours", out.autoCheckpointRetryHours, report);
     readNumber(j, "autoCheckpointQuietDays", out.autoCheckpointQuietDays, report, 0.01);
     for (auto [key, value] : {std::pair<const char*, int*>{"autoCheckpointMax", &out.autoCheckpointMax},
                               {"autoCheckpointMinThreat", &out.autoCheckpointMinThreat}})

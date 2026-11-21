@@ -19,6 +19,10 @@ Function ProcessEvents(DPLC:Controller ctl) global
         elseif type == ctl.EVENT_REPELLED
             if DPLC:Plugin.EventMarch(i)
                 Debug.Notification("Army #" + convoy + " beat off the attack and marches on.")
+            elseif DPLC:Plugin.EventFlag(i)
+                Debug.Notification("Convoy #" + convoy + " beat off the attack, but its Brahmin is dead. The cargo lies on the road.")
+                ReturnSettlers(ctl, convoy, false)
+                ctl.DropTransit(convoy)
             else
                 Debug.Notification("Convoy #" + convoy + " repelled the attack and is moving again.")
             endif
@@ -201,7 +205,10 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
     endif
 
     ; Engaged: decide the outcome from the living actors.
-    ; A convoy is lost with its Brahmin, an army when none of its men is left.
+    ; An army is lost when none of its men is left. A convoy whose Brahmin fell is not lost
+    ; while the fight goes on (seen 2026-11-21: the player killed every Gunner and the
+    ; convoy still counted as raided): beaten off, its cargo stays on the road; lost only
+    ; if the player leaves the attackers standing there.
     ; read once: each ctl.P... is a call into the Controller (seen 2026-11-20: ~300 ms a tick)
     Actor[] convoy = ctl.PSpawnedConvoy
     ActorBase brahmin = ctl.LvlBrahmin
@@ -214,13 +221,22 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
         endif
         k += 1
     endwhile
-    if !brahminAlive
+    if !brahminAlive && march
         DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, false, 0.0)
         return  ; the Raided event clears the SOS
     endif
 
     UpdateSOSMorale(ctl)
     int alive = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PSpawnedAttackers, ctl.PSOSMarker, ctl.PSOSBroken, ctl.FLEE_SOS)
+    if alive > 0 && !brahminAlive
+        float lx = ctl.PTickX - ctl.PSOSMarker.GetPositionX()
+        float ly = ctl.PTickY - ctl.PSOSMarker.GetPositionY()
+        if player.IsDead() || player.GetWorldSpace() != ctl.PSOSMarker.GetWorldSpace() || Math.Sqrt(lx * lx + ly * ly) > ctl.EngageDistance * 1.5
+            DPLC:Plugin.NoteDiagnostic("SOS #" + ctl.PActiveSOS + ": the Brahmin fell and the player left " + alive + " attackers there")
+            DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, false, 0.0)
+        endif
+        return
+    endif
     if alive == 0
         if ctl.PSOSBroken
             DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PSpawnedAttackers, ctl.PSOSMarker, ctl.PActiveSOSFaction)
@@ -242,7 +258,8 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
         if guards > 0
             survival = 0.7 + 0.3 * (guardsAlive as float / guards as float)
         endif
-        DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, true, survival)
+        DPLC:Plugin.NoteDiagnostic("SOS #" + ctl.PActiveSOS + ": attackers beaten, guards " + guardsAlive + " of " + guards + ", Brahmin alive " + brahminAlive)
+        DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, true, survival, !brahminAlive)
     endif
 EndFunction
 

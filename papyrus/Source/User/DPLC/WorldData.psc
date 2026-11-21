@@ -380,7 +380,10 @@ EndFunction
 
 Function UpdateFactions(DPLC:Controller ctl) global
     int bos = ctl.STANDING_ABSENT
-    if QuestDone(ctl, ctl.INST307_AIRSHIP_DOWN) || QuestDone(ctl, ctl.RR303_ROCKETS_RED_GLARE) || QuestDone(ctl, ctl.MINDESTBOS_WITH_OUR_POWERS_COMBINED)
+    ; Seen 2026-11-21: the Prydwen was down but its quest not yet completed, and the
+    ; Brotherhood's places stayed coloured. The wreck's enable marker is on once it fell.
+    ObjectReference wreck = Game.GetFormFromFile(0x00184716, "Fallout4.esm") as ObjectReference  ; PrydwenCrashEnableMarker
+    if (wreck && !wreck.IsDisabled()) || QuestDone(ctl, ctl.INST307_AIRSHIP_DOWN) || QuestDone(ctl, ctl.RR303_ROCKETS_RED_GLARE) || QuestDone(ctl, ctl.MINDESTBOS_WITH_OUR_POWERS_COMBINED)
         bos = ctl.STANDING_DESTROYED
     elseif QuestStarted(ctl, ctl.BOS201_SHADOW_OF_STEEL)
         bos = Standing(ctl, ctl.BOS_FACTION)
