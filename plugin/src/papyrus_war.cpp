@@ -130,6 +130,16 @@ void SetFieldCommander(std::monostate, std::int32_t a_commander) {
         rt.Sim().setFieldCommander(static_cast<FieldCommander>(a_commander));
 }
 
+// The field commander went down beside the player in a 3D battle (bleeding out).
+bool WoundCommander(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().woundCommander()) return false;
+    Log("Field commander down in a 3D battle: out for a few days");
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    return true;
+}
+
 bool CommanderWounded(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1866,6 +1876,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SetPlayerPresent);
     BIND(SetFieldCommander);
     BIND(CommanderWounded);
+    BIND(WoundCommander);
     BIND(SetOwnedSettlements);
     BIND(BattleReport);
     BIND(NearestZone);

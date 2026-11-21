@@ -463,6 +463,49 @@ int Property WINDOW_TABS = 7 AutoReadOnly
 int Property REPORT_LINES = 14 AutoReadOnly  ; lines of a report on one page
 int ReportKind = 0
 int ReportPage = 0
+; The field commander in person in a 3D battle (Commander3D, 2026-11-21): Preston Garvey's
+; and Ronnie Shaw's own references in Fallout4.esm.
+int Property PRESTON_REF = 0x0001A4D7 AutoReadOnly
+int Property RONNIE_REF = 0x00055EC9 AutoReadOnly
+int Property CURRENT_COMPANION_FACTION = 0x00023C01 AutoReadOnly
+float Property CMD_JOIN_DIST = 2200.0 AutoReadOnly   ; set down this far behind our men
+float Property CMD_HOME_UNSEEN = 4000.0 AutoReadOnly ; sent home once this far from the player
+Actor CmdActor             ; who came (None: nobody)
+ObjectReference CmdHome    ; where they stood before (a marker placed there)
+int CmdBattle = 0          ; the battle they came to
+bool CmdDown = false       ; went down in it (already counted as wounded)
+Actor Property PCmdActor
+    Actor Function Get()
+        return CmdActor
+    EndFunction
+    Function Set(Actor v)
+        CmdActor = v
+    EndFunction
+EndProperty
+ObjectReference Property PCmdHome
+    ObjectReference Function Get()
+        return CmdHome
+    EndFunction
+    Function Set(ObjectReference v)
+        CmdHome = v
+    EndFunction
+EndProperty
+int Property PCmdBattle
+    int Function Get()
+        return CmdBattle
+    EndFunction
+    Function Set(int v)
+        CmdBattle = v
+    EndFunction
+EndProperty
+bool Property PCmdDown
+    bool Function Get()
+        return CmdDown
+    EndFunction
+    Function Set(bool v)
+        CmdDown = v
+    EndFunction
+EndProperty
 int PostsPick = 0      ; the Posts tab shows: 0 the site picked to build at, 1 our post picked
 int HoloPageNow = -1   ; the holotape item that opened the window (message boxes if it fails)
 int HoloItemNow = 0
@@ -2535,6 +2578,9 @@ Event OnTimer(int aiTimerID)
     DPLC:SettlementWar.CheckRaidWipeOut(self)
     DPLC:Plugin.PerfMark("LyingLow")
     DPLC:Battle3D.CheckBattle3D(self)
+    if CmdActor  ; Preston or Ronnie came to the fight (Commander3D)
+        DPLC:Commander3D.Watch(self)
+    endif
     DPLC:Plugin.PerfMark("Battle3D")
     DPLC:DistantFX.CheckDistantBattle(self)
     DPLC:Plugin.PerfMark("DistantBattle")

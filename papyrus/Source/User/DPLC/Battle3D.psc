@@ -536,6 +536,7 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
         StartFighting(ctl, ctl.PEnemy3D, ctl.POur3D)
     endif
     Debug.Notification("Battle #" + aiBattle + ": " + PlanOpening(ctl, ctl.PBattle3DPlan, ctl.PBattle3DReady, flankSide))
+    DPLC:Commander3D.BringIn(ctl, aiBattle)  ; the field commander in person, when it is safe
 EndFunction
 
 string Function PlanOpening(DPLC:Controller ctl, int aiPlan, bool abReady, float afFlankSide) global

@@ -1302,6 +1302,12 @@ TEST(field_commanders_get_wounded_never_killed) {
     CHECK(sim.fieldCommander() == FieldCommander::Preston);  // still in command later
     sim.advance(b.commanderWoundDays * 24.0);
     CHECK(!sim.commanderWounded());
+    // down fighting beside the player in 3D: out for the same days, once
+    CHECK(sim.woundCommander());
+    CHECK(sim.commanderWounded());
+    CHECK(!sim.woundCommander());
+    sim.advance(b.commanderWoundDays * 24.0 + 0.5);
+    CHECK(!sim.commanderWounded());
 }
 
 TEST(busy_roads_get_ambushed_more) {

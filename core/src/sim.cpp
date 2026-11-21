@@ -3734,6 +3734,16 @@ void LogisticsSim::finishBattle(Battle& b) {
     emitBattle(EventType::BattleEnded, b);
 }
 
+bool LogisticsSim::woundCommander() {
+    if (commander_ == FieldCommander::None || commanderWounded()) return false;
+    commanderWoundedUntil_ = now_ + balance_.commanderWoundDays * 24.0;  // hurt, never killed
+    SimEvent e;
+    e.type = EventType::CommanderWounded;
+    e.time = now_;
+    emit(std::move(e));
+    return true;
+}
+
 void LogisticsSim::stepBattles() {
     for (std::size_t i = 0; i < battles_.size(); ++i) {
         while (battles_[i].outcome == BattleOutcome::Ongoing && battles_[i].nextRound <= now_ + kEps) {

@@ -118,6 +118,7 @@ bool Function OrderRetreat(int aiBattle) global native
 bool Function SetPlayerPresent(int aiBattle, bool abPresent) global native
 Function SetFieldCommander(int aiCommander) global native  ; 0 none, 1 Preston, 2 Ronnie
 bool Function CommanderWounded() global native
+bool Function WoundCommander() global native  ; down fighting beside the player in 3D: out for a few days
 Function SetOwnedSettlements(string[] asNodes) global native
 string Function PlanName(int aiPlan) global native
 string Function BattleReport() global native

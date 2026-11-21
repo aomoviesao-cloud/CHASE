@@ -806,6 +806,9 @@ public:
     void setFieldCommander(FieldCommander c) { commander_ = c; }
     FieldCommander fieldCommander() const { return commander_; }
     bool commanderWounded() const { return commanderWoundedUntil_ > now_; }
+    // The field commander went down fighting beside the player in 3D: out for
+    // Balance::commanderWoundDays, never killed. False if none leads or already out.
+    bool woundCommander();
 
     // Supply: 1 near home (owned settlements, checkpoints, settlements a convoy
     // reached lately), Balance::outOfSupply beyond.
