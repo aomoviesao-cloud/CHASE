@@ -2673,9 +2673,10 @@ Event OnTimer(int aiTimerID)
     TicksToRecruit -= 1
     if TicksToRecruit <= 0 || (gameTime - LastTickGameTime) * 24.0 > 0.5
         DPLC:WorldData.UpdateRecruitment(self)
+        DPLC:Plugin.PerfMark("minute")  ; recruiting (timed apart: ~800 ms once a minute, 2026-11-21)
         DPLC:SettlementWar.CheckVacantLairs(self)
         TicksToRecruit = RECRUIT_EVERY_TICKS
-        DPLC:Plugin.PerfMark("minute")
+        DPLC:Plugin.PerfMark("minuteLairs")
     endif
     LastTickGameTime = gameTime
     DPLC:Plugin.Advance(gameTime)

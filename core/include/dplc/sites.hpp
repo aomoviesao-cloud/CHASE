@@ -65,6 +65,7 @@ struct Site {
     bool gone = false;             // runtime: its map marker is off in the game (the ship moved on), not saved
     std::string location;         // "Fallout4.esm|0xID" LCTN, optional
     std::string skipWith;           // left out while this plugin is loaded (as zones)
+    std::string needs;              // only while this plugin is loaded (a DLC's place)
     std::vector<SitePiece> pieces;  // curated layout; empty = laid out by the game layer
     // runtime (saved v20)
     bool skipped = false;

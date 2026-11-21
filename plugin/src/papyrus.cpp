@@ -449,8 +449,10 @@ std::vector<std::string> ModGates(const LogisticsSim& sim) {
     std::vector<std::string> out;
     for (const auto& z : sim.threat().zones())
         if (!z.skipWith.empty() && std::find(out.begin(), out.end(), z.skipWith) == out.end()) out.push_back(z.skipWith);
-    for (const auto& s : sim.sites())
+    for (const auto& s : sim.sites()) {
         if (!s.skipWith.empty() && std::find(out.begin(), out.end(), s.skipWith) == out.end()) out.push_back(s.skipWith);
+        if (!s.needs.empty() && std::find(out.begin(), out.end(), s.needs) == out.end()) out.push_back(s.needs);
+    }
     return out;
 }
 

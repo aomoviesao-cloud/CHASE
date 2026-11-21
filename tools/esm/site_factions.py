@@ -63,6 +63,7 @@ OVERRIDES = {
     'general_atomics_galleria': 'robots',     # the Galleria's shop robots, friendly unless the Director turns them
     'swan_s_pond': 'supermutants',            # Swan, the behemoth in the pond (not placed in the open)
     'museum_of_witchcraft': 'deathclaws',
+    'rocky_cave': 'virgil',                 # Virgil's lab inside (a friend; the deathclaw outside is a passer-by)
     'crater_of_atom': 'craterofatom',         # the Children of Atom at the Crater: at peace with the player (Kingsport's are not)     # the deathclaw (not placed: an encounter); the Gunners are its dead
     # no source found and the count is a quest's few: left to nobody rather than guessed
     'weatherby_savings_loan': '',

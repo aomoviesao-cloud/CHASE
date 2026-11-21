@@ -4292,6 +4292,24 @@ TEST(friendly_town_holds_its_location_cells) {
     CHECK(sim.provinces()[road] == 1);   // beyond its grounds: still the Gunners'
 }
 
+// A DLC's place (sites.json "needs": the Nuka-World Transit Center) is there only while
+// that plugin is loaded.
+TEST(dlc_place_only_with_its_plugin) {
+    ConfigReport rep;
+    std::vector<Site> sites;
+    CHECK(loadSites(R"({"sites": [{"id": "nw", "name": "Nuka-World Transit Center", "pos": [-111604, 20805],
+        "needs": "DLCNukaWorld.esm"}, {"id": "plain", "name": "Plain", "pos": [0, 0]}]})", sites, rep));
+    CHECK(sites.size() == 2 && sites[0].skipped && !sites[1].skipped);
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b, 188);
+    sim.sites() = sites;
+    sim.setModPresent("DLCNukaWorld.esm", true);
+    CHECK(!sim.sites()[0].skipped && !sim.sites()[1].skipped);
+    sim.setModPresent("DLCNukaWorld.esm", false);
+    CHECK(sim.sites()[0].skipped);
+}
+
 // An army with a place of its own holds that place and where its people stand, as anyone
 // does; the rest of its sector is a claim (the pale wash), not its ground. With no place
 // (a field camp) it still holds its sector.

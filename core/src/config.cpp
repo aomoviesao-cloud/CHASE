@@ -337,6 +337,10 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
             }
         if (s.contains("location") && s["location"].is_string()) site.location = s["location"].get<std::string>();
         if (s.contains("skipWith") && s["skipWith"].is_string()) site.skipWith = s["skipWith"].get<std::string>();
+        if (s.contains("needs") && s["needs"].is_string()) {
+            site.needs = s["needs"].get<std::string>();
+            site.skipped = !site.needs.empty();  // until the game says that plugin is loaded
+        }
         if (s.contains("pieces") && s["pieces"].is_array())
             for (const auto& p : s["pieces"]) {
                 // [form "0x...", x, y, rot]

@@ -38,7 +38,7 @@ const char* firstStageWords(SiteRole r) {
 
 std::string niceFaction(const std::string& f) {
     static const std::pair<const char*, const char*> kNames[] = {
-        {"supermutants", "Super mutants"},  {"cultists", "The Children of Atom"}, {"craterofatom", "The Children of Atom"},
+        {"supermutants", "Super mutants"},  {"cultists", "The Children of Atom"}, {"craterofatom", "The Children of Atom"}, {"virgil", "Virgil"},
         {"forged", "The Forged"},           {"brotherhood", "The Brotherhood"},
         {"railroad", "The Railroad"},       {"institute", "The Institute"},
         {"diamondcity", "Diamond City"},    {"bunkerhill", "Bunker Hill"},
@@ -574,11 +574,16 @@ std::vector<std::string> LogisticsSim::sitesNear(Vec2 p, double radius) const {
 
 void LogisticsSim::setSiteModPresent(const std::string& gate, bool present) {
     bool changed = false;
-    for (auto& s : sites_)
+    for (auto& s : sites_) {
         if (!s.skipWith.empty() && sameId(s.skipWith, gate) && s.skipped != present) {
             s.skipped = present;
             changed = true;
         }
+        if (!s.needs.empty() && sameId(s.needs, gate) && s.skipped == present) {  // a DLC's place
+            s.skipped = !present;
+            changed = true;
+        }
+    }
     if (changed) rebuildThreat();
 }
 
