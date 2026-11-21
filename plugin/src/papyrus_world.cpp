@@ -209,8 +209,15 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
                 planZ = seg.zMax;
             }
         }
+    } else if (const auto* grid = a_rt.Ground().nodeGrid(node.id); grid && grid->hasPad) {
+        // No road piece near: the flat, dry, clear pad found in Fallout4.esm (seen
+        // 2026-11-21 at Neponset Park: the map marker floats 400 up, the set was built on
+        // a roof and in the air).
+        spot = {true, grid->pad, grid->padHeading, layoutHalfWidth};
+        planZ = grid->padZ;
     } else {
         spot = {true, node.pos, hint, layoutHalfWidth};
+        if (const auto ground = a_rt.Ground().at(node.pos, node.z)) planZ = *ground;
     }
 
     // Whatever covers the spot itself is ground the road runs on (a bridge deck, a lot).
@@ -272,7 +279,13 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
                           std::to_string(static_cast<int>(planZ)) + " heading " +
                           std::to_string(static_cast<int>(spot.heading)) + " half width " +
                           std::to_string(static_cast<int>(spot.halfWidth))
-                    : std::string("NO road piece within 1500, node used")) +
+                    : "no road piece within 1500, " +
+                          std::string(a_rt.Ground().nodeGrid(node.id) && a_rt.Ground().nodeGrid(node.id)->hasPad
+                                          ? "pad"
+                                          : "node") +
+                          " at " + std::to_string(static_cast<int>(spot.pos.x)) + ", " +
+                          std::to_string(static_cast<int>(spot.pos.y)) + " z " + std::to_string(static_cast<int>(planZ)) +
+                          " (marker z " + std::to_string(static_cast<int>(node.z)) + ")") +
             "; " + (res.plan.mirrored ? "left" : "right") + " side, " + std::to_string(left) + " pieces left out");
     }
     return res;
@@ -648,11 +661,23 @@ std::int32_t CheckpointSoldier(std::monostate, RE::BSFixedString a_faction) {
 }
 
 // Main thread (bound non-threadsafe): walks loaded cells and refs.
+// The last plan, for PlanCheckpointSetForms right after (the plan scans every reference
+// within 3000 and was made twice per set: half of a 6 s tick, seen 2026-11-21).
+struct CachedPlan {
+    std::string node;
+    std::int32_t tier = -1;
+    bool building = false;
+    PlannedCheckpointResult res;
+};
+std::optional<CachedPlan> g_lastPlan;
+
 std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, std::int32_t a_tier, bool a_building) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     const auto res = PlanCheckpointSetImpl(rt, a_node.c_str(), a_tier, a_building, true);
+    g_lastPlan.reset();
     if (!res) return {};
+    g_lastPlan = CachedPlan{a_node.c_str(), a_tier, a_building, *res};
 
     const std::size_t pieceCount = std::min(res->plan.pieces.size(), res->forms.size());
     std::vector<float> out{static_cast<float>(res->x),
@@ -675,12 +700,32 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
     return out;
 }
 
+// The real ground at x, y in the Commonwealth (ground.json: dropped from just above z), or
+// -1000000 when not known: off the data's grids, or under water (there the navmesh
+// decides, as before). The caller checks it is outdoors in the Commonwealth. Reads only
+// the data (no game objects): bound thread-safe, no wait for a frame.
+float GroundAt(std::monostate, float a_x, float a_y, float a_z) {
+    constexpr float kUnknown = -1000000.0f;
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& ground = rt.Ground();
+    const Vec2 p{static_cast<double>(a_x), static_cast<double>(a_y)};
+    const auto g = ground.at(p, static_cast<double>(a_z));
+    if (!g) return kUnknown;
+    if (const auto water = ground.waterAt(p); water && *g < *water + 10.0) return kUnknown;
+    return static_cast<float>(*g);
+}
+
 // Main thread (bound non-threadsafe): returns lossless 32-bit FormIDs matching PlanCheckpointSet.
 std::vector<std::int32_t> PlanCheckpointSetForms(std::monostate, RE::BSFixedString a_node, std::int32_t a_tier,
                                                  bool a_building) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    const auto res = PlanCheckpointSetImpl(rt, a_node.c_str(), a_tier, a_building, false);
+    std::optional<PlannedCheckpointResult> res;
+    if (g_lastPlan && g_lastPlan->node == a_node.c_str() && g_lastPlan->tier == a_tier && g_lastPlan->building == a_building)
+        res = g_lastPlan->res;  // the plan just made
+    else
+        res = PlanCheckpointSetImpl(rt, a_node.c_str(), a_tier, a_building, false);
     if (!res) return {};
     const std::size_t pieceCount = std::min(res->plan.pieces.size(), res->forms.size());
     std::vector<std::int32_t> out;
@@ -1282,6 +1327,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(CheckpointSoldier);
     BIND_MAIN(PlanCheckpointSet);
     BIND_MAIN(PlanCheckpointSetForms);
+    BIND_TASK(GroundAt);
     BIND_TASK(BuildRefusal);
     BIND_MAIN(DispatchBuild);
     BIND_TASK(CheckpointSites);

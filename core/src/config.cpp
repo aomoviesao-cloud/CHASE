@@ -541,6 +541,57 @@ bool loadSiteRefs(const std::string& text, std::unordered_map<std::string, SiteR
     return true;
 }
 
+bool loadGround(const std::string& text, GroundMap& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "ground.json")) return false;
+    if (!j.is_object() || !j.contains("grids") || !j["grids"].is_array()) {
+        report.errors.push_back("ground.json: expected an object with grids");
+        return false;
+    }
+    out = GroundMap{};
+    if (j.contains("step") && j["step"].is_number()) out.step = std::max(1.0, j["step"].get<double>());
+    if (j.contains("n") && j["n"].is_number_integer()) out.n = std::clamp(j["n"].get<int>(), 2, 1000);
+    if (j.contains("stepUp") && j["stepUp"].is_number()) out.stepUp = j["stepUp"].get<double>();
+    const std::size_t cells = static_cast<std::size_t>(out.n) * static_cast<std::size_t>(out.n);
+    for (const auto& g : j["grids"]) {
+        if (!g.is_object() || !g.contains("id") || !g.contains("h") || !g["h"].is_array() || g["h"].size() != cells) {
+            report.warnings.push_back("ground.json: a bad grid skipped");
+            continue;
+        }
+        GroundGrid grid;
+        grid.id = g["id"].get<std::string>();
+        grid.node = g.value("node", 0) != 0;
+        grid.x0 = g.value("x0", 0.0);
+        grid.y0 = g.value("y0", 0.0);
+        grid.water = g.value("water", 0.0);
+        grid.h.reserve(cells);
+        for (const auto& v : g["h"]) grid.h.push_back(v.is_number() ? v.get<float>() : 0.0f);
+        if (g.contains("pad") && g["pad"].is_array() && g["pad"].size() == 4) {
+            const auto& p = g["pad"];
+            grid.hasPad = true;
+            grid.pad = {p[0].get<double>(), p[1].get<double>()};
+            grid.padZ = p[2].get<double>();
+            grid.padHeading = p[3].get<double>();
+        }
+        out.grids.push_back(std::move(grid));
+    }
+    if (j.contains("floors") && j["floors"].is_array()) {
+        out.floors.reserve(j["floors"].size());
+        for (const auto& f : j["floors"]) {
+            if (!f.is_array() || f.size() != 6) continue;
+            GroundFloor floor;
+            floor.shape.center = {f[0].get<double>(), f[1].get<double>()};
+            floor.shape.halfX = f[2].get<double>();
+            floor.shape.halfY = f[3].get<double>();
+            floor.shape.heading = f[4].get<double>();
+            floor.shape.zMax = f[5].get<double>();
+            floor.shape.zMin = floor.shape.zMax;
+            out.floors.push_back(floor);
+        }
+    }
+    return true;
+}
+
 bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "balance.json")) return false;

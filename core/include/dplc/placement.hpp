@@ -3,6 +3,8 @@
 // the node) and clear of what is already there (buildings, trees, other mods'
 // objects). Pure geometry; the plugin feeds it the references near the site.
 
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "dplc/balance.hpp"
@@ -38,6 +40,41 @@ struct RoadSegment {
 struct SiteRefs {
     std::vector<RoadSegment> roads;
     std::vector<Footprint> obstacles;
+};
+
+// The real ground round the road nodes and places (ground.json, tools/esm/pads.py): the
+// landscape on a grid, the floors laid on it (road pieces, slabs, yards), and for a node
+// a pad, a flat dry clear spot for a post when no road piece is near. Map markers often
+// float above the ground, so their height is no ground to build on.
+struct GroundGrid {
+    std::string id;
+    bool node = false;          // a road node's (a place may share its id)
+    double x0 = 0.0, y0 = 0.0;  // first point
+    double water = 0.0;
+    std::vector<float> h;       // n x n landscape heights, rows along +y
+    bool hasPad = false;
+    Vec2 pad;
+    double padZ = 0.0, padHeading = 0.0;
+};
+
+struct GroundFloor {
+    Footprint shape;  // zMax = its top
+};
+
+struct GroundMap {
+    double step = 128.0;
+    int n = 25;
+    double stepUp = 150.0;
+    std::vector<GroundGrid> grids;
+    std::vector<GroundFloor> floors;
+    // The ground at p as something dropped from just above z would find it: the highest
+    // surface (landscape or floor) no more than stepUp over z; none below: the lowest.
+    // Empty when p is on no grid.
+    std::optional<double> at(Vec2 p, double z) const;
+    std::optional<double> landAt(Vec2 p) const;
+    std::optional<double> waterAt(Vec2 p) const;  // the water level there (the nearest grid's)
+    const GroundGrid* nodeGrid(const std::string& id) const;
+    bool empty() const { return grids.empty(); }
 };
 
 struct RoadSpot {

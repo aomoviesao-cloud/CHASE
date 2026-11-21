@@ -877,7 +877,7 @@ Function SpawnLiberators(DPLC:Controller ctl, string asNode) global
         Actor man = player.PlaceActorAtMe(soldier)
         if man
             man.MoveTo(player, Utility.RandomFloat(-500.0, 500.0), Utility.RandomFloat(-500.0, 500.0), 0.0)
-            man.MoveToNearestNavmeshLocation()
+            DPLC:Ground.Settle(man)
             ctl.POccupyAllies.Add(man)
         endif
         k += 1
@@ -1309,7 +1309,7 @@ Function RaiseBarricade(DPLC:Controller ctl, ObjectReference akBench, string asE
     endif
     float side = DPLC:MoraleAndCrowd.SideOfHome(ctl, akBench, asEnemy)
     ctl.PBarricadeAnchor.SetPosition(akBench.GetPositionX() + 500.0 * Math.Sin(side), akBench.GetPositionY() + 500.0 * Math.Cos(side), akBench.GetPositionZ())
-    ctl.PBarricadeAnchor.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PBarricadeAnchor)
     ctl.PBarricadeAnchor.SetAngle(0.0, 0.0, side)
     ctl.PBarricadePieces = new ObjectReference[0]
     ctl.PSettlersCharged = false
@@ -1339,7 +1339,7 @@ Function RaiseBarricade(DPLC:Controller ctl, ObjectReference akBench, string asE
                     back = -220.0  ; the row behind, on our side
                 endif
                 piece.MoveTo(ctl.PBarricadeAnchor, across * Math.Cos(side) + back * Math.Sin(side), -across * Math.Sin(side) + back * Math.Cos(side), 0.0)
-                piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
+                DPLC:Ground.Settle(piece, false)  ; on the ground, never on water
                 piece.SetAngle(0.0, 0.0, side)
                 ctl.PBarricadePieces.Add(piece)
             endif

@@ -130,7 +130,7 @@ Function NewRoom(DPLC:Controller ctl, Cell akRoom, Actor akPlayer) global
             Actor a = host.PlaceActorAtMe(base)
             if a
                 a.MoveTo(host, Utility.RandomFloat(-150.0, 150.0), Utility.RandomFloat(-150.0, 150.0), 0.0)
-                a.MoveToNearestNavmeshLocation()
+                DPLC:Ground.Settle(a)
                 ctl.PInsideExtras.Add(a)
             endif
             e += 1
@@ -151,7 +151,7 @@ Function BehindPlayer(DPLC:Controller ctl, Actor[] akMen, Actor akPlayer) global
             float angle = back + Utility.RandomFloat(-35.0, 35.0)
             float dist = Utility.RandomFloat(120.0, 260.0)
             man.MoveTo(akPlayer, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-            man.MoveToNearestNavmeshLocation()
+            DPLC:Ground.Settle(man)
         endif
         k += 1
     endwhile

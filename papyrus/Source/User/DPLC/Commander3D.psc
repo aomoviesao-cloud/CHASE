@@ -32,7 +32,7 @@ Function BringIn(DPLC:Controller ctl, int aiBattle) global
         ctl.PCmdHome = a.PlaceAtMe(ctl.XMarkerHeading, 1, true)
         float side = ctl.PBattle3DOurSide
         a.MoveTo(marker, ctl.CMD_JOIN_DIST * Math.Sin(side), ctl.CMD_JOIN_DIST * Math.Cos(side), 0.0)
-        a.MoveToNearestNavmeshLocation()
+        DPLC:Ground.Settle(a)
     endif
     ctl.PCmdActor = a
     ctl.PCmdBattle = aiBattle

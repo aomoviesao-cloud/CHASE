@@ -39,7 +39,7 @@ Function ShowMarchers(DPLC:Controller ctl, int aiMarch, float[] afAt) global
         return
     endif
     ctl.PDistantCursor.SetPosition(afAt[0], afAt[1], afAt[2])
-    ctl.PDistantCursor.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PDistantCursor)
     int men = Math.Ceiling(DPLC:Plugin.ConvoyTroops(aiMarch))
     if men > ctl.MARCH_MAX
         men = ctl.MARCH_MAX
@@ -68,7 +68,7 @@ Function MarchOn(DPLC:Controller ctl, float[] afAt) global
     ctl.PMarchGoalX = afAt[3]
     ctl.PMarchGoalY = afAt[4]
     ctl.PMarchGoal.SetPosition(ctl.PMarchGoalX, ctl.PMarchGoalY, afAt[2])
-    ctl.PMarchGoal.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PMarchGoal)
     Var[] args = new Var[2]
     args[0] = ctl.PMarchGoal
     args[1] = 1.0
@@ -129,7 +129,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     ctl.PHeldX = at[0]
     ctl.PHeldY = at[1]
     anchor.SetPosition(at[0], at[1], at[2])
-    anchor.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(anchor)
     ctl.PHeldShown = aiZone
     ObjectReference[] camp = new ObjectReference[0]
     ctl.PHeldCamp = camp  ; the same array: added to below
@@ -157,7 +157,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
         Actor man = anchor.PlaceActorAtMe(soldier)
         if man
             man.MoveTo(anchor, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
-            man.MoveToNearestNavmeshLocation()
+            DPLC:Ground.Settle(man)
             heldMen.Add(man)
         endif
         m += 1
@@ -184,7 +184,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
                 float wantX = area[0] + reach * Math.Sin(angle)
                 float wantY = area[1] + reach * Math.Cos(angle)
                 spot.SetPosition(wantX, wantY, at[2])
-                spot.MoveToNearestNavmeshLocation()
+                DPLC:Ground.Settle(spot)
                 good = DPLC:WorldData.FlatDistance(ctl, spot, wantX, wantY) <= snapMax
                 ; not on top of another post (on a bridge they all snap to the same deck)
                 int o = 0
@@ -216,7 +216,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
         ObjectReference post = spots[k % spots.Length]
         if post != anchor && heldMen[k]
             heldMen[k].MoveTo(post, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
-            heldMen[k].MoveToNearestNavmeshLocation()
+            DPLC:Ground.Settle(heldMen[k])
         endif
         k += 1
     endwhile
@@ -242,7 +242,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
         Actor worker = anchor.PlaceActorAtMe(prisoner)
         if spot && worker
             spot.MoveTo(anchor, -450.0 + k * 300.0, -550.0, 0.0)
-            spot.MoveToNearestNavmeshLocation()
+            DPLC:Ground.Settle(spot)
             camp.Add(spot)
             worker.RemoveFromAllFactions()
             worker.SetValue(Game.GetAggressionAV(), 0.0)
@@ -269,7 +269,7 @@ Function PlaceCampPiece(DPLC:Controller ctl, ObjectReference akAt, int aiForm, f
         piece.MoveTo(akAt, afX, afY, 0.0)
         float wantX = piece.GetPositionX()
         float wantY = piece.GetPositionY()
-        piece.MoveToNearestNavmeshLocation()  ; seen 2026-11-11: sandbags floating on the water at the Riptide
+        DPLC:Ground.Settle(piece, false)  ; seen 2026-11-11: sandbags floating on the water at the Riptide
         ; Seen 2026-11-13: sandbags in mid-air on the Riptide's deck (the nearest navmesh
         ; was a deck above). A piece that ends up far above or below its post goes.
         ; Seen 2026-11-13 on a bridge: both walls of a post were off the narrow deck,
@@ -349,7 +349,7 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
     ctl.PCampX = afAt[0] + 700.0
     ctl.PCampY = afAt[1] + 300.0
     ctl.PCampAnchor.SetPosition(ctl.PCampX, ctl.PCampY, afAt[2])
-    ctl.PCampAnchor.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PCampAnchor)
     ctl.PCampNode = asNode
     ctl.PCampPieces = new ObjectReference[0]
     ctl.PCampMen = new Actor[0]
@@ -369,7 +369,7 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
             Actor man = ctl.PCampAnchor.PlaceActorAtMe(soldier)
             if man
                 man.MoveTo(ctl.PCampAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
-                man.MoveToNearestNavmeshLocation()
+                DPLC:Ground.Settle(man)
                 ctl.PCampMen.Add(man)
             endif
             k += 1
@@ -386,7 +386,7 @@ Function PlaceCampAt(DPLC:Controller ctl, int aiForm, float afX, float afY, floa
     ObjectReference piece = ctl.PCampAnchor.PlaceAtMe(base)
     if piece
         piece.MoveTo(ctl.PCampAnchor, afX, afY, 0.0)
-        piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
+        DPLC:Ground.Settle(piece, false)  ; on the ground, never on water
         piece.SetAngle(0.0, 0.0, afRot)
         ctl.PCampPieces.Add(piece)
     endif
@@ -444,7 +444,7 @@ Function ShowPlace(DPLC:Controller ctl, string asSite, float[] afInfo) global
         return
     endif
     ctl.PPlaceAnchor.SetPosition(afInfo[0], afInfo[1], afInfo[2])
-    ctl.PPlaceAnchor.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PPlaceAnchor)
     ctl.PPlaceShown = asSite
     ctl.PPlaceStageShown = afInfo[4] as int
     ctl.PPlaceOwnerShown = afInfo[5] as int
@@ -572,7 +572,7 @@ Function PlacePerson(DPLC:Controller ctl, ActorBase akBase) global
     Actor a = ctl.PPlaceAnchor.PlaceActorAtMe(akBase)
     if a
         a.MoveTo(ctl.PPlaceAnchor, Utility.RandomFloat(-600.0, 600.0), Utility.RandomFloat(-600.0, 600.0), 0.0)
-        a.MoveToNearestNavmeshLocation()
+        DPLC:Ground.Settle(a)
         ctl.PPlaceMen.Add(a)
     endif
 EndFunction
@@ -585,7 +585,7 @@ Function PlacePiece(DPLC:Controller ctl, int aiForm, float afX, float afY, float
     ObjectReference piece = ctl.PPlaceAnchor.PlaceAtMe(base)
     if piece
         piece.MoveTo(ctl.PPlaceAnchor, afX, afY, 0.0)
-        piece.MoveToNearestNavmeshLocation()  ; on the ground, never on water
+        DPLC:Ground.Settle(piece, false)  ; on the ground, never on water
         piece.SetAngle(0.0, 0.0, afRot)
         ctl.PPlacePieces.Add(piece)
     endif
@@ -629,7 +629,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
             ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
             if ctl.PDistantCursor
                 ctl.PDistantCursor.SetPosition(at[0], at[1], at[2])
-                ctl.PDistantCursor.MoveToNearestNavmeshLocation()
+                DPLC:Ground.Settle(ctl.PDistantCursor)
                 Actor[] one = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 200.0, 600.0, None, 3)
                 if one.Length > 0
                     ctl.PAgentActor = one[0]

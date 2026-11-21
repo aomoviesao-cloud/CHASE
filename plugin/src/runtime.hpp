@@ -72,6 +72,8 @@ public:
     // Fallout4.esm road surface STATs (road_pieces.json), for the 3D checkpoint sets.
     bool IsRoadPiece(std::uint32_t formId) const { return roadPieces_.contains(formId); }
     // What Fallout4.esm has around a node (site_refs.json); nullptr if nothing known.
+    // The real ground round nodes and places (ground.json); empty if missing.
+    const GroundMap& Ground() const { return ground_; }
     const SiteRefs* SiteRefsOf(const std::string& node) const {
         const auto it = siteRefs_.find(node);
         return it == siteRefs_.end() ? nullptr : &it->second;
@@ -105,6 +107,7 @@ private:
     std::vector<InfluenceZone> zones_;
     std::unordered_set<std::uint32_t> roadPieces_;
     std::unordered_map<std::string, SiteRefs> siteRefs_;
+    GroundMap ground_;
     std::unique_ptr<LogisticsSim> sim_;
     std::vector<SimEvent> pending_;
     Cargo lastLoot_;

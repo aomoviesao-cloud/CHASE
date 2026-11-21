@@ -179,6 +179,20 @@ bool Runtime::LoadData() {
             Log("site_refs.json missing: checkpoint sets see only loaded references");
         }
 
+        GroundMap ground;
+        if (ReadFile(DataDir() / "ground.json", text)) {
+            ConfigReport groundRep;
+            loadGround(text, ground, groundRep);
+            LogReport("ground.json", groundRep);
+            int pads = 0;
+            for (const auto& g : ground.grids) pads += g.hasPad ? 1 : 0;
+            Log("Ground: " + std::to_string(ground.grids.size()) + " grids, " + std::to_string(ground.floors.size()) +
+                " floors, " + std::to_string(pads) + " pads");
+        } else {
+            Log("ground.json missing: sets and men placed from map marker heights");
+        }
+        ground_ = std::move(ground);  // read only by the placing code; not part of the sim
+
         // Preserve the running state across a data reload by round-tripping a save.
         std::vector<std::uint8_t> snapshot;
         if (sim_) Save(snapshot);

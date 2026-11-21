@@ -7,6 +7,51 @@ Scriptname DPLC:Debug Hidden
      cgf "DPLC:Debug.Tick"
  See docs/TESTING.md.}
 
+; Places a Fallout4.esm object (a pack-in, a static collection) 600 in front of the player,
+; on the real ground, to see a ready-made set before it is used for posts. Again with the
+; same id: the last one is taken away.
+;     cgf "DPLC:Debug.Prefab" 0x0016997F      (RECheckpointPackIn)
+Function Prefab(int aiForm) global
+    DPLC:Controller ctl = Game.GetFormFromFile(0x00000F99, "DPLC.esp") as DPLC:Controller
+    Actor player = Game.GetPlayer()
+    ObjectReference last = None
+    if ctl
+        last = ctl.PDebugPrefab
+    endif
+    if last
+        bool same = last.GetBaseObject() == Game.GetFormFromFile(aiForm, "Fallout4.esm")
+        last.Disable()
+        last.Delete()
+        if ctl
+            ctl.PDebugPrefab = None
+        endif
+        if same
+            Debug.Notification("Prefab taken away.")
+            return
+        endif
+    endif
+    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !base
+        Debug.Notification("No such form in Fallout4.esm.")
+        return
+    endif
+    float a = player.GetAngleZ()
+    ObjectReference piece = player.PlaceAtMe(base, 1, false, true, true)
+    if !piece
+        Debug.Notification("It cannot be placed.")
+        return
+    endif
+    piece.MoveTo(player, 600.0 * Math.Sin(a), 600.0 * Math.Cos(a), 0.0)
+    piece.SetAngle(0.0, 0.0, a + 180.0)
+    DPLC:Ground.Settle(piece, false)
+    piece.Enable()
+    if ctl
+        ctl.PDebugPrefab = piece
+    endif
+    DPLC:Plugin.NoteDiagnostic("Debug prefab " + aiForm + " placed at " + (piece.GetPositionX() as int) + ", " + (piece.GetPositionY() as int) + ", " + (piece.GetPositionZ() as int))
+    Debug.Notification("Prefab placed. The same command again takes it away.")
+EndFunction
+
 ; Pumps the simulation to the current game time and shows every pending event.
 ; Without the Controller quest nothing else pumps it, so call this after waiting.
 Function Tick() global

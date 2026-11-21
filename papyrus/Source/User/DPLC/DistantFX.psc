@@ -155,7 +155,7 @@ Function FindGroundSpot(DPLC:Controller ctl, float[] afBattle) global
     float wantX = afBattle[0] + Utility.RandomFloat(-spread, spread)
     float wantY = afBattle[1] + Utility.RandomFloat(-spread, spread)
     ctl.PDistantCursor.SetPosition(wantX, wantY, ctl.PTickZ)
-    ctl.PDistantCursor.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PDistantCursor)
     float x = ctl.PDistantCursor.GetPositionX()
     float y = ctl.PDistantCursor.GetPositionY()
     if Math.Sqrt((x - wantX) * (x - wantX) + (y - wantY) * (y - wantY)) > 1500.0

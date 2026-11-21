@@ -773,6 +773,15 @@ string SetNode = ""
 int SetStage = 0
 string SetFaction = ""
 int SetKilledByUs = 0      ; of an enemy post's soldiers, killed by the player, companions or our men
+ObjectReference DebugPrefab  ; DPLC:Debug.Prefab's last one
+ObjectReference Property PDebugPrefab
+    ObjectReference Function Get()
+        return DebugPrefab
+    EndFunction
+    Function Set(ObjectReference v)
+        DebugPrefab = v
+    EndFunction
+EndProperty
 float Property POST_GROUND = 1200.0 AutoReadOnly  ; a post's ground: others hostile in it are found dead as it comes up
 int Property PSetKilledByUs
     int Function Get()

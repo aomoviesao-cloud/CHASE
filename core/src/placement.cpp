@@ -235,6 +235,56 @@ bool contains(const Footprint& f, Vec2 p) {
            std::abs(dot(d, headingForward(f.heading))) <= f.halfY;
 }
 
+std::optional<double> GroundMap::landAt(Vec2 p) const {
+    const double span = step * (n - 1);
+    const GroundGrid* best = nullptr;
+    double bestD = 0.0;
+    for (const auto& g : grids) {
+        if (p.x < g.x0 || p.y < g.y0 || p.x > g.x0 + span || p.y > g.y0 + span) continue;
+        if (g.h.size() != static_cast<std::size_t>(n) * static_cast<std::size_t>(n)) continue;
+        const double d = std::abs(p.x - (g.x0 + span / 2)) + std::abs(p.y - (g.y0 + span / 2));
+        if (!best || d < bestD) {
+            best = &g;
+            bestD = d;
+        }
+    }
+    if (!best) return std::nullopt;
+    const double u = (p.x - best->x0) / step, v = (p.y - best->y0) / step;
+    const int i = std::clamp(static_cast<int>(u), 0, n - 2), j = std::clamp(static_cast<int>(v), 0, n - 2);
+    const double fu = std::clamp(u - i, 0.0, 1.0), fv = std::clamp(v - j, 0.0, 1.0);
+    auto h = [&](int a, int b) { return static_cast<double>(best->h[static_cast<std::size_t>(b * n + a)]); };
+    return h(i, j) * (1 - fu) * (1 - fv) + h(i + 1, j) * fu * (1 - fv) + h(i, j + 1) * (1 - fu) * fv +
+           h(i + 1, j + 1) * fu * fv;
+}
+
+std::optional<double> GroundMap::at(Vec2 p, double z) const {
+    const auto land = landAt(p);
+    if (!land) return std::nullopt;
+    double under = *land <= z + stepUp ? *land : -1e18;
+    double lowest = *land;
+    for (const auto& f : floors) {
+        const auto& s = f.shape;
+        if (std::abs(p.x - s.center.x) > s.halfX + s.halfY || std::abs(p.y - s.center.y) > s.halfX + s.halfY) continue;
+        if (s.zMax < *land - 50.0 || !contains(s, p)) continue;
+        lowest = std::min(lowest, s.zMax);
+        if (s.zMax <= z + stepUp) under = std::max(under, s.zMax);
+    }
+    return under > -1e17 ? under : lowest;
+}
+
+std::optional<double> GroundMap::waterAt(Vec2 p) const {
+    const double span = step * (n - 1);
+    for (const auto& g : grids)
+        if (p.x >= g.x0 && p.y >= g.y0 && p.x <= g.x0 + span && p.y <= g.y0 + span) return g.water;
+    return std::nullopt;
+}
+
+const GroundGrid* GroundMap::nodeGrid(const std::string& id) const {
+    for (const auto& g : grids)
+        if (g.node && g.id == id) return &g;
+    return nullptr;
+}
+
 RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<RoadSegment>& roads, double hintHeading,
                       double maxDistance) {
     RoadSpot best;

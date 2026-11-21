@@ -354,7 +354,7 @@ Function BreakGroup(DPLC:Controller ctl, Actor[] akGroup, int aiSlot, ObjectRefe
     if goal
         float dist = ctl.FLED_DISTANCE + 1500.0
         goal.SetPosition(akCenter.GetPositionX() + dist * Math.Sin(afSide), akCenter.GetPositionY() + dist * Math.Cos(afSide), akCenter.GetPositionZ())
-        goal.MoveToNearestNavmeshLocation()
+        DPLC:Ground.Settle(goal)
     endif
     ActorValue nerve = Game.GetConfidenceAV()
     ActorValue temper = Game.GetAggressionAV()
@@ -530,7 +530,7 @@ Actor[] Function SpawnGroup(DPLC:Controller ctl, ObjectReference akCenter, strin
             float dist = Utility.RandomFloat(afMin, afMax)
             ; Heading: 0 north (+y), clockwise; MoveTo offsets are x, y.
             a.MoveTo(akCenter, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-            a.MoveToNearestNavmeshLocation()
+            DPLC:Ground.Settle(a)
             if akTarget
                 a.StartCombat(akTarget)
             endif

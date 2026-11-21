@@ -60,7 +60,7 @@ Function ShowLyingLow(DPLC:Controller ctl, int aiBattle, float[] afState) global
     ctl.PLyingLowY = afState[1]
     float side = DPLC:DistantFX.HeadingOf(ctl, ctl.PTickX - ctl.PLyingLowX, ctl.PTickY - ctl.PLyingLowY)  ; on the player's side
     ctl.PLyingLowAnchor.SetPosition(ctl.PLyingLowX + ctl.LIE_LOW_DIST * Math.Sin(side), ctl.PLyingLowY + ctl.LIE_LOW_DIST * Math.Cos(side), ctl.PTickZ)
-    ctl.PLyingLowAnchor.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PLyingLowAnchor)
     int cap = DPLC:Plugin.Battle3DMax()
     if cap < 4
         cap = ctl.BATTLE3D_MAX
@@ -76,7 +76,7 @@ Function ShowLyingLow(DPLC:Controller ctl, int aiBattle, float[] afState) global
         Actor man = ctl.PLyingLowAnchor.PlaceActorAtMe(soldier)
         if man
             man.MoveTo(ctl.PLyingLowAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
-            man.MoveToNearestNavmeshLocation()
+            DPLC:Ground.Settle(man)
             man.SetValue(temper, 0.0)  ; they keep quiet; StartFighting makes them aggressive again
             man.StartSneaking()
             ctl.PLyingLowMen.Add(man)
@@ -409,7 +409,7 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     ctl.PBattle3DOursShown = 0.0
     ctl.PBattle3DEnemyShown = 0.0
     ctl.PBattle3DMarker.SetPosition(afState[0], afState[1], ctl.PTickZ)
-    ctl.PBattle3DMarker.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PBattle3DMarker)
     ctl.PBattle3DId = aiBattle
     ctl.PBattle3DFaction = DPLC:Plugin.BattleFactionOf(aiBattle)
     ctl.PBattle3DOurs = afState[3]
@@ -660,7 +660,7 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
             ; next to one of the men already standing well
             Actor beside = anchors[Utility.RandomInt(0, anchors.Length - 1)]
             man.MoveTo(beside, Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
-            man.MoveToNearestNavmeshLocation()
+            DPLC:Ground.Settle(man)
         else
             ; Seen in game 2026-11-11 (encircle at the USS Riptide, a wreck in the water):
             ; the nearest navmesh to a spot over water was either far off or on the
@@ -678,7 +678,7 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
                 endif
                 float dist = Utility.RandomFloat(afMin, afMax)
                 man.MoveTo(ctl.PBattle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-                man.MoveToNearestNavmeshLocation()
+                DPLC:Ground.Settle(man)
                 float d = DPLC:WorldData.FlatDistance(ctl, man, cx, cy)
                 good = d >= afMin * 0.6 && d <= afMax * 1.4
                 tries += 1
@@ -687,10 +687,10 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
                 anchors.Add(man)
             elseif anchors.Length > 0
                 man.MoveTo(anchors[0], Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
-                man.MoveToNearestNavmeshLocation()
+                DPLC:Ground.Settle(man)
             else
                 man.MoveTo(DPLC:WorldData.Me(ctl), Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
-                man.MoveToNearestNavmeshLocation()
+                DPLC:Ground.Settle(man)
             endif
         endif
         out.Add(man)
@@ -884,7 +884,7 @@ Function FallBack(DPLC:Controller ctl, Actor[] akGroup, float afSide, float afDi
     ObjectReference goal = DPLC:WorldData.SetMarker(ctl, None)
     if goal && ctl.PBattle3DMarker
         goal.SetPosition(ctl.PBattle3DMarker.GetPositionX() + afDistance * Math.Sin(afSide), ctl.PBattle3DMarker.GetPositionY() + afDistance * Math.Cos(afSide), ctl.PBattle3DMarker.GetPositionZ())
-        goal.MoveToNearestNavmeshLocation()
+        DPLC:Ground.Settle(goal)
     endif
     ctl.PFallBackGoal = goal
     WalkBack(ctl, akGroup)
@@ -921,7 +921,7 @@ Function Withdraw(DPLC:Controller ctl, Actor[] akGroup, float afSide, float afDi
         return
     endif
     ctl.PWithdrawGoal.SetPosition(ctl.PBattle3DMarker.GetPositionX() + afDistance * Math.Sin(afSide), ctl.PBattle3DMarker.GetPositionY() + afDistance * Math.Cos(afSide), ctl.PBattle3DMarker.GetPositionZ())
-    ctl.PWithdrawGoal.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PWithdrawGoal)
     ctl.PWithdrawSince = Utility.GetCurrentRealTime()
     ctl.PWithdrawTicks = 0
     ctl.PWithdrawing = new Actor[0]

@@ -4122,6 +4122,28 @@ TEST(assault_fights_the_yard_then_inside) {
     CHECK(sim.zoneInsideShare(0) == 0.0);
 }
 
+// The ground: as a thing dropped from just above z would land (the highest surface no
+// more than stepUp over z), the landscape or a floor laid on it; a marker floating 400 up
+// finds the grass, a street level finds the street slab, off the grids nothing is known.
+TEST(ground_is_where_a_dropped_thing_lands) {
+    ConfigReport rep;
+    GroundMap g;
+    // 2 x 2 grid 100 apart: land 500 at x=0, 600 at x=100; a slab top 900 over x 40..60
+    CHECK(loadGround(R"({"step": 100, "n": 2, "stepUp": 150,
+        "floors": [[50, 50, 10, 60, 0, 900]],
+        "grids": [{"id": "a", "node": 1, "x0": 0, "y0": 0, "water": 0, "h": [500, 600, 500, 600],
+                   "pad": [10, 20, 505, 90]}, {"id": "a", "x0": 0, "y0": 0, "h": [1, 1, 1, 1]}]})", g, rep));
+    CHECK(g.grids.size() == 2 && g.floors.size() == 1);
+    const auto* node = g.nodeGrid("a");
+    CHECK(node && node->hasPad && node->pad.x == 10.0 && node->padZ == 505.0 && node->padHeading == 90.0);
+    CHECK_NEAR(*g.landAt({50, 10}), 550.0, 1e-6);
+    CHECK_NEAR(*g.at({10, 10}, 1000.0), 510.0, 1e-6);  // a marker high up: the grass below
+    CHECK_NEAR(*g.at({50, 50}, 880.0), 900.0, 1e-6);   // on the slab
+    CHECK_NEAR(*g.at({50, 50}, 560.0), 550.0, 1e-6);   // under it: the ground there
+    CHECK_NEAR(*g.at({50, 50}, 0.0), 550.0, 1e-6);     // from below all: the lowest
+    CHECK(!g.at({500, 500}, 0.0));
+}
+
 // The player inside the place: the game's own people there stand for those inside (one a
 // head; fewer in the sim = some found dead, more = extras), no hourly inside rounds while
 // he is in, each kill counts once, all dead (or the last few giving up) takes the place.

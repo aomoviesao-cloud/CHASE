@@ -267,7 +267,7 @@ Function SpawnFight(DPLC:Controller ctl) global
     ctl.PSpawnedAttackers = new Actor[0]
     ctl.PSpawnedConvoy = new Actor[0]
     ; The player is near, so the navmesh is loaded: stand the spot on walkable ground.
-    ctl.PSOSMarker.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PSOSMarker)
 
     if ctl.PActiveSOSMarch
         ; An army on the march: its Minutemen (up to six of them in 3D), no Brahmin.
@@ -456,7 +456,7 @@ Function CheckRoadLoot(DPLC:Controller ctl) global
         return
     endif
     ctl.PRoadLootCursor.SetPosition(at[0], at[1], ctl.PTickZ)
-    ctl.PRoadLootCursor.MoveToNearestNavmeshLocation()
+    DPLC:Ground.Settle(ctl.PRoadLootCursor)
     Form[] items = DPLC:WorldData.FormsOf(ctl, DPLC:Plugin.TakeRoadLootIDs(at[0], at[1], 50.0))
     int[] counts = DPLC:Plugin.LastLootCounts()
     ObjectReference bag = ctl.PRoadLootCursor.PlaceAtMe(bagForm, 1, false, false, true)

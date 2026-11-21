@@ -221,9 +221,13 @@ Function CheckCheckpointSet(DPLC:Controller ctl) global
     endif
 EndFunction
 
-Function MoveCursor(DPLC:Controller ctl, float afX, float afY, float afZ) global
+; abMan false: a piece, set on the real ground at its own spot (DPLC:Ground).
+Function MoveCursor(DPLC:Controller ctl, float afX, float afY, float afZ, bool abMan = true) global
     ctl.PSetCursor.SetPosition(afX, afY, afZ)
-    ctl.PSetCursor.MoveToNearestNavmeshLocation()
+    if DPLC:Ground.Settle(ctl.PSetCursor, abMan)
+        return
+    endif
+    ; the ground not known here (a bridge deck): the navmesh, keeping the planned x, y
     float dx = ctl.PSetCursor.GetPositionX() - afX
     float dy = ctl.PSetCursor.GetPositionY() - afY
     if dx * dx + dy * dy > 96.0 * 96.0
@@ -265,7 +269,7 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
         endif
         Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
         if base && plan[p] > 0.5
-            MoveCursor(ctl, plan[p + 1], plan[p + 2], z)
+            MoveCursor(ctl, plan[p + 1], plan[p + 2], z, false)
             ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + plan[p + 5])
             ObjectReference piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
             if piece

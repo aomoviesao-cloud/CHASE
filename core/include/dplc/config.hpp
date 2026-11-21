@@ -40,5 +40,7 @@ bool loadNames(const std::string& jsonText, Balance& out, ConfigReport& report);
 bool loadRoadPieces(const std::string& jsonText, std::vector<std::uint32_t>& out, ConfigReport& report);
 // site_refs.json (tools/esm/site_refs.py): road centre lines and obstacles per node.
 bool loadSiteRefs(const std::string& jsonText, std::unordered_map<std::string, SiteRefs>& out, ConfigReport& report);
+// ground.json (tools/esm/pads.py): the landscape, floors and pads round nodes and places.
+bool loadGround(const std::string& jsonText, GroundMap& out, ConfigReport& report);
 
 }  // namespace dplc
