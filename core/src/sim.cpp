@@ -2750,8 +2750,63 @@ void LogisticsSim::emitBattle(EventType type, const Battle& b) {
     emit(std::move(e));
 }
 
+double LogisticsSim::zoneInsideShare(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0.0;
+    if (balance_.doctrine(zones[static_cast<std::size_t>(zone)].faction).encircles > 0.0) return 0.0;  // an army
+    double in = 0.0, out = 0.0;
+    for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s) {
+        if (siteZone_[s] != zone || sites_[s].skipped || sites_[s].gone) continue;
+        in += sites_[s].folkIn;
+        out += sites_[s].folkOut;
+    }
+    return in + out > 0.0 ? in / (in + out) : 0.0;
+}
+
+bool LogisticsSim::fightBattleRound(Battle& b) const {
+    if (b.enemyInside < 0.5) {
+        b.enemyInside = 0.0;
+        fightRound(b, balance_);
+        return false;
+    }
+    const double inside = std::min(b.enemyInside, b.enemy);
+    const double outside = b.enemy - inside;
+    if (outside >= 0.5) {  // the yard
+        b.enemy = outside;
+        fightRound(b, balance_);
+        const double left = b.enemy;
+        if (b.outcome != BattleOutcome::Won) {
+            b.enemy = left + inside;
+            return false;
+        }
+        // The yard is ours; whoever ran went inside, and they hold it now.
+        b.outcome = BattleOutcome::Ongoing;
+        b.enemyRouted = false;
+        b.enemyInside = inside + left;
+        b.enemy = b.enemyInside;
+        b.startEnemy = b.enemy;
+        b.round = 0;
+        b.enemyMorale = std::max(b.enemyMorale, balance_.enemyMorale * 0.75);
+        return true;
+    }
+    // Inside: no guns, and they know every room.
+    const double guns = b.artillery, factor = b.planFactor;
+    b.artillery = 0.0;
+    b.planFactor = factor / (1.0 + std::max(0.0, balance_.insideDefenseEdge));
+    b.enemy = inside;
+    fightRound(b, balance_);
+    b.artillery = guns;
+    b.planFactor = factor;
+    b.enemyInside = b.outcome == BattleOutcome::Won ? 0.0 : b.enemy;
+    return false;
+}
+
 std::uint32_t LogisticsSim::startBattle(Battle b) {
     b.id = nextBattleId_++;
+    // An assault on a place whose people stay partly inside: those inside wait there
+    // (the 3D fight puts only the rest in the yard).
+    if (b.kind == BattleKind::Assault && b.zone >= 0) mapProvinceSites();
+    b.enemyInside = b.kind == BattleKind::Assault && b.zone >= 0 ? b.enemy * zoneInsideShare(b.zone) : 0.0;
     b.enemyMorale = balance_.enemyMorale;
     b.enemyNoRout = balance_.doctrine(b.faction).noRout;
     b.startMinutemen = b.minutemen;
@@ -2932,7 +2987,9 @@ static void takeLosses(Battle& b, double oursLost, double enemyLost) {
         b.synths = std::max(0.0, b.synths - lost * synthShare);
         b.minutemen = std::max(0.0, b.minutemen - lost * (1.0 - synthShare));
     }
-    const double eLost = std::min(b.enemy, std::max(0.0, enemyLost));
+    // fought in the yard: those inside are not hit (unless the fight is inside already)
+    const double canLose = b.enemyInside >= 0.5 && !b.fightingInside() ? b.enemyOutside() : b.enemy;
+    const double eLost = std::min(canLose, std::max(0.0, enemyLost));
     b.enemy = std::max(0.0, b.enemy - eLost);
     const double startOurs = b.startMinutemen + b.startSynths;
     if (b.hasPeople() && startOurs > 0.0 && lost > 0.0)
@@ -2994,6 +3051,17 @@ bool LogisticsSim::resolveBattle3D(std::uint32_t id, double oursLost, double ene
             if (b.enemy < 0.5) b.outcome = BattleOutcome::Won;
             else if (b.ours() < 0.5) b.outcome = BattleOutcome::Lost;
             else return true;
+        } else if (result == 1 && b.enemyInside >= 0.5) {
+            // The yard is won; the rest hold out inside (and those who ran went in): the
+            // battle goes on there until the place is cleared.
+            b.enemyInside = b.enemy;
+            b.startEnemy = b.enemy;
+            b.round = 0;
+            b.enemyMorale = std::max(b.enemyMorale, balance_.enemyMorale * 0.75);
+            b.nextRound = now_ + 1.0;
+            b.note = "The yard is ours. They hold out inside.";
+            emitBattle(EventType::BattleReport, b);
+            return true;
         } else {
             b.outcome = result == 1 ? BattleOutcome::Won : result == 3 ? BattleOutcome::Routed : BattleOutcome::Lost;
             if (result == 1) b.enemyRouted = b.enemy >= 0.5;  // the rest ran
@@ -3333,8 +3401,8 @@ double LogisticsSim::forecastOrder(OrderKind kind, const std::string& target, do
         Battle t = base;
         t.enemy = base.enemy * (1.0 - err + 2.0 * err * k / (kSamples - 1));
         t.startEnemy = t.enemy;
-        for (int r = 0; r < 200 && fightRound(t, balance_) == BattleOutcome::Ongoing; ++r) {
-        }
+        t.enemyInside = t.kind == BattleKind::Assault && t.zone >= 0 ? t.enemy * zoneInsideShare(t.zone) : 0.0;
+        for (int r = 0; r < 400 && t.outcome == BattleOutcome::Ongoing; ++r) fightBattleRound(t);
         won += t.outcome == BattleOutcome::Won ? 1 : 0;
     }
     return static_cast<double>(won) / kSamples;
@@ -3715,10 +3783,10 @@ void LogisticsSim::stepBattles() {
             const bool fed = supplies_ >= need;
             supplies_ = std::max(0.0, supplies_ - need);
             b.supply = baseSupply * armedPower() * (fed ? 1.0 : balance_.outOfSupply);
-            fightRound(b, balance_);
+            const bool yardTaken = fightBattleRound(b);
             b.supply = baseSupply;
             weapons_ = std::max(0.0, weapons_ - std::max(0.0, before.minutemen - b.minutemen) * balance_.kitLoss);
-            b.note = battleNote(before, b, ourSideOf(b.pos));
+            b.note = yardTaken ? "The yard is ours. They hold out inside." : battleNote(before, b, ourSideOf(b.pos));
             if (!fed && b.note.find("bleeding") == std::string::npos && b.outcome == BattleOutcome::Ongoing)
                 b.note = "Our men run short of ammo and food.";
             b.nextRound += 1.0;
@@ -4938,6 +5006,12 @@ void LogisticsSim::saveV26(ByteWriter& w) const {
     w.u32(back);
     for (const auto& s : sites_)
         if (s.peopleBack) w.str(s.id);
+    // battles: those of the enemy inside their place
+    w.u32(static_cast<std::uint32_t>(battles_.size()));
+    for (const auto& b : battles_) {
+        w.u32(b.id);
+        w.f64(b.enemyInside);
+    }
 }
 
 bool LogisticsSim::loadV26(ByteReader& r) {
@@ -4948,6 +5022,14 @@ bool LogisticsSim::loadV26(ByteReader& r) {
         if (!r.str(id, 256)) return false;
         for (auto& s : sites_)
             if (s.id == id) s.peopleBack = true;
+    }
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0;
+        double inside = 0.0;
+        if (!r.u32(id) || !r.f64(inside)) return false;
+        for (auto& b : battles_)
+            if (b.id == id) b.enemyInside = std::clamp(inside, 0.0, b.enemy);
     }
     return true;
 }

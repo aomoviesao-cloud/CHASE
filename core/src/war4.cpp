@@ -205,6 +205,19 @@ bool LogisticsSim::zoneEmptied(int zi) {
     if (zi < 0 || static_cast<std::size_t>(zi) >= threat_.zones().size() || zoneClearMethod(zi) == 0) return false;
     auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
     if (z.playerHeld || z.vacant || z.skipped || z.activity <= 0.0) return false;
+    // Our assault took the yard and the place is cleared inside now: the assault is won
+    // and the sector is ours (not no man's land).
+    for (auto& b : battles_) {
+        if (b.zone != zi || b.outcome != BattleOutcome::Ongoing || b.kind != BattleKind::Assault || !b.fightingInside())
+            continue;
+        b.enemy = 0.0;
+        b.enemyInside = 0.0;
+        b.in3D = false;
+        b.note = "The place is cleared inside.";
+        b.outcome = BattleOutcome::Won;
+        finishBattle(b);
+        return false;
+    }
     for (const auto& b : battles_)
         if (b.zone == zi && b.outcome == BattleOutcome::Ongoing && !waitingForDark(b)) return false;
     // Our night raid lying low there and the player cleared it first: an assault's men

@@ -36,6 +36,9 @@
   "strayDays": 3,
   "maxZoneModifier": 2.0,
   "troopPower": 3,
+  // An assault on a place whose people stay partly inside: the yard first, then inside,
+  // where there are no guns and they fight as 1 + insideDefenseEdge as many.
+  "insideDefenseEdge": 0.5,
   "checkpointDefense": 15,
   "garrisonLossOnWin": 0.2,
   "garrisonSurviveOnLoss": 0.3,

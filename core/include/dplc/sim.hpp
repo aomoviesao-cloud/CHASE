@@ -735,6 +735,12 @@ public:
     // once, morale + Balance::reinforceMorale. Returns how many went.
     double reinforceBattle(std::uint32_t battle, double minutemen);
     bool setPlayerPresent(std::uint32_t battle, bool present);
+    // Of a sector's people, the share that stays inside its place (sites.json folk of the
+    // places that are that sector's); 0 for armies (they hold the field) or not known.
+    double zoneInsideShare(int zone) const;  // mapProvinceSites() first
+    // One round of a battle whose enemy is partly inside: the yard first, then inside.
+    // True when this round took the yard (the rest hold out inside).
+    bool fightBattleRound(Battle& b) const;
     const std::vector<Battle>& battles() const { return battles_; }
     const Battle* battle(std::uint32_t id) const;
 

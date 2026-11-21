@@ -4049,6 +4049,63 @@ TEST(fighters_count_by_strength_and_gone_places_hold_nothing) {
     CHECK(!raiders.notePeopleSeen(0, 2));
 }
 
+// An assault on a place whose people stay partly inside: only the yard's share is out
+// there; once the yard is taken the rest hold out inside (no guns, a harder fight), and
+// the game clearing the place inside wins the assault (the sector is ours).
+TEST(assault_fights_the_yard_then_inside) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 185);
+    InfluenceZone camp = raiderZone();
+    camp.location = "Fallout4.esm|0x5";
+    camp.strength = 9.0;
+    sim.threat().zones() = {camp};
+    sim.threat().rebuild();
+    Site den;
+    den.id = "den";
+    den.name = "Den";
+    den.pos = {40000, 0};
+    den.location = "Fallout4.esm|0x5";
+    den.native = "raiders";
+    den.people = {{40000, 500}};
+    den.folkOut = 3;
+    den.folkIn = 6;
+    sim.sites() = {den};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    sim.returnTroops(60.0);
+    const auto id = sim.sendOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 60.0, 0.0, BattlePlan::Frontal);
+    CHECK(id.has_value());
+    const Battle* fight = id ? sim.battle(*id) : nullptr;
+    CHECK(fight != nullptr);
+    if (!fight) return;
+    CHECK(fight->enemy > 0.0);
+    CHECK_NEAR(fight->enemyInside, fight->enemy * 6.0 / 9.0, 1e-6);
+    CHECK(!fight->fightingInside());
+    // the 3D yard fight kills only those outside, and winning it leaves the inside to clear
+    CHECK(sim.takeBattle3D(*id));
+    const double inside = fight->enemyInside;
+    CHECK(sim.resolveBattle3D(*id, 0.0, 1000.0, 1));
+    fight = sim.battle(*id);
+    CHECK(fight && fight->outcome == BattleOutcome::Ongoing && fight->fightingInside());
+    CHECK(fight && fight->enemy >= inside - 1e-6);
+    // inside rounds: no guns, a harder fight (the same men do worse than in the open)
+    Battle open = *fight;
+    open.enemyInside = 0.0;
+    Battle in = *fight;
+    for (int r = 0; r < 3 && open.outcome == BattleOutcome::Ongoing; ++r) sim.fightBattleRound(open);
+    for (int r = 0; r < 3 && in.outcome == BattleOutcome::Ongoing; ++r) sim.fightBattleRound(in);
+    CHECK(in.ours() <= open.ours() + 1e-9);
+    // the game clears the place: the assault is won, the sector ours
+    CHECK(!sim.zoneEmptied(0));
+    CHECK(sim.threat().zones()[0].playerHeld);
+    // an army holds the field: nobody waits inside
+    CHECK(sim.zoneInsideShare(0) > 0.0);
+    sim.threat().zones()[0].faction = "gunners";
+    CHECK(sim.zoneInsideShare(0) == 0.0);
+}
+
 // A quest faction at peace with us keeps its own place (its sector makes no war, yet the
 // place is not nobody's); a destroyed one holds nothing, its seat nor its people's places.
 TEST(friendly_faction_keeps_its_place_destroyed_one_holds_nothing) {

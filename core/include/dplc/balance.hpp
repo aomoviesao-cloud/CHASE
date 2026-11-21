@@ -259,6 +259,9 @@ struct Balance {
     double strayDays = 3.0;          // stragglers on the roads after a rout
     double maxZoneModifier = 2.0;    // cap for sectors swollen by retreating troops
     double troopPower = 3.0;         // defense per garrison soldier
+    // Fighting inside their place (the yard taken, the rest hold the rooms): no guns,
+    // and they fight as 1 + this as many.
+    double insideDefenseEdge = 0.5;
     double checkpointDefense = 15.0; // defense of a full-strength checkpoint in the sector
     double garrisonLossOnWin = 0.2;  // share of the garrison lost holding an even fight
     double garrisonSurviveOnLoss = 0.3; // share that escapes when the sector falls

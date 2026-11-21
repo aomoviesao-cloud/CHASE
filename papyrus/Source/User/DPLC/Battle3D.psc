@@ -130,7 +130,10 @@ Function CheckBattle3D(DPLC:Controller ctl) global
                 float[] s = DPLC:Plugin.BattleState(ids[i])
                 ; s[6]: a night raid lying low until dark (seen 2026-11-13: ordered at night,
                 ; the army arrived after dawn and went in by day)
-                if ids[i] != ctl.PBattle3DLeft && s.Length >= 7 && s[6] < 0.5 && KindIn3D(ctl, s[2] as int) && DPLC:WorldData.PlayerDist(ctl, s[0], s[1]) <= ctl.BATTLE3D_TAKE
+                ; s[7]: those of theirs inside the place; with only them left the fight is
+                ; inside, not in the yard (nothing to spawn outdoors)
+                bool yardLeft = s.Length < 8 || s[4] - s[7] >= 0.5
+                if ids[i] != ctl.PBattle3DLeft && s.Length >= 7 && s[6] < 0.5 && yardLeft && KindIn3D(ctl, s[2] as int) && DPLC:WorldData.PlayerDist(ctl, s[0], s[1]) <= ctl.BATTLE3D_TAKE
                     StartBattle3D(ctl, ids[i], s, player)
                     return
                 endif
@@ -219,6 +222,9 @@ Function CheckBattle3D(DPLC:Controller ctl) global
             DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PEnemy3D, marker, side3D)
         endif
         DPLC:Plugin.ResolveBattle3D(battle, oursLost, ctl.PBattle3DEnemy, 1)
+        if DPLC:Plugin.BattleState(battle).Length > 0  ; still going: they hold out inside
+            Debug.Notification("Battle #" + battle + ": the yard is ours. The rest hold out inside: clear the place.")
+        endif
         EndBattle3D(ctl)
     elseif ours == 0
         int result = 2
@@ -392,7 +398,17 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
         cap = ctl.BATTLE3D_MAX
     endif
     int ourCount = Math.Ceiling(ctl.PBattle3DOurs)
+    ; Only those of theirs in the yard come out; those inside their place wait there (the
+    ; game's own people inside), for our men and the player to clear.
+    float inside = 0.0
+    if afState.Length >= 8
+        inside = afState[7]
+        ctl.PBattle3DEnemy = afState[4] - inside
+    endif
     int theirCount = Math.Ceiling(ctl.PBattle3DEnemy)
+    if inside >= 0.5
+        DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: " + (afState[4] as int) + " of theirs, " + (inside as int) + " inside the place")
+    endif
     if ourCount > cap
         ourCount = cap
     endif

@@ -4,6 +4,7 @@
 // side that breaks routs. Plans change the numbers; enemies that have seen a plan
 // too often are ready for it, and a familiar trick backfires.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -84,6 +85,11 @@ struct Battle {
 
     // Enemy side
     double enemy = 0.0;       // troops
+    // Of `enemy`, those inside their place (an assault on a place whose people stay
+    // partly indoors, sites.json folk): the yard is fought first, then inside (v26).
+    double enemyInside = 0.0;
+    double enemyOutside() const { return std::max(0.0, enemy - std::min(enemyInside, enemy)); }
+    bool fightingInside() const { return enemyInside >= 0.5 && enemyOutside() < 0.5; }
     double enemyMorale = 60.0;
     bool enemyRouted = false;
     bool enemyNoRout = false; // mindless, mechanical or zealot enemies fight to the death

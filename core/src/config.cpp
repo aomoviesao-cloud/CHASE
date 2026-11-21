@@ -577,6 +577,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "strayDays", out.strayDays, report);
     readNumber(j, "maxZoneModifier", out.maxZoneModifier, report, 1.0);
     readNumber(j, "troopPower", out.troopPower, report);
+    readNumber(j, "insideDefenseEdge", out.insideDefenseEdge, report);
     readNumber(j, "checkpointDefense", out.checkpointDefense, report);
     readNumber(j, "garrisonLossOnWin", out.garrisonLossOnWin, report);
     readNumber(j, "garrisonSurviveOnLoss", out.garrisonSurviveOnLoss, report);

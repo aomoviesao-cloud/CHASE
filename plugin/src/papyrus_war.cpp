@@ -344,7 +344,8 @@ std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
     if (!b || b->outcome != BattleOutcome::Ongoing) return {};
     return {static_cast<float>(b->pos.x), static_cast<float>(b->pos.y), static_cast<float>(static_cast<int>(b->kind)),
             static_cast<float>(b->ours()), static_cast<float>(b->enemy), static_cast<float>(b->hasPeople() ? b->morale : 100.0),
-            rt.Sim().waitingForDark(*b) ? 1.0f : 0.0f};  // [6]: a night raid lying low until dark
+            rt.Sim().waitingForDark(*b) ? 1.0f : 0.0f,   // [6]: a night raid lying low until dark
+            static_cast<float>(std::min(b->enemyInside, b->enemy))};  // [7]: of [4], inside their place
 }
 
 // For the 3D battle: [plan, planFactor, backfire 0/1,
