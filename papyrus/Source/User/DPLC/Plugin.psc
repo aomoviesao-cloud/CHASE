@@ -270,6 +270,8 @@ int[] Function VacantZones() global native
 float[] Function PlayerSpot() global native
 int Function GroupDead(Actor[] akGroup) global native   ; how many are dead, in one call
 float[] Function GroupStatus(Actor[] akGroup, ObjectReference akCenter, float afNear) global native  ; [dead, alive, alive within afNear, leader dead]
+float[] Function GroupFlags(Actor[] akGroup, ObjectReference akRef) global native  ; 2 a man: [flags 1 dead 2 gone 4 disabled 8 same cell 16 fighting, distance]
+string[] Function ClearedScan() global native  ; the game's cleared flags of lairs and sectors applied; notes for the player
 float[] Function GroupDistances(Actor[] akGroup, ObjectReference akFrom) global native  ; each one's distance, -1 None, -2 dead
 int[] Function GroupIdleFar(Actor[] akGroup, ObjectReference akCenter, float afFar) global native  ; indices: alive, not fighting, farther than afFar
 float[] Function RefSpot(ObjectReference akRef) global native  ; [x, y, z, real ground there or -1000000, 1 if on a known surface now]

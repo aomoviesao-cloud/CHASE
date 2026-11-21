@@ -905,6 +905,65 @@ void SetFactionPeaceful(std::monostate, RE::BSFixedString a_faction, bool a_peac
     InvalidateMapCaches();
 }
 
+// The once-a-minute look at the game's cleared flags, in one call (seen 2026-11-21: done in
+// Papyrus, a Location lookup and IsCleared per lair and sector, it took 0.5-0.6 s a
+// minute): lairs and sectors the game calls cleared become no man's land, vacant ones it
+// no longer calls cleared go back to their owner. Returns the notes for the player. Runs
+// on the main thread (bound false).
+std::vector<RE::BSFixedString> ClearedScan(std::monostate) {
+    std::vector<RE::BSFixedString> notes;
+    auto cleared = [](const std::string& a_loc) -> int {  // 1 cleared, 0 not, -1 unknown
+        std::string file;
+        std::uint32_t id = 0;
+        if (!ParseFormString(a_loc, file, id) || _stricmp(file.c_str(), "Fallout4.esm") != 0) return -1;
+        const auto* loc = RE::TESForm::GetFormByID<RE::BGSLocation>(id);
+        return loc ? (loc->cleared ? 1 : 0) : -1;
+    };
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return notes;
+    auto& sim = rt.Sim();
+    const auto& g = rt.Graph();
+    bool changed = false;
+    for (NodeIndex i = 0; i < g.nodeCount(); ++i) {
+        const auto& n = g.node(i);
+        if (n.kind != NodeKind::Lair) continue;
+        const int z = sim.zoneOfLair(i);
+        if (z >= 0 && sim.threat().zones()[static_cast<std::size_t>(z)].playerHeld) continue;
+        if (cleared(n.location) == 1 && sim.lairEmptied(n.id)) {
+            Log("Lair cleared by the player, no man's land: " + n.id);
+            notes.emplace_back((n.name + " was cleared: no man's land. Send men to hold it.").c_str());
+            changed = true;
+        }
+    }
+    const auto zoneCount = static_cast<int>(sim.threat().zones().size());
+    for (int z = 0; z < zoneCount; ++z) {
+        const auto& zone = sim.threat().zones()[static_cast<std::size_t>(z)];
+        if (sim.zoneClearMethod(z) != 1 || zone.vacant) continue;
+        if (cleared(zone.location) == 1 && sim.zoneEmptied(z)) {
+            Log("Sector cleared by the player, no man's land: " + sim.zoneName(z));
+            notes.emplace_back((sim.zoneName(z) + " was cleared: no man's land. Send men to hold it.").c_str());
+            changed = true;
+        }
+    }
+    for (const auto& id : sim.vacantLairs()) {
+        const NodeIndex n = g.find(id);
+        if (n == kInvalidNode || cleared(g.node(n).location) != 0 || !sim.vacantRetaken(id)) continue;
+        Log("No man's land respawned, the old owner is back: " + id);
+        notes.emplace_back(("The enemy is back at " + g.node(n).name + ".").c_str());
+        changed = true;
+    }
+    for (const int z : sim.vacantZones()) {
+        if (sim.zoneClearMethod(z) != 1 || z < 0 || z >= zoneCount) continue;
+        if (cleared(sim.threat().zones()[static_cast<std::size_t>(z)].location) != 0 || !sim.zoneRetaken(z)) continue;
+        Log("No man's land respawned, the old owner is back: " + sim.zoneName(z));
+        notes.emplace_back(("The enemy is back at " + sim.zoneName(z) + ".").c_str());
+        changed = true;
+    }
+    if (changed) InvalidateMapCaches();
+    return notes;
+}
+
 bool LairHeld(std::monostate, RE::BSFixedString a_lair) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1920,6 +1979,28 @@ std::vector<float> GroupDistances(std::monostate, std::vector<RE::Actor*> a_grou
     return out;
 }
 
+// Each one's state in one call, two numbers a man: [flags, distance from a_ref]. Flags: 1
+// dead, 2 gone (None or deleted), 4 disabled (taken off, or lying in wait), 8 in the same
+// cell as a_ref (indoors: the same room), 16 fighting. Runs on the main thread (bound false).
+std::vector<float> GroupFlags(std::monostate, std::vector<RE::Actor*> a_group, RE::TESObjectREFR* a_ref) {
+    std::vector<float> out;
+    out.reserve(a_group.size() * 2);
+    const auto* cell = a_ref ? a_ref->GetParentCell() : nullptr;
+    for (auto* a : a_group) {
+        if (!a || a->IsDeleted()) {
+            out.insert(out.end(), {2.0f, 0.0f});
+            continue;
+        }
+        int flags = 0;
+        if (a->IsDead(false)) flags |= 1;
+        if (a->IsDisabled()) flags |= 4;
+        if (cell && a->GetParentCell() == cell) flags |= 8;
+        if (a->IsInCombat()) flags |= 16;
+        out.insert(out.end(), {static_cast<float>(flags), a_ref ? a->data.location.GetDistance(a_ref->data.location) : 0.0f});
+    }
+    return out;
+}
+
 // Of a group, those alive, not taken off, not fighting and farther than a_far from the
 // centre (indices): the ones to walk in. Runs on the main thread (bound false).
 std::vector<std::int32_t> GroupIdleFar(std::monostate, std::vector<RE::Actor*> a_group, RE::TESObjectREFR* a_center, float a_far) {
@@ -2208,6 +2289,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(GroupStatus);
     BIND_MAIN(GroupIdleFar);
     BIND_MAIN(GroupDistances);
+    BIND_MAIN(ClearedScan);
+    BIND_MAIN(GroupFlags);
     BIND_MAIN(PlayerSpot);
     BIND_MAIN(LookAtClearedSites);
 #undef BIND_MAIN

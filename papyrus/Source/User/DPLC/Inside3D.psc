@@ -35,8 +35,26 @@ Function Check(DPLC:Controller ctl) global
     if ctl.PInsideCells.Find(room) < 0
         NewRoom(ctl, room, player)
     endif
-    KeepSquadClose(ctl, player)
-    Report(ctl, room)
+    ; Each group read once a tick, in one DLL call each (seen 2026-11-21: asking every
+    ; one in turn cost 0.5-1.1 s a tick inside, each call waiting for a frame).
+    Actor[] targets = ctl.PInsideTargets
+    Actor[] extras = ctl.PInsideExtras
+    Actor[] men = ctl.PInsideSquad
+    float[] tf = DPLC:Plugin.GroupFlags(targets, player)  ; [flags, distance] a man
+    float[] xf = DPLC:Plugin.GroupFlags(extras, player)
+    float[] sf = DPLC:Plugin.GroupFlags(men, player)
+    KeepSquadClose(ctl, player, targets, tf, extras, xf, men, sf)
+    Report(ctl, targets, tf, extras, xf, men, sf)
+EndFunction
+
+; Flags from GroupFlags: 1 dead, 2 gone, 4 disabled, 8 in the player's room, 16 fighting.
+bool Function Standing(float[] afFlags, int aiIndex) global  ; alive, there, not lying in wait
+    int f = afFlags[aiIndex * 2] as int
+    return Math.LogicalAnd(f, 7) == 0
+EndFunction
+
+bool Function HasFlag(float[] afFlags, int aiIndex, int aiFlag) global
+    return Math.LogicalAnd(afFlags[aiIndex * 2] as int, aiFlag) != 0
 EndFunction
 
 bool Function StartSession(DPLC:Controller ctl, int[] aiHere) global
@@ -100,7 +118,7 @@ Function NewRoom(DPLC:Controller ctl, Cell akRoom, Actor akPlayer) global
     Actor[] fresh = new Actor[0]
     int k = 0
     while k < there.Length
-        if there[k] && !there[k].IsDead() && ctl.PInsideTargets.Find(there[k]) < 0 && ctl.PInsideExtras.Find(there[k]) < 0
+        if there[k] && ctl.PInsideTargets.Find(there[k]) < 0 && ctl.PInsideExtras.Find(there[k]) < 0  ; (the DLL lists only the living)
             fresh.Add(there[k])
         endif
         k += 1
@@ -130,7 +148,7 @@ Function NewRoom(DPLC:Controller ctl, Cell akRoom, Actor akPlayer) global
             Actor a = host.PlaceActorAtMe(base)
             if a
                 a.MoveTo(host, Utility.RandomFloat(-150.0, 150.0), Utility.RandomFloat(-150.0, 150.0), 0.0)
-                DPLC:Ground.Settle(a)
+                a.MoveToNearestNavmeshLocation()  ; indoors: no ground data, the navmesh
                 ctl.PInsideExtras.Add(a)
             endif
             e += 1
@@ -151,7 +169,7 @@ Function BehindPlayer(DPLC:Controller ctl, Actor[] akMen, Actor akPlayer) global
             float angle = back + Utility.RandomFloat(-35.0, 35.0)
             float dist = Utility.RandomFloat(120.0, 260.0)
             man.MoveTo(akPlayer, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-            DPLC:Ground.Settle(man)
+            man.MoveToNearestNavmeshLocation()  ; indoors: no ground data, the navmesh
         endif
         k += 1
     endwhile
@@ -160,22 +178,19 @@ EndFunction
 ; Each one idle runs at one of theirs alive in the room (seen 2026-11-21: the follow
 ; package alone had them walk in behind the player), or runs up to the player when left
 ; behind; far behind, steps up behind him.
-Function KeepSquadClose(DPLC:Controller ctl, Actor akPlayer) global
-    Actor[] men = ctl.PInsideSquad
+Function KeepSquadClose(DPLC:Controller ctl, Actor akPlayer, Actor[] akTargets, float[] afTf, Actor[] akExtras, float[] afXf, Actor[] akMen, float[] afSf) global
     Actor foe = None
     int t = 0
-    while !foe && t < ctl.PInsideTargets.Length
-        Actor a = ctl.PInsideTargets[t]
-        if a && !a.IsDead() && a.GetParentCell() == akPlayer.GetParentCell()
-            foe = a
+    while !foe && t < akTargets.Length && t * 2 < afTf.Length
+        if Standing(afTf, t) && HasFlag(afTf, t, 8)  ; in his room
+            foe = akTargets[t]
         endif
         t += 1
     endwhile
     t = 0
-    while !foe && t < ctl.PInsideExtras.Length
-        Actor x = ctl.PInsideExtras[t]
-        if x && !x.IsDead()
-            foe = x
+    while !foe && t < akExtras.Length && t * 2 < afXf.Length
+        if Standing(afXf, t)
+            foe = akExtras[t]
         endif
         t += 1
     endwhile
@@ -185,21 +200,21 @@ Function KeepSquadClose(DPLC:Controller ctl, Actor akPlayer) global
     Var[] toPlayer = new Var[2]
     toPlayer[0] = akPlayer
     toPlayer[1] = 1.0
+    float leftBehind = ctl.INSIDE_SQUAD_LEFT_BEHIND
+    float runFrom = ctl.INSIDE_SQUAD_RUN_FROM
     int k = 0
-    while k < men.Length
-        Actor man = men[k]
-        if man && !man.IsDead() && !man.IsInCombat()
-            float away = man.GetDistance(akPlayer)
-            if away > ctl.INSIDE_SQUAD_LEFT_BEHIND
+    while k < akMen.Length && k * 2 < afSf.Length
+        Actor man = akMen[k]
+        if man && Standing(afSf, k) && !HasFlag(afSf, k, 16)
+            float away = afSf[k * 2 + 1]
+            if away > leftBehind
                 Actor[] one = new Actor[1]
                 one[0] = man
                 BehindPlayer(ctl, one, akPlayer)
             elseif foe
                 man.StartCombat(foe)
-                if man.GetDistance(foe) > ctl.INSIDE_SQUAD_RUN_FROM
-                    man.CallFunctionNoWait("PathToReference", toFoe)
-                endif
-            elseif away > ctl.INSIDE_SQUAD_RUN_FROM
+                man.CallFunctionNoWait("PathToReference", toFoe)
+            elseif away > runFrom
                 man.CallFunctionNoWait("PathToReference", toPlayer)
             endif
         endif
@@ -208,32 +223,49 @@ Function KeepSquadClose(DPLC:Controller ctl, Actor akPlayer) global
 EndFunction
 
 ; Kills since the last tick (each counted once) and our men lost, to the war.
-Function Report(DPLC:Controller ctl, Cell akRoom) global
-    int kills = CountNewDead(ctl, ctl.PInsideTargets, false) + CountNewDead(ctl, ctl.PInsideExtras, true)
-    float ours = CountNewDead(ctl, ctl.PInsideSquad, true) as float
-    bool roomEmpty = true
+Function Report(DPLC:Controller ctl, Actor[] akTargets, float[] afTf, Actor[] akExtras, float[] afXf, Actor[] akMen, float[] afSf) global
+    bool roomEmpty = true  ; none of theirs standing in his room (one lying in wait is not)
     int k = 0
-    while roomEmpty && k < ctl.PInsideTargets.Length
-        Actor a = ctl.PInsideTargets[k]
-        roomEmpty = !(a && !a.IsDead() && !a.IsDisabled() && a.GetParentCell() == akRoom)  ; one lying in wait is not standing there
+    while roomEmpty && k < akTargets.Length && k * 2 < afTf.Length
+        roomEmpty = !(Standing(afTf, k) && HasFlag(afTf, k, 8))
         k += 1
     endwhile
     k = 0
-    while roomEmpty && k < ctl.PInsideExtras.Length
-        Actor x = ctl.PInsideExtras[k]
-        roomEmpty = !(x && !x.IsDead() && !x.IsDisabled() && x.GetParentCell() == akRoom)
+    while roomEmpty && k < akExtras.Length && k * 2 < afXf.Length
+        roomEmpty = !(Standing(afXf, k) && HasFlag(afXf, k, 8))
         k += 1
     endwhile
-    int r = DPLC:Plugin.InsideReport(ctl.PInsideBattle, kills, ours, roomEmpty)
+    int kills = TakeDead(ctl, akTargets, afTf, false) + TakeDead(ctl, akExtras, afXf, true)
+    float ours = TakeDead(ctl, akMen, afSf, true) as float
+    int battle = ctl.PInsideBattle
+    int r = DPLC:Plugin.InsideReport(battle, kills, ours, roomEmpty)
     if r == 2
         GiveUp(ctl)
-        Debug.Notification("Battle #" + ctl.PInsideBattle + ": the place is ours.")
+        Debug.Notification("Battle #" + battle + ": the place is ours.")
         EndSession(ctl, true)
     elseif r == 0
         EndSession(ctl, true)  ; settled otherwise meanwhile (lost, the game cleared it)
     endif
 EndFunction
 
+; As CountNewDead, from the flags read this tick (no more calls but for the spawned dead).
+int Function TakeDead(DPLC:Controller ctl, Actor[] akGroup, float[] afFlags, bool abSpawned) global
+    int n = 0
+    int k = akGroup.Length - 1
+    while k >= 0
+        if k * 2 < afFlags.Length && (HasFlag(afFlags, k, 1) || HasFlag(afFlags, k, 2))
+            if HasFlag(afFlags, k, 1)
+                n += 1
+                if abSpawned && akGroup[k]
+                    DPLC:Battle3D.KeepOrDelete(ctl, akGroup[k])
+                endif
+            endif
+            akGroup.Remove(k)
+        endif
+        k -= 1
+    endwhile
+    return n
+EndFunction
 ; The dead of a group not counted yet (taken out of the list once counted).
 ; abSpawned: ours and the extras (their bodies are deleted later, ClearDead3D); the game's
 ; own stay where they fell.

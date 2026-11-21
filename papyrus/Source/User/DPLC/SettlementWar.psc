@@ -60,31 +60,18 @@ Function CatchUpCleared(DPLC:Controller ctl) global
 EndFunction
 
 Function CheckVacantLairs(DPLC:Controller ctl) global
-    CatchUpCleared(ctl)
+    ; The game's cleared flags of every lair and sector, read in one DLL call (seen
+    ; 2026-11-21: one Location lookup and IsCleared each in Papyrus took 0.5-0.6 s a minute).
+    string[] notes = DPLC:Plugin.ClearedScan()
+    int i = 0
+    while i < notes.Length
+        Debug.Notification(notes[i])
+        i += 1
+    endwhile
     ; The game keeps a place's Location cleared while its outdoor cells respawn (seen
     ; 2026-11-21 at the Gwinnett Restaurant): look whether its people stand there again
     ; (the DLL looks only with the player outdoors, and redraws the map if it changed).
     DPLC:Plugin.LookAtClearedSites()
-    string[] lairs = DPLC:Plugin.VacantLairs()
-    int i = 0
-    while i < lairs.Length
-        Location loc = DPLC:WorldData.NodeLocation(ctl, lairs[i])
-        if loc && !loc.IsCleared() && DPLC:Plugin.VacantRetaken(lairs[i])
-            Debug.Notification("The enemy is back at " + DPLC:Plugin.NodeName(lairs[i]) + ".")
-        endif
-        i += 1
-    endwhile
-    int[] zones = DPLC:Plugin.VacantZones()
-    i = 0
-    while i < zones.Length
-        if DPLC:Plugin.ZoneClearMethod(zones[i]) == 1
-            Location loc = DPLC:HolotapeUI.ZoneLocation(ctl, zones[i])
-            if loc && !loc.IsCleared() && DPLC:Plugin.ZoneRetaken(zones[i])
-                Debug.Notification("The enemy is back at " + DPLC:Plugin.ZoneName(zones[i]) + ".")
-            endif
-        endif
-        i += 1
-    endwhile
 EndFunction
 
 int Function ZoneAtLocation(DPLC:Controller ctl, Location akLoc) global

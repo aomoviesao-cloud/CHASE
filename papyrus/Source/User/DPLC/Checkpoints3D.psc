@@ -275,7 +275,8 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
             if piece
                 piece.SetAngle(0.0, 0.0, plan[p + 3])
                 ctl.PSetRefs.Add(piece)
-                DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " at " + (piece.GetPositionX() as int) + ", " + (piece.GetPositionY() as int) + ", " + (piece.GetPositionZ() as int))
+                ; the planned spot (asking the piece costs three waits for a frame each)
+                DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " at " + (plan[p + 1] as int) + ", " + (plan[p + 2] as int))
             endif
         elseif base
             DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " left out (no clear ground)")

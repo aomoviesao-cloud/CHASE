@@ -220,13 +220,18 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
     ; convoy still counted as raided): beaten off, its cargo stays on the road; lost only
     ; if the player leaves the attackers standing there.
     ; read once: each ctl.P... is a call into the Controller (seen 2026-11-20: ~300 ms a tick)
+    ; Each side read once a tick, in one DLL call each (seen 2026-11-21: 0.25-0.9 s a tick
+    ; asking every one in turn). The convoy was spawned Brahmin first, then its guards.
     Actor[] convoy = ctl.PSpawnedConvoy
-    ActorBase brahmin = ctl.LvlBrahmin
+    Actor[] attackers = ctl.PSpawnedAttackers
+    ObjectReference marker = ctl.PSOSMarker
     bool march = ctl.PActiveSOSMarch
+    float[] cf = DPLC:Plugin.GroupFlags(convoy, marker)  ; [flags, distance] a man
+    float[] af = DPLC:Plugin.GroupStatus(attackers, marker, ctl.FLED_DISTANCE)  ; [dead, alive, near, leader dead]
     bool brahminAlive = false
     int k = 0
-    while convoy && k < convoy.Length
-        if convoy[k] && !convoy[k].IsDead() && (march || convoy[k].GetActorBase() == brahmin)
+    while k < convoy.Length && k * 2 < cf.Length
+        if Math.LogicalAnd(cf[k * 2] as int, 3) == 0 && (march || k == 0)
             brahminAlive = true
         endif
         k += 1
@@ -236,8 +241,13 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
         return  ; the Raided event clears the SOS
     endif
 
-    UpdateSOSMorale(ctl)
-    int alive = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PSpawnedAttackers, ctl.PSOSMarker, ctl.PSOSBroken, ctl.FLEE_SOS)
+    UpdateSOSMorale(ctl, convoy, cf, af)
+    int alive = 0
+    if ctl.PSOSBroken
+        alive = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PSpawnedAttackers, marker, true, ctl.FLEE_SOS)
+    elseif af.Length >= 2
+        alive = af[1] as int
+    endif
     if alive > 0 && !brahminAlive
         float lx = ctl.PTickX - ctl.PSOSMarker.GetPositionX()
         float ly = ctl.PTickY - ctl.PSOSMarker.GetPositionY()
@@ -255,10 +265,10 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
         int guardsAlive = 0
         int guards = 0
         k = 0
-        while convoy && k < convoy.Length
-            if convoy[k] && convoy[k].GetActorBase() != brahmin
+        while k < convoy.Length && k * 2 < cf.Length
+            if convoy[k] && (march || k > 0)  ; the guards (k 0 is the Brahmin)
                 guards += 1
-                if !convoy[k].IsDead()
+                if Math.LogicalAnd(cf[k * 2] as int, 3) == 0
                     guardsAlive += 1
                 endif
             endif
@@ -335,44 +345,61 @@ Function SpawnFight(DPLC:Controller ctl) global
     endif
 EndFunction
 
-Function UpdateSOSMorale(DPLC:Controller ctl) global
-    if !ctl.PSOSBroken && !ctl.PSOSWaveCalled && ctl.PSOSWave2 > 0 && ctl.PSpawnedAttackers.Length > 0 && ctl.PSpawnedAttackers[0] && !ctl.PSpawnedAttackers[0].IsDead() && DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PSpawnedAttackers) * 2 >= ctl.PSpawnedAttackers.Length
+; afCf: the convoy's flags this tick (GroupFlags), afAf: the attackers' status (GroupStatus).
+Function UpdateSOSMorale(DPLC:Controller ctl, Actor[] akConvoy, float[] afCf, float[] afAf) global
+    Actor[] attackers = ctl.PSpawnedAttackers
+    string side = ctl.PActiveSOSFaction
+    int dead = 0
+    bool leaderDown = false
+    if afAf.Length >= 4
+        dead = afAf[0] as int
+        leaderDown = afAf[3] > 0.5
+    endif
+    bool broken = ctl.PSOSBroken
+    if !broken && !ctl.PSOSWaveCalled && ctl.PSOSWave2 > 0 && attackers.Length > 0 && !leaderDown && dead * 2 >= attackers.Length
         ctl.PSOSWaveCalled = true
-        Actor[] more = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction, ctl.PSOSWave2, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction), 2500.0, 3200.0, DPLC:WorldData.Me(ctl), ctl.PSpawnedAttackers.Length)
+        Actor[] more = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PSOSMarker, side, ctl.PSOSWave2, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, side), 2500.0, 3200.0, DPLC:WorldData.Me(ctl), attackers.Length)
         int k = 0
         while k < more.Length
-            ctl.PSpawnedAttackers.Add(more[k])
+            attackers.Add(more[k])
             k += 1
         endwhile
         Debug.Notification("The Gunner leader radios for help. More are coming!")
+        return  ; counted afresh next tick, with the new ones
     endif
-    if !ctl.PSOSBroken && (ctl.PSOSWaveCalled || ctl.PSOSWave2 == 0) && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, ctl.PSpawnedAttackers, ctl.PActiveSOSFaction, ctl.PActiveSOSFaction == "gunners")
+    bool breaks = DPLC:MoraleAndCrowd.FactionBreaks(ctl, side) && attackers.Length > 0 && ((side == "gunners" && leaderDown) || dead * 2 >= attackers.Length)
+    if !broken && (ctl.PSOSWaveCalled || ctl.PSOSWave2 == 0) && breaks
         ctl.PSOSBroken = true
-        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.PSpawnedAttackers, ctl.FLEE_SOS, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction), ctl.PActiveSOSFaction == "gunners")
-        DPLC:MoraleAndCrowd.AnnounceBreak(ctl, ctl.PActiveSOSFaction, ctl.PSpawnedAttackers[0] && ctl.PSpawnedAttackers[0].IsDead())
-    elseif !ctl.PSOSBroken && ctl.PActiveSOSFaction == "gunners" && ctl.PSpawnedAttackers.Length > 0 && ctl.PSpawnedAttackers[0] && ctl.PSpawnedAttackers[0].IsDead()
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, attackers, ctl.FLEE_SOS, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, side), side == "gunners")
+        DPLC:MoraleAndCrowd.AnnounceBreak(ctl, side, leaderDown)
+    elseif !broken && side == "gunners" && attackers.Length > 0 && leaderDown
         ctl.PSOSBroken = true  ; the leader fell before calling the second wave
         ctl.PSOSWave2 = 0
-        DPLC:MoraleAndCrowd.BreakGroup(ctl, ctl.PSpawnedAttackers, ctl.FLEE_SOS, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction), ctl.PActiveSOSFaction == "gunners")
-        DPLC:MoraleAndCrowd.AnnounceBreak(ctl, ctl.PActiveSOSFaction, true)
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, attackers, ctl.FLEE_SOS, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, side), true)
+        DPLC:MoraleAndCrowd.AnnounceBreak(ctl, side, true)
     endif
     ; Our escort: half the guards down and their morale low, the rest run.
     if !ctl.PSOSEscortBroken
+        bool march = ctl.PActiveSOSMarch
         Actor[] guards = new Actor[0]
-        Actor[] convoy = ctl.PSpawnedConvoy  ; read once (each ctl.P... is a call)
-        ActorBase brahmin = ctl.LvlBrahmin
+        int guardsDead = 0
         int g = 0
-        while convoy && g < convoy.Length
-            if convoy[g] && convoy[g].GetActorBase() != brahmin
-                guards.Add(convoy[g])
+        while g < akConvoy.Length && g * 2 < afCf.Length
+            if akConvoy[g] && (march || g > 0)  ; spawned Brahmin first
+                guards.Add(akConvoy[g])
+                if Math.LogicalAnd(afCf[g * 2] as int, 1) != 0
+                    guardsDead += 1
+                endif
             endif
             g += 1
         endwhile
-        float morale = DPLC:Plugin.ConvoyMorale(ctl.PActiveSOS)
-        if guards.Length > 0 && DPLC:MoraleAndCrowd.DeadIn(ctl, guards) * 2 >= guards.Length && morale >= 0.0 && morale < ctl.ESCORT_BREAK_MORALE
-            ctl.PSOSEscortBroken = true
-            DPLC:MoraleAndCrowd.BreakGroup(ctl, guards, ctl.FLEE_ESCORT, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction) + 180.0)
-            Debug.Notification("Our escort breaks and runs!")
+        if guards.Length > 0 && guardsDead * 2 >= guards.Length
+            float morale = DPLC:Plugin.ConvoyMorale(ctl.PActiveSOS)
+            if morale >= 0.0 && morale < ctl.ESCORT_BREAK_MORALE
+                ctl.PSOSEscortBroken = true
+                DPLC:MoraleAndCrowd.BreakGroup(ctl, guards, ctl.FLEE_ESCORT, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, side) + 180.0)
+                Debug.Notification("Our escort breaks and runs!")
+            endif
         endif
     endif
 EndFunction
