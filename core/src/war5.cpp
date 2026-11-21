@@ -31,7 +31,7 @@ Vec2 pointAlong(const std::vector<Vec2>& way, double t) {
 
 std::string niceFaction(const std::string& f) {
     static const std::pair<const char*, const char*> kNames[] = {
-        {"supermutants", "Super mutants"},  {"cultists", "The Children of Atom"}, {"forged", "The Forged"},
+        {"supermutants", "Super mutants"},  {"cultists", "The Children of Atom"}, {"craterofatom", "The Children of Atom"}, {"forged", "The Forged"},
         {"brotherhood", "The Brotherhood"}, {"railroad", "The Railroad"},         {"institute", "The Institute"},
         {"diamondcity", "Diamond City"},    {"bunkerhill", "Bunker Hill"},        {"atomcats", "The Atom Cats"},
         {"vault81", "Vault 81"},            {"minutemen", "The Minutemen"},

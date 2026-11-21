@@ -46,6 +46,9 @@
   "insideGiveUpShare": 0.2,
   "insideHoldHours": 1.0,
   "insideSquadMax": 5,
+  // The War Map's grid over every road node and place (out to the Crater of Atom and the
+  // Nuka-World Transit Center): 120 a side keeps a cell about 2200 across.
+  "provinceSide": 120,
   "checkpointDefense": 15,
   "garrisonLossOnWin": 0.2,
   "garrisonSurviveOnLoss": 0.3,

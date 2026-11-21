@@ -325,6 +325,7 @@ bool Function LairSwept(string asLair) global native
 int Function SweepPendingCount() global native
 bool Function RequestSweep(string asLair) global native  ; console tests: a held lair waits for a sweep again
 int[] Function SweepTargets(Location akLair, Faction akFaction = None) global native  ; form ids: hostile now, of akFaction, or turrets
+int Function ParseFormId(string asText) global native  ; "0016997F" / "0x0016997F" / "#1481087" -> id, 0 if unreadable
 float Function GroundAt(float afX, float afY, float afZ) global native  ; real ground there from just above z (ground.json), -1000000 if unknown
 int[] Function PostGroundFoes(float afX, float afY, float afRadius, string asOwner) global native  ; others hostile on a post's ground ("" ours)
 bool Function PostOverrunInGame(string asNode) global native  ; its soldiers killed by others, none by us: a wreck

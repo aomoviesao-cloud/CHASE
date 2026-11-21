@@ -10,8 +10,10 @@ Scriptname DPLC:Debug Hidden
 ; Places a Fallout4.esm object (a pack-in, a static collection) 600 in front of the player,
 ; on the real ground, to see a ready-made set before it is used for posts. Again with the
 ; same id: the last one is taken away.
-;     cgf "DPLC:Debug.Prefab" 0x0016997F      (RECheckpointPackIn)
-Function Prefab(int aiForm) global
+;     cgf "DPLC:Debug.Prefab" "0016997F"      (RECheckpointPackIn; the id as text: the console
+;     reads 0x... numbers as 0)
+Function Prefab(string asForm) global
+    int aiForm = DPLC:Plugin.ParseFormId(asForm)
     DPLC:Controller ctl = Game.GetFormFromFile(0x00000F99, "DPLC.esp") as DPLC:Controller
     Actor player = Game.GetPlayer()
     ObjectReference last = None

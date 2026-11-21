@@ -4275,6 +4275,42 @@ TEST(friendly_town_holds_its_location_cells) {
     CHECK(sim.provinces()[road] == 1);   // beyond its grounds: still the Gunners'
 }
 
+// An army with a place of its own holds that place and where its people stand, as anyone
+// does; the rest of its sector is a claim (the pale wash), not its ground. With no place
+// (a field camp) it still holds its sector.
+TEST(army_holds_its_places_not_its_whole_sector) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.landPerHead = 0.0;  // no spread over nobody's land in this test
+    LogisticsSim sim(g, b, 187);
+    InfluenceZone quincy = raiderZone();
+    quincy.id = "quincy";
+    quincy.name = "Quincy";
+    quincy.faction = "gunners";
+    quincy.radius = 24000.0;
+    sim.threat().zones() = {quincy};
+    sim.threat().rebuild();
+    const Vec2 c = quincy.center;
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    const auto at = static_cast<std::size_t>(sim.provinceAt(c));
+    const auto far = static_cast<std::size_t>(sim.provinceAt({c.x + 12000.0, c.y}));
+    CHECK(sim.provinces()[far] == 1);  // no place of its own: the whole sector
+    Site ruins;
+    ruins.id = "quincy_ruins";
+    ruins.name = "Quincy";
+    ruins.pos = c;
+    ruins.native = "gunners";
+    ruins.people = {{c.x + 500.0, c.y}};
+    ruins.folkOut = 15;
+    sim.sites() = {ruins};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[at] == 1);    // its place
+    CHECK(sim.provinces()[far] != 1);   // 12000 out: only claimed
+}
+
 // A quest faction at peace with us keeps its own place (its sector makes no war, yet the
 // place is not nobody's); a destroyed one holds nothing, its seat nor its people's places.
 TEST(friendly_faction_keeps_its_place_destroyed_one_holds_nothing) {

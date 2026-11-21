@@ -719,14 +719,18 @@ void LogisticsSim::initProvinces() {
     provinces_.assign(static_cast<std::size_t>(provinceSide_ * provinceSide_), -1);
     provincesFresh_ = true;
     if (graph_.nodeCount() == 0) return;
+    // Over every road node and every place (seen 2026-11-21: the map stopped short of the
+    // Crater of Atom and the Nuka-World Transit Center, out west past Fort Hagen).
     Vec2 lo = graph_.node(0).pos, hi = lo;
-    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
-        const Vec2 p = graph_.node(n).pos;
+    auto take = [&](Vec2 p) {
         lo.x = std::min(lo.x, p.x);
         lo.y = std::min(lo.y, p.y);
         hi.x = std::max(hi.x, p.x);
         hi.y = std::max(hi.y, p.y);
-    }
+    };
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) take(graph_.node(n).pos);
+    for (const auto& s : sites_)
+        if (!s.skipped) take(s.pos);
     const double mx = (hi.x - lo.x) * 0.08 + 1.0, my = (hi.y - lo.y) * 0.08 + 1.0;
     provinceMin_ = {lo.x - mx, lo.y - my};
     provinceMax_ = {hi.x + mx, hi.y + my};
@@ -754,7 +758,7 @@ std::string LogisticsSim::provinceOwnerName(int owner) const {
 bool LogisticsSim::friendlyNative(const std::string& faction) {
     static const char* const kFriendly[] = {"brotherhood", "railroad", "diamondcity", "goodneighbor", "settlers",
                                             "vault81",     "covenant", "atomcats",    "bunkerhill",   "minutemen",
-                                            "ironsides", "robots"};
+                                            "ironsides", "robots", "craterofatom"};
     for (const char* f : kFriendly)
         if (sameId(faction, f)) return true;
     return false;
@@ -1022,8 +1026,12 @@ void LogisticsSim::stepProvinces(double dt) {
             siteHolder[s] = z.playerHeld ? 0
                             : friendHome || (!z.vacant && z.activity > 0.0) ? static_cast<std::int16_t>(1 + zi)
                                                                             : -1;
-            // raiders hold their camp, not the land; a faction at peace with us its place
-            if (siteHolder[s] > 0 && (rabble(z) || friendHome)) siteLocal[s] = balance_.nativeReach;
+            // a place holds round itself and where its people stand, not the land: raiders
+            // their camp, a faction at peace with us its place, and an army its places too
+            // (seen 2026-11-21: the Gunners' Quincy sector, 24000 round, coloured the whole
+            // south shore; the synths' 9000 round Malden, where super mutants are more):
+            // the rest of an army's sector is its claim (the pale wash), not its ground
+            if (siteHolder[s] > 0) siteLocal[s] = balance_.nativeReach;
             ownPeople[s] = siteHolder[s] > 0;
         } else if (s < siteNative_.size() && siteNative_[s] >= 0 && !nativeGone(site.native)) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
@@ -1075,8 +1083,9 @@ void LogisticsSim::stepProvinces(double dt) {
             if (z.skipped || (!z.playerHeld && z.activity <= 0.0)) continue;
             // a rabble holds only round its camp (seen 2026-11-15: Poseidon Energy's raiders
             // coloured a whole district)
-            // (and one with places of its own holds only theirs: their ground is set above)
-            if (!z.playerHeld && rabble(z) && zoneHasSite[i]) continue;
+            // (and one with places of its own, a rabble or an army, holds only theirs: their
+            // ground is set above; an army's sector with no place, a field camp, holds it)
+            if (!z.playerHeld && zoneHasSite[i]) continue;
             const double reach = !z.playerHeld && rabble(z) ? std::min(z.radius, balance_.rabbleReach) : z.radius;
             if (distance(z.center, c) > reach) continue;
             const auto* b = best < 0 ? nullptr : &zones[static_cast<std::size_t>(best)];

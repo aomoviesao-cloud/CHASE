@@ -700,6 +700,26 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
     return out;
 }
 
+// A form id written as text ("0016997F", "0x0016997F", or decimal with a leading "#"):
+// the console hands 0x... numbers to cgf as 0. 0 if unreadable.
+std::int32_t ParseFormId(std::monostate, RE::BSFixedString a_text) {
+    std::string s = a_text.c_str();
+    int base = 16;
+    if (!s.empty() && s[0] == '#') {
+        s.erase(0, 1);
+        base = 10;
+    } else if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        s.erase(0, 2);
+    }
+    try {
+        std::size_t used = 0;
+        const unsigned long v = std::stoul(s, &used, base);
+        return used == s.size() ? static_cast<std::int32_t>(v) : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
 // The real ground at x, y in the Commonwealth (ground.json: dropped from just above z), or
 // -1000000 when not known: off the data's grids, or under water (there the navmesh
 // decides, as before). The caller checks it is outdoors in the Commonwealth. Reads only
@@ -1328,6 +1348,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(PlanCheckpointSet);
     BIND_MAIN(PlanCheckpointSetForms);
     BIND_TASK(GroundAt);
+    BIND_TASK(ParseFormId);
     BIND_TASK(BuildRefusal);
     BIND_MAIN(DispatchBuild);
     BIND_TASK(CheckpointSites);

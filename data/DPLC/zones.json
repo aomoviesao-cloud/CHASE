@@ -64,9 +64,9 @@
 
     // Strongholds added 2026-11-12 (each checked on the Fallout wiki). Quest places
     // (Fort Hagen, ArcJet: synths; Fort Strong) are never no man's land.
-    {"id": "fort_hagen", "faction": "synths", "center": [-87979, -5675], "radius": 5000, "strength": 4, "name": "Fort Hagen", "location": "Fallout4.esm|0x000BAACA", "clear": "none"},
-    {"id": "arcjet", "faction": "synths", "center": [-67592, 20064], "radius": 3000, "strength": 3, "name": "ArcJet Systems", "location": "Fallout4.esm|0x000807EA", "clear": "none"},
-    {"id": "fort_strong", "faction": "supermutants", "center": [76976, -17488], "radius": 5000, "strength": 4, "name": "Fort Strong", "location": "Fallout4.esm|0x00039D8F", "clear": "none"},
+    {"id": "fort_hagen", "faction": "synths", "center": [-87979, -5675], "radius": 5000, "strength": 4, "name": "Fort Hagen", "location": "Fallout4.esm|0x000BAACA"},
+    {"id": "arcjet", "faction": "synths", "center": [-67592, 20064], "radius": 3000, "strength": 3, "name": "ArcJet Systems", "location": "Fallout4.esm|0x000807EA"},
+    {"id": "fort_strong", "faction": "supermutants", "center": [76976, -17488], "radius": 5000, "strength": 4, "name": "Fort Strong", "location": "Fallout4.esm|0x00039D8F"},
     {"id": "boston_library", "faction": "supermutants", "center": [-3490, -22646], "radius": 7000, "strength": 3, "name": "Boston Public Library", "location": "Fallout4.esm|0x00090848"},
     {"id": "faneuil_hall", "faction": "supermutants", "center": [26407, -5546], "radius": 3000, "strength": 3, "name": "Faneuil Hall", "location": "Fallout4.esm|0x0005885F"},
     {"id": "west_everett", "faction": "supermutants", "center": [13591, 38601], "radius": 4000, "strength": 3, "name": "West Everett Estates", "location": "Fallout4.esm|0x0004A4D5"},
