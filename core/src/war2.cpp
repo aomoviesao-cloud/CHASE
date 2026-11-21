@@ -800,7 +800,7 @@ void LogisticsSim::mapProvinceSites() {
     const std::size_t cells = static_cast<std::size_t>(provinceSide_ * provinceSide_);
     const auto& zones = threat_.zones();
     std::size_t key = sites_.size() * 131 + cells + zones.size() * 7919 + wild_.size() * 104729;
-    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.gone ? 2 : 0) + s.people.size() * 4;
+    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.gone ? 2 : 0) + s.people.size() * 4 + s.grounds.size() * 1024;
     if (key == provinceSitesKey_ && provinceSites_.size() == cells) return;
     provinceSitesKey_ = key;
     provinceSites_.assign(cells, -1);
@@ -895,6 +895,28 @@ void LogisticsSim::mapProvinceSites() {
             i = j;
         }
     }
+    // Each place's grounds as the game draws them (its Location's exterior cells): a cell
+    // lying in two places' grounds goes to the nearer place.
+    provinceGround_.assign(cells, -1);
+    constexpr double kGameCell = 4096.0;
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (sites_[s].skipped || sites_[s].gone) continue;
+        for (const auto& [gx, gy] : sites_[s].grounds) {
+            const double ax = gx * kGameCell, ay = gy * kGameCell;
+            const int x0 = std::max(0, static_cast<int>((ax - provinceMin_.x) / cw));
+            const int x1 = std::min(side - 1, static_cast<int>((ax + kGameCell - provinceMin_.x) / cw));
+            const int y0 = std::max(0, static_cast<int>((ay - provinceMin_.y) / ch));
+            const int y1 = std::min(side - 1, static_cast<int>((ay + kGameCell - provinceMin_.y) / ch));
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const Vec2 c{provinceMin_.x + (x + 0.5) * cw, provinceMin_.y + (y + 0.5) * ch};
+                    if (c.x < ax || c.x >= ax + kGameCell || c.y < ay || c.y >= ay + kGameCell) continue;
+                    int& at = provinceGround_[static_cast<std::size_t>(y * side + x)];
+                    if (at < 0 || distance(c, sites_[s].pos) < distance(c, sites_[static_cast<std::size_t>(at)].pos))
+                        at = static_cast<int>(s);
+                }
+        }
+    }
     // Stray creatures (no place of their kind near): wild ground where they stand.
     provinceWild_.assign(cells, -1);
     for (const WildPoint& w : wild_) {
@@ -981,8 +1003,12 @@ void LogisticsSim::stepProvinces(double dt) {
         // a camp of ours (war5.cpp) or a post: ours round it only (seen 2026-11-15: the camp
         // at Peabody House took all of Peabody's ground and stood ringed by the front); not
         // the home of a friendly people (seen 2026-11-21: Peabody House became ours)
+        // (a quest faction only once it is here and at peace: not the Brotherhood before it came)
+        const bool questFaction = sameId(site.native, "brotherhood") || sameId(site.native, "railroad") || sameId(site.native, "institute");
         const bool friendlyPeople = !site.native.empty() && !site.cleared() && isFriendlyNative(site.native) &&
-                                    !nativeGone(site.native) && s < siteNative_.size() && siteNative_[s] >= 0;
+                                    !nativeGone(site.native) && s < siteNative_.size() && siteNative_[s] >= 0 &&
+                                    (!questFaction || standingOf(site.native) == FactionStanding::Friendly ||
+                                     standingOf(site.native) == FactionStanding::Neutral);
         const bool camp = !ours && !friendlyPeople && (footholdNear(site.pos, balance_.footholdReach) || postNear(site.pos));
         const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
         if (ours || camp) {
@@ -1029,6 +1055,7 @@ void LogisticsSim::stepProvinces(double dt) {
         if (site >= 0 && friendGround[static_cast<std::size_t>(site)] &&
             distance(sites_[static_cast<std::size_t>(site)].pos, c) <= siteLocal[static_cast<std::size_t>(site)])
             return siteHolder[static_cast<std::size_t>(site)];  // a friendly people's grounds, though our camp is near
+
         if (footholdNear(c, balance_.footholdReach) || postNear(c)) return 0;  // round a camp or post of ours
         if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) {
             const auto si = static_cast<std::size_t>(site);
@@ -1037,6 +1064,11 @@ void LogisticsSim::stepProvinces(double dt) {
         }
         const int folk = static_cast<std::size_t>(cell) < provincePeople_.size() ? provincePeople_[static_cast<std::size_t>(cell)] : -1;
         if (folk >= 0 && ownPeople[static_cast<std::size_t>(folk)]) return siteHolder[static_cast<std::size_t>(folk)];
+        // A friendly people's grounds as the game draws them (its Location's exterior cells),
+        // though an army's sector covers them (seen 2026-11-21: the Gunners' Quincy sector
+        // took part of the Atom Cats' yard); not where another place's people stand.
+        const int yard = static_cast<std::size_t>(cell) < provinceGround_.size() ? provinceGround_[static_cast<std::size_t>(cell)] : -1;
+        if (yard >= 0 && friendGround[static_cast<std::size_t>(yard)]) return siteHolder[static_cast<std::size_t>(yard)];
         int best = -1;
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& z = zones[i];
@@ -1079,6 +1111,11 @@ void LogisticsSim::stepProvinces(double dt) {
                 provinceFrom_[c] = nearSite;
                 continue;
             }
+        }
+        const int yard = c < provinceGround_.size() ? provinceGround_[c] : -1;
+        if (yard >= 0 && friendGround[static_cast<std::size_t>(yard)] && siteHolder[static_cast<std::size_t>(yard)] == ground[c]) {
+            provinceFrom_[c] = yard;
+            continue;
         }
         if (folk >= 0 && ownPeople[static_cast<std::size_t>(folk)] && siteHolder[static_cast<std::size_t>(folk)] == ground[c])
             provinceFrom_[c] = folk;

@@ -4106,6 +4106,38 @@ TEST(assault_fights_the_yard_then_inside) {
     CHECK(sim.zoneInsideShare(0) == 0.0);
 }
 
+// A friendly people's grounds are what the game draws as its Location (exterior cells),
+// not only 2000 round its marker: an army's sector covering them does not take them.
+TEST(friendly_town_holds_its_location_cells) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 186);
+    InfluenceZone gunners = raiderZone();
+    gunners.id = "quincy";
+    gunners.faction = "gunners";
+    sim.threat().zones() = {gunners};
+    sim.threat().rebuild();
+    Site garage;
+    garage.id = "atom_cats_garage";
+    garage.name = "Atom Cats Garage";
+    garage.pos = {44000, 1000};
+    garage.native = "atomcats";
+    garage.people = {{44000, 1000}};
+    garage.folkOut = 7;
+    sim.sites() = {garage};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    const auto yard = static_cast<std::size_t>(sim.provinceAt({41500, 3600}));  // 3500 from the marker
+    const auto road = static_cast<std::size_t>(sim.provinceAt({41500, -3000}));
+    CHECK(sim.provinces()[yard] == 1);  // without its grounds the Gunners' sector has it
+    sim.sites()[0].grounds = {{10, 0}};   // x 40960..45056, y 0..4096
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[yard] == LogisticsSim::kNativeBase);
+    CHECK(sim.provinces()[road] == 1);   // beyond its grounds: still the Gunners'
+}
+
 // A quest faction at peace with us keeps its own place (its sector makes no war, yet the
 // place is not nobody's); a destroyed one holds nothing, its seat nor its people's places.
 TEST(friendly_faction_keeps_its_place_destroyed_one_holds_nothing) {

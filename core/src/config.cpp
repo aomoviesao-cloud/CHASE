@@ -325,6 +325,10 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
             site.folkOut = std::max(0, s["folk"][0].get<int>());
             site.folkIn = std::max(0, s["folk"][1].get<int>());
         }
+        if (s.contains("grounds") && s["grounds"].is_array())
+            for (const auto& c : s["grounds"])
+                if (c.is_array() && c.size() >= 2 && c[0].is_number_integer() && c[1].is_number_integer())
+                    site.grounds.push_back({c[0].get<int>(), c[1].get<int>()});
         if (s.contains("people") && s["people"].is_array())
             for (const auto& p : s["people"]) {
                 Vec2 v;

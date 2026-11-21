@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dplc/types.hpp"
@@ -52,6 +53,9 @@ struct Site {
     std::string native;             // its own people ("raiders", "brotherhood", ...), "" none
     std::vector<Vec2> people;       // where its people stand outdoors (its ground), empty: all inside
     int folkOut = 0, folkIn = 0;    // how many they are, outdoors and inside (Fallout4.esm)
+    // Its grounds as the game draws them: the exterior cells (grid x, y; 4096 wide) that
+    // carry its own Location, near its marker (tools/esm/site_grounds.py).
+    std::vector<std::pair<int, int>> grounds;
     bool clearedInGame = false;     // runtime, from the game (its Location cleared), not saved
     // Its people seen standing outdoors again since the game called its Location cleared
     // (the game keeps the flag while the outdoor cells respawn: seen 2026-11-21, super

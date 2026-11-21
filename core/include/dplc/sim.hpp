@@ -1093,6 +1093,7 @@ private:
     // not saved, worked out again when the grid or the sites change
     std::vector<int> provinceSites_;  // per cell: the nearest site, -1 none
     std::vector<int> provincePeople_; // per cell: the site whose people stand there most, -1 none
+    std::vector<int> provinceGround_; // per cell: the site whose grounds (Location cells) it lies in, -1 none
     std::vector<std::int16_t> provinceWild_;  // per cell: owner code of stray creatures there, -1 none
     std::vector<int> provinceFrom_;           // per cell: the site that holds it (stepProvinces), -1 none
     std::vector<int> siteZone_;       // per site: the sector it is the place of, -1 none
