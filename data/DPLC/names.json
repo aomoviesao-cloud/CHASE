@@ -1,18 +1,20 @@
 {
-  "comment": "Names for notable soldiers and agents (random names from common first names and surnames; the game's main characters left out). Add or remove freely.",
-  "first": [
-    "Walter", "Rosa", "Henry", "Ada", "Frank", "Mae", "George", "Ruth", "Arthur", "Edna",
-    "Harold", "Irene", "Ray", "Hazel", "Earl", "Vera", "Clarence", "Opal", "Lloyd", "Mabel",
-    "Eugene", "Thelma", "Leon", "Gladys", "Albert", "Martha", "Floyd", "Doris", "Roy", "Esther",
-    "Howard", "Lucille", "Carl", "Bernice", "Ralph", "Pearl", "Louis", "Agnes", "Herman", "Myrtle",
-    "Chester", "Viola", "Lester", "Ethel", "Elmer", "Lillian", "Oscar", "Florence", "Willard", "Alma",
-    "Marvin", "June", "Vernon", "Faye", "Glenn", "Nora", "Wayne", "Rita", "Dale", "Joan",
-    "Hector", "Elena", "Luis", "Carmen", "Diego", "Lucia", "Tomas", "Ines", "Marco", "Paula",
-    "Sam", "Grace", "Ben", "Clara", "Jack", "Iris", "Leo", "Stella", "Max", "Ivy",
-    "Kenji", "Mei", "Hiro", "Lin", "Tariq", "Amira", "Omar", "Leila", "Nikolai", "Anya",
-    "Patrick", "Bridget", "Sean", "Maeve", "Dominic", "Gemma", "Felix", "Hilda", "Otto", "Greta",
-    "Abel", "Dinah", "Amos", "Lena", "Cyrus", "Tess", "Silas", "Wren", "Jonas", "Della",
-    "Ezra", "Celia", "Gus", "Alice", "Moses", "Hattie", "Jasper", "Nell", "Rufus", "Sadie"
+  "comment": "Names for notable soldiers and agents, men and women apart (the agent in disguise takes an enemy of the same sex); random common first names and surnames, the game's main characters left out. Add or remove freely.",
+  "male": [
+    "Walter", "Henry", "Frank", "George", "Arthur", "Harold", "Ray", "Earl", "Clarence", "Lloyd",
+    "Eugene", "Leon", "Albert", "Floyd", "Roy", "Howard", "Carl", "Ralph", "Louis", "Herman",
+    "Chester", "Lester", "Elmer", "Oscar", "Willard", "Marvin", "Vernon", "Glenn", "Wayne", "Dale",
+    "Hector", "Luis", "Diego", "Tomas", "Marco", "Sam", "Ben", "Jack", "Leo", "Max",
+    "Kenji", "Hiro", "Tariq", "Omar", "Nikolai", "Patrick", "Sean", "Dominic", "Felix", "Otto",
+    "Abel", "Amos", "Cyrus", "Silas", "Jonas", "Ezra", "Gus", "Moses", "Jasper", "Rufus"
+  ],
+  "female": [
+    "Rosa", "Ada", "Mae", "Ruth", "Edna", "Irene", "Hazel", "Vera", "Opal", "Mabel",
+    "Thelma", "Gladys", "Martha", "Doris", "Esther", "Lucille", "Bernice", "Pearl", "Agnes", "Myrtle",
+    "Viola", "Ethel", "Lillian", "Florence", "Alma", "June", "Faye", "Nora", "Rita", "Joan",
+    "Elena", "Carmen", "Lucia", "Ines", "Paula", "Grace", "Clara", "Iris", "Stella", "Ivy",
+    "Mei", "Lin", "Amira", "Leila", "Anya", "Bridget", "Maeve", "Gemma", "Hilda", "Greta",
+    "Dinah", "Lena", "Tess", "Wren", "Della", "Celia", "Alice", "Hattie", "Nell", "Sadie"
   ],
   "last": [
     "Brennan", "Delgado", "Holt", "Mercer", "Kowalski", "Okafor", "Lindqvist", "Russo", "Tanaka", "Moreau",

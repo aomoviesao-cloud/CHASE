@@ -4771,6 +4771,22 @@ TEST(agents_from_the_castle_and_leaders) {
     CHECK(sim.spyJobs().empty());
 }
 
+// names.json keeps men's and women's first names apart; a soldier's sex follows his or
+// her first name (the agent in disguise takes an enemy of the same sex). An old single
+// "first" list still loads.
+TEST(names_by_sex) {
+    Balance b;
+    ConfigReport report;
+    CHECK(loadNames(R"({"male": ["Walter"], "female": ["Rosa"], "last": ["Nash"]})", b, report));
+    CHECK(b.firstNames.size() == 2 && b.femaleNames.size() == 1);
+    CHECK(b.nameIsFemale("Rosa Nash") && !b.nameIsFemale("Walter Nash") && !b.nameIsFemale("Rosalind Nash"));
+    Balance old;
+    CHECK(loadNames(R"({"first": ["Walter"], "last": ["Nash"]})", old, report));
+    CHECK(old.firstNames.size() == 1 && old.femaleNames.empty());
+    Balance bad;
+    CHECK(!loadNames(R"({"last": ["Nash"]})", bad, report));
+}
+
 // The Brotherhood sees our attack coming from the air (no spies to hunt).
 TEST(brotherhood_vertibirds_see_us_coming) {
     RoadGraph g = makeGraph();

@@ -711,7 +711,31 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                 float toward = DPLC:Watch.HeadingOf(ctl.PTickX - at[0], ctl.PTickY - at[1])
                 ctl.PDistantCursor.SetPosition(at[0] + ctl.AGENT_OUT * Math.Sin(toward), at[1] + ctl.AGENT_OUT * Math.Cos(toward), at[2])
                 DPLC:Ground.Settle(ctl.PDistantCursor)
-                Actor[] one = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 0.0, 80.0, None, 3)
+                ; The disguise is of the agent's own sex: a woman's name, one of their
+                ; women (tried a few times from their levelled list; a side with no
+                ; women, as super mutants, gives what it has).
+                string agentFor = DPLC:Agents.AgentNameIn(ctl, zones[i])
+                int wantSex = 0
+                if agentFor != "" && DPLC:Plugin.NameIsFemale(agentFor)
+                    wantSex = 1
+                endif
+                Actor[] one = new Actor[0]
+                int tries = 0
+                while tries < 8
+                    one = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 0.0, 80.0, None, 3)
+                    if one.Length == 0
+                        tries = 8
+                    else
+                        ActorBase lb = one[0].GetLeveledActorBase()
+                        if !lb || lb.GetSex() == wantSex || tries == 7
+                            tries = 8  ; this one
+                        else
+                            one[0].Delete()
+                            one = new Actor[0]
+                            tries += 1
+                        endif
+                    endif
+                endwhile
                 if one.Length > 0
                     Actor newAgent = one[0]
                     ctl.PAgentActor = newAgent
@@ -720,7 +744,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     ; Nash (Gunner Private)". A levelled actor's base is his own
                     ; (a temporary form, FF......), so renaming it names him alone.
                     string disguise = newAgent.GetDisplayName()
-                    string agentName = DPLC:Agents.AgentNameIn(ctl, zones[i])
+                    string agentName = agentFor
                     ActorBase own = newAgent.GetLeveledActorBase()
                     int ownId = 0
                     if own

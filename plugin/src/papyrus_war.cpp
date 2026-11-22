@@ -1134,6 +1134,13 @@ RE::BSFixedString SpyAgentNameIn(std::monostate, RE::BSFixedString a_zone) {
     return "";
 }
 
+// A soldier's name is a woman's (names.json "female"): the disguise is a woman too.
+bool NameIsFemale(std::monostate, RE::BSFixedString a_name) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().balance().nameIsFemale(a_name.c_str());
+}
+
 float EnemySpyLevel(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2477,6 +2484,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SpyAgentRows);
     BIND(EnemySpyLevel);
     BIND(SpyAgentNameIn);
+    BIND(NameIsFemale);
     BIND(ZoneLeaderRefs);
     BIND(LeaderKilled);
     BIND(ReliefTargets);

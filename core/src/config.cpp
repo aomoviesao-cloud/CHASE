@@ -487,14 +487,24 @@ bool loadNames(const std::string& text, Balance& out, ConfigReport& report) {
     if (!parse(text, j, report, "names.json")) return false;
     out.firstNames.clear();
     out.lastNames.clear();
-    for (const char* key : {"first", "last"}) {
-        if (!j.is_object() || !j.contains(key) || !j[key].is_array()) {
-            report.errors.push_back(std::string("names.json: expected a '") + key + "' array");
-            return false;
-        }
-        auto& list = std::string(key) == "first" ? out.firstNames : out.lastNames;
+    out.femaleNames.clear();
+    const auto add = [&](const char* key, std::vector<std::string>& list) {
+        if (!j.is_object() || !j.contains(key) || !j[key].is_array()) return false;
         for (const auto& n : j[key])
             if (n.is_string() && !n.get<std::string>().empty()) list.push_back(n.get<std::string>());
+        return true;
+    };
+    // first names: "male" and "female" apart (the agent in disguise takes an enemy of
+    // his or her sex), or one "first" list (all taken for men)
+    const bool apart = add("male", out.firstNames);
+    if (add("female", out.femaleNames)) out.firstNames.insert(out.firstNames.end(), out.femaleNames.begin(), out.femaleNames.end());
+    if (!apart && out.femaleNames.empty() && !add("first", out.firstNames)) {
+        report.errors.push_back("names.json: expected 'male' and 'female' (or 'first') arrays");
+        return false;
+    }
+    if (!add("last", out.lastNames)) {
+        report.errors.push_back("names.json: expected a 'last' array");
+        return false;
     }
     return !out.firstNames.empty() && !out.lastNames.empty();
 }

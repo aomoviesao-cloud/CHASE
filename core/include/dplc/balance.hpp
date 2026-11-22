@@ -322,8 +322,16 @@ struct Balance {
     int rosterMin = 5;
     int rosterMax = 60;
     std::array<double, 4> rankXp{3.0, 7.0, 12.0, 18.0};
-    std::vector<std::string> firstNames;
+    std::vector<std::string> firstNames;   // men's and women's
     std::vector<std::string> lastNames;
+    std::vector<std::string> femaleNames;  // the women's first names (names.json "female")
+    // A soldier's name ("Rosa Delgado") is a woman's: its first word is a woman's name.
+    bool nameIsFemale(const std::string& fullName) const {
+        const std::string first = fullName.substr(0, fullName.find(' '));
+        for (const auto& n : femaleNames)
+            if (n == first) return true;
+        return false;
+    }
     // Agents: a mission takes spyHours; base success by mission (Recon, Sabotage, Agitate,
     // (unused: was Disinform), FindLeader, CounterIntel) + spyPerRank per rank; intel lasts
     // intelDays. Agents work from spyHome (a settlement of ours): none without it.
