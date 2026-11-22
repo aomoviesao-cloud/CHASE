@@ -845,6 +845,13 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "diversionHours", out.diversionHours, report);
     readNumber(j, "agentFeintShare", out.agentFeintShare, report);
     readNumber(j, "agentFeintLearning", out.agentFeintLearning, report);
+    readNumber(j, "armyReach", out.armyReach, report);
+    readNumber(j, "armyReachMin", out.armyReachMin, report);
+    readNumber(j, "armyReachMax", out.armyReachMax, report);
+    readNumber(j, "corridorReach", out.corridorReach, report);
+    readNumber(j, "corridorCut", out.corridorCut, report);
+    readNumber(j, "cutSupply", out.cutSupply, report);
+    readNumber(j, "retreatSpeed", out.retreatSpeed, report, 100.0);
     readNumber(j, "fledStrength", out.fledStrength, report);
     readNumber(j, "reinforceMorale", out.reinforceMorale, report);
     if (j.contains("battle3DMax") && j["battle3DMax"].is_number_integer()) {

@@ -2406,7 +2406,9 @@ void LogisticsSim::raid(Caravan& c, GameHours when) {
     emit(std::move(e));
 
     if (!entry.cargo.empty()) loot_.push_back(std::move(entry));
-    returnTroops(c.escortTroops * balance_.garrisonSurviveOnLoss * (e.flag ? 0.5 : 1.0));  // a few escape
+    const double escaped = c.escortTroops * balance_.garrisonSurviveOnLoss * (e.flag ? 0.5 : 1.0);  // a few escape
+    if (c.march) retreatOurs(pos, escaped, 0.0);  // a beaten army walks home (war7.cpp)
+    else returnTroops(escaped);
     finished_.push_back(c.id);
 }
 
@@ -2420,6 +2422,8 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
         const int vacantZone = kind == OrderKind::Assault ? findZone(c.marchTarget) : -1;
         const bool occupied = vacantZone >= 0 && threat_.zones()[static_cast<std::size_t>(vacantZone)].vacant &&
                               occupyVacant(vacantZone, c.escortTroops);
+        // Its supply line cut on the way (war7.cpp): it fights short of supply.
+        const bool cut = marchCut(c.id);
         // The named soldiers who marched with it lead its battle (war6.cpp).
         pendingOfficers_.clear();
         for (auto& s : roster_)
@@ -2430,6 +2434,13 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
             }
         const auto id = occupied ? std::optional<std::uint32_t>{} : sendOrder(kind, c.marchTarget, c.escortTroops, c.escortSynths, plan);
         pendingOfficers_.clear();
+        if (id && cut) {
+            for (auto& bt : battles_)
+                if (bt.id == *id) {
+                    bt.supply *= std::clamp(balance_.cutSupply, 0.0, 1.0);
+                    bt.note = "Our supply line was cut on the way.";
+                }
+        }
         SimEvent e;
         e.flag = occupied;
         e.type = EventType::MarchArrived;
@@ -3694,6 +3705,19 @@ void LogisticsSim::finishBattle(Battle& b) {
         double& fear = entryFactionMap(fearOfUs_, b.faction);
         fear = std::clamp(fear + balance_.fearGainPerWin, 0.0, 1.0);
     }
+    // The survivors of our attack walk home, theirs too when we beat them (war7.cpp: their
+    // ground on the War Map goes with them).
+    auto ourMenHome = [&]() { retreatOurs(b.pos, b.minutemen, b.synths); };
+    auto theirMenHome = [&]() {
+        int from = -1;
+        for (std::size_t k = 0; k < zones.size(); ++k) {
+            const auto& o = zones[k];
+            if (o.playerHeld || o.skipped || o.vacant || o.activity <= 0.0 || !sameId(o.faction, b.faction)) continue;
+            if (from < 0 || distance(o.center, b.pos) < distance(zones[static_cast<std::size_t>(from)].center, b.pos))
+                from = static_cast<int>(k);
+        }
+        if (from >= 0) retreatTheirs(1 + from, b.pos, b.enemy, zones[static_cast<std::size_t>(from)].center);
+    };
     switch (b.kind) {
         case BattleKind::ZoneDefense:
             if (!zoneOk) break;
@@ -3702,6 +3726,7 @@ void LogisticsSim::finishBattle(Battle& b) {
                 returnSynths(b.synths);
                 zones[b.zone].underAttack = false;
                 emitZone(EventType::ZoneHeld, b.zone);
+                theirMenHome();
             } else {
                 returnTroops(b.minutemen);  // whoever got away
                 returnSynths(b.synths);
@@ -3717,16 +3742,14 @@ void LogisticsSim::finishBattle(Battle& b) {
                 zones[b.zone].sweepPending = true;
                 returnSynths(b.synths);
             } else {
-                returnTroops(b.minutemen);
-                returnSynths(b.synths);
+                ourMenHome();
             }
             break;
         case BattleKind::Raid:
             if (won && zoneOk) raidDone(b);
             else if (zoneOk && b.round > 0)
                 entryFactionMap(raidCooldownUntil_, zones[b.zone].id) = now_ + balance_.raidCooldownHours;
-            returnTroops(b.minutemen);
-            returnSynths(b.synths);
+            ourMenHome();  // a raid goes home whatever came of it
             break;
         case BattleKind::Spoiling:
             if (won && zoneOk && zones[b.zone].underAttack) {
@@ -3771,8 +3794,7 @@ void LogisticsSim::finishBattle(Battle& b) {
             }
             if (!won) {
                 it->troops = std::max(1.0, b.enemy / (1.0 + balance_.enemyPostFort * it->strength));
-                returnTroops(b.minutemen);
-                returnSynths(b.synths);
+                ourMenHome();
                 break;
             }
             Checkpoint cp = *it;
@@ -3803,8 +3825,7 @@ void LogisticsSim::finishBattle(Battle& b) {
             break;
         }
         case BattleKind::Diversion: {
-            returnTroops(b.minutemen);
-            returnSynths(b.synths);
+            ourMenHome();  // the feint falls back home
             if (!zoneOk) break;
             // Our agent inside makes it look real: more of them drawn, the trick learnt slower.
             const bool agentThere = agentIn(b.zone) != nullptr;
@@ -3860,6 +3881,7 @@ void LogisticsSim::finishBattle(Battle& b) {
                 if (won) {
                     s->garrison = soldiers;
                     emitSettlement(EventType::SettlementHeld, *s);
+                    theirMenHome();
                 } else {
                     returnTroops(soldiers);
                     occupy(*s, b.faction, b.enemy, b.outcome == BattleOutcome::Withdrew);
@@ -3870,8 +3892,7 @@ void LogisticsSim::finishBattle(Battle& b) {
                 returnSynths(b.synths);
             } else {
                 s->occupiers = std::max(1.0, b.enemy);
-                returnTroops(b.minutemen);
-                returnSynths(b.synths);
+                ourMenHome();
             }
             break;
         }
@@ -4435,6 +4456,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV29(w);
     saveV30(w);
     saveV31(w);
+    saveV32(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4876,6 +4898,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 29 && !loadV29(r)) return fail();
     if (version >= 30 && !loadV30(r)) return fail();
     if (version >= 31 && !loadV31(r)) return fail();
+    if (version >= 32 && !loadV32(r)) return fail();
     if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp
     updateZoneActivity();  // vacant sectors carry no threat

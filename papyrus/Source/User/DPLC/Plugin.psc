@@ -163,6 +163,7 @@ bool Function AgentFell(string asName) global native  ; our agent killed in a fi
 int Function ToggleSpyHidden(int aiRow) global native  ; 1 now hidden, 0 now strikes, -1 not in an enemy sector
 bool Function SpyHiddenIn(string asZone) global native  ; our agent there stays hidden when we attack
 bool Function RecallAgent(int aiZone) global native  ; no leader alive for him to stay with: he comes home
+string[] Function MapProvincesBefore() global native  ; the grid as last seen, once: the window plays the change back
 ; Named soldiers by choice (2026-11-22, save v31): the Soldiers tab, pickers in Agents and Relief.
 int Function SendSpyBy(int aiMission, string asTarget, int aiAgent) global native  ; aiAgent 0: the best free one
 float Function SpyChanceFor(int aiMission, int aiSoldier) global native  ; -1 if he is not free

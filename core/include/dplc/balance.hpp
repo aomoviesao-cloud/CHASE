@@ -623,6 +623,19 @@ struct Balance {
     // (at most 0.9), and they learn the trick x agentFeintLearning as fast.
     double agentFeintShare = 1.5;
     double agentFeintLearning = 0.5;
+    // Armies on the War Map (war7.cpp): an army in the field holds armyReach x sqrt(men)
+    // round it (armyReachMin..armyReachMax); on the way out a corridorReach-wide line back
+    // along its road, cut where the other side holds strongly (an enemy sector of strength
+    // x activity >= corridorCut; ours: a garrison of corridorCut x 2 men or a manned post).
+    // An army whose line is cut fights with cutSupply of its supply. Beaten armies go home
+    // at retreatSpeed units an hour.
+    double armyReach = 700.0;
+    double armyReachMin = 1500.0;
+    double armyReachMax = 5000.0;
+    double corridorReach = 900.0;
+    double corridorCut = 3.0;
+    double cutSupply = 0.75;
+    double retreatSpeed = 9000.0;
 
     std::vector<Doctrine> doctrines = encirclementRules({
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},

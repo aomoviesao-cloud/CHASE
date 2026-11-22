@@ -264,6 +264,17 @@
   "diversionHours": 12,
   "agentFeintShare": 1.5,
   "agentFeintLearning": 0.5,
+  // War Map armies: an army in the field holds armyReach x sqrt(men) round it
+  // (armyReachMin..Max) and a corridorReach-wide supply line back along its road, cut
+  // where the other side is strong (corridorCut); cut, it fights with cutSupply of its
+  // supply. Beaten armies walk home at retreatSpeed.
+  "armyReach": 700,
+  "armyReachMin": 1500,
+  "armyReachMax": 5000,
+  "corridorReach": 900,
+  "corridorCut": 3,
+  "cutSupply": 0.75,
+  "retreatSpeed": 9000,
   // Creatures: a Glowing One makes the attack x glowingAttack and costs the escort
   // glowingMorale; a taken infested sector is theirs again at reinfestAt; roamers move
   // every roamHours within roamRange and are really there roamPresence of the time;

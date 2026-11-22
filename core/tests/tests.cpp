@@ -5036,6 +5036,124 @@ TEST(named_soldiers_by_choice) {
     for (const auto& s : back.roster()) CHECK(s.record.size() <= 8);
 }
 
+// Armies in the field on the War Map: ours on the march holds the ground round it (its size
+// by its men) and a supply line back home, cut where their people stand (and then it
+// fights short of supply); beaten or done, the men walk home, their ground going with
+// them; theirs coming at us do the same in their colour.
+TEST(armies_hold_ground_on_the_war_map) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;
+    b.ambushPerHour = {0, 0, 0, 0, 0, 0};
+    {
+        LogisticsSim tmp(g, b);
+        CHECK_NEAR(tmp.armyReach(1.0), b.armyReachMin, 1e-9);
+        CHECK_NEAR(tmp.armyReach(1000.0), b.armyReachMax, 1e-9);
+        CHECK(tmp.armyReach(20.0) > tmp.armyReach(9.0));
+    }
+
+    // Ours on the march, with a raider camp's people standing by the road at Junction A.
+    LogisticsSim sim(g, b, 41);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    Site camp;
+    camp.id = "roadside_camp";
+    camp.name = "Roadside Camp";
+    camp.pos = {20000, 3000};
+    camp.native = "raiders";
+    camp.people = {{20000, 0}, {20500, 300}};
+    sim.sites() = {camp};
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(40.0);
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    using K = LogisticsSim::OrderKind;
+    const auto march = sim.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
+    CHECK(march && *march > 0);
+    sim.advance(1.0);
+    bool found = false;
+    for (const auto& a : sim.mapArmies()) {
+        if (a.caravan != *march) continue;
+        found = true;
+        CHECK(a.owner == 0 && !a.home && a.men > 15.0 && !a.trail.empty());
+        CHECK_NEAR(a.trail.front().x, 0.0, 1e-6);
+        const int cell = sim.provinceAt(a.pos);
+        CHECK(cell >= 0 && sim.provinces()[static_cast<std::size_t>(cell)] == 0);  // its ground is ours
+    }
+    CHECK(found);
+    bool cutSeen = false, gapSeen = false;
+    std::uint32_t battle = 0;
+    for (int h = 0; h < 30 && battle == 0; ++h) {
+        sim.advance(1.0);
+        if (sim.caravan(*march) && sim.marchCut(*march)) {
+            cutSeen = true;
+            const int at = sim.provinceAt({20000, 0});
+            gapSeen |= at >= 0 && sim.provinces()[static_cast<std::size_t>(at)] != 0;  // the line has a gap there
+        }
+        for (const auto& e : sim.drainEvents())
+            if (e.type == EventType::MarchArrived) battle = e.battle;
+    }
+    CHECK(cutSeen);
+    CHECK(gapSeen);
+    CHECK(battle > 0);
+
+    // A raid walks home whatever came of it; the men reach the reserve when they get there.
+    LogisticsSim raid(g, b, 42);
+    raid.threat().zones().push_back(raiderZone());
+    raid.threat().rebuild();
+    raid.setOwnedSettlements({"sanctuary"});
+    raid.returnTroops(30.0);
+    const auto id = raid.orderRaid(0, 12.0, 0.0, BattlePlan::HitAndRun);
+    CHECK(id.has_value());
+    for (int h = 0; h < 30 && id && raid.battle(*id) && raid.battle(*id)->outcome == BattleOutcome::Ongoing; ++h)
+        raid.advance(1.0);
+    CHECK(raid.retreats().size() == 1 && raid.retreats()[0].owner == 0);
+    bool goingHome = false;
+    for (const auto& a : raid.mapArmies()) goingHome |= a.home && a.owner == 0;
+    CHECK(goingHome);
+    const double before = raid.manpower();
+    ByteWriter w;
+    raid.save(w);
+    LogisticsSim back(g, b);
+    back.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd() && back.retreats().size() == 1);
+    raid.advance(12.0);
+    CHECK(raid.retreats().empty() && raid.manpower() > before);
+
+    // Theirs coming at a sector of ours (a post there sees them), along the road from
+    // their nearest sector, in their colour.
+    LogisticsSim war(g, b, 43);
+    InfluenceZone far = raiderZone();
+    far.id = "far_raiders";
+    far.center = {80000, -30000};
+    war.threat().zones() = {raiderZone(), far};
+    war.threat().rebuild();
+    war.returnTroops(20.0);
+    CHECK(war.lairCleared("lair"));
+    war.assignGarrison(0, 4.0);
+    CHECK(war.addCheckpoint("bridge", 1.0, 2.0).has_value());
+    war.drainEvents();
+    CHECK(war.lairRespawned("lair"));
+    war.advance(0.5);
+    Vec2 first{}, later{};
+    bool seen1 = false, seen2 = false;
+    for (const auto& a : war.mapArmies())
+        if (a.owner == 2 && !a.home) {
+            first = a.pos;
+            seen1 = true;
+        }
+    war.advance(b.zoneHoldHours * 0.5);
+    for (const auto& a : war.mapArmies())
+        if (a.owner == 2 && !a.home) {
+            later = a.pos;
+            seen2 = true;
+        }
+    CHECK(seen1 && seen2);
+    const Vec2 target = war.threat().zones()[0].center;
+    CHECK(distance(later, target) < distance(first, target));
+}
+
 // Where our agent waits for the player: out of their people's ground, on the player's side.
 TEST(agent_waits_clear_of_their_people) {
     RoadGraph g = makeGraph();

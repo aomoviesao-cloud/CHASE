@@ -86,6 +86,7 @@ void LogisticsSim::resetV18() {
     roster_.clear();
     nextSoldierId_ = 1;
     historyLength_ = 0;
+    retreats_.clear();
     orderPicks_.clear();
     pendingOfficers_.clear();
     spyJobs_.clear();
@@ -1553,7 +1554,20 @@ void LogisticsSim::stepProvinces(double dt) {
         }
         return r;
     };
-    auto desired = [&](int cell) { return pushOf(cell, held(cell)); };
+    // Armies in the field hold the ground round them and their supply lines (war7.cpp):
+    // where they go the colour goes at once; what they leave creeps back.
+    const std::vector<std::int16_t> armies = armyGround();
+    auto armyOf = [&](int cell, std::int16_t r) -> std::int16_t {
+        const auto c = static_cast<std::size_t>(cell);
+        if (c >= armies.size() || armies[c] <= -9998 || siteCell[c] != 0) return r;
+        return armies[c];
+    };
+    auto gapAt = [&](int cell) {
+        const auto c = static_cast<std::size_t>(cell);
+        return c < armies.size() && armies[c] == -9998;  // a cut line: its holder shows at once
+    };
+    auto wantOf = [&](int cell, std::int16_t r) { return armyOf(cell, pushOf(cell, r)); };
+    auto desired = [&](int cell) { return wantOf(cell, held(cell)); };
     // A new grid (new game, or its size changed) is drawn at once.
     if (provincesFresh_) {
         provincesFresh_ = false;
@@ -1565,10 +1579,10 @@ void LogisticsSim::stepProvinces(double dt) {
     int budget = std::max(1, static_cast<int>(dt * side * 2.0));
     for (int cell = 0; cell < side * side && budget > 0; ++cell) {
         const std::int16_t base = held(cell);
-        const std::int16_t want = pushOf(cell, base);
+        const std::int16_t want = wantOf(cell, base);
         std::int16_t& now = provinces_[static_cast<std::size_t>(cell)];
         if (now == want) continue;
-        bool next = now < 0 || want < 0 || want != base;  // the fight's front goes where it is fought
+        bool next = now < 0 || want < 0 || want != base || gapAt(cell);  // the fight's front goes where it is fought
         const int x = cell % side, y = cell / side;
         for (int dy = -1; dy <= 1 && !next; ++dy)
             for (int dx = -1; dx <= 1 && !next; ++dx) {
@@ -1620,7 +1634,8 @@ void LogisticsSim::stepV18(double dt) {
         if (!first && hasSpyEnemy) enemySpies_ = std::min(0.5, enemySpies_ + 0.01);  // they keep trying
     }
     stepSpies();
-    stepDuties();  // war6.cpp
+    stepDuties();    // war6.cpp
+    stepRetreats();  // war7.cpp
     stepFronts(dt);
     stepProvinces(dt);
     if (nextDailyReport_ <= 0.0) {

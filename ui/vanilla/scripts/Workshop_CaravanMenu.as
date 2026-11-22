@@ -1089,6 +1089,19 @@ package
       private var borders:Array = [];    // {p, b, kind (0 inner, 1 outline, 2 front), colour, closed}
       private var selBorders:Array = []; // the picked sector's outline
       private var provSite:Array = [];   // the place (MapSites index) per cell, -1 none
+      // The change since the player last looked, played back (2026-11-22): the ground that
+      // changed hands glows in its new colour, cell by cell outward from where it came
+      // from, so the front is seen to move (the game stands still while this is open).
+      private var provBefore:Array = null;  // MapProvincesBefore rows, once
+      private var changeCells:Array = [];   // {c colour, d steps from the source, x0 y0 x1 y1 texture box}
+      private var changeStart:int = 0;
+      private var changeEnd:int = 0;
+      private var changeStep:Number = 45;
+      private var mapChange:Shape;
+      private static const CHANGE_STEP:Number = 45;  // ms a cell further out
+      private static const CHANGE_DUR:int = 650;     // ms each cell glows
+      private static const CHANGE_MAX:int = 2800;    // the whole playback at most
+      private static const CHANGE_CELLS:int = 3000;  // more than this changed (another save loaded): no playback
       // the game's places (MapSites): their icons and names, built again only when they change
       private var mapLayer:Sprite;
       private var mapSiteIcons:Sprite;
@@ -1173,6 +1186,8 @@ package
          this.mapGroundDark = new Shape();
          this.mapLayer.addChild(this.mapGroundLight);
          this.mapLayer.addChild(this.mapGroundDark);
+         this.mapChange = new Shape();
+         this.mapLayer.addChild(this.mapChange);
          this.mapLayer.addChild(this.mapProv);
          this.mapLayer.addChild(this.mapWater);
          this.mapShore = new Shape();
@@ -1374,7 +1389,7 @@ package
          }
       }
 
-      public function ShowMap(param1:String, param2:String, param3:Array, param4:Array, param5:Array, param6:Array, param7:Array, param8:Array, param9:Number, param10:Number, param11:String, param12:Array = null, param13:Array = null, param14:Array = null, param15:Array = null) : void
+      public function ShowMap(param1:String, param2:String, param3:Array, param4:Array, param5:Array, param6:Array, param7:Array, param8:Array, param9:Number, param10:Number, param11:String, param12:Array = null, param13:Array = null, param14:Array = null, param15:Array = null, param16:Array = null) : void
       {
          this.shownOnce = true;
          var showAt:int = getTimer();
@@ -1398,6 +1413,7 @@ package
          this.playerX = param9;
          this.playerY = param10;
          var sel:String = param11 == null ? "" : param11;
+         this.provBefore = param16;  // the ground as last seen (once): its change is played back
          var newGround:Boolean = this.ParseProvinces(param12);
          if (this.ParseDanger(param15) || newGround)
          {
@@ -1692,6 +1708,190 @@ package
 
       // ---- provinces: the grid from Papyrus, outlined and rounded once per change
 
+      // The cells whose side changed since the rows in provBefore (same grid only), each
+      // with its distance in cells from a cell its new side already held before: the
+      // playback starts there and spreads, as the front moved.
+      private function NoteChanges() : void
+      {
+         this.changeCells = [];
+         var before:Array = this.provBefore;
+         this.provBefore = null;
+         var side:int = this.provSide;
+         if (before == null || before.length < 2 + side || side <= 0)
+         {
+            return;
+         }
+         var head:Array = Str(before[0]).split("|");
+         if (int(head[0]) != side)
+         {
+            return;
+         }
+         var oldFac:Array = Str(before[1]).split(",");
+         var n:int = side * side;
+         var newName:Array = new Array(n);
+         var changed:Array = new Array(n);
+         var dist:Array = new Array(n);
+         var count:int = 0;
+         var y:int = 0;
+         while (y < side)
+         {
+            var toks:Array = Str(before[2 + y]).split(" ");
+            var x:int = 0;
+            while (x < side)
+            {
+               var k:int = y * side + x;
+               var t:String = x < toks.length ? String(toks[x]) : "-";
+               var dot:int = t.indexOf(".");
+               var ol:int = dot > 0 ? int(t.substr(0, dot)) : -1;
+               var on:String = ol >= 0 && ol < oldFac.length ? String(oldFac[ol]) : "";
+               var nl:int = k < this.provLab.length ? int(this.provLab[k]) : -1;
+               var nn:String = nl >= 0 && nl < this.factions.length ? String(this.factions[nl]) : "";
+               newName[k] = nn;
+               changed[k] = nn != on;
+               dist[k] = -1;
+               if (changed[k])
+               {
+                  count++;
+               }
+               x++;
+            }
+            y++;
+         }
+         if (count == 0 || count > CHANGE_CELLS)
+         {
+            return;
+         }
+         // where it came from: a changed cell next to one its new side held already
+         var queue:Array = [];
+         var k2:int = 0;
+         while (k2 < n)
+         {
+            if (changed[k2] && newName[k2] != "")
+            {
+               var cx:int = k2 % side;
+               var cy:int = int(k2 / side);
+               var seed:Boolean = false;
+               var dy:int = -1;
+               while (dy <= 1 && !seed)
+               {
+                  var dx:int = -1;
+                  while (dx <= 1 && !seed)
+                  {
+                     var nx:int = cx + dx;
+                     var ny:int = cy + dy;
+                     if ((dx != 0 || dy != 0) && nx >= 0 && ny >= 0 && nx < side && ny < side)
+                     {
+                        var nk:int = ny * side + nx;
+                        seed = !changed[nk] && newName[nk] == newName[k2];
+                     }
+                     dx++;
+                  }
+                  dy++;
+               }
+               if (seed)
+               {
+                  dist[k2] = 0;
+                  queue.push(k2);
+               }
+            }
+            k2++;
+         }
+         var qi:int = 0;
+         while (qi < queue.length)
+         {
+            var at:int = int(queue[qi]);
+            qi++;
+            var ax:int = at % side;
+            var ay:int = int(at / side);
+            var ey:int = -1;
+            while (ey <= 1)
+            {
+               var ex:int = -1;
+               while (ex <= 1)
+               {
+                  var mx:int = ax + ex;
+                  var my:int = ay + ey;
+                  if ((ex != 0 || ey != 0) && mx >= 0 && my >= 0 && mx < side && my < side)
+                  {
+                     var mk:int = my * side + mx;
+                     if (changed[mk] && int(dist[mk]) < 0 && newName[mk] == newName[at])
+                     {
+                        dist[mk] = int(dist[at]) + 1;
+                        queue.push(mk);
+                     }
+                  }
+                  ex++;
+               }
+               ey++;
+            }
+         }
+         var cw:Number = (this.provMax.x - this.provMin.x) / side;
+         var chh:Number = (this.provMax.y - this.provMin.y) / side;
+         var maxd:int = 0;
+         var c:int = 0;
+         while (c < n)
+         {
+            if (changed[c])
+            {
+               var d:int = int(dist[c]) < 0 ? 0 : int(dist[c]);
+               if (d > maxd)
+               {
+                  maxd = d;
+               }
+               var px:int = c % side;
+               var py:int = int(c / side);
+               var p0:Point = this.W2T(this.provMin.x + px * cw, this.provMin.y + py * chh);
+               var p1:Point = this.W2T(this.provMin.x + (px + 1) * cw, this.provMin.y + (py + 1) * chh);
+               var lab:int = c < this.provLab.length ? int(this.provLab[c]) : -1;
+               // the side that took it in its colour, lit; ground lost to nobody in grey
+               var colour:uint = lab >= 0 ? Mix(this.FactionColour(lab), 0xFFFFFF, 0.35) : 0xB0B0A8;
+               this.changeCells.push({"c": colour, "d": d, "x0": Math.min(p0.x, p1.x), "y0": Math.min(p0.y, p1.y), "x1": Math.max(p0.x, p1.x), "y1": Math.max(p0.y, p1.y)});
+            }
+            c++;
+         }
+         this.changeStep = maxd > 0 ? Math.min(CHANGE_STEP, (CHANGE_MAX - CHANGE_DUR) / maxd) : 0;
+         this.changeStart = getTimer() + 250;  // a moment for the map to show first
+         this.changeEnd = this.changeStart + int(maxd * this.changeStep) + CHANGE_DUR;
+      }
+
+      private function DrawChanges() : void
+      {
+         var now:int = getTimer();
+         var g:Graphics = this.mapChange.graphics;
+         g.clear();
+         if (now >= this.changeEnd)
+         {
+            this.changeCells = [];
+            return;
+         }
+         // drawn for the view the layer was drawn for (it is moved with the layer while dragged)
+         var s:Number = this.drawnS;
+         var ox:Number = this.drawnX;
+         var oy:Number = this.drawnY;
+         var i:int = 0;
+         while (i < this.changeCells.length)
+         {
+            var cc:Object = this.changeCells[i];
+            i++;
+            var t:Number = now - this.changeStart - Number(cc.d) * this.changeStep;
+            if (t < 0 || t > CHANGE_DUR)
+            {
+               continue;
+            }
+            var vx0:Number = Math.max(0, ox + Number(cc.x0) * s);
+            var vy0:Number = Math.max(0, oy + Number(cc.y0) * s);
+            var vx1:Number = Math.min(MAP_W, ox + Number(cc.x1) * s);
+            var vy1:Number = Math.min(MAP_H, oy + Number(cc.y1) * s);
+            if (vx1 <= vx0 || vy1 <= vy0)
+            {
+               continue;
+            }
+            g.beginFill(uint(cc.c), 0.7 * Math.sin(Math.PI * t / CHANGE_DUR));
+            g.drawRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
+            g.endFill();
+         }
+      }
+
       private function ParseProvinces(param1:Array) : Boolean
       {
          var rows:Array = [];
@@ -1773,6 +1973,7 @@ package
             }
             y++;
          }
+         this.NoteChanges();
          // One label per (side, place): its borders are both the lines between places
          // and, where the side changes, the front and the outlines.
          var comb:Array = new Array(this.provLab.length);
@@ -2601,6 +2802,10 @@ package
             {
                this.Redraw();
             }
+         }
+         if (this.changeCells.length > 0)
+         {
+            this.DrawChanges();
          }
          if (this.pulse.length > 0)
          {

@@ -755,6 +755,33 @@ public:
         std::vector<Vec2> path;
     };
     std::vector<MapArrow> mapArrows() const;
+    // Armies in the field on the War Map (war7.cpp, save v32): ours on the march or going
+    // home beaten, theirs coming at us (seen) or going home beaten. Each holds the ground
+    // round it (armyReach x sqrt(men), within armyReachMin..Max) and, on the way out, a
+    // corridor back along the road it came by (supply line, corridorReach wide); where
+    // the corridor crosses ground the other side holds strongly it is cut.
+    struct MapArmy {
+        int owner = 0;               // 0 us, 1 + zone index
+        double men = 0.0;
+        Vec2 pos;
+        std::vector<Vec2> trail;     // from where it set out to pos (empty: going home, no line)
+        bool cut = false;            // its supply line is cut
+        bool home = false;           // beaten, going home
+        CaravanId caravan = 0;       // ours on the march
+    };
+    std::vector<MapArmy> mapArmies() const;
+    double armyReach(double men) const;
+    // Beaten armies going home (war7.cpp, save v32): ours carry the survivors back to the
+    // reserve when they arrive; theirs only show on the map.
+    struct Retreat {
+        int owner = 0;               // 0 us, 1 + zone index
+        double men = 0.0, synths = 0.0;
+        Vec2 from, to;
+        GameHours leave = 0.0, arrive = 0.0;
+    };
+    const std::vector<Retreat>& retreats() const { return retreats_; }
+    // The supply line of our army on the march is cut.
+    bool marchCut(CaravanId id) const;
     // Where our manned posts watch: centre and Balance::intelRange.
     std::vector<std::pair<Vec2, double>> intelRings() const;
     // The owner code of a faction name: 0 us, 1 + a zone of it, kNativeBase + k, -1 none.
@@ -1037,7 +1064,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 31;  // 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 32;  // 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1212,6 +1239,7 @@ private:
     // v18 (war2.cpp)
     std::vector<Soldier> roster_;
     std::uint32_t nextSoldierId_ = 1;
+    std::vector<Retreat> retreats_;               // v32
     int historyLength_ = 0;                       // v31
     std::vector<std::uint32_t> orderPicks_;       // v31
     std::vector<std::uint32_t> pendingOfficers_;  // the order being sent now (not saved)
@@ -1326,6 +1354,18 @@ private:
     bool loadV30(ByteReader& r);
     void saveV31(ByteWriter& w) const;
     bool loadV31(ByteReader& r);
+    void saveV32(ByteWriter& w) const;
+    bool loadV32(ByteReader& r);
+    // war7.cpp: survivors of our beaten attack walk home (from `at`); theirs too (owner).
+    void retreatOurs(Vec2 at, double men, double synths);
+    void retreatTheirs(int fromZoneOwner, Vec2 at, double men, Vec2 home);
+    void stepRetreats();
+    // The cells each army holds now (-9999 none, -9998 a gap where its line is cut: the
+    // ground shows its holder at once), for stepProvinces.
+    std::vector<std::int16_t> armyGround() const;
+    // An army of `owner` cannot hold its line at p: the other side's people stand there
+    // (for theirs: a manned post of ours, or a sector of ours with a strong garrison).
+    bool lineCutAt(int owner, Vec2 p) const;
     // Named soldiers (war6.cpp, v31): a line in his record; promotion with its line; the
     // posts whose reason is gone given up (army arrived, sector lost, post gone, relief done).
     Soldier* soldierMut(std::uint32_t id);

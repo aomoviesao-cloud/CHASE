@@ -43,6 +43,9 @@ constexpr std::size_t kLinesPerString = 30;
 // Cached map layers 0..4 (guarded by Runtime::Get().Mutex()).
 std::array<std::vector<MapItem>, 5> g_mapCache;
 bool g_mapDirty = true;
+// The province grid the window was last given, and the one before it (MapProvincesBefore).
+std::vector<std::string> g_provShown;
+std::vector<std::string> g_provBefore;
 std::array<bool, 5> g_mapLayerValid{};
 MapStateStamp g_mapStamp{};
 
@@ -528,6 +531,26 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     for (std::size_t k = 0; k < factions.size(); ++k) names += (k ? "," : "") + factions[k];
     out.emplace_back(names.c_str());
     for (const auto& r : rows) out.emplace_back(r.c_str());
+    // What the player saw last time, for the window to play back the change (it is made
+    // anew on every open and remembers nothing itself).
+    std::vector<std::string> now;
+    now.reserve(out.size());
+    for (const auto& s : out) now.emplace_back(s.c_str());
+    if (now != g_provShown) {
+        g_provBefore = std::move(g_provShown);
+        g_provShown = std::move(now);
+    }
+    return out;
+}
+
+// The grid as the player saw it before the last change, once (then empty): the window
+// plays the change back.
+std::vector<RE::BSFixedString> MapProvincesBefore(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    for (const auto& s : g_provBefore) out.emplace_back(s.c_str());
+    g_provBefore.clear();
     return out;
 }
 
@@ -988,6 +1011,7 @@ void RegisterPapyrusMap(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MapProvinces);
     BIND(MapSites);
     BIND(MapLines);
+    BIND(MapProvincesBefore);
     BIND(BreakOut);
     BIND(MapDanger);
     BIND(MenuKey);

@@ -631,7 +631,7 @@ Function RenderMap(DPLC:Controller ctl) global
         b.Add("Enter|X|" + act)
     endif
     b.Add("Tab|B|Close")
-    Var[] args = new Var[15]
+    Var[] args = new Var[16]
     args[0] = "C.H.A.S.E. War Map"
     args[1] = info
     args[2] = Rows(ctl, DPLC:Plugin.MapData(0))
@@ -648,6 +648,7 @@ Function RenderMap(DPLC:Controller ctl) global
     args[12] = Rows(ctl, DPLC:Plugin.MapSites())  ; the game's places, with their Pip-Boy icons
     args[13] = Rows(ctl, DPLC:Plugin.MapLines())  ; march arrows, watch rings
     args[14] = Rows(ctl, DPLC:Plugin.MapDanger())  ; how dangerous each cell is: every road on the map coloured by it
+    args[15] = Rows(ctl, DPLC:Plugin.MapProvincesBefore())  ; the ground as last seen: the change is played back
     float gathered = Utility.GetCurrentRealTime() - renderStart
     UI.Invoke(ctl.WINDOW_MENU, "root1.ShowMap", args)
     ; where the time goes (seen 2026-11-15: slow to open, stutters): logged when slow
