@@ -251,7 +251,8 @@
   // time; its defenders count x (1 + enemyPostFort x strength); cut off from its
   // sector it loses enemyPostDecayPerDay strength a day. The war is tight for a
   // faction warTightDays after it lost a sector or fought. A feint draws
-  // diversionShare of the faction from its other sectors for diversionHours.
+  // diversionShare of the faction from its other sectors for diversionHours; with
+  // our agent inside x agentFeintShare, and they learn it x agentFeintLearning.
   // checkpointFactions: an enemy's soldiers and its look (pieces swapped, "0" = none).
   "enemyPostPerDay": 0.5,
   "enemyPostThreat": 1.5,
@@ -261,6 +262,8 @@
   "warTightDays": 5,
   "diversionShare": 0.3,
   "diversionHours": 12,
+  "agentFeintShare": 1.5,
+  "agentFeintLearning": 0.5,
   // Creatures: a Glowing One makes the attack x glowingAttack and costs the escort
   // glowingMorale; a taken infested sector is theirs again at reinfestAt; roamers move
   // every roamHours within roamRange and are really there roamPresence of the time;

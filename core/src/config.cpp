@@ -843,6 +843,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "warTightDays", out.warTightDays, report);
     readNumber(j, "diversionShare", out.diversionShare, report);
     readNumber(j, "diversionHours", out.diversionHours, report);
+    readNumber(j, "agentFeintShare", out.agentFeintShare, report);
+    readNumber(j, "agentFeintLearning", out.agentFeintLearning, report);
     readNumber(j, "fledStrength", out.fledStrength, report);
     readNumber(j, "reinforceMorale", out.reinforceMorale, report);
     if (j.contains("battle3DMax") && j["battle3DMax"].is_number_integer()) {

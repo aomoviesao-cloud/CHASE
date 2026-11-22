@@ -795,6 +795,7 @@ int GarrisonIndex = 0
 int SpyMissionNow = 0
 string[] SpyTargets
 int SpyTargetIndex = 0
+int SpyAgentRow = -1  ; the agent picked in the Agents list (Strike / Stay hidden)
 int Property SUPPLY_SCAN_MAX = 200 AutoReadOnly
 int Property SUPPLY_KINDS_MAX = 40 AutoReadOnly
 
@@ -835,13 +836,9 @@ int Property PLAYER_ALLY_FACTION = 0x00106C30 AutoReadOnly  ; PlayerAllyFaction 
 float Property AGENT_TALK = 450.0 AutoReadOnly
 float Property AGENT_OUT = 1700.0 AutoReadOnly  ; how far out from their place he waits
 bool AgentTold = false
-; In a fight (DPLC:Agents): our agent revealed and fighting for us, his name; our agent
-; playing dead (killed for show: looted, then up again unless he is going home).
+; In a fight (DPLC:Agents): our agent revealed and fighting for us, his name.
 Actor AgentRevealed
 string AgentRevealedName = ""
-Actor AgentDown
-bool AgentDownRevive = false
-bool AgentFaking = false
 Actor Property PAgentRevealed
     Actor Function Get()
         return AgentRevealed
@@ -856,30 +853,6 @@ string Property PAgentRevealedName
     EndFunction
     Function Set(string v)
         AgentRevealedName = v
-    EndFunction
-EndProperty
-Actor Property PAgentDown
-    Actor Function Get()
-        return AgentDown
-    EndFunction
-    Function Set(Actor v)
-        AgentDown = v
-    EndFunction
-EndProperty
-bool Property PAgentDownRevive
-    bool Function Get()
-        return AgentDownRevive
-    EndFunction
-    Function Set(bool v)
-        AgentDownRevive = v
-    EndFunction
-EndProperty
-bool Property PAgentFaking
-    bool Function Get()
-        return AgentFaking
-    EndFunction
-    Function Set(bool v)
-        AgentFaking = v
     EndFunction
 EndProperty
 bool Property PAgentTold
@@ -2326,6 +2299,14 @@ int Property PSpyTargetIndex
     EndFunction
     Function Set(int v)
         SpyTargetIndex = v
+    EndFunction
+EndProperty
+int Property PSpyAgentRow
+    int Function Get()
+        return SpyAgentRow
+    EndFunction
+    Function Set(int v)
+        SpyAgentRow = v
     EndFunction
 EndProperty
 string Property PCampNode

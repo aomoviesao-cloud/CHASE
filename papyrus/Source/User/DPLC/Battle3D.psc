@@ -616,7 +616,7 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     endif
     Debug.Notification("Battle #" + aiBattle + ": " + PlanOpening(ctl, ctl.PBattle3DPlan, ctl.PBattle3DReady, flankSide))
     DPLC:Commander3D.BringIn(ctl, aiBattle)  ; the field commander in person, when it is safe
-    DPLC:Agents.AgentInBattle(ctl, aiBattle, afState[2] as int)  ; our agent there turns on them, or plays dead
+    DPLC:Agents.AgentInBattle(ctl, aiBattle, afState[2] as int)  ; our agent there turns on them, or stays out of it
 EndFunction
 
 string Function PlanOpening(DPLC:Controller ctl, int aiPlan, bool abReady, float afFlankSide) global
@@ -1090,6 +1090,12 @@ Function EndBattle3D(DPLC:Controller ctl, bool abNow = false) global
     ctl.POur3D = new Actor[0]
     ctl.PEnemy3D = new Actor[0]
     ctl.PBattle3DId = 0
+    ; Our agent who turned on them went with our men: the war brings him home now.
+    if ctl.PAgentRevealed
+        ctl.UnregisterForRemoteEvent(ctl.PAgentRevealed, "OnDeath")
+        ctl.PAgentRevealed = None
+        ctl.PAgentRevealedName = ""
+    endif
 EndFunction
 
 Function KeepOrDelete(DPLC:Controller ctl, Actor akWho, bool abNow = false) global

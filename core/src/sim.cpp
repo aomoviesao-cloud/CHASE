@@ -3786,7 +3786,13 @@ void LogisticsSim::finishBattle(Battle& b) {
         case BattleKind::Diversion: {
             returnTroops(b.minutemen);
             returnSynths(b.synths);
-            if (b.outcome == BattleOutcome::Routed || !zoneOk) break;  // a feint that ran is seen for what it is
+            if (!zoneOk) break;
+            // Our agent inside makes it look real: more of them drawn, the trick learnt slower.
+            const bool agentThere = agentIn(b.zone) != nullptr;
+            if (b.outcome == BattleOutcome::Routed) {  // a feint that ran is seen for what it is
+                if (agentThere) agentInFeint(b, true, 0.0, 0.0);
+                break;
+            }
             double& known = [&]() -> double& {
                 for (auto& m : diversionMemory_)
                     if (sameId(m.first, b.faction)) return m.second;
@@ -3798,7 +3804,9 @@ void LogisticsSim::finishBattle(Battle& b) {
             d.zone = b.zone;
             d.until = now_ + balance_.diversionHours;
             d.share = std::clamp(balance_.diversionShare, 0.0, 0.9) * (1.0 - 0.5 * known);
-            known = std::min(1.0, known + balance_.planMemoryPerUse * balance_.doctrine(b.faction).learning);
+            if (agentThere) d.share = std::min(0.9, d.share * std::max(1.0, balance_.agentFeintShare));
+            known = std::min(1.0, known + balance_.planMemoryPerUse * balance_.doctrine(b.faction).learning *
+                                              (agentThere ? std::clamp(balance_.agentFeintLearning, 0.0, 1.0) : 1.0));
             diversions_.push_back(d);
             SimEvent e;
             e.type = EventType::DiversionDrawn;
@@ -3809,6 +3817,7 @@ void LogisticsSim::finishBattle(Battle& b) {
             e.holdHours = balance_.diversionHours;
             e.winChance = d.share;
             emit(std::move(e));
+            if (agentThere) agentInFeint(b, false, d.share, known);
             break;
         }
         case BattleKind::SettlementDefense:
@@ -4405,6 +4414,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV27(w);
     saveV28(w);
     saveV29(w);
+    saveV30(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4844,6 +4854,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 27 && !loadV27(r)) return fail();
     if (version >= 28 && !loadV28(r)) return fail();
     if (version >= 29 && !loadV29(r)) return fail();
+    if (version >= 30 && !loadV30(r)) return fail();
     oneInstitute();  // war2.cpp
     updateZoneActivity();  // vacant sectors carry no threat
     rebuildThreat();

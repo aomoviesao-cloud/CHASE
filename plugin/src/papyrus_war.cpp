@@ -1114,16 +1114,25 @@ std::vector<RE::BSFixedString> SpyAgentRows(std::monostate) {
     std::vector<RE::BSFixedString> out;
     if (!rt.Loaded()) return out;
     const auto& sim = rt.Sim();
+    // One row per job, in order (ToggleSpyHidden picks by row).
     for (const auto& j : sim.spyJobs()) {
         const Soldier* s = sim.soldier(j.agent);
-        if (!s) continue;
+        if (!s) {
+            out.emplace_back("(no one)");
+            continue;
+        }
         std::string where = j.zone >= 0 ? sim.zoneName(j.zone)
                             : j.node != kInvalidNode ? sim.graph().node(j.node).name
                                                      : std::string("our settlements");
-        const int hours = static_cast<int>(std::ceil(std::max(0.0, j.due - sim.now())));
-        out.emplace_back((std::string(rankName(s->rank)) + " " + s->name + ": " + spyMissionName(j.mission) + ", " +
-                          where + " (" + std::to_string(hours) + " h)")
-                             .c_str());
+        std::string line = std::string(rankName(s->rank)) + " " + s->name + ": ";
+        if (j.staying) {
+            line += "with their leader, " + where;
+        } else {
+            const int hours = static_cast<int>(std::ceil(std::max(0.0, j.due - sim.now())));
+            line += std::string(spyMissionName(j.mission)) + ", " + where + " (" + std::to_string(hours) + " h)";
+        }
+        if (j.zone >= 0) line += j.hidden ? " [stays hidden]" : " [strikes]";
+        out.emplace_back(line.c_str());
     }
     int free = 0;
     for (const auto& s : sim.roster()) free += s.status == 0 && s.posting == 0 ? 1 : 0;
@@ -1149,6 +1158,39 @@ bool AgentFell(std::monostate, RE::BSFixedString a_name) {
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded() || !rt.Sim().agentFell(a_name.c_str())) return false;
     Log(std::string("Agent fell: ") + a_name.c_str());
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    return true;
+}
+
+// Strike / Stay hidden for the agent on that row of SpyAgentRows: 1 now hidden, 0 now
+// strikes when we attack his sector, -1 not an agent in an enemy sector.
+std::int32_t ToggleSpyHidden(std::monostate, std::int32_t a_row) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_row < 0) return -1;
+    auto& sim = rt.Sim();
+    const auto i = static_cast<std::size_t>(a_row);
+    if (i >= sim.spyJobs().size()) return -1;
+    const bool hidden = !sim.spyJobs()[i].hidden;
+    if (!sim.setSpyHidden(i, hidden)) return -1;
+    Log(std::string("Agent at ") + sim.zoneName(sim.spyJobs()[i].zone) + (hidden ? ": stays hidden" : ": strikes"));
+    return hidden ? 1 : 0;
+}
+
+// Our agent in that sector stays hidden when we attack it.
+bool SpyHiddenIn(std::monostate, RE::BSFixedString a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const SpyJob* j = rt.Sim().agentIn(rt.Sim().findZone(a_zone.c_str()));
+    return j && j->hidden;
+}
+
+// The game found no leader alive for our agent to stay with: he comes home.
+bool RecallAgent(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().recallAgent(a_zone, "no leader there to stay with")) return false;
     for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
     return true;
 }
@@ -2505,6 +2547,9 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SpyAgentNameIn);
     BIND(NameIsFemale);
     BIND(AgentFell);
+    BIND(ToggleSpyHidden);
+    BIND(SpyHiddenIn);
+    BIND(RecallAgent);
     BIND(BattleZoneId);
     BIND(ZoneLeaderRefs);
     BIND(LeaderKilled);

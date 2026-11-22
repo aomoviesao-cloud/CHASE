@@ -619,6 +619,10 @@ struct Balance {
     // away from its other sectors for diversionHours (less as it learns the trick).
     double diversionShare = 0.3;
     double diversionHours = 12.0;
+    // Our agent inside the sector feinted at sells it: the share drawn x agentFeintShare
+    // (at most 0.9), and they learn the trick x agentFeintLearning as fast.
+    double agentFeintShare = 1.5;
+    double agentFeintLearning = 0.5;
 
     std::vector<Doctrine> doctrines = encirclementRules({
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},

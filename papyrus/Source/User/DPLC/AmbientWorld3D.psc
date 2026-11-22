@@ -681,14 +681,10 @@ EndFunction
 
 Function CheckDisguisedAgent(DPLC:Controller ctl) global
     Actor player = DPLC:WorldData.Me(ctl)
-    DPLC:Agents.AgentWhenBroken(ctl)
-    if DPLC:Agents.CheckPlayingDead(ctl, player)
-        return  ; lying there for show
-    endif
     if ctl.PAgentActor
         Actor agent = ctl.PAgentActor
         float dist = player.GetDistance(agent)
-        if agent.IsDead() && !ctl.PAgentFaking
+        if agent.IsDead()
             ; killed while in disguise (not for show): the named soldier is dead
             string fallen = DPLC:Agents.AgentNameIn(ctl, ctl.PAgentZone)
             if fallen != "" && DPLC:Plugin.AgentFell(fallen)

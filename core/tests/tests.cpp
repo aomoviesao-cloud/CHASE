@@ -4809,6 +4809,94 @@ TEST(agent_inside_an_assault) {
     CHECK(!sim.agentFell("Nobody Here"));
 }
 
+// The agent who found their leader stays there. In a feint at his sector he makes it look
+// real from inside (more of them drawn, the trick learnt slower) and tells us what they
+// did; told to stay hidden, he keeps his cover through a real attack; the leader dead, he
+// comes home.
+TEST(agent_sells_a_feint_and_may_stay_hidden) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.spyHome = "sanctuary";
+    b.spyBase[4] = 1.0;  // the leader is always found
+    b.spyPerRank = 0.0;
+    auto zonesFor = [] {
+        InfluenceZone gz = gunnerZone("c_gunners", {60000, 0});
+        gz.strength = 3.0;
+        InfluenceZone other = gunnerZone("north_gunners", {40000, 30000});
+        other.strength = 3.0;
+        return std::vector<InfluenceZone>{gz, other};
+    };
+    auto setup = [&](LogisticsSim& sim) {
+        sim.threat().zones() = zonesFor();
+        sim.updateZoneActivity();
+        sim.threat().rebuild();
+        sim.setOwnedSettlements({"sanctuary"});
+        sim.returnTroops(60.0);
+        sim.advance(1.0);
+    };
+    auto feint = [&](LogisticsSim& sim) {
+        CHECK(sim.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun));
+        sim.advance(6.0);
+        return sim.diversionAgainst("gunners", 1);
+    };
+
+    LogisticsSim plain(g, b, 9);
+    setup(plain);
+    const double without = feint(plain);
+    CHECK(without > 0.0);
+
+    LogisticsSim inside(g, b, 9);
+    setup(inside);
+    const auto agent = inside.sendSpy(SpyMission::FindLeader, 0);
+    CHECK(agent != 0);
+    inside.advance(b.spyHours * 1.5 + 1.0);
+    CHECK(inside.spyJobs().size() == 1 && inside.spyJobs()[0].staying);  // he stays with the leader
+    CHECK(inside.agentIn(0) && !inside.agentIn(1));
+    CHECK(inside.soldier(agent)->posting != 0);
+    inside.advance(48.0);
+    CHECK(inside.agentIn(0));  // no due time while he stays
+    inside.drainEvents();
+    CHECK(feint(inside) > without);  // he sold it
+    bool told = false;
+    for (const auto& e : inside.drainEvents())
+        told |= e.type == EventType::SpyReport && e.flag && e.note.find("they think it was real") != std::string::npos;
+    CHECK(told);
+    CHECK(inside.agentIn(0));  // a feint costs him nothing
+
+    // Strike / Stay hidden; kept by a save.
+    CHECK(!inside.setSpyHidden(5, true));
+    CHECK(inside.setSpyHidden(0, true));
+    ByteWriter w;
+    inside.save(w);
+    LogisticsSim back(g, b);
+    back.threat().zones() = zonesFor();
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.spyJobs().size() == 1 && back.spyJobs()[0].staying && back.spyJobs()[0].hidden);
+
+    // Hidden through a real attack: no help, no cover lost.
+    inside.advance(b.diversionHours);
+    const auto id = inside.orderAssault(0, 25.0, 0.0, BattlePlan::Frontal);
+    CHECK(id.has_value());
+    if (id && inside.battle(*id)) CHECK(inside.battle(*id)->note.find("stays hidden") != std::string::npos);
+    bool coverGone = false;
+    for (int h = 0; h < 40 && id && inside.battle(*id) && inside.battle(*id)->outcome == BattleOutcome::Ongoing; ++h) {
+        inside.advance(1.0);
+        for (const auto& e : inside.drainEvents())
+            coverGone |= e.type == EventType::SpyCaught || e.note.find("the cover gone") != std::string::npos;
+    }
+    CHECK(!coverGone);
+    if (!inside.threat().zones()[0].playerHeld) {
+        CHECK(inside.agentIn(0));
+        // The leader dead: he comes home.
+        CHECK(inside.leaderKilled(0));
+        CHECK(inside.spyJobs().empty() && inside.soldier(agent)->posting == 0);
+    } else {
+        inside.advance(1.0);
+        CHECK(inside.spyJobs().empty());  // the sector ours: nothing left to stay for
+    }
+}
+
 // One side: the Institute's synths in the field are the Institute ("synths" in older data
 // reads as "institute").
 TEST(synths_are_the_institute) {

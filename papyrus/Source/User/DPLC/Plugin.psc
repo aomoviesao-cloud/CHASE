@@ -159,6 +159,10 @@ float Function EnemySpyLevel() global native
 string Function SpyAgentNameIn(string asZone) global native  ; our agent working there now, "" none
 bool Function NameIsFemale(string asName) global native  ; a woman's first name (names.json)
 bool Function AgentFell(string asName) global native  ; our agent killed in a fight the game showed
+; Strike / Stay hidden (2026-11-22): row = a row of SpyAgentRows (one per agent out, in order).
+int Function ToggleSpyHidden(int aiRow) global native  ; 1 now hidden, 0 now strikes, -1 not in an enemy sector
+bool Function SpyHiddenIn(string asZone) global native  ; our agent there stays hidden when we attack
+bool Function RecallAgent(int aiZone) global native  ; no leader alive for him to stay with: he comes home
 string Function BattleZoneId(int aiBattle) global native  ; the sector a battle is for, "" none
 int[] Function ZoneLeaderRefs(int aiZone) global native  ; Fallout4.esm Boss references, nearest first
 bool Function LeaderKilled(int aiZone) global native

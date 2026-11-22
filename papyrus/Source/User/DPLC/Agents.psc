@@ -74,6 +74,10 @@ Function RenderAgents(DPLC:Controller ctl) global
         endif
     endif
     string[] agents = DPLC:Plugin.SpyAgentRows()
+    int agentPick = ctl.PSpyAgentRow
+    if agentPick < 0 || agentPick >= agents.Length - 1  ; the last row counts the free ones
+        agentPick = -1
+    endif
     string info = "AGENTS\n"
     if !ready
         info += "Agents work from The Castle. Take it and hold it.\n\nUntil then all we know comes from those who see it: our posts, footholds and lookouts. An attack nobody sees is known only when it is almost there.\n"
@@ -101,6 +105,7 @@ Function RenderAgents(DPLC:Controller ctl) global
         many = "some"
     endif
     info += "\nTheir spies among our settlers: " + many + ". Only the Gunners and the Institute keep them; the Brotherhood watches from its vertibirds instead."
+    info += "\n\nWhen we attack an agent's sector he strikes (turns on them, his cover gone) or stays hidden (no help in the fight, still there after it). Pick him in the list to change it. In a feint he always works on them from inside."
     if ctl.PWindowNote != ""
         info += "\n\n" + ctl.PWindowNote
     endif
@@ -108,8 +113,9 @@ Function RenderAgents(DPLC:Controller ctl) global
     b.Add("Enter|X|Send the agent")
     b.Add("F|Y|Find our agent")
     b.Add("L|Select|Mark their leader")
+    b.Add("H|R3|Strike / Stay hidden")
     b.Add("Tab|B|Close")
-    DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Agents", info, "Mission", missions, ids.Find(mission), "Target", targets, pick, "Agents", agents, -1, b)
+    DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Agents", info, "Mission", missions, ids.Find(mission), "Target", targets, pick, "Agents", agents, agentPick, b)
 EndFunction
 
 string Function SendAgent(DPLC:Controller ctl) global
@@ -128,6 +134,27 @@ string Function SendAgent(DPLC:Controller ctl) global
         return "The agent is on the way. Report in about a day."
     endif
     return "Refused: no named soldier free, or not a target for this mission."
+EndFunction
+
+; Strike / Stay hidden for the agent picked in the list (the first one if none is picked).
+string Function ToggleHidden(DPLC:Controller ctl) global
+    string[] rows = DPLC:Plugin.SpyAgentRows()
+    int row = ctl.PSpyAgentRow
+    if row < 0 || row >= rows.Length - 1
+        row = 0
+    endif
+    if rows.Length <= 1
+        return "None of our agents is out."
+    endif
+    int now = DPLC:Plugin.ToggleSpyHidden(row)
+    if now < 0
+        return "That agent is not in an enemy sector."
+    endif
+    ctl.PSpyAgentRow = row
+    if now == 1
+        return "He stays hidden when we attack his sector."
+    endif
+    return "He turns on them when we attack his sector."
 EndFunction
 
 ; ---------------------------------------------------------------- relief
@@ -244,6 +271,8 @@ Function Row(DPLC:Controller ctl, int aiList, int aiIndex) global
             ctl.PSpyTargetIndex = 0
         elseif aiList == 2 && aiIndex >= 0
             ctl.PSpyTargetIndex = aiIndex
+        elseif aiList == 3 && aiIndex >= 0
+            ctl.PSpyAgentRow = aiIndex
         endif
     elseif ctl.PWindowScreen == ctl.WINDOW_RELIEF
         if aiList == 1 && aiIndex >= 0 && aiIndex < 3
@@ -267,6 +296,8 @@ bool Function Button(DPLC:Controller ctl, int aiIndex) global
             note = FindOurAgent(ctl)
         elseif aiIndex == 2
             note = MarkLeader(ctl)
+        elseif aiIndex == 3
+            note = ToggleHidden(ctl)
         else
             DPLC:CommandWindow.CloseWindow(ctl)
             return true
@@ -320,7 +351,8 @@ Function OnLeaderFound(DPLC:Controller ctl, int i) global
     endwhile
     string place = DPLC:Plugin.ZoneName(zone)
     if !leader
-        Debug.Notification("Our agent found no leader alive at " + place + ".")
+        Debug.Notification("Our agent found no leader alive at " + place + ". He comes home.")
+        DPLC:Plugin.RecallAgent(zone)
         return
     endif
     if !ctl.PLeaderRefs || !ctl.PLeaderAgents || ctl.PLeaderAgents.Length != ctl.PLeaderRefs.Length
@@ -471,9 +503,10 @@ EndFunction
 
 ; ---------------------------------------------------------------- our agent in a fight
 
-; A 3D fight began for a sector where our agent waits: a real attack (assault, raid,
-; their post) and he turns on them; a feint and he plays dead among them, keeping his
-; cover (looted by the player, then up again).
+; A 3D fight began for a sector where our agent waits. A feint: he works on them from
+; inside (the war counts it; he reports after) and stays where he is, out of the fight.
+; A real attack (assault, raid, their post): he turns on them, unless told in the Agents
+; tab to stay hidden; then he keeps his cover and stays out of it.
 Function AgentInBattle(DPLC:Controller ctl, int aiBattle, int aiKind) global
     Actor agent = ctl.PAgentActor
     if !agent || agent.IsDead() || ctl.PAgentZone == "" || DPLC:Plugin.BattleZoneId(aiBattle) != ctl.PAgentZone
@@ -481,7 +514,11 @@ Function AgentInBattle(DPLC:Controller ctl, int aiBattle, int aiKind) global
     endif
     string name = AgentNameIn(ctl, ctl.PAgentZone)
     if aiKind == ctl.BATTLE_DIVERSION
-        PlayDead(ctl, agent, true)
+        Debug.Notification("Our agent stays out of it and works on them from inside.")
+        return
+    endif
+    if DPLC:Plugin.SpyHiddenIn(ctl.PAgentZone)
+        Debug.Notification("Our agent stays hidden among them.")
         return
     endif
     ; Revealed: out of their faction (still our ally), into the fight on our side.
@@ -520,68 +557,11 @@ Function ForgetAgentOf(DPLC:Controller ctl, string asZone) global
     endwhile
 EndFunction
 
-; Killed for show: what he lifted from them is on him for the player to take; abRevive:
-; up again afterwards (a feint), else he slips away home (deleted with the fight's dead).
-Function PlayDead(DPLC:Controller ctl, Actor akAgent, bool abRevive) global
-    if !akAgent || akAgent.IsDead()
-        return
-    endif
-    Form caps = Game.GetFormFromFile(0x0000000F, "Fallout4.esm")
-    Form stim = Game.GetFormFromFile(0x00023736, "Fallout4.esm")  ; Stimpak
-    if caps
-        akAgent.AddItem(caps, Utility.RandomInt(25, 80), true)
-    endif
-    if stim
-        akAgent.AddItem(stim, Utility.RandomInt(1, 2), true)
-    endif
-    ctl.PAgentFaking = true
-    ctl.PAgentDown = akAgent
-    ctl.PAgentDownRevive = abRevive
-    akAgent.Kill()
-    Debug.Notification("Our agent goes down, playing dead. Search him for what he lifted from them.")
-EndFunction
-
-; Each tick while he lies there: true while it is handled here (CheckDisguisedAgent waits).
-bool Function CheckPlayingDead(DPLC:Controller ctl, Actor akPlayer) global
-    Actor down = ctl.PAgentDown
-    if !down
-        return false
-    endif
-    if ctl.PBattle3DId != 0
-        return true  ; still fighting round him
-    endif
-    if !ctl.PAgentDownRevive
-        ctl.PAgentDown = None  ; going home: his body goes with the fight's dead
-        ctl.PAgentFaking = false
-        return false
-    endif
-    Form caps = Game.GetFormFromFile(0x0000000F, "Fallout4.esm")
-    bool looted = caps && down.GetItemCount(caps) == 0
-    if looted || akPlayer.GetDistance(down) > 1500.0
-        down.Resurrect()
-        Faction ally = Game.GetFormFromFile(ctl.PLAYER_ALLY_FACTION, "Fallout4.esm") as Faction
-        Faction minutemen = Game.GetFormFromFile(ctl.MINUTEMEN_FACTION, "Fallout4.esm") as Faction
-        if ally
-            down.AddToFaction(ally)
-        endif
-        if minutemen
-            down.AddToFaction(minutemen)
-        endif
-        down.SetValue(Game.GetAggressionAV(), 0.0)
-        down.StopCombat()
-        down.StartSneaking()
-        ctl.PAgentDown = None
-        ctl.PAgentFaking = false
-        if akPlayer.GetDistance(down) <= 1500.0
-            Debug.Notification("Our agent gets up and slips back among them.")
-        endif
-    endif
-    return true
-EndFunction
-
-; Our agent died (Controller OnDeath): for real unless he is playing dead.
+; Our agent who turned on them died (Controller OnDeath): the named soldier is dead. If
+; our side breaks he runs with our men (BreakGroup) and goes with them when the fight is
+; cleared away; the war brings him home (or he is caught on the way).
 Function AgentDied(DPLC:Controller ctl, Actor akDead) global
-    if !akDead || ctl.PAgentFaking
+    if !akDead
         return
     endif
     if akDead == ctl.PAgentRevealed
@@ -592,16 +572,6 @@ Function AgentDied(DPLC:Controller ctl, Actor akDead) global
         if name != "" && DPLC:Plugin.AgentFell(name)
             Debug.Notification("Agent " + name + " has fallen.")
         endif
-    endif
-EndFunction
-
-; Our side broke while our agent fights with it: he drops, plays dead, and slips home.
-Function AgentWhenBroken(DPLC:Controller ctl) global
-    Actor agent = ctl.PAgentRevealed
-    if agent && ctl.POur3DBroken && !agent.IsDead() && !ctl.PAgentDown
-        ctl.PAgentRevealed = None
-        ctl.UnregisterForRemoteEvent(agent, "OnDeath")
-        PlayDead(ctl, agent, false)
     endif
 EndFunction
 

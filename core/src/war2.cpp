@@ -202,22 +202,24 @@ void LogisticsSim::battleStartedV18(Battle& b) {
             b.note = "Their vertibirds saw us coming.";
         }
     }
-    // One of our agents in the sector: in a real attack he opens the way (their
-    // familiarity with our plan counts for nothing, and a little more); in a feint he
-    // plays dead among them and keeps his cover.
+    // One of our agents in the sector: in a feint he makes it look real from inside (more
+    // of them drawn, see the Diversion end); in a real attack he opens the way (their
+    // familiarity with our plan counts for nothing, and a little more), unless told to
+    // stay hidden: then he keeps his cover and takes no part.
     if (ourAttackKind(b.kind) && b.zone >= 0) {
-        for (const auto& j : spyJobs_) {
-            if (j.zone != b.zone) continue;
-            const Soldier* s = soldier(j.agent);
-            if (!s) continue;
-            if (b.kind == BattleKind::Diversion) {
-                b.note = std::string(rankName(s->rank)) + " " + s->name + " plays dead among them.";
-            } else {
-                b.planFactor = std::max(b.planFactor, 1.0) * 1.1;
-                b.backfire = false;
-                b.note = std::string(rankName(s->rank)) + " " + s->name + ", our agent inside, opens the way.";
+        if (const SpyJob* j = agentIn(b.zone)) {
+            if (const Soldier* s = soldier(j->agent)) {
+                const std::string who = std::string(rankName(s->rank)) + " " + s->name;
+                if (b.kind == BattleKind::Diversion) {
+                    b.note = who + ", our agent inside, sells the feint.";
+                } else if (j->hidden) {
+                    b.note = who + ", our agent inside, stays hidden.";
+                } else {
+                    b.planFactor = std::max(b.planFactor, 1.0) * 1.1;
+                    b.backfire = false;
+                    b.note = who + ", our agent inside, opens the way.";
+                }
             }
-            break;
         }
     }
     // Up to three named soldiers go with a real force; their ranks steady the men.
@@ -244,10 +246,11 @@ void LogisticsSim::battleStartedV18(Battle& b) {
 
 void LogisticsSim::battleEndedV18(const Battle& b) {
     // After a real attack on his sector our agent's cover is gone: he comes home (won, or
-    // he played dead and slipped away; lost, he may be caught on the way).
+    // he fell back with our men and slipped away; lost, he may be caught on the way). One
+    // told to stay hidden kept his cover and stays.
     if (ourAttackKind(b.kind) && b.kind != BattleKind::Diversion && b.zone >= 0) {
         for (std::size_t i = 0; i < spyJobs_.size();) {
-            if (spyJobs_[i].zone != b.zone) {
+            if (spyJobs_[i].zone != b.zone || spyJobs_[i].hidden) {
                 ++i;
                 continue;
             }
@@ -410,6 +413,14 @@ bool LogisticsSim::spyMissionFits(SpyMission mission, int zone) const {
 bool LogisticsSim::leaderKilled(int zone) {
     auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    // The agent who stayed with him is done there: he comes home.
+    for (std::size_t i = 0; i < spyJobs_.size(); ++i) {
+        if (spyJobs_[i].zone != zone || !spyJobs_[i].staying) continue;
+        for (auto& s : roster_)
+            if (s.id == spyJobs_[i].agent) s.xp += 1.0;
+        recallAgent(zone, "their leader is dead");
+        break;
+    }
     auto& z = zones[static_cast<std::size_t>(zone)];
     if (z.playerHeld || z.skipped || z.vacant) return false;
     z.modifier *= 0.75;
@@ -434,6 +445,66 @@ bool LogisticsSim::agentFell(const std::string& name) {
         return true;
     }
     return false;
+}
+
+const SpyJob* LogisticsSim::agentIn(int zone) const {
+    if (zone < 0) return nullptr;
+    for (const auto& j : spyJobs_)
+        if (j.zone == zone && soldier(j.agent)) return &j;
+    return nullptr;
+}
+
+bool LogisticsSim::setSpyHidden(std::size_t index, bool hidden) {
+    if (index >= spyJobs_.size() || spyJobs_[index].zone < 0) return false;
+    spyJobs_[index].hidden = hidden;
+    return true;
+}
+
+bool LogisticsSim::recallAgent(int zone, const std::string& why) {
+    for (std::size_t i = 0; i < spyJobs_.size(); ++i) {
+        if (spyJobs_[i].zone != zone || zone < 0) continue;
+        const SpyJob job = spyJobs_[i];
+        spyJobs_.erase(spyJobs_.begin() + static_cast<std::ptrdiff_t>(i));
+        for (auto& s : roster_) {
+            if (s.id != job.agent) continue;
+            s.posting = 0;
+            SimEvent e;
+            e.type = EventType::SpyReport;
+            e.time = now_;
+            e.zone = zone;
+            e.flag = true;
+            e.note = std::string(rankName(s.rank)) + " " + s.name + " is home from " + zoneName(zone) + ": " + why + ".";
+            emit(std::move(e));
+            rebalanceAgentRoles(roster_, &s);
+            break;
+        }
+        return true;
+    }
+    return false;
+}
+
+// He spoke up for the feint from inside: what they did, and whether they believe it.
+void LogisticsSim::agentInFeint(const Battle& b, bool seenThrough, double share, double known) {
+    const SpyJob* j = agentIn(b.zone);
+    const Soldier* s = j ? soldier(j->agent) : nullptr;
+    if (!s) return;
+    SimEvent e;
+    e.type = EventType::SpyReport;
+    e.time = now_;
+    e.zone = b.zone;
+    e.faction = b.faction;
+    e.flag = !seenThrough;
+    const std::string who = std::string(rankName(s->rank)) + " " + s->name;
+    if (seenThrough) {
+        e.note = who + ": our men ran too soon at " + zoneName(b.zone) + "; they saw it was a feint.";
+    } else {
+        const int pct = static_cast<int>(std::lround(share * 100.0));
+        e.note = who + ": at " + zoneName(b.zone) + " they pulled about " + std::to_string(pct) +
+                 "% of their men from their other sectors for " +
+                 std::to_string(static_cast<int>(std::lround(balance_.diversionHours))) + " h; " +
+                 (known >= 0.5 ? "they begin to see through our feints." : "they think it was real.");
+    }
+    emit(std::move(e));
 }
 
 std::vector<std::uint32_t> LogisticsSim::zoneLeaders(int zone) const {
@@ -537,7 +608,11 @@ void LogisticsSim::stepSpies() {
     }
     for (std::size_t i = 0; i < spyJobs_.size();) {
         const SpyJob job = spyJobs_[i];
-        if (job.due > now_) {
+        // One staying with a leader he found stays while the sector is still theirs; when it
+        // is not he comes home below ("no longer held by the enemy").
+        const bool stayOn = job.staying && job.zone >= 0 && static_cast<std::size_t>(job.zone) < zones.size() &&
+                            spyEligibleZone(zones[static_cast<std::size_t>(job.zone)], balance_);
+        if (stayOn || (!job.staying && job.due > now_)) {
             ++i;
             continue;
         }
@@ -622,6 +697,11 @@ void LogisticsSim::stepSpies() {
                     }
                     found.note = agent->name;  // the agent who stays with him (named in 3D)
                     emit(std::move(found));
+                    // He stays there, still ours to count on, until the leader dies.
+                    SpyJob stay = job;
+                    stay.staying = true;
+                    spyJobs_.push_back(stay);
+                    agent->posting = 1;
                     break;
                 }
                 case SpyMission::CounterIntel: {
@@ -1915,6 +1995,28 @@ bool LogisticsSim::loadV29(ByteReader& r) {
         ourReliefs_.push_back(o);
     }
     if (nextReliefId_ == 0) nextReliefId_ = 1;
+    return true;
+}
+
+// ---------------------------------------------------------------- save v30
+
+// The spy jobs' flags, in the order saveV18 wrote the jobs: bit 0 staying, bit 1 hidden.
+void LogisticsSim::saveV30(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(spyJobs_.size()));
+    for (const auto& j : spyJobs_) w.u8(static_cast<std::uint8_t>((j.staying ? 1 : 0) | (j.hidden ? 2 : 0)));
+}
+
+bool LogisticsSim::loadV30(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint8_t f = 0;
+        if (!r.u8(f)) return false;
+        if (i < spyJobs_.size()) {
+            spyJobs_[i].staying = (f & 1) != 0;
+            spyJobs_[i].hidden = (f & 2) != 0;
+        }
+    }
     return true;
 }
 

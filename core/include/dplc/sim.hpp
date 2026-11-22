@@ -226,6 +226,12 @@ struct SpyJob {
     int zone = -1;                  // an enemy sector (counter-intelligence: -1)
     NodeIndex node = kInvalidNode;  // Agitate: an occupied settlement
     GameHours due = 0.0;
+    // v30: a FindLeader agent who found him stays in the sector (no due time) until the
+    // leader dies, the sector is no longer theirs, his cover goes or the Castle is lost.
+    bool staying = false;
+    // v30: when we attack his sector he stays hidden among them (keeps his cover, no help
+    // in the fight) instead of turning on them.
+    bool hidden = false;
 };
 
 // What a front commander does on his own.
@@ -517,6 +523,14 @@ public:
     // Our agent of that name was killed in a fight the game showed: the named soldier is
     // dead (his mission, if any, ends). False if no such soldier alive.
     bool agentFell(const std::string& name);
+    // The spy job of our agent in an enemy sector (on a mission there or staying), null if none.
+    const SpyJob* agentIn(int zone) const;
+    // Strike / Stay hidden for the agent of spyJobs()[index]: hidden, he keeps his cover
+    // when we attack his sector. False if that job is not in an enemy sector.
+    bool setSpyHidden(std::size_t index, bool hidden);
+    // Our agent in that sector comes home (the game found no leader alive for him to stay
+    // with). False if none there.
+    bool recallAgent(int zone, const std::string& why);
     // Whether anyone of ours sees an attack coming: a manned post near the target or near
     // where they set out, a foothold or lookout on their sector, our scouting on it.
     bool attackSeen(int fromZone, Vec2 target, double nearTarget) const;
@@ -972,7 +986,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 29;  // 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 30;  // 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1254,6 +1268,10 @@ private:
     // v29 (war2.cpp): attacks nobody saw yet, relief we sent.
     void saveV29(ByteWriter& w) const;
     bool loadV29(ByteReader& r);
+    void saveV30(ByteWriter& w) const;
+    bool loadV30(ByteReader& r);
+    // A feint ended at a sector where our agent is: he made it look real (war2.cpp).
+    void agentInFeint(const Battle& b, bool seenThrough, double share, double known);
     void stepOurReliefs();
     void arriveRelief(OurReliefInfo& r);
     void giveBack(const OurReliefInfo& r, double men);
