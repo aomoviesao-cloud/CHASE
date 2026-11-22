@@ -85,6 +85,8 @@ Function ProcessEvents(DPLC:Controller ctl) global
             DPLC:Agents.OnLeaderFound(ctl, i)
         elseif type == ctl.EVENT_OUR_RELIEF
             DPLC:Agents.OnOurRelief(ctl, i)
+        elseif type == ctl.EVENT_ENEMY_REGROUP  ; survivors of a sector they lost gather to plan (2026-11-22)
+            Debug.Notification(DPLC:Plugin.EventNote(i))
         elseif type >= ctl.EVENT_SOLDIER_PROMOTED && type <= ctl.EVENT_SITE_LOST
             DPLC:SettlementWar.OnWar2Event(ctl, i, type)
         elseif type == ctl.EVENT_MARCH_ARRIVED

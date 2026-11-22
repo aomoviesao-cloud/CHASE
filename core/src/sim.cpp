@@ -1305,27 +1305,9 @@ bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
     const bool routed = decisive && d.retreatShare > 0.0;  // only armies can rout
 
     if (!routed && d.retreatShare > 0.0) {
-        // Orderly retreat: part of the strength regroups in the faction's nearest sector.
-        int best = -1;
-        double bestDist = 0.0;
-        for (std::size_t i = 0; i < zones.size(); ++i) {
-            const auto& o = zones[i];
-            if (static_cast<int>(i) == zi || o.playerHeld || o.vacant || o.skipped || o.activity <= 0.0 ||
-                !sameId(o.faction, z.faction))
-                continue;
-            if (cutOff(static_cast<int>(i))) continue;  // no way in (war5.cpp)
-            const double dist = distance(o.center, z.center);
-            if (best < 0 || dist < bestDist) {
-                best = static_cast<int>(i);
-                bestDist = dist;
-            }
-        }
-        if (best >= 0) {
-            auto& o = zones[static_cast<std::size_t>(best)];
-            const double moved = d.retreatShare * z.strength * z.modifier;
-            if (o.strength > 0.0)
-                o.modifier = std::min(balance_.maxZoneModifier, o.modifier + moved / o.strength);
-        }
+        // Orderly retreat: part of the strength gathers in the faction's nearest sector to
+        // plan a counterattack (war7.cpp: for a while, then it strikes or drifts away).
+        regroupFrom(zi, d.retreatShare * z.strength * z.modifier);
     }
 
     z.playerHeld = true;
@@ -1669,9 +1651,13 @@ void LogisticsSim::stepWar(double dt) {
                 suppressed = std::max(suppressed, o.suppression);
         factor *= 1.0 - suppressed;
         factor *= 1.0 - diversionAgainst(z.faction, zi);  // drawn away by our feint
-        const double powerFactor = factor;                // siteAttention scales attack rate only, not army size
+        double powerFactor = factor;                      // siteAttention scales attack rate only, not army size
         factor *= 1.0 + siteAttention(z.center);          // our developed sites draw them (war4.cpp)
-        if (rng_.chance(Rng::hazard(d.attackPerDay * factor / 24.0, dt))) startZoneAttack(zi, powerFactor);
+        factor *= regroupAttackFactor(zi);                // survivors gathered to take it back (war7.cpp)
+        if (rng_.chance(Rng::hazard(d.attackPerDay * factor / 24.0, dt))) {
+            powerFactor *= useRegroup(zi);                // the gathered men go in
+            startZoneAttack(zi, powerFactor);
+        }
     }
 
     // Raids on checkpoints standing in enemy land (inside a held sector they are
@@ -4480,6 +4466,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV32(w);
     saveV33(w);
     saveV34(w);
+    saveV35(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4924,6 +4911,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 32 && !loadV32(r)) return fail();
     if (version >= 33 && !loadV33(r)) return fail();
     if (version >= 34 && !loadV34(r)) return fail();
+    if (version >= 35 && !loadV35(r)) return fail();
     refreshAway();  // war7.cpp: places whose leader is at another of his places
     if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp

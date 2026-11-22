@@ -659,6 +659,9 @@ void LogWarEvent(const LogisticsSim& sim, const SimEvent& e) {
             line = std::string("Our relief ") + (e.flag ? "arrived" : "failed or came back") + ": " + Num(e.ours) + " men" +
                    note;
             break;
+        case EventType::EnemyRegroup:
+            line = "Regroup: " + e.faction + note;
+            break;
         default:
             return;
     }

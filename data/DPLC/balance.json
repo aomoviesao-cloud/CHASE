@@ -279,6 +279,12 @@
   "retreatSpeed": 9000,
   // An agent walks from the Castle to his sector at agentSpeed, then works there.
   "agentSpeed": 6000,
+  // Survivors of a lost sector gather in their nearest one for regroupDays to plan a
+  // counterattack on it, or on our nearest held sector if it lies empty (x
+  // regroupAttackMult as often); cleared in person, regroupEscaped of them got away.
+  "regroupDays": 3,
+  "regroupAttackMult": 3,
+  "regroupEscaped": 0.5,
   // Creatures: a Glowing One makes the attack x glowingAttack and costs the escort
   // glowingMorale; a taken infested sector is theirs again at reinfestAt; roamers move
   // every roamHours within roamRange and are really there roamPresence of the time;

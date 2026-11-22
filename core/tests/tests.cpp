@@ -5262,6 +5262,51 @@ TEST(doctrine_on_defense_both_sides) {
     }
 }
 
+// Survivors of a sector an army lost gather in its nearest sector to plan (2026-11-22:
+// Gunners Plaza falls, its men go to Quincy for a while): that sector is stronger, they
+// walk there on the War Map, the lost sector (ours now) is counterattacked more often and
+// the gathered men go in; nothing done in time, they drift away.
+TEST(survivors_regroup_to_plan_a_counterattack) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 71);
+    sim.threat().zones().push_back(gunnerZone("plaza", {40000, 0}));
+    sim.threat().zones().push_back(gunnerZone("quincy", {40000, 40000}));
+    sim.threat().rebuild();
+    sim.threat().zones()[0].playerHeld = true;  // we took the Plaza
+    const double before = sim.threat().zones()[1].modifier;
+    sim.drainEvents();
+    sim.regroupFrom(0, 2.0);
+    CHECK(sim.regroups().size() == 1 && sim.regroups()[0].at == 1);
+    CHECK(sim.threat().zones()[1].modifier > before);
+    bool told = false;
+    for (const auto& e : sim.drainEvents()) told |= e.type == EventType::EnemyRegroup && e.zone == 1;
+    CHECK(told);
+    CHECK(!sim.retreats().empty() && sim.retreats().back().owner == 2);  // they walk to Quincy
+    CHECK(sim.regroupAttackFactor(0) > 1.0 && sim.regroupAttackFactor(1) == 1.0);
+    // the counterattack goes in with them
+    CHECK(sim.useRegroup(0) > 1.0);
+    CHECK(sim.regroups().empty());
+    CHECK_NEAR(sim.threat().zones()[1].modifier, before, 1e-9);
+    // nothing done in time: they drift away
+    sim.regroupFrom(0, 2.0);
+    sim.advance(b.regroupDays * 24.0 + 1.0);
+    CHECK(sim.regroups().empty());
+    CHECK_NEAR(sim.threat().zones()[1].modifier, before, 1e-6);
+    // saved while they gather
+    sim.regroupFrom(0, 2.0);
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b);
+    back.threat().zones().push_back(gunnerZone("plaza", {40000, 0}));
+    back.threat().zones().push_back(gunnerZone("quincy", {40000, 40000}));
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.regroups().size() == 1 && back.regroups()[0].lost == 0 && back.regroups()[0].at == 1);
+    // a rabble does not regroup when the player clears it (doctrine retreatShare 0)
+    CHECK(b.doctrine("raiders").retreatShare <= 0.0 && b.doctrine("gunners").retreatShare > 0.0);
+}
+
 // Map rules from the 2026-11-22 play test: a friendly people's home in a sector we take
 // stays theirs; of the places one leader shares (the USS Constitution before and after its
 // voyage) only the one he is at holds ground; the ground between a place's people near it

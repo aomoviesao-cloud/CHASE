@@ -192,6 +192,9 @@ enum class EventType : std::uint8_t {
     LeaderFound,          // an agent found the leader of `zone`; note = the agent's name
     OurRelief,            // relief we sent: ours = men, flag = arrived (false: lost on the way or
                           // came back), node / zone / caravan = where to, pos = target, note
+    // 2026-11-22 (save v35)
+    EnemyRegroup,         // survivors of a sector they lost gather in another to plan: zone = where
+                          // they gather, faction, note; flag = they took the lost sector back
 };
 
 // Ranks: notable soldiers rise by surviving and winning.
@@ -790,6 +793,25 @@ public:
     bool marchCut(CaravanId id) const;
     // How we defend a battle they brought to us (DefensePlan 0..5). False if not one.
     bool setOurDefense(std::uint32_t battle, int plan);
+    // Survivors of a sector an army lost gather in its nearest sector for regroupDays to
+    // plan (war7.cpp, v35): they walk there (on the War Map), that sector is stronger
+    // meanwhile; the lost sector, if we hold it, else (it lies empty: the game's cleared
+    // flag decides who walks in) our held sector nearest it, is counterattacked more often
+    // and harder (the gathered men go in); nothing done by the end, they drift away.
+    struct Regroup {
+        int lost = -1;           // the sector they lost
+        int at = -1;             // where they gather
+        double extra = 0.0;      // added to its modifier
+        GameHours since = 0.0, until = 0.0;
+    };
+    const std::vector<Regroup>& regroups() const { return regroups_; }
+    void regroupFrom(int lostZone, double strength);  // strength = zone strength x modifier moved
+    // x the counterattack rate on a sector we hold that they gather to strike (1: none):
+    // the sector they lost, or (it lies empty) our held sector nearest to it.
+    double regroupAttackFactor(int zone) const;
+    // Their attack on it set out: the gathered men go in (x the attack's power), the
+    // gathering ends.
+    double useRegroup(int zone);
     // The battery that fires on a target (the nearest ready one in range: the Castle or a
     // settlement's), node id; "" none.
     std::string firingBattery(Vec2 target) const;
@@ -1083,7 +1105,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 34;  // 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 35;  // 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1260,6 +1282,7 @@ private:
     std::uint32_t nextSoldierId_ = 1;
     std::vector<Retreat> retreats_;               // v32
     std::vector<std::pair<std::uint32_t, Vec2>> bossAt_;  // v33
+    std::vector<Regroup> regroups_;                        // v35
     int historyLength_ = 0;                       // v31
     std::vector<std::uint32_t> orderPicks_;       // v31
     std::vector<std::uint32_t> pendingOfficers_;  // the order being sent now (not saved)
@@ -1380,6 +1403,9 @@ private:
     bool loadV33(ByteReader& r);
     void saveV34(ByteWriter& w) const;
     bool loadV34(ByteReader& r);
+    void saveV35(ByteWriter& w) const;
+    bool loadV35(ByteReader& r);
+    void stepRegroups();
     // war7.cpp: survivors of our beaten attack walk home (from `at`); theirs too (owner).
     void retreatOurs(Vec2 at, double men, double synths);
     void retreatTheirs(int fromZoneOwner, Vec2 at, double men, Vec2 home);

@@ -254,6 +254,13 @@ bool LogisticsSim::zoneEmptied(int zi) {
         releaseBattlePostings(b.id);
         battleEndedV19(b);
     }
+    // An army's men who got away from the player gather in its nearest sector to plan
+    // (seen 2026-11-22: Gunners Plaza taken in a quest = the Plaza fell; its survivors go to
+    // Quincy for a while).
+    {
+        const Doctrine& d = balance_.doctrine(z.faction);
+        if (d.retreatShare > 0.0) regroupFrom(zi, d.retreatShare * balance_.regroupEscaped * z.strength * z.modifier);
+    }
     z.vacant = true;
     z.underAttack = false;
     z.playerDefending = false;

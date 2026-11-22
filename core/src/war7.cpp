@@ -378,6 +378,147 @@ bool LogisticsSim::loadV33(ByteReader& r) {
     return true;
 }
 
+// ---------------------------------------------------------------- regrouping (v35)
+
+void LogisticsSim::regroupFrom(int lostZone, double moved) {
+    auto& zones = threat_.zones();
+    if (lostZone < 0 || static_cast<std::size_t>(lostZone) >= zones.size() || moved <= 0.0) return;
+    const auto& z = zones[static_cast<std::size_t>(lostZone)];
+    int best = -1;
+    double bestDist = 0.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& o = zones[i];
+        if (static_cast<int>(i) == lostZone || o.playerHeld || o.vacant || o.skipped || o.activity <= 0.0 ||
+            !sameId(o.faction, z.faction) || cutOff(static_cast<int>(i)))
+            continue;
+        const double d = distance(o.center, z.center);
+        if (best < 0 || d < bestDist) {
+            best = static_cast<int>(i);
+            bestDist = d;
+        }
+    }
+    if (best < 0) return;
+    auto& o = zones[static_cast<std::size_t>(best)];
+    if (o.strength <= 0.0) return;
+    const double before = o.modifier;
+    o.modifier = std::min(balance_.maxZoneModifier, o.modifier + moved / o.strength);
+    const double extra = o.modifier - before;
+    regroups_.push_back({lostZone, best, extra, now_, now_ + balance_.regroupDays * 24.0});
+    // they walk there (seen on the War Map as theirs going home)
+    retreatTheirs(1 + best, z.center, enemyTroops(moved * balance_.attackPerStrength * balance_.doctrine(z.faction).attackMult),
+                  o.center);
+    SimEvent e;
+    e.type = EventType::EnemyRegroup;
+    e.time = now_;
+    e.zone = best;
+    e.pos = o.center;
+    e.faction = z.faction;
+    e.note = "Survivors from " + zoneName(lostZone) + " gather at " + zoneName(best) + " to plan a counterattack.";
+    emit(std::move(e));
+    rebuildThreat();
+}
+
+namespace {
+// Our held sector nearest a sector that lies empty (where the gathered men strike).
+int nearestHeldTo(const std::vector<InfluenceZone>& zones, int lost) {
+    int best = -1;
+    double bestDist = 30000.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        if (!zones[i].playerHeld || zones[i].skipped) continue;
+        const double d = distance(zones[i].center, zones[static_cast<std::size_t>(lost)].center);
+        if (d < bestDist) {
+            best = static_cast<int>(i);
+            bestDist = d;
+        }
+    }
+    return best;
+}
+}  // namespace
+
+double LogisticsSim::regroupAttackFactor(int zone) const {
+    const auto& zones = threat_.zones();
+    for (const auto& r : regroups_) {
+        if (r.lost < 0 || static_cast<std::size_t>(r.lost) >= zones.size()) continue;
+        const auto& lost = zones[static_cast<std::size_t>(r.lost)];
+        const int target = lost.playerHeld ? r.lost : lost.vacant ? nearestHeldTo(zones, r.lost) : -1;
+        if (target == zone) return std::max(1.0, balance_.regroupAttackMult);
+    }
+    return 1.0;
+}
+
+double LogisticsSim::useRegroup(int zone) {
+    auto& zones = threat_.zones();
+    for (std::size_t i = 0; i < regroups_.size(); ++i) {
+        const auto r = regroups_[i];
+        if (r.lost < 0 || static_cast<std::size_t>(r.lost) >= zones.size() || r.at < 0 ||
+            static_cast<std::size_t>(r.at) >= zones.size())
+            continue;
+        const auto& lost = zones[static_cast<std::size_t>(r.lost)];
+        const int target = lost.playerHeld ? r.lost : lost.vacant ? nearestHeldTo(zones, r.lost) : -1;
+        if (target != zone) continue;
+        auto& at = zones[static_cast<std::size_t>(r.at)];
+        at.modifier = std::max(0.1, at.modifier - r.extra);  // they go into the attack
+        regroups_.erase(regroups_.begin() + static_cast<std::ptrdiff_t>(i));
+        rebuildThreat();
+        return 1.0 + r.extra;
+    }
+    return 1.0;
+}
+
+void LogisticsSim::stepRegroups() {
+    auto& zones = threat_.zones();
+    for (std::size_t i = 0; i < regroups_.size();) {
+        const auto r = regroups_[i];
+        const bool ok = r.lost >= 0 && static_cast<std::size_t>(r.lost) < zones.size() && r.at >= 0 &&
+                        static_cast<std::size_t>(r.at) < zones.size();
+        if (!ok) {
+            regroups_.erase(regroups_.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        auto& at = zones[static_cast<std::size_t>(r.at)];
+        const bool stillTheirs = !at.playerHeld && !at.vacant && !at.skipped;
+        if (!stillTheirs) {  // where they gathered fell too: they scatter with it
+            regroups_.erase(regroups_.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        if (now_ >= r.until) {  // nothing came of it: they drift away
+            at.modifier = std::max(0.1, at.modifier - r.extra);
+            regroups_.erase(regroups_.begin() + static_cast<std::ptrdiff_t>(i));
+            rebuildThreat();
+            continue;
+        }
+        ++i;
+    }
+}
+
+// ---------------------------------------------------------------- save v35
+
+void LogisticsSim::saveV35(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(regroups_.size()));
+    for (const auto& r : regroups_) {
+        w.u32(static_cast<std::uint32_t>(r.lost + 1));
+        w.u32(static_cast<std::uint32_t>(r.at + 1));
+        w.f64(r.extra);
+        w.f64(r.since);
+        w.f64(r.until);
+    }
+}
+
+bool LogisticsSim::loadV35(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 10000)) return false;
+    regroups_.clear();
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t lost = 0, at = 0;
+        Regroup g;
+        if (!r.u32(lost) || !r.u32(at) || !r.f64(g.extra) || !r.f64(g.since) || !r.f64(g.until)) return false;
+        g.lost = static_cast<int>(lost) - 1;
+        g.at = static_cast<int>(at) - 1;
+        regroups_.push_back(g);
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- save v34
 
 // Each battle's hours (relief comes by them) and how we defend it, by battle id.

@@ -88,6 +88,7 @@ void LogisticsSim::resetV18() {
     historyLength_ = 0;
     retreats_.clear();
     bossAt_.clear();
+    regroups_.clear();
     orderPicks_.clear();
     pendingOfficers_.clear();
     spyJobs_.clear();
@@ -1765,6 +1766,7 @@ void LogisticsSim::stepV18(double dt) {
     stepSpies();
     stepDuties();    // war6.cpp
     stepRetreats();  // war7.cpp
+    stepRegroups();  // war7.cpp
     stepFronts(dt);
     stepProvinces(dt);
     if (nextDailyReport_ <= 0.0) {

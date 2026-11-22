@@ -123,6 +123,7 @@ int Property EVENT_SITE_TAKEN = 45 AutoReadOnly  ; empty places taken, encirclem
 int Property EVENT_ENCIRCLEMENT = 46 AutoReadOnly
 int Property EVENT_LEADER_FOUND = 47 AutoReadOnly  ; agents, relief we send (2026-11-22)
 int Property EVENT_OUR_RELIEF = 48 AutoReadOnly
+int Property EVENT_ENEMY_REGROUP = 49 AutoReadOnly  ; survivors gather to plan a counterattack (2026-11-22)
 
 int Property WAR_SECTOR_ALIAS = 11 AutoReadOnly  ; location alias the attack menu prints
 int Property OCCUPIED_ALIAS = 12 AutoReadOnly  ; ref collection: workshops of occupied settlements

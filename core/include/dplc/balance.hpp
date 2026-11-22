@@ -647,6 +647,13 @@ struct Balance {
     // An agent walks from the Castle to his sector at agentSpeed units an hour (alone, by
     // back ways: slower than an army on the road), then works there spyHours.
     double agentSpeed = 6000.0;
+    // Survivors of a lost sector gather in their nearest one for regroupDays to plan: the
+    // lost sector if ours (else our held sector nearest it) is counterattacked x
+    // regroupAttackMult as often (their men go in, the attack x (1 + what gathered)). A
+    // sector the player clears in person: regroupEscaped of the usual share got away.
+    double regroupDays = 3.0;
+    double regroupAttackMult = 3.0;
+    double regroupEscaped = 0.5;
 
     std::vector<Doctrine> doctrines = encirclementRules({
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},
