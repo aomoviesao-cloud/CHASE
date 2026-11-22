@@ -952,6 +952,17 @@ float[] ArmyMarkerY
 bool[] ArmySlotOn
 int ArmyShownLast = 0
 Location ShownTargetLocation  ; the place the objective's text names now
+; The one occupied settlement the Liberate objective points at: the last one picked as a
+; Liberate target in the command window ("" none; SettlementWar.RefreshOccupied).
+string LiberateNode = ""
+string Property PLiberateNode
+    string Function Get()
+        return LiberateNode
+    EndFunction
+    Function Set(string v)
+        LiberateNode = v
+    EndFunction
+EndProperty
 
 ; Recruits per day follow the settlements the player owns and Minutemen progress.
 int Property STANDING_ABSENT = 0 AutoReadOnly

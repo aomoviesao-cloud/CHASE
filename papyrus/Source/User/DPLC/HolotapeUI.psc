@@ -575,7 +575,12 @@ Function MarkOrderTarget(DPLC:Controller ctl) global
     Location loc = OrderTargetLocation(ctl, target)  ; may be borrowed, for the name only
     ObjectReference ref = None
     if ctl.POrderKind == ctl.ORDER_LIBERATE
-        ref = DPLC:WorldData.NodeRef(ctl, target)
+        ; The pick becomes the one Liberate marker (it stays when other targets are
+        ; looked at); no second "target" marker on the same workbench.
+        ctl.PLiberateNode = target
+        DPLC:SettlementWar.RefreshOccupied(ctl)
+        ShowMarker(ctl, None, loc)
+        return
     elseif ctl.POrderKind == ctl.ORDER_POST  ; the crossroads itself
         ref = PlaceOrderMarker(ctl, DPLC:Plugin.NodePosition(target))
     endif

@@ -444,10 +444,12 @@ Function OnSettlementEvent(DPLC:Controller ctl, int i, int aiType) global
         Debug.Notification(name + " is free again.")
         RefreshOccupied(ctl)
     elseif aiType == ctl.EVENT_SETTLEMENT_UPRISING
-        ; A battle in rounds; its Liberate marker is already on the map. Getting there
-        ; while it lasts brings the occupiers out and the settlers fight beside you.
+        ; A battle in rounds. Getting there while it lasts brings the occupiers out and
+        ; the settlers fight beside you. Its Liberate marker shows if it is the one picked.
         Debug.Notification("Uprising at " + name + "! The settlers fight the " + enemy + ".")
-        ctl.SetObjectiveDisplayed(ctl.LIBERATE_OBJECTIVE, true, true)
+        if node == ctl.PLiberateNode
+            ctl.SetObjectiveDisplayed(ctl.LIBERATE_OBJECTIVE, true, true)
+        endif
     elseif aiType == ctl.EVENT_UPRISING_CRUSHED
         Debug.Notification("Uprising at " + name + " crushed by the " + enemy + ".")
         Reprisal(ctl, node, name)
@@ -515,6 +517,7 @@ Function RefreshOccupied(DPLC:Controller ctl) global
         occupied.RemoveAll()
     endif
     int shown = 0
+    string chosen = ctl.PLiberateNode
     int count = DPLC:Plugin.DestinationCount("")
     int i = 0
     while i < count
@@ -530,12 +533,17 @@ Function RefreshOccupied(DPLC:Controller ctl) global
             endif
             DPLC:Plugin.MarkOccupied(loc, marker, isOccupied)
         endif
-        if isOccupied && occupied && workshop
+        ; Only the one picked in the command window is marked (2026-11-22: with several
+        ; settlements taken the map was covered in Liberate markers).
+        if isOccupied && occupied && workshop && node == chosen
             occupied.AddRef(workshop)
             shown += 1
         endif
         i += 1
     endwhile
+    if shown == 0 && chosen != ""
+        ctl.PLiberateNode = ""  ; freed, or the pick was not occupied any more
+    endif
     ; The Pip-Boy copies marker names at load, so a rename shows only after the next
     ; load. Rebuilding its map data (RefreshPipboyMap) froze the Pip-Boy: not used.
     if shown > 0
