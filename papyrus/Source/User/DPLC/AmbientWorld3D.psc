@@ -159,7 +159,6 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
             man.MoveTo(anchor, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
             DPLC:Ground.Settle(man)
             heldMen.Add(man)
-            DPLC:MoraleAndCrowd.Sandbox(ctl, man, true)  ; they live there
         endif
         m += 1
     endwhile
@@ -220,6 +219,43 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
             DPLC:Ground.Settle(heldMen[k])
         endif
         k += 1
+    endwhile
+    ; Each post's men live round it (2026-11-22): one on watch facing out from the
+    ; sector's middle where two or more are there, a bedroll for each of the others.
+    float midX = at[0]
+    float midY = at[1]
+    if area.Length >= 3
+        midX = area[0]
+        midY = area[1]
+    endif
+    s = 0
+    while s < spots.Length
+        ObjectReference home = spots[s]
+        Actor[] here = new Actor[0]
+        k = s
+        while k < heldMen.Length
+            here.Add(heldMen[k])
+            k += spots.Length
+        endwhile
+        ObjectReference[] watchPosts = new ObjectReference[0]
+        float hx = home.GetPositionX()
+        float hy = home.GetPositionY()
+        if here.Length >= 2
+            float outward = DPLC:Watch.HeadingOf(hx - midX, hy - midY)
+            ObjectReference watchPost = DPLC:Watch.PlaceWatchPost(ctl, home, hx + 300.0 * Math.Sin(outward), hy + 300.0 * Math.Cos(outward), outward)
+            if watchPost
+                camp.Add(watchPost)
+                watchPosts.Add(watchPost)
+            endif
+        endif
+        int beds = here.Length - watchPosts.Length
+        int b = 0
+        while b < beds && b < 5
+            PlaceCampPiece(ctl, home, ctl.BEDROLL_FORM, -320.0 + b * 160.0, -330.0, 0.0)
+            b += 1
+        endwhile
+        DPLC:Watch.Settle(ctl, home, here, watchPosts)
+        s += 1
     endwhile
     ; Captives at work (2026-11-12): up to four, at the game's own work furniture
     ; (hammering, sweeping), harmless and out of their faction.
@@ -310,6 +346,7 @@ Function HideHeld(DPLC:Controller ctl) global
     ctl.PHeldMen = new Actor[0]
     ctl.PHeldCamp = new ObjectReference[0]
     ctl.PHeldShown = -1
+    DPLC:Watch.Prune(ctl)
 EndFunction
 
 Function CheckRearCamps(DPLC:Controller ctl) global
@@ -363,11 +400,6 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
         PlaceCampAt(ctl, 0x00001E02, 220.0, 380.0, 0.0)  ; a barricade, no Minutemen flag
         Actor[] guards = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PCampAnchor, "gunners", 2, 360.0, 150.0, 500.0, None, 2)
         DPLC:Battle3D.AddAll(ctl, ctl.PCampMen, guards)
-        int g = 0
-        while g < guards.Length
-            DPLC:MoraleAndCrowd.Sandbox(ctl, guards[g], true)  ; theirs live at their camp too
-            g += 1
-        endwhile
     else
         PlaceCampAt(ctl, 0x0016BD74, 220.0, 380.0, 0.0)  ; our flag
         ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
@@ -378,11 +410,21 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
                 man.MoveTo(ctl.PCampAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
                 DPLC:Ground.Settle(man)
                 ctl.PCampMen.Add(man)
-                DPLC:MoraleAndCrowd.Sandbox(ctl, man, true)  ; they live at the camp
             endif
             k += 1
         endwhile
     endif
+    ; They live at the camp, ours or theirs (2026-11-22): one on watch facing the
+    ; crossroads (the camp stands 700, 300 off it), a bedroll by the tents for the other.
+    ObjectReference[] watchPosts = new ObjectReference[0]
+    ObjectReference watchPost = DPLC:Watch.PlaceWatchPost(ctl, ctl.PCampAnchor, ctl.PCampX - 250.0, ctl.PCampY - 150.0, DPLC:Watch.HeadingOf(-700.0, -300.0))
+    if watchPost
+        ctl.PCampPieces.Add(watchPost)
+        watchPosts.Add(watchPost)
+    endif
+    PlaceCampAt(ctl, ctl.BEDROLL_FORM, 225.0, -60.0, 0.0)
+    PlaceCampAt(ctl, ctl.BEDROLL_FORM, 225.0, 120.0, 0.0)
+    DPLC:Watch.Settle(ctl, ctl.PCampAnchor, ctl.PCampMen, watchPosts)
     DPLC:Plugin.NoteDiagnostic("Rear camp shown at " + asNode + ", enemy " + abEnemy)
 EndFunction
 
@@ -417,6 +459,7 @@ Function HideCamp(DPLC:Controller ctl) global
     ctl.PCampPieces = new ObjectReference[0]
     ctl.PCampMen = new Actor[0]
     ctl.PCampNode = ""
+    DPLC:Watch.Prune(ctl)
 EndFunction
 
 Function CheckPlaces(DPLC:Controller ctl) global

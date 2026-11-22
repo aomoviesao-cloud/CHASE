@@ -260,6 +260,7 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     int first = 7 + pieces * 6  ; where the spots start
     ctl.PSetRefs = new ObjectReference[0]
     ctl.PSetSoldiers = new Actor[0]
+    ObjectReference[] watchPosts = new ObjectReference[0]  ; the guard post and tower: someone stands watch there
     int i = 0
     while i < pieces
         int p = 7 + i * 6
@@ -275,6 +276,9 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
             if piece
                 piece.SetAngle(0.0, 0.0, plan[p + 3])
                 ctl.PSetRefs.Add(piece)
+                if formId == 0x001A90C4 || formId == 0x000192E0  ; WorkshopGuardPostFurniture, WorkshopGuardTowerFurniture
+                    watchPosts.Add(piece)
+                endif
                 ; the planned spot (asking the piece costs three waits for a frame each)
                 DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " at " + (plan[p + 1] as int) + ", " + (plan[p + 2] as int))
             endif
@@ -299,13 +303,25 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
                 man.SetAngle(0.0, 0.0, plan[3])
                 ctl.PSetRefs.Add(man)
                 ctl.PSetSoldiers.Add(man)
-                DPLC:MoraleAndCrowd.Sandbox(ctl, man, true)  ; they live at the post (sit, cook, keep watch)
                 if owner != ""
                     ctl.RegisterForRemoteEvent(man, "OnDeath")  ; who killed them: ours to take only if we did
                 endif
             endif
             k += 1
         endwhile
+        ; Someone always on watch (2026-11-22): a set with no guard post or tower gets an
+        ; invisible place to stand watch at the first guard spot, facing the road.
+        if watchPosts.Length == 0 && ctl.PSetSoldiers.Length > 0 && spots > 1
+            float wx = plan[first]
+            float wy = plan[first + 1]
+            ObjectReference post = DPLC:Watch.PlaceWatchPost(ctl, ctl.PSetAnchor, wx, wy, DPLC:Watch.HeadingOf(plan[0] - wx, plan[1] - wy))
+            if post
+                ctl.PSetRefs.Add(post)
+                watchPosts.Add(post)
+            endif
+        endif
+        ; they live round the post (sit, cook, smoke, sleep at night), one or two on watch
+        DPLC:Watch.Settle(ctl, ctl.PSetAnchor, ctl.PSetSoldiers, watchPosts)
         if stage == 1 && ctl.LvlBrahmin && spots > 0
             MoveCursor(ctl, plan[first + (spots - 1) * 2], plan[first + (spots - 1) * 2 + 1], z)
             ctl.PSetRefs.Add(ctl.PSetCursor.PlaceActorAtMe(ctl.LvlBrahmin))
@@ -360,6 +376,7 @@ Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global
     ctl.PSetNode = ""
     ctl.PSetStage = 0
     ctl.PSetFaction = ""
+    DPLC:Watch.Prune(ctl)  ; its watch posts off the registry (the anchor is used again)
 EndFunction
 
 ; One of an enemy post's soldiers died (Controller's OnDeath): by us?

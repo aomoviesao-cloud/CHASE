@@ -512,6 +512,10 @@ EndProperty
 ; The player inside the place of an assault (Inside3D, 2026-11-21).
 int Property INSIDE_SQUAD_ALIAS = 23 AutoReadOnly  ; ref collection with a follow package (CK part S)
 int Property POST_GUARDS_ALIAS = 24 AutoReadOnly  ; ref collection with a sandbox package: men at posts live there (CK part T)
+int Property POST_WATCH_ALIAS = 25 AutoReadOnly  ; ref collection with a sit package: the man on watch (CK part U)
+float Property WATCH_SHIFT_HOURS = 3.0 AutoReadOnly  ; game hours a man stands watch before another takes over
+int Property WATCH_POST_FORM = 0x0005DD9B AutoReadOnly  ; NPCStandingInvGuardPost: an invisible place to stand watch
+int Property BEDROLL_FORM = 0x000D75BC AutoReadOnly  ; NpcBedSleepingBagSleep01
 float Property INSIDE_SQUAD_LEFT_BEHIND = 1500.0 AutoReadOnly  ; an idle man this far off steps up behind him
 float Property INSIDE_SQUAD_RUN_FROM = 400.0 AutoReadOnly  ; an idle man this far from his goal runs to it
 int InsideBattle = 0        ; the battle whose place he is in (0: none)
@@ -788,6 +792,62 @@ Actor[] Property PSandboxed
     EndFunction
     Function Set(Actor[] v)
         Sandboxed = v
+    EndFunction
+EndProperty
+; The watch at posts and camps (DPLC:Watch, 2026-11-22): posts and who stands at each,
+; the men of each place and the place (home) they live round.
+ObjectReference[] WatchPosts
+ObjectReference[] WatchHomes  ; parallel to WatchPosts
+Actor[] WatchOn               ; parallel to WatchPosts (None: nobody yet)
+Actor[] WatchMen
+ObjectReference[] WatchMenHome  ; parallel to WatchMen
+float WatchNext = 0.0  ; game time of the next change of the watch
+ObjectReference[] Property PWatchPosts
+    ObjectReference[] Function Get()
+        return WatchPosts
+    EndFunction
+    Function Set(ObjectReference[] v)
+        WatchPosts = v
+    EndFunction
+EndProperty
+ObjectReference[] Property PWatchHomes
+    ObjectReference[] Function Get()
+        return WatchHomes
+    EndFunction
+    Function Set(ObjectReference[] v)
+        WatchHomes = v
+    EndFunction
+EndProperty
+Actor[] Property PWatchOn
+    Actor[] Function Get()
+        return WatchOn
+    EndFunction
+    Function Set(Actor[] v)
+        WatchOn = v
+    EndFunction
+EndProperty
+Actor[] Property PWatchMen
+    Actor[] Function Get()
+        return WatchMen
+    EndFunction
+    Function Set(Actor[] v)
+        WatchMen = v
+    EndFunction
+EndProperty
+ObjectReference[] Property PWatchMenHome
+    ObjectReference[] Function Get()
+        return WatchMenHome
+    EndFunction
+    Function Set(ObjectReference[] v)
+        WatchMenHome = v
+    EndFunction
+EndProperty
+float Property PWatchNext
+    float Function Get()
+        return WatchNext
+    EndFunction
+    Function Set(float v)
+        WatchNext = v
     EndFunction
 EndProperty
 Actor[] Property PRestrainWho
@@ -2710,6 +2770,8 @@ Event OnTimer(int aiTimerID)
         DPLC:SettlementWar.CheckVacantLairs(self)
         TicksToRecruit = RECRUIT_EVERY_TICKS
         DPLC:Plugin.PerfMark("minuteLairs")
+        DPLC:Watch.Shift(self)
+        DPLC:Plugin.PerfMark("minuteWatch")
     endif
     LastTickGameTime = gameTime
     DPLC:Plugin.Advance(gameTime)

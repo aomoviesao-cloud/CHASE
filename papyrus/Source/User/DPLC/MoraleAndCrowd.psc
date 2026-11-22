@@ -159,42 +159,57 @@ EndFunction
 ; Men at a post, a held sector or a camp, ours or theirs, live there (2026-11-21): in the
 ; PostGuards collection (CK part T) their package lets them sit, cook, smoke and stand
 ; guard at the furniture round them; a fight breaks it at once. Without the CK part:
-; nothing (they stand as before).
-Function Sandbox(DPLC:Controller ctl, Actor akWho, bool abOn) global
+; nothing (they stand as before). akHome (on): the place they live round, their linked
+; ref (CK part U: the packages work round it; part T alone: round where they were set).
+; Off: out of the watch too (DPLC:Watch), before a man is deleted or leaves the place.
+Function Sandbox(DPLC:Controller ctl, Actor akWho, bool abOn, ObjectReference akHome = None) global
     if !akWho
+        return
+    endif
+    if !abOn
+        DPLC:Watch.Forget(ctl, akWho)
+        SandboxOut(ctl, akWho)
         return
     endif
     ; who is in it, kept here: taking out one never put in costs nothing (most men are
     ; deleted by code paths that do not know)
     Actor[] inIt = ctl.PSandboxed
-    int at = -1
-    if inIt
-        at = inIt.Find(akWho)
-    endif
-    if !abOn && at < 0
+    if inIt && inIt.Find(akWho) >= 0
         return
     endif
     RefCollectionAlias crowd = ctl.GetAlias(ctl.POST_GUARDS_ALIAS) as RefCollectionAlias
     if !crowd
         return
     endif
-    if abOn
-        if at >= 0
-            return
-        endif
-        if !inIt
-            inIt = new Actor[0]
-            ctl.PSandboxed = inIt
-        endif
-        if inIt.Length < 120
-            crowd.AddRef(akWho)
-            inIt.Add(akWho)
-            akWho.EvaluatePackage()
-        endif
-    else
-        crowd.RemoveRef(akWho)
-        inIt.Remove(at)
+    if !inIt
+        inIt = new Actor[0]
+        ctl.PSandboxed = inIt
     endif
+    if inIt.Length < 120
+        if akHome
+            akWho.SetLinkedRef(akHome)
+        endif
+        crowd.AddRef(akWho)
+        inIt.Add(akWho)
+        akWho.EvaluatePackage()
+    endif
+EndFunction
+
+; Out of PostGuards only (DPLC:Watch puts him on watch).
+Function SandboxOut(DPLC:Controller ctl, Actor akWho) global
+    Actor[] inIt = ctl.PSandboxed
+    if !inIt || !akWho
+        return
+    endif
+    int at = inIt.Find(akWho)
+    if at < 0
+        return
+    endif
+    RefCollectionAlias crowd = ctl.GetAlias(ctl.POST_GUARDS_ALIAS) as RefCollectionAlias
+    if crowd
+        crowd.RemoveRef(akWho)
+    endif
+    inIt.Remove(at)
 EndFunction
 
 ; Giving up looks like it (2026-11-21): hands up at once (the game's cower, as when the
