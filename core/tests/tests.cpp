@@ -4779,6 +4779,36 @@ TEST(agents_from_the_castle_and_leaders) {
     CHECK(sim.spyJobs().empty());
 }
 
+// Our agent in a sector we attack opens the way, and comes home with his cover gone;
+// killed in a fight the game showed, the named soldier is dead.
+TEST(agent_inside_an_assault) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.spyHome = "sanctuary";
+    LogisticsSim sim(g, b, 11);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(30.0);
+    sim.advance(1.0);
+    const auto agent = sim.sendSpy(SpyMission::Recon, 0);
+    CHECK(agent != 0);
+    const auto id = sim.orderAssault(0, 25.0, 0.0, BattlePlan::Frontal);
+    CHECK(id.has_value());
+    if (id && sim.battle(*id)) {
+        CHECK(sim.battle(*id)->note.find("opens the way") != std::string::npos);
+        CHECK(sim.battle(*id)->planFactor >= 1.1 - 1e-9);
+    }
+    for (int h = 0; h < 40 && id && sim.battle(*id) && sim.battle(*id)->outcome == BattleOutcome::Ongoing; ++h) sim.advance(1.0);
+    CHECK(sim.spyJobs().empty());  // home (or caught), the cover gone
+    const std::string name = sim.soldier(agent)->name;
+    if (sim.soldier(agent)->status == 0) {
+        CHECK(sim.agentFell(name));
+        CHECK(sim.soldier(agent)->status == 1);
+    }
+    CHECK(!sim.agentFell("Nobody Here"));
+}
+
 // One side: the Institute's synths in the field are the Institute ("synths" in older data
 // reads as "institute").
 TEST(synths_are_the_institute) {

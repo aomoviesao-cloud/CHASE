@@ -616,6 +616,7 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     endif
     Debug.Notification("Battle #" + aiBattle + ": " + PlanOpening(ctl, ctl.PBattle3DPlan, ctl.PBattle3DReady, flankSide))
     DPLC:Commander3D.BringIn(ctl, aiBattle)  ; the field commander in person, when it is safe
+    DPLC:Agents.AgentInBattle(ctl, aiBattle, afState[2] as int)  ; our agent there turns on them, or plays dead
 EndFunction
 
 string Function PlanOpening(DPLC:Controller ctl, int aiPlan, bool abReady, float afFlankSide) global

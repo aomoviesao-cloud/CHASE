@@ -469,6 +469,142 @@ Function LeaderDied(DPLC:Controller ctl, Actor akDead) global
     endif
 EndFunction
 
+; ---------------------------------------------------------------- our agent in a fight
+
+; A 3D fight began for a sector where our agent waits: a real attack (assault, raid,
+; their post) and he turns on them; a feint and he plays dead among them, keeping his
+; cover (looted by the player, then up again).
+Function AgentInBattle(DPLC:Controller ctl, int aiBattle, int aiKind) global
+    Actor agent = ctl.PAgentActor
+    if !agent || agent.IsDead() || ctl.PAgentZone == "" || DPLC:Plugin.BattleZoneId(aiBattle) != ctl.PAgentZone
+        return
+    endif
+    string name = AgentNameIn(ctl, ctl.PAgentZone)
+    if aiKind == ctl.BATTLE_DIVERSION
+        PlayDead(ctl, agent, true)
+        return
+    endif
+    ; Revealed: out of their faction (still our ally), into the fight on our side.
+    Faction theirs = Game.GetFormFromFile(DPLC:SettlementWar.FactionFormOf(ctl, ctl.PBattle3DFaction), "Fallout4.esm") as Faction
+    if theirs
+        agent.RemoveFromFaction(theirs)
+    endif
+    agent.SetValue(Game.GetAggressionAV(), 1.0)
+    ctl.POur3D.Add(agent)
+    Actor[] one = new Actor[1]
+    one[0] = agent
+    DPLC:Battle3D.StartFighting(ctl, one, ctl.PEnemy3D)
+    ctl.PAgentRevealed = agent
+    ctl.PAgentRevealedName = name
+    ctl.RegisterForRemoteEvent(agent, "OnDeath")
+    ; no longer the agent waiting there: his cover is gone (the war sends him home after)
+    ForgetAgentOf(ctl, ctl.PAgentZone)
+    ctl.PAgentActor = None
+    ctl.PAgentZone = ""
+    if name != ""
+        Debug.Notification("Agent " + name + " turns on them!")
+    else
+        Debug.Notification("Our agent turns on them!")
+    endif
+EndFunction
+
+; The leader he stayed with keeps his marker, but no agent waits there any more.
+Function ForgetAgentOf(DPLC:Controller ctl, string asZone) global
+    int zone = DPLC:Plugin.FindZone(asZone)
+    int k = 0
+    while ctl.PLeaderZones && ctl.PLeaderAgents && k < ctl.PLeaderZones.Length && k < ctl.PLeaderAgents.Length
+        if ctl.PLeaderZones[k] == zone
+            ctl.PLeaderAgents[k] = ""
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+; Killed for show: what he lifted from them is on him for the player to take; abRevive:
+; up again afterwards (a feint), else he slips away home (deleted with the fight's dead).
+Function PlayDead(DPLC:Controller ctl, Actor akAgent, bool abRevive) global
+    if !akAgent || akAgent.IsDead()
+        return
+    endif
+    Form caps = Game.GetFormFromFile(0x0000000F, "Fallout4.esm")
+    Form stim = Game.GetFormFromFile(0x00023736, "Fallout4.esm")  ; Stimpak
+    if caps
+        akAgent.AddItem(caps, Utility.RandomInt(25, 80), true)
+    endif
+    if stim
+        akAgent.AddItem(stim, Utility.RandomInt(1, 2), true)
+    endif
+    ctl.PAgentFaking = true
+    ctl.PAgentDown = akAgent
+    ctl.PAgentDownRevive = abRevive
+    akAgent.Kill()
+    Debug.Notification("Our agent goes down, playing dead. Search him for what he lifted from them.")
+EndFunction
+
+; Each tick while he lies there: true while it is handled here (CheckDisguisedAgent waits).
+bool Function CheckPlayingDead(DPLC:Controller ctl, Actor akPlayer) global
+    Actor down = ctl.PAgentDown
+    if !down
+        return false
+    endif
+    if ctl.PBattle3DId != 0
+        return true  ; still fighting round him
+    endif
+    if !ctl.PAgentDownRevive
+        ctl.PAgentDown = None  ; going home: his body goes with the fight's dead
+        ctl.PAgentFaking = false
+        return false
+    endif
+    Form caps = Game.GetFormFromFile(0x0000000F, "Fallout4.esm")
+    bool looted = caps && down.GetItemCount(caps) == 0
+    if looted || akPlayer.GetDistance(down) > 1500.0
+        down.Resurrect()
+        Faction ally = Game.GetFormFromFile(ctl.PLAYER_ALLY_FACTION, "Fallout4.esm") as Faction
+        Faction minutemen = Game.GetFormFromFile(ctl.MINUTEMEN_FACTION, "Fallout4.esm") as Faction
+        if ally
+            down.AddToFaction(ally)
+        endif
+        if minutemen
+            down.AddToFaction(minutemen)
+        endif
+        down.SetValue(Game.GetAggressionAV(), 0.0)
+        down.StopCombat()
+        down.StartSneaking()
+        ctl.PAgentDown = None
+        ctl.PAgentFaking = false
+        if akPlayer.GetDistance(down) <= 1500.0
+            Debug.Notification("Our agent gets up and slips back among them.")
+        endif
+    endif
+    return true
+EndFunction
+
+; Our agent died (Controller OnDeath): for real unless he is playing dead.
+Function AgentDied(DPLC:Controller ctl, Actor akDead) global
+    if !akDead || ctl.PAgentFaking
+        return
+    endif
+    if akDead == ctl.PAgentRevealed
+        ctl.UnregisterForRemoteEvent(akDead, "OnDeath")
+        string name = ctl.PAgentRevealedName
+        ctl.PAgentRevealed = None
+        ctl.PAgentRevealedName = ""
+        if name != "" && DPLC:Plugin.AgentFell(name)
+            Debug.Notification("Agent " + name + " has fallen.")
+        endif
+    endif
+EndFunction
+
+; Our side broke while our agent fights with it: he drops, plays dead, and slips home.
+Function AgentWhenBroken(DPLC:Controller ctl) global
+    Actor agent = ctl.PAgentRevealed
+    if agent && ctl.POur3DBroken && !agent.IsDead() && !ctl.PAgentDown
+        ctl.PAgentRevealed = None
+        ctl.UnregisterForRemoteEvent(agent, "OnDeath")
+        PlayDead(ctl, agent, false)
+    endif
+EndFunction
+
 ; ---------------------------------------------------------------- our relief in 3D
 
 ; Relief reached a convoy the player is fighting for: our men come in from behind the

@@ -514,6 +514,9 @@ public:
     // Fallout4.esm references that may be a sector's leader: the Boss references of its
     // faction's places inside it, nearest the sector's heart first.
     std::vector<std::uint32_t> zoneLeaders(int zone) const;
+    // Our agent of that name was killed in a fight the game showed: the named soldier is
+    // dead (his mission, if any, ends). False if no such soldier alive.
+    bool agentFell(const std::string& name);
     // Whether anyone of ours sees an attack coming: a manned post near the target or near
     // where they set out, a foothold or lookout on their sector, our scouting on it.
     bool attackSeen(int fromZone, Vec2 target, double nearTarget) const;

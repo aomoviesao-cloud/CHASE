@@ -202,6 +202,24 @@ void LogisticsSim::battleStartedV18(Battle& b) {
             b.note = "Their vertibirds saw us coming.";
         }
     }
+    // One of our agents in the sector: in a real attack he opens the way (their
+    // familiarity with our plan counts for nothing, and a little more); in a feint he
+    // plays dead among them and keeps his cover.
+    if (ourAttackKind(b.kind) && b.zone >= 0) {
+        for (const auto& j : spyJobs_) {
+            if (j.zone != b.zone) continue;
+            const Soldier* s = soldier(j.agent);
+            if (!s) continue;
+            if (b.kind == BattleKind::Diversion) {
+                b.note = std::string(rankName(s->rank)) + " " + s->name + " plays dead among them.";
+            } else {
+                b.planFactor = std::max(b.planFactor, 1.0) * 1.1;
+                b.backfire = false;
+                b.note = std::string(rankName(s->rank)) + " " + s->name + ", our agent inside, opens the way.";
+            }
+            break;
+        }
+    }
     // Up to three named soldiers go with a real force; their ranks steady the men.
     if (b.minutemen >= 5.0 && (ourAttackKind(b.kind) || defendingKind(b.kind))) {
         int posted = 0;
@@ -225,6 +243,37 @@ void LogisticsSim::battleStartedV18(Battle& b) {
 }
 
 void LogisticsSim::battleEndedV18(const Battle& b) {
+    // After a real attack on his sector our agent's cover is gone: he comes home (won, or
+    // he played dead and slipped away; lost, he may be caught on the way).
+    if (ourAttackKind(b.kind) && b.kind != BattleKind::Diversion && b.zone >= 0) {
+        for (std::size_t i = 0; i < spyJobs_.size();) {
+            if (spyJobs_[i].zone != b.zone) {
+                ++i;
+                continue;
+            }
+            for (auto& s : roster_) {
+                if (s.id != spyJobs_[i].agent || s.status != 0) continue;
+                s.posting = 0;
+                const bool caught = b.outcome != BattleOutcome::Won && rng_.chance(0.3);
+                SimEvent e;
+                e.type = caught ? EventType::SpyCaught : EventType::SpyReport;
+                e.time = now_;
+                e.zone = b.zone;
+                e.flag = !caught;
+                if (caught) {
+                    s.status = 2;
+                    s.capturedIn = threat_.zones()[static_cast<std::size_t>(b.zone)].id;
+                    e.note = std::string(rankName(s.rank)) + " " + s.name;
+                } else {
+                    s.xp += 1.0;
+                    e.note = std::string(rankName(s.rank)) + " " + s.name + " is home from " + zoneName(b.zone) +
+                             ", the cover gone.";
+                }
+                emit(std::move(e));
+            }
+            spyJobs_.erase(spyJobs_.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
     const bool won = b.outcome == BattleOutcome::Won;
     const bool realFight = b.outcome != BattleOutcome::Withdrew && b.outcome != BattleOutcome::Routed;
     const double start = std::max(1.0, b.startMinutemen);
@@ -367,6 +416,24 @@ bool LogisticsSim::leaderKilled(int zone) {
     markTight(z.faction);
     threat_.rebuild();
     return true;
+}
+
+bool LogisticsSim::agentFell(const std::string& name) {
+    for (auto& s : roster_) {
+        if (s.status != 0 || s.name != name) continue;
+        s.status = 1;
+        s.posting = 0;
+        spyJobs_.erase(std::remove_if(spyJobs_.begin(), spyJobs_.end(), [&](const SpyJob& j) { return j.agent == s.id; }),
+                       spyJobs_.end());
+        SimEvent e;
+        e.type = EventType::SoldierFell;
+        e.time = now_;
+        e.note = std::string(rankName(s.rank)) + " " + s.name;
+        emit(std::move(e));
+        rebalanceAgentRoles(roster_);
+        return true;
+    }
+    return false;
 }
 
 std::vector<std::uint32_t> LogisticsSim::zoneLeaders(int zone) const {

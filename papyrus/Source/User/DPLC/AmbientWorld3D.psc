@@ -666,10 +666,12 @@ EndFunction
 string[] Function AgentZones(DPLC:Controller ctl) global
     string[] zones = DPLC:Plugin.SpyZonesNow()
     int[] leaderZones = ctl.PLeaderZones
+    string[] agents = ctl.PLeaderAgents
     int k = 0
     while leaderZones && k < leaderZones.Length
         string id = DPLC:Plugin.ZoneId(leaderZones[k])
-        if id != "" && zones.Find(id) < 0
+        bool someone = agents && k < agents.Length && agents[k] != ""  ; his cover not blown
+        if someone && id != "" && zones.Find(id) < 0
             zones.Add(id)
         endif
         k += 1
@@ -679,9 +681,21 @@ EndFunction
 
 Function CheckDisguisedAgent(DPLC:Controller ctl) global
     Actor player = DPLC:WorldData.Me(ctl)
+    DPLC:Agents.AgentWhenBroken(ctl)
+    if DPLC:Agents.CheckPlayingDead(ctl, player)
+        return  ; lying there for show
+    endif
     if ctl.PAgentActor
         Actor agent = ctl.PAgentActor
         float dist = player.GetDistance(agent)
+        if agent.IsDead() && !ctl.PAgentFaking
+            ; killed while in disguise (not for show): the named soldier is dead
+            string fallen = DPLC:Agents.AgentNameIn(ctl, ctl.PAgentZone)
+            if fallen != "" && DPLC:Plugin.AgentFell(fallen)
+                Debug.Notification("Agent " + fallen + " has fallen.")
+            endif
+            DPLC:Agents.ForgetAgentOf(ctl, ctl.PAgentZone)
+        endif
         if agent.IsDead() || dist > ctl.CAMP_HIDE || AgentZones(ctl).Find(ctl.PAgentZone) < 0
             DPLC:Battle3D.KeepOrDelete(ctl, agent, true)
             ctl.PAgentActor = None

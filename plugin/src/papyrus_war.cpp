@@ -723,6 +723,15 @@ RE::BSFixedString BattlePlace(std::monostate, std::int32_t a_battle) {
     return rt.Loaded() ? rt.Sim().battlePlace(static_cast<std::uint32_t>(a_battle)).c_str() : "";
 }
 
+// The sector (id) a battle is fought for, "" none.
+RE::BSFixedString BattleZoneId(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b || b->zone < 0 || static_cast<std::size_t>(b->zone) >= rt.Sim().threat().zones().size()) return "";
+    return rt.Sim().threat().zones()[static_cast<std::size_t>(b->zone)].id.c_str();
+}
+
 // One line on a battle: plan, enemy, round, ours and morale.
 RE::BSFixedString BattleLine(std::monostate, std::int32_t a_battle) {
     auto& rt = Runtime::Get();
@@ -1132,6 +1141,16 @@ RE::BSFixedString SpyAgentNameIn(std::monostate, RE::BSFixedString a_zone) {
         if (j.zone == zone && zone >= 0)
             if (const Soldier* s = rt.Sim().soldier(j.agent)) return s->name.c_str();
     return "";
+}
+
+// Our agent of that name was killed in a fight the game showed.
+bool AgentFell(std::monostate, RE::BSFixedString a_name) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().agentFell(a_name.c_str())) return false;
+    Log(std::string("Agent fell: ") + a_name.c_str());
+    for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
+    return true;
 }
 
 // A soldier's name is a woman's (names.json "female"): the disguise is a woman too.
@@ -2485,6 +2504,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EnemySpyLevel);
     BIND(SpyAgentNameIn);
     BIND(NameIsFemale);
+    BIND(AgentFell);
+    BIND(BattleZoneId);
     BIND(ZoneLeaderRefs);
     BIND(LeaderKilled);
     BIND(ReliefTargets);

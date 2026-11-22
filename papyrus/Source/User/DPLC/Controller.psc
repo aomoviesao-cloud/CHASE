@@ -835,6 +835,53 @@ int Property PLAYER_ALLY_FACTION = 0x00106C30 AutoReadOnly  ; PlayerAllyFaction 
 float Property AGENT_TALK = 450.0 AutoReadOnly
 float Property AGENT_OUT = 1700.0 AutoReadOnly  ; how far out from their place he waits
 bool AgentTold = false
+; In a fight (DPLC:Agents): our agent revealed and fighting for us, his name; our agent
+; playing dead (killed for show: looted, then up again unless he is going home).
+Actor AgentRevealed
+string AgentRevealedName = ""
+Actor AgentDown
+bool AgentDownRevive = false
+bool AgentFaking = false
+Actor Property PAgentRevealed
+    Actor Function Get()
+        return AgentRevealed
+    EndFunction
+    Function Set(Actor v)
+        AgentRevealed = v
+    EndFunction
+EndProperty
+string Property PAgentRevealedName
+    string Function Get()
+        return AgentRevealedName
+    EndFunction
+    Function Set(string v)
+        AgentRevealedName = v
+    EndFunction
+EndProperty
+Actor Property PAgentDown
+    Actor Function Get()
+        return AgentDown
+    EndFunction
+    Function Set(Actor v)
+        AgentDown = v
+    EndFunction
+EndProperty
+bool Property PAgentDownRevive
+    bool Function Get()
+        return AgentDownRevive
+    EndFunction
+    Function Set(bool v)
+        AgentDownRevive = v
+    EndFunction
+EndProperty
+bool Property PAgentFaking
+    bool Function Get()
+        return AgentFaking
+    EndFunction
+    Function Set(bool v)
+        AgentFaking = v
+    EndFunction
+EndProperty
 bool Property PAgentTold
     bool Function Get()
         return AgentTold
@@ -2979,6 +3026,7 @@ EndEvent
 Event Actor.OnDeath(Actor akSender, Actor akKiller)
     DPLC:Checkpoints3D.SetSoldierDied(self, akSender, akKiller)  ; an enemy post's soldier
     DPLC:Agents.LeaderDied(self, akSender)  ; a leader our agents found
+    DPLC:Agents.AgentDied(self, akSender)   ; our agent fighting for us
 EndEvent
 
 Function OnDplcMenu(float afList, float afIndex)
