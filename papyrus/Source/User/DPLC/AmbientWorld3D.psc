@@ -744,7 +744,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     newAgent.StopCombat()
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
-                    Debug.Notification("Our agent waits near here, out of their sight, in their colours.")
+                    Debug.Notification("Our agent waits near here.")
                 endif
             endif
             return
