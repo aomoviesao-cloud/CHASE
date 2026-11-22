@@ -375,6 +375,8 @@ struct Balance {
     // inside holds only its grounds.
     double nativeReach = 2000.0;
     double peopleReach = 1800.0;
+    // A place's people within townHullReach of it hold one area: the outline round them.
+    double townHullReach = 4000.0;
     // Round its ground a place also holds the land nobody else holds, as far as
     // landPerHead x sqrt(its people: outdoors + landInsideWeight x inside), at most
     // landMax (seen 2026-11-15: the map was mostly nobody's; a big gang such as Corvega's
@@ -634,8 +636,12 @@ struct Balance {
     double armyReachMax = 5000.0;
     double corridorReach = 900.0;
     double corridorCut = 3.0;
+    double corridorCutRun = 2500.0;  // the line is cut only where they hold this much of it in a row
     double cutSupply = 0.75;
     double retreatSpeed = 9000.0;
+    // An agent walks from the Castle to his sector at agentSpeed units an hour (alone, by
+    // back ways: slower than an army on the road), then works there spyHours.
+    double agentSpeed = 6000.0;
 
     std::vector<Doctrine> doctrines = encirclementRules({
         {"raiders", 0.3, 0.0, 0.3, 0.10, 0.8, 0.3},

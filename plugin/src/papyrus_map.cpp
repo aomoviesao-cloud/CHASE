@@ -480,7 +480,10 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
                                 static_cast<std::size_t>(owner - 1) < zones.size() &&
                                 sim.balance().doctrine(zones[static_cast<std::size_t>(owner - 1)].faction).encircles <=
                                     0.0;
-            if (cell < roads.size() && roads[cell] && (owner < 0 || owner >= LogisticsSim::kNativeBase || rabble)) {
+            // our quiet roads show through nobody's ground and a rabble's, not through a
+            // friendly town's (seen 2026-11-22: they cut Diamond City's ground to pieces)
+            const bool friendTown = owner >= LogisticsSim::kNativeBase && sim.isFriendlyNative(sim.provinceOwnerName(owner));
+            if (cell < roads.size() && roads[cell] && !friendTown && (owner < 0 || owner >= LogisticsSim::kNativeBase || rabble)) {
                 owner = -1;
             }
             // a place in disguise (Thicket before Pull the Plug) shows what it pretends: its

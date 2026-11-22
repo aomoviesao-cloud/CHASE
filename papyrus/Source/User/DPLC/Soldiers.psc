@@ -29,6 +29,8 @@ Function Render(DPLC:Controller ctl) global
         pick = ctl.PSoldierIndex
         info += DPLC:Plugin.SoldierProfile(ids[pick], ctl.PRecordSkip, ctl.SOLDIER_RECORD_LINES)
     endif
+    string[] lengths = LengthNames()
+    info += "\nRecords kept: " + lengths[DPLC:Plugin.HistoryLength()] + " for each soldier; the oldest lines go first. A new soldier has only a line or two."
     if dutyRows.Length > 0
         info += "\nPost picked: " + dutyRows[ctl.PDutyIndex]
     endif
@@ -42,8 +44,8 @@ Function Render(DPLC:Controller ctl) global
         info += "\n\n" + ctl.PWindowNote
     endif
     string[] b = new string[0]
-    b.Add("Enter|X|Give him the post")
-    b.Add("R|Y|Relieve him")
+    b.Add("Enter|X|Give the post")
+    b.Add("R|Y|Relieve")
     b.Add("G|Select|With the next order")
     b.Add("Q|L2|Record: newer")
     b.Add("E|R2|Record: older")

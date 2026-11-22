@@ -1296,10 +1296,17 @@ std::vector<RE::BSFixedString> SpyZonesNow(std::monostate) {
     std::vector<RE::BSFixedString> out;
     if (!rt.Loaded()) return out;
     const auto& zones = rt.Sim().threat().zones();
-    for (const auto& j : rt.Sim().spyJobs())
-        if (j.zone >= 0 && static_cast<std::size_t>(j.zone) < zones.size())
+    for (const auto& j : rt.Sim().spyJobs())  // there now: not still on the road from the Castle
+        if (j.zone >= 0 && static_cast<std::size_t>(j.zone) < zones.size() && rt.Sim().agentArrived(j))
             out.emplace_back(zones[static_cast<std::size_t>(j.zone)].id.c_str());
     return out;
+}
+
+// Hours an agent would take from the Castle to that sector (0 none).
+float SpyTravelHours(std::monostate, RE::BSFixedString a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().agentTravelHours(rt.Sim().findZone(a_zone.c_str()))) : 0.0f;
 }
 
 // ------------------------------------------------------------- agents (the Agents tab, 2026-11-22)
@@ -1342,7 +1349,10 @@ std::vector<RE::BSFixedString> SpyAgentRows(std::monostate) {
                             : j.node != kInvalidNode ? sim.graph().node(j.node).name
                                                      : std::string("our settlements");
         std::string line = std::string(rankName(s->rank)) + " " + s->name + ": ";
-        if (j.staying) {
+        if (!sim.agentArrived(j)) {
+            const int h = static_cast<int>(std::ceil(std::max(0.0, j.arriveAt - sim.now())));
+            line += std::string(spyMissionName(j.mission)) + ", on the way to " + where + " (" + std::to_string(h) + " h)";
+        } else if (j.staying) {
             line += "with their leader, " + where;
         } else {
             const int hours = static_cast<int>(std::ceil(std::max(0.0, j.due - sim.now())));
@@ -1364,7 +1374,7 @@ RE::BSFixedString SpyAgentNameIn(std::monostate, RE::BSFixedString a_zone) {
     if (!rt.Loaded()) return "";
     const int zone = rt.Sim().findZone(a_zone.c_str());
     for (const auto& j : rt.Sim().spyJobs())
-        if (j.zone == zone && zone >= 0)
+        if (j.zone == zone && zone >= 0 && rt.Sim().agentArrived(j))
             if (const Soldier* s = rt.Sim().soldier(j.agent)) return s->name.c_str();
     return "";
 }
@@ -1394,13 +1404,36 @@ std::int32_t ToggleSpyHidden(std::monostate, std::int32_t a_row) {
     return hidden ? 1 : 0;
 }
 
+// The row (SpyAgentRows) of our agent in that sector, -1 none (on the road there counts).
+std::int32_t SpyJobRowIn(std::monostate, RE::BSFixedString a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    const int zone = rt.Sim().findZone(a_zone.c_str());
+    const auto& jobs = rt.Sim().spyJobs();
+    for (std::size_t i = 0; i < jobs.size(); ++i)
+        if (zone >= 0 && jobs[i].zone == zone) return static_cast<std::int32_t>(i);
+    return -1;
+}
+
+// "Sgt. Rosa Whitfield" for that row of SpyAgentRows ("" none).
+RE::BSFixedString SpyJobName(std::monostate, std::int32_t a_row) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_row < 0 || static_cast<std::size_t>(a_row) >= rt.Sim().spyJobs().size()) return "";
+    const Soldier* s = rt.Sim().soldier(rt.Sim().spyJobs()[static_cast<std::size_t>(a_row)].agent);
+    return s ? (std::string(rankName(s->rank)) + " " + s->name).c_str() : "";
+}
+
 // Our agent in that sector stays hidden when we attack it.
 bool SpyHiddenIn(std::monostate, RE::BSFixedString a_zone) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return false;
-    const SpyJob* j = rt.Sim().agentIn(rt.Sim().findZone(a_zone.c_str()));
-    return j && j->hidden;
+    const int zone = rt.Sim().findZone(a_zone.c_str());
+    for (const auto& j : rt.Sim().spyJobs())  // on the road there too: the order stands
+        if (zone >= 0 && j.zone == zone) return j.hidden;
+    return false;
 }
 
 // Where our agent waits at a sector: [x, y], out from their place toward the player and
@@ -2612,7 +2645,7 @@ std::int32_t LookAtClearedSites(std::monostate) {
         const auto& sites = sim.sites();
         for (std::size_t s = 0; s < sites.size(); ++s) {
             const auto& site = sites[s];
-            if (site.skipped || site.gone || !site.clearedInGame || site.people.empty() || site.native.empty() ||
+            if (site.skipped || site.off() || !site.clearedInGame || site.people.empty() || site.native.empty() ||
                 sim.isFriendlyNative(site.native))
                 continue;
             bool near = false;
@@ -2792,6 +2825,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SetHistoryLength);
     BIND(SpyMissionName);
     BIND(SpyZonesNow);
+    BIND(SpyTravelHours);
     BIND(SpiesReady);
     BIND(SpyTargetsFor);
     BIND(SpyAgentRows);
@@ -2800,6 +2834,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NameIsFemale);
     BIND(AgentFell);
     BIND(ToggleSpyHidden);
+    BIND(SpyJobName);
+    BIND(SpyJobRowIn);
     BIND(SpyHiddenIn);
     BIND(RecallAgent);
     BIND(AgentWaitPoint);

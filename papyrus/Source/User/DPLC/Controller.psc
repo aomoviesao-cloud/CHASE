@@ -799,6 +799,15 @@ string[] SpyTargets
 int SpyTargetIndex = 0
 int SpyAgentRow = -1  ; the agent picked in the Agents list (Strike / Stay hidden)
 int SpyAgentPick = 0  ; the named soldier to send as the agent (0: the best free one)
+int SpyJobCount = 0   ; rows of agents out at the top of the Agents list (then the free ones)
+int Property PSpyJobCount
+    int Function Get()
+        return SpyJobCount
+    EndFunction
+    Function Set(int v)
+        SpyJobCount = v
+    EndFunction
+EndProperty
 int ReliefOfficer = 0  ; the named soldier to lead relief (0: none)
 int SoldierIndex = 0  ; the Soldiers tab: soldier, post, record page
 int DutyIndex = 0
@@ -848,6 +857,46 @@ bool AgentTold = false
 ; In a fight (DPLC:Agents): our agent revealed and fighting for us, his name.
 Actor AgentRevealed
 string AgentRevealedName = ""
+; Each agent's body, kept (disabled while the player is away) so the same person with the
+; same face is there every time (seen 2026-11-22: a new face on every visit, sometimes a
+; man for a woman's name). At most one per agent out; deleted when the agent is done.
+Actor[] AgentBodies
+string[] AgentBodyNames
+float AgentSpawnAfter = 0.0  ; real time: no matching body found, try again then
+float InsideCallAt = 0.0     ; real time: the next "they hold out inside: go in" reminder
+Location ScanLocation        ; where the player was at the last background marker scan
+float Property PInsideCallAt
+    float Function Get()
+        return InsideCallAt
+    EndFunction
+    Function Set(float v)
+        InsideCallAt = v
+    EndFunction
+EndProperty
+Actor[] Property PAgentBodies
+    Actor[] Function Get()
+        return AgentBodies
+    EndFunction
+    Function Set(Actor[] v)
+        AgentBodies = v
+    EndFunction
+EndProperty
+string[] Property PAgentBodyNames
+    string[] Function Get()
+        return AgentBodyNames
+    EndFunction
+    Function Set(string[] v)
+        AgentBodyNames = v
+    EndFunction
+EndProperty
+float Property PAgentSpawnAfter
+    float Function Get()
+        return AgentSpawnAfter
+    EndFunction
+    Function Set(float v)
+        AgentSpawnAfter = v
+    EndFunction
+EndProperty
 Actor Property PAgentRevealed
     Actor Function Get()
         return AgentRevealed
@@ -3003,6 +3052,15 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.PerfMark("Places")
     DPLC:AmbientWorld3D.CheckDisguisedAgent(self)
     DPLC:Plugin.PerfMark("Agent")
+    ; Places found on the way show on the War Map without waiting for it to open (seen
+    ; 2026-11-22: the Nuka-World Transit Center, reached, still not on it): the marker
+    ; scan in the background when the player enters a new place, else every 2 minutes.
+    Location hereNow = DPLC:WorldData.Me(self).GetCurrentLocation()
+    float sinceScan = Utility.GetCurrentRealTime() - PLastMarkerScan
+    if (hereNow != ScanLocation && sinceScan > 10.0) || sinceScan > 120.0 || sinceScan < 0.0
+        ScanLocation = hereNow
+        DPLC:WorldData.ScanMapMarkers(self)
+    endif
     DPLC:Battle3D.CheckLyingLow(self)
     DPLC:SettlementWar.CheckRaidWipeOut(self)
     DPLC:Plugin.PerfMark("LyingLow")

@@ -1041,6 +1041,26 @@ void SetSitesGone(std::monostate, std::int32_t a_start, std::vector<std::int32_t
     }
 }
 
+// Leaders (Fallout4.esm Boss references) of more than one place: where each is decides
+// which of his places holds ground (the USS Constitution before and after its voyage).
+std::vector<std::int32_t> SharedBosses(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (const auto id : rt.Sim().sharedBosses()) out.push_back(static_cast<std::int32_t>(id));
+    return out;
+}
+
+void SetBossAt(std::monostate, std::int32_t a_boss, float a_x, float a_y, bool a_known) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    if (a_known) rt.Sim().setBossAt(static_cast<std::uint32_t>(a_boss), {a_x, a_y});
+    else rt.Sim().clearBossAt(static_cast<std::uint32_t>(a_boss));
+    InvalidateMapCaches();
+}
+
 void SetNativeGone(std::monostate, RE::BSFixedString a_native, bool a_gone) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -1414,6 +1434,8 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(FootholdsRead);
     BIND_TASK(SetSitesGone);
     BIND_TASK(SetNativeGone);
+    BIND_TASK(SharedBosses);
+    BIND_TASK(SetBossAt);
     BIND_TASK(SetSitesSeen);
     BIND_TASK(RevealSite);
     BIND_TASK(RevealDisguisedSite);

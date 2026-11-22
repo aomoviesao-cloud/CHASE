@@ -140,6 +140,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
                     return
                 elseif near && !yardLeft && s[7] >= 0.5
                     YardTakenSweep(ctl, ids[i])
+                    InsideCall(ctl, ids[i], false)  ; reminded now and then while he is near
                 endif
                 i += 1
             endwhile
@@ -261,7 +262,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
         endif
         DPLC:Plugin.ResolveBattle3D(battle, oursLost, ctl.PBattle3DEnemy, 1)
         if DPLC:Plugin.BattleState(battle).Length > 0  ; still going: they hold out inside
-            Debug.Notification("Battle #" + battle + ": the yard is ours. The rest hold out inside: clear the place.")
+            InsideCall(ctl, battle, true)
         endif
         EndBattle3D(ctl)
     elseif ours == 0
@@ -466,6 +467,8 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     int theirCount = Math.Ceiling(ctl.PBattle3DEnemy)
     if inside >= 0.5
         DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: " + (afState[4] as int) + " of theirs, " + (inside as int) + " inside the place")
+        ; say it at once (seen 2026-11-22: nothing told the player the rest were inside)
+        Debug.Notification("Battle #" + aiBattle + ": " + (inside as int) + " of them hold out inside " + BattlePlaceTitle(ctl, aiBattle) + ". Clear the yard, then go in.")
     endif
     if ourCount > cap
         ourCount = cap
@@ -1068,6 +1071,38 @@ Function ClearFallBackGoals(DPLC:Controller ctl) global
         k += 1
     endwhile
     ctl.PFallBackGoals = new ObjectReference[0]
+EndFunction
+
+string Function BattlePlaceTitle(DPLC:Controller ctl, int aiBattle) global
+    string place = DPLC:Plugin.BattlePlace(aiBattle)
+    if place != ""
+        return DPLC:Plugin.NodeName(place)
+    endif
+    return DPLC:Plugin.ZoneName(DPLC:Plugin.BattleZone(aiBattle))
+EndFunction
+
+; The yard is ours and some of theirs hold out inside: tell the player, mark the place on
+; his map (seen 2026-11-22: a new player would never know to go in). abNow: at once (the
+; yard just fell), else at most once a minute while he is near and not inside.
+Function InsideCall(DPLC:Controller ctl, int aiBattle, bool abNow) global
+    float now = Utility.GetCurrentRealTime()
+    if !abNow && now < ctl.PInsideCallAt
+        return
+    endif
+    if ctl.PInsideBattle == aiBattle
+        return  ; he is in there already
+    endif
+    ctl.PInsideCallAt = now + 60.0
+    float[] s = DPLC:Plugin.BattleState(aiBattle)
+    int left = 0
+    if s.Length >= 8
+        left = Math.Ceiling(s[7]) as int
+    endif
+    Debug.Notification("Battle #" + aiBattle + ": the yard is ours. " + left + " of them hold out inside " + BattlePlaceTitle(ctl, aiBattle) + ": go in, our men follow you.")
+    int zone = DPLC:Plugin.BattleZone(aiBattle)
+    if zone >= 0
+        DPLC:HolotapeUI.ShowMarker(ctl, DPLC:HolotapeUI.PlaceOrderMarker(ctl, DPLC:HolotapeUI.ZoneTargetPoint(ctl, zone)), DPLC:HolotapeUI.ZoneNameLocation(ctl, zone))
+    endif
 EndFunction
 
 Function EndBattle3D(DPLC:Controller ctl, bool abNow = false) global

@@ -2816,7 +2816,7 @@ double LogisticsSim::zoneInsideShare(int zone) const {
     if (balance_.doctrine(zones[static_cast<std::size_t>(zone)].faction).encircles > 0.0) return 0.0;  // an army
     double in = 0.0, out = 0.0;
     for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s) {
-        if (siteZone_[s] != zone || sites_[s].skipped || sites_[s].gone) continue;
+        if (siteZone_[s] != zone || sites_[s].skipped || sites_[s].off()) continue;
         in += sites_[s].folkIn;
         out += sites_[s].folkOut;
     }
@@ -4457,6 +4457,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV30(w);
     saveV31(w);
     saveV32(w);
+    saveV33(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4899,6 +4900,8 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 30 && !loadV30(r)) return fail();
     if (version >= 31 && !loadV31(r)) return fail();
     if (version >= 32 && !loadV32(r)) return fail();
+    if (version >= 33 && !loadV33(r)) return fail();
+    refreshAway();  // war7.cpp: places whose leader is at another of his places
     if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp
     updateZoneActivity();  // vacant sectors carry no threat

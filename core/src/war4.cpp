@@ -656,7 +656,7 @@ std::string LogisticsSim::siteDisplayFaction(std::size_t siteIndex) const {
     const Site& s = sites_[siteIndex];
     if (isSiteDisguised(siteIndex)) return s.coverFaction;
     if (!s.owner.empty()) return s.owner;
-    if (s.cleared() || s.gone) return std::string();
+    if (s.cleared() || s.off()) return std::string();
     if (nativeGone(s.native))
         return std::string();
     return s.native;

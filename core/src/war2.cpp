@@ -87,6 +87,7 @@ void LogisticsSim::resetV18() {
     nextSoldierId_ = 1;
     historyLength_ = 0;
     retreats_.clear();
+    bossAt_.clear();
     orderPicks_.clear();
     pendingOfficers_.clear();
     spyJobs_.clear();
@@ -130,7 +131,7 @@ std::uint32_t LogisticsSim::enlist(Rank rank) {
     s.xp = r > 0 ? balance_.rankXp[r - 1] : 0.0;
     s.enlistedAt = now_;
     roster_.push_back(s);
-    noteSoldier(roster_.back(), std::string("enlisted as ") + rankName(s.rank) + ".");
+    noteSoldier(roster_.back(), std::string("enlisted as ") + rankName(s.rank));  // "Pvt." has its own full stop
     return s.id;
 }
 
@@ -262,7 +263,7 @@ void LogisticsSim::battleEndedV18(const Battle& b) {
     // told to stay hidden kept his cover and stays.
     if (ourAttackKind(b.kind) && b.kind != BattleKind::Diversion && b.zone >= 0) {
         for (std::size_t i = 0; i < spyJobs_.size();) {
-            if (spyJobs_[i].zone != b.zone || spyJobs_[i].hidden) {
+            if (spyJobs_[i].zone != b.zone || spyJobs_[i].hidden || !agentArrived(spyJobs_[i])) {
                 ++i;
                 continue;
             }
@@ -283,7 +284,7 @@ void LogisticsSim::battleEndedV18(const Battle& b) {
                     e.note = std::string(rankName(s.rank)) + " " + s.name;
                 } else {
                     s.xp += 1.0;
-                    noteSoldier(s, "turned on them at " + zoneName(b.zone) + "; home, his cover gone.");
+                    noteSoldier(s, "turned on them at " + zoneName(b.zone) + "; home, " + hisOf(s) + " cover gone.");
                     e.note = std::string(rankName(s.rank)) + " " + s.name + " is home from " + zoneName(b.zone) +
                              ", the cover gone.";
                 }
@@ -475,8 +476,17 @@ bool LogisticsSim::agentFell(const std::string& name) {
 const SpyJob* LogisticsSim::agentIn(int zone) const {
     if (zone < 0) return nullptr;
     for (const auto& j : spyJobs_)
-        if (j.zone == zone && soldier(j.agent)) return &j;
+        if (j.zone == zone && agentArrived(j) && soldier(j.agent)) return &j;
     return nullptr;
+}
+
+double LogisticsSim::agentTravelHours(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0.0;
+    const NodeIndex home = graph_.find(balance_.spyHome);
+    if (home == kInvalidNode) return 0.0;
+    return distance(graph_.node(home).pos, zones[static_cast<std::size_t>(zone)].center) /
+           std::max(100.0, balance_.agentSpeed);
 }
 
 bool LogisticsSim::setSpyHidden(std::size_t index, bool hidden) {
@@ -615,7 +625,10 @@ std::uint32_t LogisticsSim::sendSpy(SpyMission mission, int zone, const std::str
     job.mission = mission;
     job.zone = mission == SpyMission::CounterIntel || mission == SpyMission::Agitate ? -1 : zone;
     job.node = node;
-    job.due = now_ + balance_.spyHours * (mission == SpyMission::FindLeader ? 1.5 : 1.0);
+    // He walks there from the Castle first, then does the work.
+    const double travel = agentTravelHours(job.zone);
+    job.arriveAt = now_ + travel;
+    job.due = job.arriveAt + balance_.spyHours * (mission == SpyMission::FindLeader ? 1.5 : 1.0);
     spyJobs_.push_back(job);
     return best->id;
 }
@@ -1101,7 +1114,7 @@ void LogisticsSim::mapProvinceSites() {
     const std::size_t cells = static_cast<std::size_t>(provinceSide_ * provinceSide_);
     const auto& zones = threat_.zones();
     std::size_t key = sites_.size() * 131 + cells + zones.size() * 7919 + wild_.size() * 104729;
-    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.gone ? 2 : 0) + s.people.size() * 4 + s.grounds.size() * 1024;
+    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.off() ? 2 : 0) + s.people.size() * 4 + s.grounds.size() * 1024;
     if (key == provinceSitesKey_ && provinceSites_.size() == cells) return;
     provinceSitesKey_ = key;
     provinceSites_.assign(cells, -1);
@@ -1153,7 +1166,7 @@ void LogisticsSim::mapProvinceSites() {
         double best = reach2;
         int pick = -1;
         for (std::size_t s = 0; s < sites_.size(); ++s) {
-            if (sites_[s].skipped || sites_[s].gone) continue;  // gone: its marker is off (moved on, destroyed)
+            if (sites_[s].skipped || sites_[s].off()) continue;  // gone: its marker is off (moved on, destroyed)
             const double dx = sites_[s].pos.x - cx, dy = sites_[s].pos.y - cy;
             const double d2 = dx * dx + dy * dy;
             if (d2 < best) {
@@ -1170,7 +1183,7 @@ void LogisticsSim::mapProvinceSites() {
     std::vector<int> count(cells, 0);
     const double pr = balance_.peopleReach;
     for (std::size_t s = 0; s < sites_.size(); ++s) {
-        if (sites_[s].skipped || sites_[s].gone || sites_[s].people.empty()) continue;
+        if (sites_[s].skipped || sites_[s].off() || sites_[s].people.empty()) continue;
         std::vector<int> here;  // cells this place's people stand in, counted
         for (const Vec2& p : sites_[s].people) {
             const int x0 = std::max(0, static_cast<int>((p.x - pr - provinceMin_.x) / cw));
@@ -1196,12 +1209,59 @@ void LogisticsSim::mapProvinceSites() {
             i = j;
         }
     }
+    // The ground between a place's people near it is theirs too: one area round the place
+    // and them, not a circle round each with holes between (seen 2026-11-22: Diamond City's
+    // guards made a ragged patchwork). Their outline (convex hull) of those within
+    // townHullReach of the place, over cells no place's people hold already.
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (sites_[s].skipped || sites_[s].off() || sites_[s].people.size() < 2) continue;
+        std::vector<Vec2> pts{sites_[s].pos};
+        for (const Vec2& p : sites_[s].people)
+            if (distance(p, sites_[s].pos) <= balance_.townHullReach) pts.push_back(p);
+        if (pts.size() < 3) continue;
+        std::sort(pts.begin(), pts.end(), [](const Vec2& a, const Vec2& b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+        auto cross = [](const Vec2& o, const Vec2& a, const Vec2& b) {
+            return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+        };
+        std::vector<Vec2> hull(2 * pts.size());
+        std::size_t k = 0;
+        for (std::size_t i = 0; i < pts.size(); ++i) {
+            while (k >= 2 && cross(hull[k - 2], hull[k - 1], pts[i]) <= 0.0) --k;
+            hull[k++] = pts[i];
+        }
+        for (std::size_t i = pts.size() - 1, t = k + 1; i > 0; --i) {
+            while (k >= t && cross(hull[k - 2], hull[k - 1], pts[i - 1]) <= 0.0) --k;
+            hull[k++] = pts[i - 1];
+        }
+        hull.resize(k > 1 ? k - 1 : k);
+        if (hull.size() < 3) continue;
+        double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
+        for (const Vec2& h : hull) {
+            minX = std::min(minX, h.x);
+            minY = std::min(minY, h.y);
+            maxX = std::max(maxX, h.x);
+            maxY = std::max(maxY, h.y);
+        }
+        const int x0 = std::max(0, static_cast<int>((minX - provinceMin_.x) / cw));
+        const int x1 = std::min(side - 1, static_cast<int>((maxX - provinceMin_.x) / cw));
+        const int y0 = std::max(0, static_cast<int>((minY - provinceMin_.y) / ch));
+        const int y1 = std::min(side - 1, static_cast<int>((maxY - provinceMin_.y) / ch));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const Vec2 c{provinceMin_.x + (x + 0.5) * cw, provinceMin_.y + (y + 0.5) * ch};
+                bool inside = true;
+                for (std::size_t i = 0; i < hull.size() && inside; ++i)
+                    inside = cross(hull[i], hull[(i + 1) % hull.size()], c) >= 0.0;
+                const auto cell = static_cast<std::size_t>(y * side + x);
+                if (inside && provincePeople_[cell] < 0) provincePeople_[cell] = static_cast<int>(s);
+            }
+    }
     // Each place's grounds as the game draws them (its Location's exterior cells): a cell
     // lying in two places' grounds goes to the nearer place.
     provinceGround_.assign(cells, -1);
     constexpr double kGameCell = 4096.0;
     for (std::size_t s = 0; s < sites_.size(); ++s) {
-        if (sites_[s].skipped || sites_[s].gone) continue;
+        if (sites_[s].skipped || sites_[s].off()) continue;
         for (const auto& [gx, gy] : sites_[s].grounds) {
             const double ax = gx * kGameCell, ay = gy * kGameCell;
             const int x0 = std::max(0, static_cast<int>((ax - provinceMin_.x) / cw));
@@ -1293,14 +1353,12 @@ void LogisticsSim::stepProvinces(double dt) {
         if (siteZone_[s] >= 0 && static_cast<std::size_t>(siteZone_[s]) < zones.size()) zoneHasSite[static_cast<std::size_t>(siteZone_[s])] = 1;
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         const Site& site = sites_[s];
-        if (site.skipped || site.gone) continue;
+        if (site.skipped || site.off()) continue;
         bool ours = false;
         for (const NodeIndex n : ownedSettlements_)  // close by, or the same place (seen 2026-11-15: Jamaica
             ours |= n < graph_.nodeCount() &&     // Plain's marker stands 3082 from its workbench)
                     (distance(graph_.node(n).pos, site.pos) <= kOwnSettlement ||
                      (!site.location.empty() && sameId(site.location, graph_.node(n).location)));
-        for (const auto& z : zones)
-            ours |= z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius;
         // a camp of ours (war5.cpp) or a post: ours round it only (seen 2026-11-15: the camp
         // at Peabody House took all of Peabody's ground and stood ringed by the front); not
         // the home of a friendly people (seen 2026-11-21: Peabody House became ours)
@@ -1310,8 +1368,16 @@ void LogisticsSim::stepProvinces(double dt) {
                                     !nativeGone(site.native) && s < siteNative_.size() && siteNative_[s] >= 0 &&
                                     (!questFaction || standingOf(site.native) == FactionStanding::Friendly ||
                                      standingOf(site.native) == FactionStanding::Neutral);
+        // A sector we take does not take the homes of a friendly people in it: they are still
+        // there (seen 2026-11-22: taking Faneuil Hall made the USS Constitution ours).
+        if (!friendlyPeople)
+            for (const auto& z : zones)
+                ours |= z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius;
         const bool camp = !ours && !friendlyPeople && (footholdNear(site.pos, balance_.footholdReach) || postNear(site.pos));
-        const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
+        int zi = s < siteZone_.size() ? siteZone_[s] : -1;
+        if (zi >= 0 && friendlyPeople && static_cast<std::size_t>(zi) < zones.size() &&
+            !sameId(site.native, zones[static_cast<std::size_t>(zi)].faction))
+            zi = -1;  // its own people, not the sector's holder
         if (ours || camp) {
             siteHolder[s] = 0;
             if (camp) siteLocal[s] = balance_.footholdReach;
@@ -1354,12 +1420,18 @@ void LogisticsSim::stepProvinces(double dt) {
     // covering it, else ours near one of our settlements, else nobody.
     auto heldRaw = [&](int cell) -> std::int16_t {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
-        for (const auto& z : zones)
-            if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
+        // A friendly people's grounds stay theirs though our camp is near or our sector
+        // covers them (seen 2026-11-22: the USS Constitution in our Faneuil Hall sector).
         const int site = static_cast<std::size_t>(cell) < provinceSites_.size() ? provinceSites_[static_cast<std::size_t>(cell)] : -1;
         if (site >= 0 && friendGround[static_cast<std::size_t>(site)] &&
             distance(sites_[static_cast<std::size_t>(site)].pos, c) <= siteLocal[static_cast<std::size_t>(site)])
-            return siteHolder[static_cast<std::size_t>(site)];  // a friendly people's grounds, though our camp is near
+            return siteHolder[static_cast<std::size_t>(site)];
+        {
+            const int yard = static_cast<std::size_t>(cell) < provinceGround_.size() ? provinceGround_[static_cast<std::size_t>(cell)] : -1;
+            if (yard >= 0 && friendGround[static_cast<std::size_t>(yard)]) return siteHolder[static_cast<std::size_t>(yard)];
+        }
+        for (const auto& z : zones)
+            if (z.playerHeld && !z.skipped && distance(z.center, c) <= z.radius) return 0;
 
         if (footholdNear(c, balance_.footholdReach) || postNear(c)) return 0;  // round a camp or post of ours
         if (site >= 0 && siteHolder[static_cast<std::size_t>(site)] != -2) {
@@ -1538,7 +1610,7 @@ void LogisticsSim::stepProvinces(double dt) {
     // push visuals never flip siteOwnerAt() away from "us" while the sector is still held.
     std::vector<char> siteCell(static_cast<std::size_t>(cellCount), 0);
     for (const Site& site : sites_) {
-        if (site.skipped || site.gone) continue;
+        if (site.skipped || site.off()) continue;
         const int c = provinceAt(site.pos);
         if (c >= 0 && static_cast<std::size_t>(c) < siteCell.size()) siteCell[static_cast<std::size_t>(c)] = 1;
     }

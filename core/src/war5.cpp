@@ -181,7 +181,7 @@ void LogisticsSim::syncClearedSectors() {
 bool LogisticsSim::notePeopleSeen(std::size_t s, int alive) {
     if (s >= sites_.size()) return false;
     Site& site = sites_[s];
-    if (site.skipped || site.gone || !site.clearedInGame || site.people.empty()) return false;
+    if (site.skipped || site.off() || !site.clearedInGame || site.people.empty()) return false;
     const bool back = alive > 0;
     if (back == site.peopleBack) return false;
     site.peopleBack = back;
@@ -231,7 +231,7 @@ void LogisticsSim::rebuildThreat() {
     };
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         const Site& site = sites_[s];
-        if (site.skipped || site.gone || site.cleared() || site.people.empty() || sameId(site.native, "")) continue;
+        if (site.skipped || site.off() || site.cleared() || site.people.empty() || sameId(site.native, "")) continue;
         if (isFriendlyNative(site.native) || siteEmpty(s) || siteHeldByUs(s)) continue;
         if (nativeGone(site.native)) continue;
         if (std::any_of(peaceful_.begin(), peaceful_.end(),
@@ -256,7 +256,7 @@ int LogisticsSim::placeDangerAt(Vec2 p) const {
     const auto& zones = threat_.zones();
     for (std::size_t s = 0; s < sites_.size() && level < 3; ++s) {
         const Site& site = sites_[s];
-        if (site.skipped || site.gone || site.cleared() || site.people.empty() || sameId(site.native, "")) continue;
+        if (site.skipped || site.off() || site.cleared() || site.people.empty() || sameId(site.native, "")) continue;
         // the cheap test first (the danger grid asks per cell): its people stand within 9000
         if (distance(site.pos, p) > 9000.0 + balance_.peopleReach + 1500.0) continue;
         if (isSiteDisguised(s)) continue;  // shows what it pretends until revealed
@@ -306,7 +306,7 @@ bool LogisticsSim::noMansLand(int cell) const {
 }
 
 std::string LogisticsSim::siteTakenBy(std::size_t s) const {
-    if (s >= sites_.size() || sites_[s].skipped || sites_[s].gone) return std::string();
+    if (s >= sites_.size() || sites_[s].skipped || sites_[s].off()) return std::string();
     const Site& site = sites_[s];
     for (const NodeIndex n : ownedSettlements_)
         if (n < graph_.nodeCount() && !isOccupied(n) &&
@@ -327,7 +327,7 @@ std::string LogisticsSim::siteTakenBy(std::size_t s) const {
 }
 
 bool LogisticsSim::siteEmpty(std::size_t s) const {
-    if (s >= sites_.size() || sites_[s].skipped || sites_[s].gone) return false;
+    if (s >= sites_.size() || sites_[s].skipped || sites_[s].off()) return false;
     const Site& site = sites_[s];
     for (const NodeIndex n : ownedSettlements_)
         if (n < graph_.nodeCount() && !isOccupied(n) &&

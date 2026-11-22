@@ -3256,8 +3256,10 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     CHECK(war.sendSpy(SpyMission::Recon, 0) != 0);
     CHECK(war.sendSpy(SpyMission::Agitate, -1, "sanctuary") == 0);  // not occupied
     CHECK(war.spyJobs().size() == 1);
+    // He walks there from the Castle first (here Sanctuary, 40000 away: about 7 h).
+    CHECK(!war.agentArrived(war.spyJobs()[0]) && war.agentTravelHours(0) > 1.0);
     bool reported = false;
-    for (int h = 0; h < 30; ++h) {
+    for (int h = 0; h < 30 + static_cast<int>(war.agentTravelHours(0)) + 1; ++h) {
         war.advance(1.0);
         for (const auto& e : war.drainEvents()) reported |= e.type == EventType::SpyReport;
     }
@@ -4801,6 +4803,9 @@ TEST(agent_inside_an_assault) {
     sim.advance(1.0);
     const auto agent = sim.sendSpy(SpyMission::Recon, 0);
     CHECK(agent != 0);
+    CHECK(!sim.agentIn(0));  // still on the road from the Castle
+    sim.advance(sim.agentTravelHours(0) + 0.5);
+    CHECK(sim.agentIn(0) != nullptr);
     const auto id = sim.orderAssault(0, 25.0, 0.0, BattlePlan::Frontal);
     CHECK(id.has_value());
     if (id && sim.battle(*id)) {
@@ -4857,7 +4862,7 @@ TEST(agent_sells_a_feint_and_may_stay_hidden) {
     setup(inside);
     const auto agent = inside.sendSpy(SpyMission::FindLeader, 0);
     CHECK(agent != 0);
-    inside.advance(b.spyHours * 1.5 + 1.0);
+    inside.advance(inside.agentTravelHours(0) + b.spyHours * 1.5 + 1.0);
     CHECK(inside.spyJobs().size() == 1 && inside.spyJobs()[0].staying);  // he stays with the leader
     CHECK(inside.agentIn(0) && !inside.agentIn(1));
     CHECK(inside.soldier(agent)->posting != 0);
@@ -4925,7 +4930,8 @@ TEST(named_soldiers_by_choice) {
     const auto lt = sim.enlist(Rank::Lieutenant);
     const auto sgt = sim.enlist(Rank::Sergeant);
     CHECK(!sim.soldier(cpl)->record.empty() &&
-          sim.soldier(cpl)->record.back().text.find("enlisted as Cpl.") != std::string::npos);
+          sim.soldier(cpl)->record.back().text.find("enlisted as Cpl.") != std::string::npos &&
+          sim.soldier(cpl)->record.back().text.find("Cpl..") == std::string::npos);
 
     // Picked for the next order: they march with it and lead its battle.
     CHECK(sim.toggleOrderPick(cpl) && sim.toggleOrderPick(lt));
@@ -5152,6 +5158,80 @@ TEST(armies_hold_ground_on_the_war_map) {
     CHECK(seen1 && seen2);
     const Vec2 target = war.threat().zones()[0].center;
     CHECK(distance(later, target) < distance(first, target));
+}
+
+// Map rules from the 2026-11-22 play test: a friendly people's home in a sector we take
+// stays theirs; of the places one leader shares (the USS Constitution before and after its
+// voyage) only the one he is at holds ground; the ground between a place's people near it
+// is theirs too (one area, no holes).
+TEST(map_rules_friendly_homes_leaders_and_filled_ground) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    // a friendly home inside a sector we take
+    LogisticsSim sim(g, b, 61);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    Site ship;
+    ship.id = "ship";
+    ship.name = "Ship";
+    ship.pos = {44000, 3000};  // inside the raiders' sector (centre 40000, 0; 15000 round)
+    ship.native = "ironsides";
+    sim.sites() = {ship};
+    sim.returnTroops(10.0);
+    CHECK(sim.lairCleared("lair"));
+    CHECK(sim.threat().zones()[0].playerHeld);
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    const auto shipCell = static_cast<std::size_t>(sim.provinceAt(ship.pos));
+    CHECK(sim.provinces()[shipCell] >= LogisticsSim::kNativeBase);  // theirs, not ours
+    const auto open = static_cast<std::size_t>(sim.provinceAt({34000, -4000}));
+    CHECK(sim.provinces()[open] == 0);  // the rest of the sector is ours
+
+    // one leader, two places: only where he is holds ground
+    LogisticsSim two(g, b, 62);
+    Site harbour = ship;
+    harbour.id = "harbour";
+    harbour.pos = {60000, 20000};
+    harbour.boss = {0x123};
+    Site roof = harbour;
+    roof.id = "roof";
+    roof.pos = {20000, -20000};
+    two.sites() = {harbour, roof};
+    two.markProvincesStale();
+    two.ensureProvinces();
+    const auto atHarbour = static_cast<std::size_t>(two.provinceAt(harbour.pos));
+    const auto atRoof = static_cast<std::size_t>(two.provinceAt(roof.pos));
+    CHECK(two.provinces()[atHarbour] >= LogisticsSim::kNativeBase && two.provinces()[atRoof] >= LogisticsSim::kNativeBase);
+    CHECK(two.sharedBosses().size() == 1 && two.sharedBosses()[0] == 0x123);
+    two.setBossAt(0x123, {60200, 19800});
+    two.ensureProvinces();
+    CHECK(!two.siteAway(0) && two.siteAway(1));
+    CHECK(two.provinces()[atHarbour] >= LogisticsSim::kNativeBase && two.provinces()[atRoof] < LogisticsSim::kNativeBase);
+    two.setBossAt(0x123, {20100, -20100});  // the ship moved
+    two.ensureProvinces();
+    CHECK(two.siteAway(0) && !two.siteAway(1));
+    ByteWriter w;
+    two.save(w);
+    LogisticsSim back(g, b);
+    back.sites() = {harbour, roof};
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.siteAway(0) && !back.siteAway(1) && back.sites()[0].away);
+
+    // filled ground between a place's people
+    Balance wide = b;
+    wide.townHullReach = 6000.0;
+    LogisticsSim town(g, wide, 63);
+    Site dc = ship;
+    dc.id = "town";
+    dc.native = "diamondcity";
+    dc.pos = {60000, 20000};
+    dc.people = {{64000, 20000}, {60000, 24000}, {64000, 24000}};
+    town.sites() = {dc};
+    town.markProvincesStale();
+    town.ensureProvinces();
+    const auto between = static_cast<std::size_t>(town.provinceAt({62200, 22200}));  // over 2000 from the place and each of them
+    CHECK(town.provinces()[between] >= LogisticsSim::kNativeBase);
 }
 
 // Where our agent waits for the player: out of their people's ground, on the player's side.

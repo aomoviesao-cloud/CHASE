@@ -63,6 +63,8 @@ struct Site {
     bool peopleBack = false;
     bool cleared() const { return clearedInGame && !peopleBack; }
     bool gone = false;             // runtime: its map marker is off in the game (the ship moved on), not saved
+    bool away = false;             // runtime: its leader is at another place of his (LogisticsSim::siteAway)
+    bool off() const { return gone || away; }  // holds nothing on the map
     std::string location;         // "Fallout4.esm|0xID" LCTN, optional
     std::string skipWith;           // left out while this plugin is loaded (as zones)
     std::string needs;              // only while this plugin is loaded (a DLC's place)

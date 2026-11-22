@@ -161,6 +161,9 @@ bool Function NameIsFemale(string asName) global native  ; a woman's first name 
 bool Function AgentFell(string asName) global native  ; our agent killed in a fight the game showed
 ; Strike / Stay hidden (2026-11-22): row = a row of SpyAgentRows (one per agent out, in order).
 int Function ToggleSpyHidden(int aiRow) global native  ; 1 now hidden, 0 now strikes, -1 not in an enemy sector
+string Function SpyJobName(int aiRow) global native  ; "Sgt. Rosa Whitfield" for that row of SpyAgentRows
+int Function SpyJobRowIn(string asZone) global native  ; the row of our agent in that sector, -1 none
+float Function SpyTravelHours(string asZone) global native  ; on foot from the Castle
 bool Function SpyHiddenIn(string asZone) global native  ; our agent there stays hidden when we attack
 bool Function RecallAgent(int aiZone) global native  ; no leader alive for him to stay with: he comes home
 string[] Function MapProvincesBefore() global native  ; the grid as last seen, once: the window plays the change back
@@ -256,6 +259,8 @@ Function SetSitesCleared(int aiStart, int[] aiCleared) global native  ; 1 the ga
 int Function LookAtClearedSites() global native  ; cleared places near the player: their people back outdoors? (changed count)
 Function SetSitesGone(int aiStart, int[] aiGone) global native  ; 1 its map marker is off (moved on, destroyed): no ground
 Function SetNativeGone(string asNative, bool abGone) global native  ; a place's people done away with (Ironsides dead): their places hold nothing
+int[] Function SharedBosses() global native  ; leaders (Fallout4.esm) of more than one place
+Function SetBossAt(int aiBoss, float afX, float afY, bool abKnown) global native  ; where he is: of his places only the nearest holds ground
 int Function FootholdCount() global native  ; camps another mod gives the Minutemen (footholds.json)
 int[] Function FootholdEnableIds(int aiStart) global native  ; their enable markers' form IDs in their plugin (100 at most)
 string Function FootholdPlugin(int aiIndex) global native

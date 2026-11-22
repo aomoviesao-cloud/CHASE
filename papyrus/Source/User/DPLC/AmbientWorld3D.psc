@@ -679,6 +679,84 @@ string[] Function AgentZones(DPLC:Controller ctl) global
     return zones
 EndFunction
 
+; ---------------------------------------------------------------- agents' bodies, kept
+
+Actor Function StashedBody(DPLC:Controller ctl, string asName) global
+    if asName == "" || !ctl.PAgentBodyNames || !ctl.PAgentBodies
+        return None
+    endif
+    int at = ctl.PAgentBodyNames.Find(asName)
+    if at < 0 || at >= ctl.PAgentBodies.Length
+        return None
+    endif
+    Actor body = ctl.PAgentBodies[at]
+    if !body || body.IsDead()
+        return None
+    endif
+    return body
+EndFunction
+
+Function StashBody(DPLC:Controller ctl, Actor akBody, string asName) global
+    if !akBody || asName == ""
+        return
+    endif
+    if !ctl.PAgentBodies || !ctl.PAgentBodyNames || ctl.PAgentBodies.Length != ctl.PAgentBodyNames.Length
+        ctl.PAgentBodies = new Actor[0]
+        ctl.PAgentBodyNames = new string[0]
+    endif
+    int at = ctl.PAgentBodyNames.Find(asName)
+    if at >= 0
+        ctl.PAgentBodies[at] = akBody
+    else
+        ctl.PAgentBodies.Add(akBody)
+        ctl.PAgentBodyNames.Add(asName)
+    endif
+EndFunction
+
+; Gone for good (dead, or his work there over): deleted, out of the list.
+Function DropBody(DPLC:Controller ctl, Actor akBody) global
+    if ctl.PAgentBodies
+        int at = ctl.PAgentBodies.Find(akBody)
+        if at >= 0
+            ctl.PAgentBodies.Remove(at)
+            if ctl.PAgentBodyNames && at < ctl.PAgentBodyNames.Length
+                ctl.PAgentBodyNames.Remove(at)
+            endif
+        endif
+    endif
+    if akBody
+        DPLC:Battle3D.KeepOrDelete(ctl, akBody, true)
+    endif
+EndFunction
+
+; Bodies of agents no longer out in any sector (home, fallen, caught) are deleted.
+Function PruneBodies(DPLC:Controller ctl, string[] asZones) global
+    if !ctl.PAgentBodyNames || ctl.PAgentBodyNames.Length == 0
+        return
+    endif
+    string[] out = new string[0]
+    int z = 0
+    while z < asZones.Length
+        out.Add(DPLC:Agents.AgentNameIn(ctl, asZones[z]))
+        z += 1
+    endwhile
+    int k = ctl.PAgentBodyNames.Length - 1
+    while k >= 0
+        if out.Find(ctl.PAgentBodyNames[k]) < 0 || !ctl.PAgentBodies || k >= ctl.PAgentBodies.Length || !ctl.PAgentBodies[k] || ctl.PAgentBodies[k].IsDead()
+            Actor body = None
+            if ctl.PAgentBodies && k < ctl.PAgentBodies.Length
+                body = ctl.PAgentBodies[k]
+                ctl.PAgentBodies.Remove(k)
+            endif
+            ctl.PAgentBodyNames.Remove(k)
+            if body
+                DPLC:Battle3D.KeepOrDelete(ctl, body, true)
+            endif
+        endif
+        k -= 1
+    endwhile
+EndFunction
+
 Function CheckDisguisedAgent(DPLC:Controller ctl) global
     Actor player = DPLC:WorldData.Me(ctl)
     if ctl.PAgentActor
@@ -692,8 +770,13 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
             endif
             DPLC:Agents.ForgetAgentOf(ctl, ctl.PAgentZone)
         endif
-        if agent.IsDead() || dist > ctl.AGENT_HIDE || AgentZones(ctl).Find(ctl.PAgentZone) < 0
-            DPLC:Battle3D.KeepOrDelete(ctl, agent, true)
+        bool done = agent.IsDead() || AgentZones(ctl).Find(ctl.PAgentZone) < 0
+        if done || dist > ctl.AGENT_HIDE
+            if done
+                DropBody(ctl, agent)  ; dead, or his work there is over: gone for good
+            else
+                agent.Disable()  ; the player went away: kept for next time (same person, same face)
+            endif
             ctl.PAgentActor = None
             ctl.PAgentZone = ""
             ctl.PAgentTold = false
@@ -708,6 +791,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
         return
     endif
     string[] zones = AgentZones(ctl)
+    PruneBodies(ctl, zones)
     int i = 0
     while i < zones.Length
         int zone = DPLC:Plugin.FindZone(zones[i])
@@ -716,7 +800,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
         if at.Length >= 3
             near = DPLC:WorldData.PlayerDist(ctl, at[0], at[1])
         endif
-        if at.Length >= 3 && near <= ctl.AGENT_SHOW
+        if at.Length >= 3 && near <= ctl.AGENT_SHOW && (StashedBody(ctl, DPLC:Agents.AgentNameIn(ctl, zones[i])) || Utility.GetCurrentRealTime() >= ctl.PAgentSpawnAfter)
             ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
             if ctl.PDistantCursor
                 ; Outside their place, on the player's side of it, clear of the ground their
@@ -736,34 +820,54 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                 endif
                 ctl.PDistantCursor.SetPosition(wait[0], wait[1], at[2])
                 DPLC:Ground.Settle(ctl.PDistantCursor)
-                ; The disguise is of the agent's own sex: a woman's name, one of their
-                ; women (tried a few times from their levelled list, then the last one
-                ; is kept). Agents only go among people (no super mutants or synths).
+                ; The same body as last time if he has one (same face), else a new one of
+                ; the agent's own sex: a woman's name, one of their women, never the other
+                ; (seen 2026-11-22: a man for a woman's name after 8 tries kept the last).
+                ; Agents only go among people (no super mutants or synths).
                 string agentFor = DPLC:Agents.AgentNameIn(ctl, zones[i])
+                Actor kept = StashedBody(ctl, agentFor)
+                if kept
+                    kept.MoveTo(ctl.PDistantCursor)
+                    kept.Enable()
+                    kept.StopCombat()
+                    kept.StartSneaking()
+                    ctl.PAgentActor = kept
+                    ctl.PAgentZone = zones[i]
+                    ctl.PAgentTold = false
+                    Debug.Notification("Our agent waits near here.")
+                    return
+                endif
                 int wantSex = 0
                 if agentFor != "" && DPLC:Plugin.NameIsFemale(agentFor)
                     wantSex = 1
                 endif
-                Actor[] one = new Actor[0]
-                int tries = 0
-                while tries < 8
-                    one = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 0.0, 80.0, None, 3)
-                    if one.Length == 0
-                        tries = 8
-                    else
-                        ActorBase lb = one[0].GetLeveledActorBase()
-                        if !lb || lb.GetSex() == wantSex || tries == 7
-                            tries = 8  ; this one
+                Actor picked = None
+                int round = 0
+                while round < 3 && !picked
+                    Actor[] some = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 4, 360.0, 0.0, 80.0, None, 3)
+                    int c = 0
+                    while c < some.Length
+                        ActorBase lb = some[c].GetLeveledActorBase()
+                        if !picked && lb && lb.GetSex() == wantSex
+                            picked = some[c]
                         else
-                            one[0].Delete()
-                            one = new Actor[0]
-                            tries += 1
+                            some[c].Delete()
                         endif
+                        c += 1
+                    endwhile
+                    if some.Length == 0
+                        round = 3
                     endif
+                    round += 1
                 endwhile
-                if one.Length > 0
-                    Actor newAgent = one[0]
+                if !picked
+                    ctl.PAgentSpawnAfter = Utility.GetCurrentRealTime() + 30.0  ; none of the right sex this time: again soon
+                    DPLC:Plugin.NoteDiagnostic("Disguised agent: no body of the right sex in 12 tries at " + zones[i])
+                endif
+                if picked
+                    Actor newAgent = picked
                     ctl.PAgentActor = newAgent
+                    StashBody(ctl, newAgent, agentFor)
                     newAgent.SetValue(Game.GetAggressionAV(), 0.0)
                     ; His name shows who he is and what he passes for: "Agent Walter
                     ; Nash (Gunner Private)". A levelled actor's base is his own

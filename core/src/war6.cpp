@@ -17,6 +17,11 @@ constexpr std::size_t kHistoryCaps[] = {8, 32, 500};  // short, long, full (500:
 std::string dayOf(GameHours t) { return "Day " + std::to_string(static_cast<int>(std::floor(t / 24.0)) + 1); }
 }  // namespace
 
+// He or she by the soldier's first name (names.json "female"; seen 2026-11-22: women
+// written "he").
+const char* LogisticsSim::heOf(const Soldier& s) const { return balance_.nameIsFemale(s.name) ? "she" : "he"; }
+const char* LogisticsSim::hisOf(const Soldier& s) const { return balance_.nameIsFemale(s.name) ? "her" : "his"; }
+
 const char* dutyName(Duty d) {
     static const char* names[] = {"", "with an army on the march", "front commander", "garrison commander",
                                   "post commander", "leading relief"};
@@ -55,7 +60,7 @@ void LogisticsSim::promote(Soldier& s, std::uint32_t battle) {
         e.round = static_cast<int>(s.rank);
         e.note = std::string(rankName(s.rank)) + " " + s.name;
         emit(std::move(e));
-        noteSoldier(s, std::string("promoted to ") + rankName(s.rank) + ".");
+        noteSoldier(s, std::string("promoted to ") + rankName(s.rank));  // "Sgt." has its own full stop
     }
 }
 
@@ -73,7 +78,7 @@ const Soldier* LogisticsSim::onDuty(Duty d, const std::string& ref) const {
 
 std::string LogisticsSim::appoint(std::uint32_t id, Duty d, const std::string& ref) {
     Soldier* s = soldierMut(id);
-    if (!s || s->status != 0) return "He is not with us.";
+    if (!s || s->status != 0) return "That soldier is not with us.";
     if (s->posting != 0) return s->name + " is in a battle or on a mission.";
     if (s->duty == Duty::March || s->duty == Duty::Relief) return s->name + " is on the march.";
     std::string where;
@@ -100,7 +105,7 @@ std::string LogisticsSim::appoint(std::uint32_t id, Duty d, const std::string& r
             o.dutyRef.clear();
             noteSoldier(o, "relieved: " + s->name + " takes over " + where + ".");
         }
-    if (s->duty != Duty::None) noteSoldier(*s, std::string("leaves his post (") + dutyName(s->duty) + ").");
+    if (s->duty != Duty::None) noteSoldier(*s, std::string("leaves ") + hisOf(*s) + " post (" + dutyName(s->duty) + ").");
     s->duty = d;
     s->dutyRef = d == Duty::Front ? std::string() : ref;
     s->role = 0;
@@ -167,20 +172,21 @@ void LogisticsSim::stepDuties() {
                 } catch (...) {
                 }
                 done = std::none_of(ourReliefs_.begin(), ourReliefs_.end(), [&](const OurReliefInfo& r) { return r.id == id; });
-                why = "the relief he led is over.";
+                why = std::string("the relief ") + heOf(s) + " led is over.";
                 break;
             }
             case Duty::Garrison: {
                 const int zi = findZone(s.dutyRef);
                 done = zi < 0 || !zones[static_cast<std::size_t>(zi)].playerHeld;
-                why = "his sector" + (zi >= 0 ? " at " + zoneName(zi) : std::string()) + " is lost; he came home.";
+                why = std::string(hisOf(s)) + " sector" + (zi >= 0 ? " at " + zoneName(zi) : std::string()) + " is lost; " +
+                      heOf(s) + " came home.";
                 break;
             }
             case Duty::Post: {
                 const NodeIndex n = graph_.find(s.dutyRef);
                 done = n == kInvalidNode || std::none_of(threat_.checkpoints().begin(), threat_.checkpoints().end(),
                                                          [&](const Checkpoint& cp) { return cp.node == n; });
-                why = "his post is gone; he came home.";
+                why = std::string(hisOf(s)) + " post is gone; " + heOf(s) + " came home.";
                 break;
             }
             default: break;

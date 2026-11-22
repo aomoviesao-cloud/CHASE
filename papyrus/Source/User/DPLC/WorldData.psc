@@ -62,6 +62,23 @@ Function ScanMapMarkersNow(DPLC:Controller ctl) global
     ; Ironsides (IronsidesREF) dead: the player sided with the scavengers, his crew is gone
     Actor ironsides = Game.GetFormFromFile(0x099601, "Fallout4.esm") as Actor
     DPLC:Plugin.SetNativeGone("ironsides", ironsides && ironsides.IsDead())
+    ; A leader of more than one place is at one of them (seen 2026-11-22: the USS
+    ; Constitution's spot on the Weatherby roof, where it lands after its last voyage,
+    ; held ground while the ship still lay in the harbour): where he is decides.
+    int[] bosses = DPLC:Plugin.SharedBosses()
+    int b = 0
+    while b < bosses.Length
+        Actor boss = Game.GetFormFromFile(bosses[b], "Fallout4.esm") as Actor
+        bool known = boss && !boss.IsDead() && !boss.IsInInterior()
+        float bx = 0.0
+        float by = 0.0
+        if known
+            bx = boss.GetPositionX()
+            by = boss.GetPositionY()
+        endif
+        DPLC:Plugin.SetBossAt(bosses[b], bx, by, known)
+        b += 1
+    endwhile
     ; Disguised sites revealed by quests: Pull the Plug (DN138) & Prep School (FFBunkerHill03)
     Quest pullPlug = Game.GetFormFromFile(0x001073CE, "Fallout4.esm") as Quest
     if pullPlug && (pullPlug.GetStageDone(700) || pullPlug.IsCompleted())

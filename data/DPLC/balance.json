@@ -273,8 +273,12 @@
   "armyReachMax": 5000,
   "corridorReach": 900,
   "corridorCut": 3,
+  "corridorCutRun": 2500,
+  "townHullReach": 4000,
   "cutSupply": 0.75,
   "retreatSpeed": 9000,
+  // An agent walks from the Castle to his sector at agentSpeed, then works there.
+  "agentSpeed": 6000,
   // Creatures: a Glowing One makes the attack x glowingAttack and costs the escort
   // glowingMorale; a taken infested sector is theirs again at reinfestAt; roamers move
   // every roamHours within roamRange and are really there roamPresence of the time;

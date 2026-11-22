@@ -361,6 +361,7 @@ Function RenderOrder(DPLC:Controller ctl) global
     b.Add("C|R3|Commander")
     b.Add("Enter|X|Send order")
     b.Add("X|Select|Clear marker")
+    b.Add("H|Y|Our agent: strike / hide")
     b.Add("Tab|B|Close")
     string title = "C.H.A.S.E. Orders"
     WindowShow(ctl, title, OrderInfo(ctl), "Order", OrderKindNames(ctl), ctl.POrderKind, "Target", targets, pick, "Plan", plans, planIds.Find(ctl.POrderPlan), b)
@@ -398,6 +399,17 @@ string Function OrderInfo(DPLC:Controller ctl) global
         officers = "the best free men (pick them in the Soldiers tab)"
     endif
     text += "Named soldiers: " + officers + "\n"
+    ; our agent in the sector picked: shown here to choose (2026-11-22)
+    if target != "" && !DPLC:HolotapeUI.OrderOnNode(ctl)
+        int row = DPLC:Plugin.SpyJobRowIn(target)
+        if row >= 0
+            string how = "turns on them when we attack"
+            if DPLC:Plugin.SpyHiddenIn(target)
+                how = "stays hidden when we attack"
+            endif
+            text += "Our agent there: " + DPLC:Plugin.SpyJobName(row) + ", " + how + " (H to change)\n"
+        endif
+    endif
     if target != ""
         float[] tPos
         if DPLC:HolotapeUI.OrderOnNode(ctl)
@@ -582,6 +594,9 @@ bool Function WindowButton(DPLC:Controller ctl, int aiIndex) global
     elseif aiIndex == 5
         DPLC:HolotapeUI.HoloClearMarker(ctl)
         ctl.PWindowNote = "Target marker cleared."
+    elseif aiIndex == 6
+        ctl.PWindowNote = OrderAgentToggle(ctl)
+        WindowToast(ctl, ctl.PWindowNote)
     else
         CloseWindow(ctl)
         return true
@@ -758,6 +773,26 @@ Function MapOrder(DPLC:Controller ctl) global
         ctl.PWindowNote = "Nobody holds it: the men walk in without a fight."
     endif
     ctl.PWindowScreen = ctl.WINDOW_ORDER
+EndFunction
+
+; Strike / stay hidden for our agent in the sector the order is for.
+string Function OrderAgentToggle(DPLC:Controller ctl) global
+    string target = DPLC:HolotapeUI.OrderTarget(ctl)
+    int row = -1
+    if target != "" && !DPLC:HolotapeUI.OrderOnNode(ctl)
+        row = DPLC:Plugin.SpyJobRowIn(target)
+    endif
+    if row < 0
+        return "No agent of ours in that sector."
+    endif
+    int now = DPLC:Plugin.ToggleSpyHidden(row)
+    if now < 0
+        return "That agent is not in an enemy sector."
+    endif
+    if now == 1
+        return DPLC:Plugin.SpyJobName(row) + " stays hidden when we attack."
+    endif
+    return DPLC:Plugin.SpyJobName(row) + " turns on them when we attack."
 EndFunction
 
 string Function WindowSend(DPLC:Controller ctl) global

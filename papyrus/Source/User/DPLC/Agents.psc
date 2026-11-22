@@ -28,7 +28,7 @@ string Function MissionBlurb(int aiMission) global
     elseif aiMission == 2
         return "The settlers of an occupied settlement get ready: they rise sooner."
     elseif aiMission == 4
-        return "The agent finds who leads the sector and stays there: go to him and he tells you where the leader is, or mark the leader from here. Deal with him yourself: his death weakens the sector."
+        return "The agent walks there from the Castle, finds who leads the sector and stays there: go to the agent to learn where the leader is, or mark the leader from here. Deal with the leader yourself: that death weakens the sector."
     endif
     return "Look for their spies among our settlers: fewer of our plans leak."
 EndFunction
@@ -73,10 +73,44 @@ Function RenderAgents(DPLC:Controller ctl) global
             pick = ctl.PSpyTargetIndex
         endif
     endif
-    string[] agents = DPLC:Plugin.SpyAgentRows()
-    int agentPick = ctl.PSpyAgentRow
-    if agentPick < 0 || agentPick >= agents.Length - 1  ; the last row counts the free ones
-        agentPick = -1
+    ; The list: our agents out (pick one, then H: strike or stay hidden), then every named
+    ; soldier free to go (pick one to send; seen 2026-11-22: only "5 free" was listed and
+    ; nobody could be picked)
+    string[] out = DPLC:Plugin.SpyAgentRows()
+    int jobs = out.Length - 1  ; its last row counts the free ones
+    if jobs < 0
+        jobs = 0
+    endif
+    string[] agents = new string[0]
+    int r = 0
+    while r < jobs
+        agents.Add(out[r])
+        r += 1
+    endwhile
+    ctl.PSpyAgentPick = DPLC:Soldiers.StillFree(ctl.PSpyAgentPick)
+    int[] free = DPLC:Plugin.FreeSoldierIds()
+    int f = 0
+    while f < free.Length && agents.Length < 40
+        string mark = "Send "
+        if free[f] == ctl.PSpyAgentPick
+            mark = "> Send "
+        endif
+        string line = mark + DPLC:Plugin.SoldierName(free[f])
+        if ready
+            float c = DPLC:Plugin.SpyChanceFor(mission, free[f])
+            if c >= 0.0
+                line += " (" + ((c * 100.0) as int) + "%)"
+            endif
+        endif
+        agents.Add(line)
+        f += 1
+    endwhile
+    ctl.PSpyJobCount = jobs
+    int agentPick = -1
+    if ctl.PSpyAgentRow >= 0 && ctl.PSpyAgentRow < jobs
+        agentPick = ctl.PSpyAgentRow
+    elseif ctl.PSpyAgentPick > 0 && free.Find(ctl.PSpyAgentPick) >= 0
+        agentPick = jobs + free.Find(ctl.PSpyAgentPick)
     endif
     string info = "AGENTS\n"
     if !ready
@@ -101,7 +135,16 @@ Function RenderAgents(DPLC:Controller ctl) global
         if chance < 0.0
             info += "No named soldier free to go.\n"
         else
-            info += "Chance: about " + ((chance * 100.0) as int) + "%. Back in about a day.\n"
+            float walk = 0.0
+            if mission != 2 && mission != 5 && ctl.PSpyTargets && ctl.PSpyTargetIndex < ctl.PSpyTargets.Length
+                walk = DPLC:Plugin.SpyTravelHours(ctl.PSpyTargets[ctl.PSpyTargetIndex])
+            endif
+            info += "Chance: about " + ((chance * 100.0) as int) + "%.\n"
+            if walk >= 0.5
+                info += "On foot from the Castle: there in about " + (Math.Ceiling(walk) as int) + " h, then about a day's work.\n"
+            else
+                info += "Back in about a day.\n"
+            endif
         endif
     endif
     float leak = DPLC:Plugin.EnemySpyLevel()
@@ -112,7 +155,7 @@ Function RenderAgents(DPLC:Controller ctl) global
         many = "some"
     endif
     info += "\nTheir spies among our settlers: " + many + ". Only the Gunners and the Institute keep them; the Brotherhood watches from its vertibirds instead."
-    info += "\n\nWhen we attack an agent's sector he strikes (turns on them, his cover gone) or stays hidden (no help in the fight, still there after it). Pick him in the list to change it. In a feint he always works on them from inside."
+    info += "\n\nWhen we attack an agent's sector, the agent strikes (turns on them, cover gone) or stays hidden (no help in the fight, still there after it). Pick the agent in the list, then H, to change it. In a feint the agent always works on them from inside."
     if ctl.PWindowNote != ""
         info += "\n\n" + ctl.PWindowNote
     endif
@@ -141,7 +184,7 @@ string Function SendAgent(DPLC:Controller ctl) global
     int sent = DPLC:Plugin.SendSpyBy(ctl.PSpyMissionNow, target, DPLC:Soldiers.StillFree(ctl.PSpyAgentPick))
     if sent > 0
         ctl.PSpyAgentPick = 0
-        return DPLC:Plugin.SoldierName(sent) + " is on the way. Report in about a day."
+        return DPLC:Plugin.SoldierName(sent) + " is on the way."
     endif
     return "Refused: no named soldier free, or not a target for this mission."
 EndFunction
@@ -149,22 +192,26 @@ EndFunction
 ; Strike / Stay hidden for the agent picked in the list (the first one if none is picked).
 string Function ToggleHidden(DPLC:Controller ctl) global
     string[] rows = DPLC:Plugin.SpyAgentRows()
-    int row = ctl.PSpyAgentRow
-    if row < 0 || row >= rows.Length - 1
-        row = 0
-    endif
     if rows.Length <= 1
         return "None of our agents is out."
+    endif
+    int row = ctl.PSpyAgentRow
+    if row < 0 || row >= rows.Length - 1
+        return "Pick one of our agents out in the list first."
     endif
     int now = DPLC:Plugin.ToggleSpyHidden(row)
     if now < 0
         return "That agent is not in an enemy sector."
     endif
     ctl.PSpyAgentRow = row
-    if now == 1
-        return "He stays hidden when we attack his sector."
+    string who = DPLC:Plugin.SpyJobName(row)
+    if who == ""
+        who = "The agent"
     endif
-    return "He turns on them when we attack his sector."
+    if now == 1
+        return who + " stays hidden when we attack that sector."
+    endif
+    return who + " turns on them when we attack that sector."
 EndFunction
 
 ; ---------------------------------------------------------------- relief
@@ -225,7 +272,7 @@ Function RenderRelief(DPLC:Controller ctl) global
         info += "Men: " + ctl.PReliefMen + "\n"
         ctl.PReliefOfficer = DPLC:Soldiers.StillFree(ctl.PReliefOfficer)
         if ctl.PReliefOfficer > 0
-            info += "Officer: " + DPLC:Plugin.SoldierName(ctl.PReliefOfficer) + " (fewer lost on the way; he joins the fight)\n"
+            info += "Officer: " + DPLC:Plugin.SoldierName(ctl.PReliefOfficer) + " (fewer lost on the way; joins the fight)\n"
         else
             info += "Officer: none (O picks a named soldier)\n"
         endif
@@ -293,8 +340,25 @@ Function Row(DPLC:Controller ctl, int aiList, int aiIndex) global
             ctl.PSpyTargetIndex = 0
         elseif aiList == 2 && aiIndex >= 0
             ctl.PSpyTargetIndex = aiIndex
+            ; our agent already in that sector: picked at once (H changes strike / stay hidden)
+            if ctl.PSpyTargets && aiIndex < ctl.PSpyTargets.Length
+                int there = DPLC:Plugin.SpyJobRowIn(ctl.PSpyTargets[aiIndex])
+                if there >= 0
+                    ctl.PSpyAgentRow = there
+                    ctl.PWindowNote = DPLC:Plugin.SpyJobName(there) + " is already there. H: strike or stay hidden when we attack."
+                endif
+            endif
         elseif aiList == 3 && aiIndex >= 0
-            ctl.PSpyAgentRow = aiIndex
+            if aiIndex < ctl.PSpyJobCount
+                ctl.PSpyAgentRow = aiIndex  ; an agent out: H changes strike / stay hidden
+            else
+                int[] free = DPLC:Plugin.FreeSoldierIds()
+                int k = aiIndex - ctl.PSpyJobCount
+                if k >= 0 && k < free.Length
+                    ctl.PSpyAgentPick = free[k]  ; the one to send
+                    ctl.PSpyAgentRow = -1
+                endif
+            endif
         endif
     elseif ctl.PWindowScreen == ctl.WINDOW_RELIEF
         if aiList == 1 && aiIndex >= 0 && aiIndex < 3
@@ -387,7 +451,7 @@ Function OnLeaderFound(DPLC:Controller ctl, int i) global
     endwhile
     string place = DPLC:Plugin.ZoneName(zone)
     if !leader
-        Debug.Notification("Our agent found no leader alive at " + place + ". He comes home.")
+        Debug.Notification("Our agent found no leader alive at " + place + " and comes home.")
         DPLC:Plugin.RecallAgent(zone)
         return
     endif
@@ -492,7 +556,7 @@ string Function FindOurAgent(DPLC:Controller ctl) global
     endif
     int zone = DPLC:Plugin.FindZone(pick)
     DPLC:HolotapeUI.ShowMarker(ctl, DPLC:HolotapeUI.PlaceOrderMarker(ctl, DPLC:HolotapeUI.ZoneTargetPoint(ctl, zone)), DPLC:HolotapeUI.ZoneNameLocation(ctl, zone))
-    return "Where our agent works at " + DPLC:Plugin.ZoneName(zone) + " is marked; he shows himself when you come."
+    return "Where our agent works at " + DPLC:Plugin.ZoneName(zone) + " is marked; the agent shows up when you come."
 EndFunction
 
 string Function MarkLeader(DPLC:Controller ctl) global

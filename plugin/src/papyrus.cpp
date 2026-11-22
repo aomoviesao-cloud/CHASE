@@ -545,10 +545,17 @@ void LogWarEvent(const LogisticsSim& sim, const SimEvent& e) {
     const std::string note = e.note.empty() ? std::string() : " | " + e.note;
     std::string line;
     switch (e.type) {
-        case EventType::AmbushStarted:
+        case EventType::AmbushStarted: {
             line = "Ambush: convoy #" + std::to_string(e.caravan) + " by " + e.faction + ", holds " + Num(e.holdHours) +
                    " h, win " + std::to_string(static_cast<int>(e.winChance * 100.0)) + "%" + (e.march ? " (army)" : "");
+            // who guards it (seen 2026-11-22: six raided at 2-4%: no escort?)
+            if (const Caravan* c = sim.caravan(e.caravan))
+                line += ", escort " + std::to_string(static_cast<int>(c->escortTroops)) + " men" +
+                        (c->escortSynths >= 1.0 ? " + " + std::to_string(static_cast<int>(c->escortSynths)) + " synths" : "") +
+                        ", " + std::to_string(c->carrierCount) + " carriers, power " + Num(c->escortPower) + " vs " +
+                        Num(c->attackPower);
             break;
+        }
         case EventType::AmbushRepelled:
             line = "Ambush beaten off: convoy #" + std::to_string(e.caravan);
             break;

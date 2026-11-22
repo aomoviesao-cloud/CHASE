@@ -71,19 +71,9 @@ std::vector<LogisticsSim::MapArmy> LogisticsSim::mapArmies() const {
         path.push_back(to);
         return path;
     };
-    auto cutAt = [&](int owner, Vec2 p) { return lineCutAt(owner, p); };
     auto lineCut = [&](MapArmy& a) {
-        const double reach = armyReach(a.men);
-        const double step = 600.0;
-        for (std::size_t i = 0; i + 1 < a.trail.size() && !a.cut; ++i) {
-            const double d = distance(a.trail[i], a.trail[i + 1]);
-            const int parts = std::max(1, static_cast<int>(d / step));
-            for (int k = 0; k <= parts && !a.cut; ++k) {
-                const Vec2 p = lerp(a.trail[i], a.trail[i + 1], static_cast<double>(k) / parts);
-                if (distance(p, a.pos) <= reach || distance(p, a.trail.front()) <= balance_.corridorReach * 2.0) continue;
-                a.cut = cutAt(a.owner, p);
-            }
-        }
+        for (const auto& s : lineSamples(a))
+            if (s.second) a.cut = true;
     };
     // ours on the march
     for (const auto& c : caravans_) {
@@ -155,6 +145,42 @@ std::vector<LogisticsSim::MapArmy> LogisticsSim::mapArmies() const {
     return out;
 }
 
+// Points along an army's supply line, each with whether the line is cut there: only where
+// the other side holds a stretch of at least corridorCutRun of it (seen 2026-11-22: one
+// raider by the road cut every line through downtown Boston), not round the army itself
+// or where it set out.
+std::vector<std::pair<Vec2, bool>> LogisticsSim::lineSamples(const MapArmy& a) const {
+    std::vector<std::pair<Vec2, bool>> out;
+    const double reach = armyReach(a.men);
+    const double step = 300.0;
+    for (std::size_t i = 0; i + 1 < a.trail.size(); ++i) {
+        const double d = distance(a.trail[i], a.trail[i + 1]);
+        const int parts = std::max(1, static_cast<int>(d / step));
+        for (int k = (i == 0 ? 0 : 1); k <= parts; ++k) {
+            const Vec2 p = lerp(a.trail[i], a.trail[i + 1], static_cast<double>(k) / parts);
+            const bool free = distance(p, a.pos) <= reach || distance(p, a.trail.front()) <= balance_.corridorReach * 2.0;
+            out.emplace_back(p, !free && lineCutAt(a.owner, p));
+        }
+    }
+    // keep only runs long enough
+    for (std::size_t i = 0; i < out.size();) {
+        if (!out[i].second) {
+            ++i;
+            continue;
+        }
+        std::size_t j = i;
+        double len = 0.0;
+        while (j + 1 < out.size() && out[j + 1].second) {
+            len += distance(out[j].first, out[j + 1].first);
+            ++j;
+        }
+        if (len < balance_.corridorCutRun)
+            for (std::size_t k = i; k <= j; ++k) out[k].second = false;
+        i = j + 1;
+    }
+    return out;
+}
+
 bool LogisticsSim::lineCutAt(int owner, Vec2 p) const {
     if (owner == 0) return placeDangerAt(p) >= 2;
     for (const auto& cp : threat_.checkpoints())
@@ -198,17 +224,11 @@ std::vector<std::int16_t> LogisticsSim::armyGround() const {
             if ((a.owner == 0) != (pass == 1)) continue;
             const auto who = static_cast<std::int16_t>(a.owner);
             // the supply line, with gaps where it is cut (the people there hold it)
-            const double step = std::max(1.0, std::min(cw, ch) * 0.5);
             const double reach = armyReach(a.men);
             std::vector<Vec2> gaps;
-            for (std::size_t i = 0; i + 1 < a.trail.size(); ++i) {
-                const double d = distance(a.trail[i], a.trail[i + 1]);
-                const int parts = std::max(1, static_cast<int>(d / step));
-                for (int k = 0; k <= parts; ++k) {
-                    const Vec2 p = lerp(a.trail[i], a.trail[i + 1], static_cast<double>(k) / parts);
-                    if (distance(p, a.pos) > reach && lineCutAt(a.owner, p)) gaps.push_back(p);
-                    else paint(p, balance_.corridorReach, who);
-                }
+            for (const auto& [p, cut] : lineSamples(a)) {
+                if (cut) gaps.push_back(p);
+                else paint(p, balance_.corridorReach, who);
             }
             paint(a.pos, reach, who);
             for (const Vec2& p : gaps) paint(p, balance_.corridorReach * 1.5, kGap, false);
@@ -263,6 +283,99 @@ void LogisticsSim::stepRetreats() {
         }
         retreats_.erase(retreats_.begin() + static_cast<std::ptrdiff_t>(i));
     }
+}
+
+// ---------------------------------------------------------------- where leaders are (v33)
+
+void LogisticsSim::setBossAt(std::uint32_t boss, Vec2 pos) {
+    bool found = false;
+    for (auto& b : bossAt_)
+        if (b.first == boss) {
+            b.second = pos;
+            found = true;
+        }
+    if (!found) bossAt_.emplace_back(boss, pos);
+    refreshAway();
+}
+
+void LogisticsSim::clearBossAt(std::uint32_t boss) {
+    std::erase_if(bossAt_, [&](const auto& b) { return b.first == boss; });
+    refreshAway();
+}
+
+void LogisticsSim::refreshAway() {
+    bool changed = false;
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        const bool away = siteAway(s);
+        changed |= sites_[s].away != away;
+        sites_[s].away = away;
+    }
+    if (changed) markProvincesStale();
+}
+
+std::vector<std::uint32_t> LogisticsSim::sharedBosses() const {
+    std::vector<std::pair<std::uint32_t, int>> count;
+    for (const auto& s : sites_) {
+        if (s.skipped) continue;
+        for (const auto id : s.boss) {
+            auto it = std::find_if(count.begin(), count.end(), [&](const auto& c) { return c.first == id; });
+            if (it == count.end()) count.emplace_back(id, 1);
+            else ++it->second;
+        }
+    }
+    std::vector<std::uint32_t> out;
+    for (const auto& c : count)
+        if (c.second > 1) out.push_back(c.first);
+    return out;
+}
+
+bool LogisticsSim::siteAway(std::size_t si) const {
+    if (si >= sites_.size()) return false;
+    const Site& site = sites_[si];
+    for (const auto id : site.boss) {
+        const auto at = std::find_if(bossAt_.begin(), bossAt_.end(), [&](const auto& b) { return b.first == id; });
+        if (at == bossAt_.end()) continue;
+        // another place of the same leader nearer to where he is: he is there, not here
+        const double here = distance(site.pos, at->second);
+        for (std::size_t o = 0; o < sites_.size(); ++o) {
+            if (o == si || sites_[o].skipped) continue;
+            if (std::find(sites_[o].boss.begin(), sites_[o].boss.end(), id) == sites_[o].boss.end()) continue;
+            if (distance(sites_[o].pos, at->second) + 1.0 < here) return true;
+        }
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- save v33
+
+void LogisticsSim::saveV33(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(spyJobs_.size()));
+    for (const auto& j : spyJobs_) w.f64(j.arriveAt);
+    w.u32(static_cast<std::uint32_t>(bossAt_.size()));
+    for (const auto& b : bossAt_) {
+        w.u32(b.first);
+        w.f64(b.second.x);
+        w.f64(b.second.y);
+    }
+}
+
+bool LogisticsSim::loadV33(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        double at = 0.0;
+        if (!r.f64(at)) return false;
+        if (i < spyJobs_.size()) spyJobs_[i].arriveAt = at;
+    }
+    if (!r.count(n, 10000)) return false;
+    bossAt_.clear();
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0;
+        Vec2 p;
+        if (!r.u32(id) || !r.f64(p.x) || !r.f64(p.y)) return false;
+        bossAt_.emplace_back(id, p);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------- save v32

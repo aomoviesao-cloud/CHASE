@@ -250,6 +250,9 @@ struct SpyJob {
     // v30: when we attack his sector he stays hidden among them (keeps his cover, no help
     // in the fight) instead of turning on them.
     bool hidden = false;
+    // v33: he walks there from the Castle first (Balance::agentSpeed); until then he is on
+    // the road: not in the sector, not seen there in 3D, no help in a fight there.
+    GameHours arriveAt = 0.0;
 };
 
 // What a front commander does on his own.
@@ -567,8 +570,11 @@ public:
     // Our agent of that name was killed in a fight the game showed: the named soldier is
     // dead (his mission, if any, ends). False if no such soldier alive.
     bool agentFell(const std::string& name);
-    // The spy job of our agent in an enemy sector (on a mission there or staying), null if none.
+    // The spy job of our agent in an enemy sector (there now: on a mission or staying), null if none.
     const SpyJob* agentIn(int zone) const;
+    // Hours an agent takes from the Castle to that sector (0: no sector, or no Castle).
+    double agentTravelHours(int zone) const;
+    bool agentArrived(const SpyJob& j) const { return now_ >= j.arriveAt; }
     // Strike / Stay hidden for the agent of spyJobs()[index]: hidden, he keeps his cover
     // when we attack his sector. False if that job is not in an enemy sector.
     bool setSpyHidden(std::size_t index, bool hidden);
@@ -808,6 +814,14 @@ public:
     // A place's own people the game has done away with (Ironsides dead: the player sided
     // with the scavengers): their places hold nothing. Runtime, sent after each load.
     void setNativeGone(const std::string& native, bool gone);
+    // Where a place's leader (a Boss reference, sites.json "boss") is now, from the game
+    // (v33). Of the places that share a leader (a ship that moves, the USS Constitution
+    // before and after its last voyage), only the one nearest him holds ground.
+    void setBossAt(std::uint32_t boss, Vec2 pos);
+    void clearBossAt(std::uint32_t boss);
+    std::vector<std::uint32_t> sharedBosses() const;  // leaders of more than one place
+    bool siteAway(std::size_t site) const;
+    void refreshAway();  // sets Site::away from where the leaders are
     // Where the player is (the game layer, every tick): the General in a sector cut off
     // keeps its men going. Not saved.
     void setPlayerSpot(Vec2 p, bool outdoors) {
@@ -1064,7 +1078,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 32;  // 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 33;  // 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1240,6 +1254,7 @@ private:
     std::vector<Soldier> roster_;
     std::uint32_t nextSoldierId_ = 1;
     std::vector<Retreat> retreats_;               // v32
+    std::vector<std::pair<std::uint32_t, Vec2>> bossAt_;  // v33
     int historyLength_ = 0;                       // v31
     std::vector<std::uint32_t> orderPicks_;       // v31
     std::vector<std::uint32_t> pendingOfficers_;  // the order being sent now (not saved)
@@ -1356,6 +1371,8 @@ private:
     bool loadV31(ByteReader& r);
     void saveV32(ByteWriter& w) const;
     bool loadV32(ByteReader& r);
+    void saveV33(ByteWriter& w) const;
+    bool loadV33(ByteReader& r);
     // war7.cpp: survivors of our beaten attack walk home (from `at`); theirs too (owner).
     void retreatOurs(Vec2 at, double men, double synths);
     void retreatTheirs(int fromZoneOwner, Vec2 at, double men, Vec2 home);
@@ -1366,9 +1383,12 @@ private:
     // An army of `owner` cannot hold its line at p: the other side's people stand there
     // (for theirs: a manned post of ours, or a sector of ours with a strong garrison).
     bool lineCutAt(int owner, Vec2 p) const;
+    std::vector<std::pair<Vec2, bool>> lineSamples(const MapArmy& a) const;
     // Named soldiers (war6.cpp, v31): a line in his record; promotion with its line; the
     // posts whose reason is gone given up (army arrived, sector lost, post gone, relief done).
     Soldier* soldierMut(std::uint32_t id);
+    const char* heOf(const Soldier& s) const;
+    const char* hisOf(const Soldier& s) const;
     void noteSoldier(Soldier& s, std::string text);
     void promote(Soldier& s, std::uint32_t battle);
     void stepDuties();
