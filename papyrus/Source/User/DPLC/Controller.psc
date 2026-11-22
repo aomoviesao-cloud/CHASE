@@ -818,7 +818,21 @@ int Property ROLE_FACTORY = 4 AutoReadOnly
 int Property ROLE_FOUNDRY = 5 AutoReadOnly
 int Property ROLE_DEPOT = 6 AutoReadOnly
 int Property ROLE_WATCH = 7 AutoReadOnly
-int Property AGENT_SIGN = 0x000E517D AutoReadOnly  ; ClothesMinutemanHat (Fallout4.esm)
+; Our agent in their colours (2026-11-22): no sign he could be caught by; he is in their
+; faction (they leave him be) and in PlayerAllyFaction and MinutemenFaction (we leave him
+; be: the player's crosshair shows him friendly). Within AGENT_TALK he says where the
+; leader is, once each time the player comes.
+int Property PLAYER_ALLY_FACTION = 0x00106C30 AutoReadOnly  ; PlayerAllyFaction (Fallout4.esm)
+float Property AGENT_TALK = 450.0 AutoReadOnly
+bool AgentTold = false
+bool Property PAgentTold
+    bool Function Get()
+        return AgentTold
+    EndFunction
+    Function Set(bool v)
+        AgentTold = v
+    EndFunction
+EndProperty
 string AgentZone = ""
 Actor AgentActor
 

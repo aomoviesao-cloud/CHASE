@@ -28,7 +28,7 @@ string Function MissionBlurb(int aiMission) global
     elseif aiMission == 2
         return "The settlers of an occupied settlement get ready: they rise sooner."
     elseif aiMission == 4
-        return "The agent finds who leads the sector and where; the marker shows him. Deal with him yourself: his death weakens the sector."
+        return "The agent finds who leads the sector and stays there: go to him and he tells you where the leader is, or mark the leader from here. Deal with him yourself: his death weakens the sector."
     endif
     return "Look for their spies among our settlers: fewer of our plans leak."
 EndFunction
@@ -106,6 +106,8 @@ Function RenderAgents(DPLC:Controller ctl) global
     endif
     string[] b = new string[0]
     b.Add("Enter|X|Send the agent")
+    b.Add("F|Y|Find our agent")
+    b.Add("L|Select|Mark their leader")
     b.Add("Tab|B|Close")
     DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Agents", info, "Mission", missions, ids.Find(mission), "Target", targets, pick, "Agents", agents, -1, b)
 EndFunction
@@ -261,6 +263,10 @@ bool Function Button(DPLC:Controller ctl, int aiIndex) global
     if ctl.PWindowScreen == ctl.WINDOW_AGENTS
         if aiIndex == 0
             note = SendAgent(ctl)
+        elseif aiIndex == 1
+            note = FindOurAgent(ctl)
+        elseif aiIndex == 2
+            note = MarkLeader(ctl)
         else
             DPLC:CommandWindow.CloseWindow(ctl)
             return true
@@ -326,8 +332,101 @@ Function OnLeaderFound(DPLC:Controller ctl, int i) global
         ctl.PLeaderZones.Add(zone)
         ctl.RegisterForRemoteEvent(leader, "OnDeath")
     endif
+    ; No marker by itself (2026-11-22): our agent there shows the way, or the Agents tab
+    ; marks him when asked.
+    Debug.Notification("The leader at " + place + " is " + leader.GetDisplayName() + ". Our agent there knows where.")
+EndFunction
+
+Actor Function LeaderOf(DPLC:Controller ctl, int aiZone) global
+    Actor[] refs = ctl.PLeaderRefs
+    int[] zones = ctl.PLeaderZones
+    int k = 0
+    while refs && k < refs.Length
+        if zones[k] == aiZone && refs[k] && !refs[k].IsDead()
+            return refs[k]
+        endif
+        k += 1
+    endwhile
+    return None
+EndFunction
+
+string Function CompassWord(float afHeading) global
+    string[] w = new string[8]
+    w[0] = "north"
+    w[1] = "north-east"
+    w[2] = "east"
+    w[3] = "south-east"
+    w[4] = "south"
+    w[5] = "south-west"
+    w[6] = "west"
+    w[7] = "north-west"
+    int i = Math.Floor((afHeading + 22.5) / 45.0) as int
+    return w[i % 8]
+EndFunction
+
+; The player reached our agent: he says where their leader is (no marker).
+Function AgentSpeaks(DPLC:Controller ctl, Actor akAgent, int aiZone) global
+    Actor leader = LeaderOf(ctl, aiZone)
+    if !leader
+        Debug.Notification("Our agent: nothing on their leader yet.")
+        return
+    endif
+    string name = leader.GetDisplayName()
+    if leader.IsInInterior() || leader.GetWorldSpace() != akAgent.GetWorldSpace()
+        Location where = leader.GetCurrentLocation()
+        if where
+            Debug.Notification("Our agent: their leader, " + name + ", is inside " + where.GetName() + ".")
+        else
+            Debug.Notification("Our agent: their leader, " + name + ", is inside, not far.")
+        endif
+        return
+    endif
+    float dx = leader.GetPositionX() - akAgent.GetPositionX()
+    float dy = leader.GetPositionY() - akAgent.GetPositionY()
+    int meters = (Math.Sqrt(dx * dx + dy * dy) / 70.0) as int
+    meters = (meters / 10) * 10
+    Debug.Notification("Our agent: their leader, " + name + ", is about " + meters + " m to the " + CompassWord(DPLC:Watch.HeadingOf(dx, dy)) + ".")
+EndFunction
+
+; Asked in the Agents tab: a marker on our agent (or where he works), or on a leader found.
+string Function FindOurAgent(DPLC:Controller ctl) global
+    if ctl.PAgentActor && !ctl.PAgentActor.IsDead()
+        DPLC:HolotapeUI.ShowMarker(ctl, ctl.PAgentActor, DPLC:HolotapeUI.ZoneNameLocation(ctl, DPLC:Plugin.FindZone(ctl.PAgentZone)))
+        return "Our agent is marked on your map."
+    endif
+    string[] zones = DPLC:AmbientWorld3D.AgentZones(ctl)
+    if zones.Length == 0
+        return "None of our agents is out."
+    endif
+    string pick = zones[0]
+    if ctl.PSpyTargets && ctl.PSpyTargetIndex < ctl.PSpyTargets.Length && zones.Find(ctl.PSpyTargets[ctl.PSpyTargetIndex]) >= 0
+        pick = ctl.PSpyTargets[ctl.PSpyTargetIndex]
+    endif
+    int zone = DPLC:Plugin.FindZone(pick)
+    DPLC:HolotapeUI.ShowMarker(ctl, DPLC:HolotapeUI.PlaceOrderMarker(ctl, DPLC:HolotapeUI.ZoneTargetPoint(ctl, zone)), DPLC:HolotapeUI.ZoneNameLocation(ctl, zone))
+    return "Where our agent works at " + DPLC:Plugin.ZoneName(zone) + " is marked; he shows himself when you come."
+EndFunction
+
+string Function MarkLeader(DPLC:Controller ctl) global
+    Actor leader = None
+    int zone = -1
+    if ctl.PSpyTargets && ctl.PSpyTargetIndex < ctl.PSpyTargets.Length
+        zone = DPLC:Plugin.FindZone(ctl.PSpyTargets[ctl.PSpyTargetIndex])
+        leader = LeaderOf(ctl, zone)
+    endif
+    int k = 0
+    while !leader && ctl.PLeaderRefs && k < ctl.PLeaderRefs.Length
+        if ctl.PLeaderRefs[k] && !ctl.PLeaderRefs[k].IsDead()
+            leader = ctl.PLeaderRefs[k]
+            zone = ctl.PLeaderZones[k]
+        endif
+        k += 1
+    endwhile
+    if !leader
+        return "No leader found yet: send an agent to find one."
+    endif
     DPLC:HolotapeUI.ShowMarker(ctl, leader, DPLC:HolotapeUI.ZoneNameLocation(ctl, zone))
-    Debug.Notification("The leader at " + place + " is " + leader.GetDisplayName() + ". Marked on your map.")
+    return leader.GetDisplayName() + ", their leader at " + DPLC:Plugin.ZoneName(zone) + ", is marked on your map."
 EndFunction
 
 Function LeaderDied(DPLC:Controller ctl, Actor akDead) global

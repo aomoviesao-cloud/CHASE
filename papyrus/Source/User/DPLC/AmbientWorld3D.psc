@@ -661,17 +661,43 @@ Function HidePlace(DPLC:Controller ctl) global
     ctl.PPlaceShown = ""
 EndFunction
 
+; Sectors with one of our agents there: on a mission now, or staying with a leader he
+; found (until that leader dies).
+string[] Function AgentZones(DPLC:Controller ctl) global
+    string[] zones = DPLC:Plugin.SpyZonesNow()
+    int[] leaderZones = ctl.PLeaderZones
+    int k = 0
+    while leaderZones && k < leaderZones.Length
+        string id = DPLC:Plugin.ZoneId(leaderZones[k])
+        if id != "" && zones.Find(id) < 0
+            zones.Add(id)
+        endif
+        k += 1
+    endwhile
+    return zones
+EndFunction
+
 Function CheckDisguisedAgent(DPLC:Controller ctl) global
     Actor player = DPLC:WorldData.Me(ctl)
     if ctl.PAgentActor
-        if ctl.PAgentActor.IsDead() || player.GetDistance(ctl.PAgentActor) > ctl.CAMP_HIDE || DPLC:Plugin.SpyZonesNow().Find(ctl.PAgentZone) < 0
-            DPLC:Battle3D.KeepOrDelete(ctl, ctl.PAgentActor, true)
+        Actor agent = ctl.PAgentActor
+        float dist = player.GetDistance(agent)
+        if agent.IsDead() || dist > ctl.CAMP_HIDE || AgentZones(ctl).Find(ctl.PAgentZone) < 0
+            DPLC:Battle3D.KeepOrDelete(ctl, agent, true)
             ctl.PAgentActor = None
             ctl.PAgentZone = ""
+            ctl.PAgentTold = false
+        elseif dist <= ctl.AGENT_TALK
+            if !ctl.PAgentTold
+                ctl.PAgentTold = true
+                DPLC:Agents.AgentSpeaks(ctl, agent, DPLC:Plugin.FindZone(ctl.PAgentZone))
+            endif
+        elseif dist > ctl.AGENT_TALK * 3.0
+            ctl.PAgentTold = false  ; he speaks again when the player comes back
         endif
         return
     endif
-    string[] zones = DPLC:Plugin.SpyZonesNow()
+    string[] zones = AgentZones(ctl)
     int i = 0
     while i < zones.Length
         int zone = DPLC:Plugin.FindZone(zones[i])
@@ -683,17 +709,24 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                 DPLC:Ground.Settle(ctl.PDistantCursor)
                 Actor[] one = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 200.0, 600.0, None, 3)
                 if one.Length > 0
-                    ctl.PAgentActor = one[0]
-                    ctl.PAgentActor.SetValue(Game.GetAggressionAV(), 0.0)
-                    ; The sign is a vanilla item, the
-                    ; Minuteman hat, on top of their uniform (kept on, not dropped).
-                    Armor sign = Game.GetFormFromFile(ctl.AGENT_SIGN, "Fallout4.esm") as Armor
-                    if sign
-                        ctl.PAgentActor.AddItem(sign, 1, true)
-                        ctl.PAgentActor.EquipItem(sign, true, true)
+                    Actor newAgent = one[0]
+                    ctl.PAgentActor = newAgent
+                    newAgent.SetValue(Game.GetAggressionAV(), 0.0)
+                    ; No sign on him (it would give him away to them): he stays in their
+                    ; faction, and is our ally too, so neither side shoots him; the
+                    ; player's crosshair shows him friendly.
+                    Faction ally = Game.GetFormFromFile(ctl.PLAYER_ALLY_FACTION, "Fallout4.esm") as Faction
+                    Faction minutemen = Game.GetFormFromFile(ctl.MINUTEMEN_FACTION, "Fallout4.esm") as Faction
+                    if ally
+                        newAgent.AddToFaction(ally)
                     endif
+                    if minutemen
+                        newAgent.AddToFaction(minutemen)
+                    endif
+                    newAgent.StopCombat()
                     ctl.PAgentZone = zones[i]
-                    Debug.Notification("Our agent is there, in their colours and a Minuteman hat.")
+                    ctl.PAgentTold = false
+                    Debug.Notification("Our agent is among them near here, in their colours.")
                 endif
             endif
             return
