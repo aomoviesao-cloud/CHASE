@@ -512,11 +512,155 @@ std::int32_t EventCount(std::monostate) {
     return static_cast<std::int32_t>(rt.Pending().size());
 }
 
+namespace {
+std::string Num(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.1f", v);
+    return buf;
+}
+
+const char* KindWord(BattleKind k) {
+    static const char* w[] = {"sector defense", "assault", "raid", "post defense", "spoiling attack",
+                              "settlement defense", "liberation", "uprising", "post assault", "feint"};
+    const auto i = static_cast<std::size_t>(k);
+    return i < std::size(w) ? w[i] : "?";
+}
+
+const char* OutcomeWord(BattleOutcome o) {
+    static const char* w[] = {"ongoing", "won", "lost", "routed", "withdrew"};
+    const auto i = static_cast<std::size_t>(o);
+    return i < std::size(w) ? w[i] : "?";
+}
+
+// One line in DPLC.log for each war event the faction doctrines drive (2026-11-22), so a
+// play test shows whether they work: who attacked, with what plan, seen or not, who
+// gave up or fell back, relief, feints, encirclement, agents. Convoy deliveries, the
+// round-by-round reports and the like are left out.
+void LogWarEvent(const LogisticsSim& sim, const SimEvent& e) {
+    const auto zoneName = [&](int z) { return z >= 0 ? sim.zoneName(z) : std::string("-"); };
+    const auto nodeName = [&](NodeIndex n) {
+        return n != kInvalidNode && n < sim.graph().nodeCount() ? sim.graph().node(n).name : std::string("-");
+    };
+    const std::string note = e.note.empty() ? std::string() : " | " + e.note;
+    std::string line;
+    switch (e.type) {
+        case EventType::AmbushStarted:
+            line = "Ambush: convoy #" + std::to_string(e.caravan) + " by " + e.faction + ", holds " + Num(e.holdHours) +
+                   " h, win " + std::to_string(static_cast<int>(e.winChance * 100.0)) + "%" + (e.march ? " (army)" : "");
+            break;
+        case EventType::AmbushRepelled:
+            line = "Ambush beaten off: convoy #" + std::to_string(e.caravan);
+            break;
+        case EventType::Raided:
+            line = "Convoy #" + std::to_string(e.caravan) + " raided by " + e.faction + (e.flag ? " (escort routed)" : "");
+            break;
+        case EventType::ZoneTaken:
+            line = "Sector taken: " + zoneName(e.zone) + " from " + e.faction + (e.flag ? ", routed" : ", they fall back");
+            break;
+        case EventType::ZoneAttacked:
+            line = "Counterattack: " + e.faction + " on " + zoneName(e.zone) + " in " + Num(e.holdHours) + " h, win " +
+                   std::to_string(static_cast<int>(e.winChance * 100.0)) + "%" + (e.flag ? ", seen late" : ", seen") + note;
+            break;
+        case EventType::ZoneHeld:
+            line = "Sector held: " + zoneName(e.zone) + " against " + e.faction;
+            break;
+        case EventType::ZoneLost:
+            line = "Sector lost: " + zoneName(e.zone) + " to " + e.faction + (e.flag ? " (withdrawn)" : "");
+            break;
+        case EventType::SettlementAttacked:
+            line = "Settlement attack: " + e.faction + " on " + nodeName(e.node) + " in " + Num(e.holdHours) + " h, win " +
+                   std::to_string(static_cast<int>(e.winChance * 100.0)) + "%" + (e.flag ? ", seen late" : ", seen") + note;
+            break;
+        case EventType::SettlementHeld:
+            line = "Settlement held: " + nodeName(e.node) + " against " + e.faction;
+            break;
+        case EventType::SettlementOccupied:
+            line = "Settlement occupied: " + nodeName(e.node) + " by " + e.faction + (e.flag ? " (withdrawn)" : "");
+            break;
+        case EventType::SettlementLiberated:
+            line = "Settlement liberated: " + nodeName(e.node);
+            break;
+        case EventType::SettlementUprising:
+        case EventType::UprisingCrushed:
+            line = std::string(e.type == EventType::SettlementUprising ? "Uprising: " : "Uprising crushed: ") +
+                   nodeName(e.node) + " against " + e.faction;
+            break;
+        case EventType::BattleStarted:
+            if (const Battle* b = sim.battle(e.battle)) {
+                line = "Battle #" + std::to_string(b->id) + " " + KindWord(b->kind) + " vs " + b->faction + " at " +
+                       (b->node != kInvalidNode ? nodeName(b->node) : zoneName(b->zone)) + ": " + Num(b->minutemen) +
+                       " ours, " + Num(b->enemy) + " theirs, our plan " + planName(b->plan) + ", their plan " +
+                       enemyPlanName(static_cast<EnemyPlan>(std::min<int>(b->enemyPlan, 4))) +
+                       (b->enemyKnown ? " (known)" : "") + ", plan x" + Num(b->planFactor) +
+                       (b->note.empty() ? std::string() : " | " + b->note);
+            }
+            break;
+        case EventType::BattleEnded:
+            line = "Battle #" + std::to_string(e.battle) + " " + KindWord(e.battleKind) + " vs " + e.faction + ": " +
+                   OutcomeWord(e.outcome) + ", " + Num(e.ours) + " of ours left" + note;
+            break;
+        case EventType::EnemyPostBuilt:
+            line = "Enemy post: " + e.faction + " at " + nodeName(e.node) + (e.flag ? " (forward, war tight)" : "");
+            break;
+        case EventType::EnemyPostGone:
+            line = "Enemy post gone: " + nodeName(e.node) + (e.flag ? " (blown up)" : " (abandoned)");
+            break;
+        case EventType::CheckpointCaptured:
+            line = "Post captured: " + nodeName(e.node) + " from " + e.faction;
+            break;
+        case EventType::CheckpointLost:
+            line = "Post lost: " + nodeName(e.node) + (e.flag ? " taken by " + e.faction : " overrun");
+            break;
+        case EventType::DiversionDrawn:
+            line = "Feint drew " + e.faction + " to " + zoneName(e.zone) + " for " + Num(e.holdHours) + " h";
+            break;
+        case EventType::EnemyRelief:
+            line = std::string(e.flag ? "Enemy relief arrived: " : "Enemy relief seen: ") + Num(e.ours) + " " + e.faction +
+                   " from " + zoneName(e.zone) + " to battle #" + std::to_string(e.battle) +
+                   (e.flag ? std::string() : " in " + Num(e.holdHours) + " h");
+            break;
+        case EventType::FeintRevealed:
+            line = "Enemy feint revealed" + note;
+            break;
+        case EventType::Encirclement:
+            line = "Encirclement: " + zoneName(e.zone) + note;
+            break;
+        case EventType::SiteTaken:
+            line = "Place taken" + note;
+            break;
+        case EventType::SpyReport:
+            line = std::string("Agent report (") + (e.flag ? "done" : "failed") + ")" + note;
+            break;
+        case EventType::SpyCaught:
+            line = "Agent caught: " + e.note + " at " + zoneName(e.zone);
+            break;
+        case EventType::EnemySpyCaught:
+            line = "Enemy spy caught" + note;
+            break;
+        case EventType::FrontOrder:
+            line = "Front commander sends an army" + note;
+            break;
+        case EventType::LeaderFound:
+            line = "Leader found: " + zoneName(e.zone) + " (" + e.faction + ")";
+            break;
+        case EventType::OurRelief:
+            line = std::string("Our relief ") + (e.flag ? "arrived" : "failed or came back") + ": " + Num(e.ours) + " men" +
+                   note;
+            break;
+        default:
+            return;
+    }
+    if (!line.empty()) Log("War: " + line);
+}
+}  // namespace
+
 void ClearEvents(std::monostate, std::int32_t a_count) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     auto& pending = rt.Pending();
     const auto n = std::min<std::size_t>(pending.size(), static_cast<std::size_t>(std::max(0, a_count)));
+    if (rt.Loaded())
+        for (std::size_t i = 0; i < n; ++i) LogWarEvent(rt.Sim(), pending[i]);
     pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(n));
 }
 
