@@ -692,7 +692,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
             endif
             DPLC:Agents.ForgetAgentOf(ctl, ctl.PAgentZone)
         endif
-        if agent.IsDead() || dist > ctl.CAMP_HIDE || AgentZones(ctl).Find(ctl.PAgentZone) < 0
+        if agent.IsDead() || dist > ctl.AGENT_HIDE || AgentZones(ctl).Find(ctl.PAgentZone) < 0
             DPLC:Battle3D.KeepOrDelete(ctl, agent, true)
             ctl.PAgentActor = None
             ctl.PAgentZone = ""
@@ -712,14 +712,29 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
     while i < zones.Length
         int zone = DPLC:Plugin.FindZone(zones[i])
         float[] at = DPLC:HolotapeUI.ZoneTargetPoint(ctl, zone)
-        if at.Length >= 3 && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) <= ctl.CAMP_SHOW
+        float near = 0.0
+        if at.Length >= 3
+            near = DPLC:WorldData.PlayerDist(ctl, at[0], at[1])
+        endif
+        if at.Length >= 3 && near <= ctl.AGENT_SHOW
             ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
             if ctl.PDistantCursor
-                ; Outside their place, out of the way, on the player's side of it (seen
-                ; 2026-11-22: he stood in the middle of Quincy's camp). Set down there
-                ; itself, so his own package keeps him there, not back in their camp.
-                float toward = DPLC:Watch.HeadingOf(ctl.PTickX - at[0], ctl.PTickY - at[1])
-                ctl.PDistantCursor.SetPosition(at[0] + ctl.AGENT_OUT * Math.Sin(toward), at[1] + ctl.AGENT_OUT * Math.Cos(toward), at[2])
+                ; Outside their place, on the player's side of it, clear of the ground their
+                ; people hold outdoors (seen 2026-11-22: he stood in the middle of Quincy's
+                ; camp, then still among them at 1700). Set down there itself, so his own
+                ; package keeps him there, not back in their camp.
+                float maxOut = near + 2000.0
+                if maxOut > ctl.AGENT_HIDE
+                    maxOut = ctl.AGENT_HIDE
+                endif
+                float[] wait = DPLC:Plugin.AgentWaitPoint(zone, at[0], at[1], ctl.PTickX, ctl.PTickY, ctl.AGENT_OUT, maxOut)
+                if wait.Length < 2
+                    float toward = DPLC:Watch.HeadingOf(ctl.PTickX - at[0], ctl.PTickY - at[1])
+                    wait = new float[2]
+                    wait[0] = at[0] + ctl.AGENT_OUT * Math.Sin(toward)
+                    wait[1] = at[1] + ctl.AGENT_OUT * Math.Cos(toward)
+                endif
+                ctl.PDistantCursor.SetPosition(wait[0], wait[1], at[2])
                 DPLC:Ground.Settle(ctl.PDistantCursor)
                 ; The disguise is of the agent's own sex: a woman's name, one of their
                 ; women (tried a few times from their levelled list, then the last one

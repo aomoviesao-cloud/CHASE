@@ -1186,6 +1186,17 @@ bool SpyHiddenIn(std::monostate, RE::BSFixedString a_zone) {
     return j && j->hidden;
 }
 
+// Where our agent waits at a sector: [x, y], out from their place toward the player and
+// clear of the ground their people hold outdoors.
+std::vector<float> AgentWaitPoint(std::monostate, std::int32_t a_zone, float a_heartX, float a_heartY, float a_fromX,
+                                  float a_fromY, float a_minOut, float a_maxOut) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const Vec2 p = rt.Sim().agentWaitPoint(a_zone, {a_heartX, a_heartY}, {a_fromX, a_fromY}, a_minOut, a_maxOut);
+    return {static_cast<float>(p.x), static_cast<float>(p.y)};
+}
+
 // The game found no leader alive for our agent to stay with: he comes home.
 bool RecallAgent(std::monostate, std::int32_t a_zone) {
     auto& rt = Runtime::Get();
@@ -2550,6 +2561,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ToggleSpyHidden);
     BIND(SpyHiddenIn);
     BIND(RecallAgent);
+    BIND(AgentWaitPoint);
     BIND(BattleZoneId);
     BIND(ZoneLeaderRefs);
     BIND(LeaderKilled);

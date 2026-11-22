@@ -531,6 +531,11 @@ public:
     // Our agent in that sector comes home (the game found no leader alive for him to stay
     // with). False if none there.
     bool recallAgent(int zone, const std::string& why);
+    // Where our agent waits for the player at a sector: from `heart` (their place) out
+    // toward `from` (the player), at least minOut, and clear of the ground their people
+    // hold (peopleReach round each one standing outdoors, nativeReach round each of their
+    // places in the sector); at most maxOut out.
+    Vec2 agentWaitPoint(int zone, Vec2 heart, Vec2 from, double minOut, double maxOut) const;
     // Whether anyone of ours sees an attack coming: a manned post near the target or near
     // where they set out, a foothold or lookout on their sector, our scouting on it.
     bool attackSeen(int fromZone, Vec2 target, double nearTarget) const;

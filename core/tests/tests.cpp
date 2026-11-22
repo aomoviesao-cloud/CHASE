@@ -4897,6 +4897,38 @@ TEST(agent_sells_a_feint_and_may_stay_hidden) {
     }
 }
 
+// Where our agent waits for the player: out of their people's ground, on the player's side.
+TEST(agent_waits_clear_of_their_people) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(gunnerZone("c_gunners", {60000, 0}));
+    Site camp;
+    camp.id = "camp";
+    camp.name = "Camp";
+    camp.pos = {60000, 0};
+    camp.native = "gunners";
+    camp.people = {{57000, 0}, {56000, 300}};  // they stand out toward the road
+    Site other = camp;
+    other.id = "raider_camp";
+    other.native = "raiders";  // not theirs: no say in it
+    other.pos = {53000, 0};
+    other.people = {{53000, 0}};
+    sim.sites() = {camp, other};
+    const Vec2 heart{60000, 0}, player{50000, 0};
+    const Vec2 at = sim.agentWaitPoint(0, heart, player, 2500.0, 9000.0);
+    CHECK(at.x < heart.x && std::abs(at.y) < 1e-6);  // toward the player
+    for (const auto& p : camp.people) CHECK(distance(at, p) >= b.peopleReach);
+    CHECK(distance(at, heart) >= 2500.0 && distance(at, heart) <= 9000.0);
+    CHECK_NEAR(distance(at, heart), 6000.0, 1e-6);  // just past them (the first clear step), not as far as it may go
+    // Nobody outdoors: at the least distance.
+    sim.sites()[0].people.clear();
+    CHECK_NEAR(distance(sim.agentWaitPoint(0, heart, player, 2500.0, 9000.0), heart), 2500.0, 1e-6);
+    // Never past maxOut.
+    sim.sites()[0].people = {{55000, 0}, {53500, 0}, {52000, 0}};
+    CHECK(distance(sim.agentWaitPoint(0, heart, player, 2500.0, 6000.0), heart) <= 6000.0 + 1e-6);
+}
+
 // One side: the Institute's synths in the field are the Institute ("synths" in older data
 // reads as "institute").
 TEST(synths_are_the_institute) {

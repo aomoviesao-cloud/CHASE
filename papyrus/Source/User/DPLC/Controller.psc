@@ -834,7 +834,9 @@ int Property ROLE_WATCH = 7 AutoReadOnly
 ; leader is, once each time the player comes.
 int Property PLAYER_ALLY_FACTION = 0x00106C30 AutoReadOnly  ; PlayerAllyFaction (Fallout4.esm)
 float Property AGENT_TALK = 450.0 AutoReadOnly
-float Property AGENT_OUT = 1700.0 AutoReadOnly  ; how far out from their place he waits
+float Property AGENT_OUT = 2500.0 AutoReadOnly  ; at least this far out from their place he waits
+float Property AGENT_SHOW = 6000.0 AutoReadOnly  ; he comes when the player is this near their place
+float Property AGENT_HIDE = 8000.0 AutoReadOnly  ; and goes when the player is this far from him
 bool AgentTold = false
 ; In a fight (DPLC:Agents): our agent revealed and fighting for us, his name.
 Actor AgentRevealed

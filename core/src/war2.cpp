@@ -483,6 +483,42 @@ bool LogisticsSim::recallAgent(int zone, const std::string& why) {
     return false;
 }
 
+Vec2 LogisticsSim::agentWaitPoint(int zone, Vec2 heart, Vec2 from, double minOut, double maxOut) const {
+    double dx = from.x - heart.x, dy = from.y - heart.y;
+    const double len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1.0) {
+        dx = 0.0;
+        dy = 1.0;
+    } else {
+        dx /= len;
+        dy /= len;
+    }
+    maxOut = std::max(minOut, maxOut);
+    const auto& zones = threat_.zones();
+    std::vector<Vec2> places, people;
+    if (zone >= 0 && static_cast<std::size_t>(zone) < zones.size()) {
+        const auto& z = zones[static_cast<std::size_t>(zone)];
+        const double within = z.radius + maxOut;
+        for (const auto& s : sites_) {
+            if (s.skipped || s.cleared() || !sameId(s.native, z.faction) || distance(s.pos, heart) > within) continue;
+            places.push_back(s.pos);
+            for (const auto& p : s.people) people.push_back(p);
+        }
+    }
+    auto clear = [&](Vec2 p) {
+        for (const auto& q : places)
+            if (distance(p, q) < balance_.nativeReach) return false;
+        for (const auto& q : people)
+            if (distance(p, q) < balance_.peopleReach) return false;
+        return true;
+    };
+    double t = minOut;
+    for (; t < maxOut; t += 250.0)
+        if (clear({heart.x + dx * t, heart.y + dy * t})) break;
+    t = std::min(t, maxOut);
+    return {heart.x + dx * t, heart.y + dy * t};
+}
+
 // He spoke up for the feint from inside: what they did, and whether they believe it.
 void LogisticsSim::agentInFeint(const Battle& b, bool seenThrough, double share, double known) {
     const SpyJob* j = agentIn(b.zone);
