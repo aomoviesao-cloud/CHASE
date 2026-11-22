@@ -672,6 +672,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "spyPerRank", out.spyPerRank, report);
     readNumber(j, "intelDays", out.intelDays, report);
     out.spyHome = readString(j, "spyHome", out.spyHome);
+    readNumber(j, "aerialReconChance", out.aerialReconChance, report);
+    out.aerialReconChance = std::min(out.aerialReconChance, 1.0);
     readNumber(j, "unseenWarningHours", out.unseenWarningHours, report);
     readNumber(j, "ourReliefSpeed", out.ourReliefSpeed, report, 100.0);
     readNumber(j, "reliefWayLoss", out.reliefWayLoss, report);

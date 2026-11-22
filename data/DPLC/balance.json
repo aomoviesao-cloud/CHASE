@@ -40,6 +40,9 @@
   // marches at ourReliefSpeed units an hour; each enemy sector crossed costs
   // reliefWayLoss x its threat of the men (half at most).
   "spyHome": "castle",
+  // The Brotherhood has no spies among us: its vertibirds see our attack on it coming
+  // this often (and find our weakest place for a feint).
+  "aerialReconChance": 0.35,
   "ourReliefSpeed": 9000,
   "reliefWayLoss": 0.04,
   "strayDays": 3,

@@ -70,9 +70,12 @@ struct Doctrine {
     double reliefSpeedMult = 1.0;
     double reliefShareMult = 1.0;
     bool reliefTeleport = false;
-    // It keeps agents among our settlers (Gunners buy word, the Brotherhood sends recon,
-    // the Institute replaces people): their spies leak our plans to it.
+    // It keeps agents among our settlers (Gunners buy word, the Institute replaces
+    // people): their spies leak our plans to it.
     bool spies = false;
+    // It watches from the air (the Brotherhood's vertibirds and recon squads): no spies
+    // among us, but our attacks on it may be seen coming (Balance::aerialReconChance).
+    bool aerialRecon = false;
     // It keeps stores an agent can burn (Gunners, the Brotherhood).
     bool stores = false;
     // Encirclement (war5.cpp). encircles (1): an organized army that can cut our sectors
@@ -329,6 +332,10 @@ struct Balance {
     double spyPerRank = 0.08;
     double intelDays = 3.0;
     std::string spyHome = "castle";
+    // A faction that watches from the air (Doctrine::aerialRecon) sees our attack on it
+    // coming this often, and finds our weakest place for a feint this often; hunting
+    // spies does nothing against it.
+    double aerialReconChance = 0.35;
     // Relief we send to a convoy, settlement or sector under attack: it marches at
     // ourReliefSpeed (units an hour, straight line x 1.3 for the roads); each enemy
     // sector its way crosses costs reliefWayLoss x the sector's threat of its men (half
@@ -660,7 +667,8 @@ struct Balance {
                 d.noPrisoners = true;
             }
             // Organized armies: agents among our settlers; how their relief comes.
-            if (f == "gunners" || f == "brotherhood" || f == "institute" || f == "synths") d.spies = true;
+            if (f == "gunners" || f == "institute" || f == "synths") d.spies = true;
+            if (f == "brotherhood") d.aerialRecon = true;  // lore: recon squads, vertibirds
             if (f == "gunners" || f == "brotherhood") d.stores = true;
             if (f == "brotherhood") {  // vertibirds from the Prydwen or the airport
                 d.reliefSpeedMult = 4.0;

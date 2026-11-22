@@ -187,7 +187,9 @@ double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone
     }
     if (targets.empty()) return 1.0;
     std::size_t pick = static_cast<std::size_t>(rng_.uniform() * targets.size()) % targets.size();
-    if (d.spies && rng_.chance(std::min(0.9, enemySpies_ * 2.0)))
+    // Their spies show them our weakest place, or (the Brotherhood) their vertibirds do.
+    if ((d.spies && rng_.chance(std::min(0.9, enemySpies_ * 2.0))) ||
+        (d.aerialRecon && rng_.chance(balance_.aerialReconChance)))
         pick = static_cast<std::size_t>(std::min_element(targets.begin(), targets.end(),
                                                          [](const Target& a, const Target& b) {
                                                              return a.defense < b.defense;

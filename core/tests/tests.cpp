@@ -4745,7 +4745,9 @@ TEST(agents_from_the_castle_and_leaders) {
     sim.threat().rebuild();
     sim.advance(1.0);
     CHECK(!b.doctrine("raiders").spies && !b.doctrine("supermutants").spies);
-    CHECK(b.doctrine("gunners").spies && b.doctrine("institute").spies && b.doctrine("brotherhood").spies);
+    CHECK(b.doctrine("gunners").spies && b.doctrine("institute").spies);
+    // The Brotherhood keeps no spies among us: it watches from its vertibirds.
+    CHECK(!b.doctrine("brotherhood").spies && b.doctrine("brotherhood").aerialRecon);
     CHECK(b.doctrine("gunners").stores && !b.doctrine("institute").stores);
     sim.setOwnedSettlements({"sanctuary"});
     CHECK(sim.spyMissionFits(SpyMission::Sabotage, 0));  // Gunners keep stores
@@ -4767,6 +4769,26 @@ TEST(agents_from_the_castle_and_leaders) {
     CHECK(!sim.spiesAvailable() && sim.sendSpy(SpyMission::Recon, 0) == 0);
     sim.advance(1.0);
     CHECK(sim.spyJobs().empty());
+}
+
+// The Brotherhood sees our attack coming from the air (no spies to hunt).
+TEST(brotherhood_vertibirds_see_us_coming) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.aerialReconChance = 1.0;
+    LogisticsSim sim(g, b, 9);
+    InfluenceZone z = raiderZone();
+    z.id = "bos_post";
+    z.faction = "brotherhood";
+    sim.threat().zones().push_back(z);
+    sim.threat().rebuild();
+    sim.returnTroops(30.0);
+    const auto id = sim.orderAssault(0, 25.0, 0.0, BattlePlan::Frontal);
+    CHECK(id.has_value());
+    if (id) {
+        CHECK(sim.battle(*id) != nullptr);
+        if (sim.battle(*id)) CHECK(sim.battle(*id)->note == "Their vertibirds saw us coming.");
+    }
 }
 
 // Relief we send: it marches, joins a settlement's defense before the attack, goes home

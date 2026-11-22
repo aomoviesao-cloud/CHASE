@@ -196,6 +196,12 @@ void LogisticsSim::battleStartedV18(Battle& b) {
             b.planFactor *= 0.85;
             b.note = "They knew we were coming.";
         }
+    } else if (ourAttackKind(b.kind) && balance_.doctrine(b.faction).aerialRecon) {
+        // No spies among us: their vertibirds and recon squads may see us on the way.
+        if (rng_.chance(balance_.aerialReconChance)) {
+            b.planFactor *= 0.85;
+            b.note = "Their vertibirds saw us coming.";
+        }
     }
     // Up to three named soldiers go with a real force; their ranks steady the men.
     if (b.minutemen >= 5.0 && (ourAttackKind(b.kind) || defendingKind(b.kind))) {

@@ -1,8 +1,8 @@
 Scriptname DPLC:Agents Hidden
 {The command window's Agents and Relief tabs (2026-11-22), the leaders our agents find,
  and the relief we send when it reaches a fight the player is in.
- Agents work from The Castle (none before it is ours). Only the Gunners, the Brotherhood
- and the Institute keep spies among our settlers. A leader found is marked for the
+ Agents work from The Castle (none before it is ours). Only the Gunners and the Institute
+ keep spies among our settlers (the Brotherhood sees from the air). A leader found is marked for the
  player; his death (seen by the game) weakens his sector. Relief goes to a convoy under
  ambush, a settlement or a sector of ours under attack, from the reserve or from a
  sector's garrison, and marches there.}
@@ -100,7 +100,7 @@ Function RenderAgents(DPLC:Controller ctl) global
     elseif leak >= 0.15
         many = "some"
     endif
-    info += "\nTheir spies among our settlers: " + many + ". Only the Gunners, the Brotherhood and the Institute keep them."
+    info += "\nTheir spies among our settlers: " + many + ". Only the Gunners and the Institute keep them; the Brotherhood watches from its vertibirds instead."
     if ctl.PWindowNote != ""
         info += "\n\n" + ctl.PWindowNote
     endif
