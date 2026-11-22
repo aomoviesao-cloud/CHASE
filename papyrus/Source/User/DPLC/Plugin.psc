@@ -156,6 +156,7 @@ bool Function SpiesReady() global native
 string[] Function SpyTargetsFor(int aiMission) global native
 string[] Function SpyAgentRows() global native
 float Function EnemySpyLevel() global native
+string Function SpyAgentNameIn(string asZone) global native  ; our agent working there now, "" none
 int[] Function ZoneLeaderRefs(int aiZone) global native  ; Fallout4.esm Boss references, nearest first
 bool Function LeaderKilled(int aiZone) global native
 ; Relief we send (2026-11-22): kind 0 a convoy under ambush, 1 a settlement of ours, 2 a

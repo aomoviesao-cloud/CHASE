@@ -476,6 +476,15 @@ int ReliefMen = 5
 ; Leaders our agents found: marked for the player; their death weakens their sector.
 Actor[] LeaderRefs
 int[] LeaderZones
+string[] LeaderAgents  ; parallel: the agent who found him and stays there
+string[] Property PLeaderAgents
+    string[] Function Get()
+        return LeaderAgents
+    EndFunction
+    Function Set(string[] v)
+        LeaderAgents = v
+    EndFunction
+EndProperty
 int Property PReliefKind
     int Function Get()
         return ReliefKind
@@ -824,6 +833,7 @@ int Property ROLE_WATCH = 7 AutoReadOnly
 ; leader is, once each time the player comes.
 int Property PLAYER_ALLY_FACTION = 0x00106C30 AutoReadOnly  ; PlayerAllyFaction (Fallout4.esm)
 float Property AGENT_TALK = 450.0 AutoReadOnly
+float Property AGENT_OUT = 1700.0 AutoReadOnly  ; how far out from their place he waits
 bool AgentTold = false
 bool Property PAgentTold
     bool Function Get()

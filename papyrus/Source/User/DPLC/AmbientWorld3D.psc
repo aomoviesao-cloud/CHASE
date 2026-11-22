@@ -705,13 +705,31 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
         if at.Length >= 3 && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) <= ctl.CAMP_SHOW
             ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
             if ctl.PDistantCursor
-                ctl.PDistantCursor.SetPosition(at[0], at[1], at[2])
+                ; Outside their place, out of the way, on the player's side of it (seen
+                ; 2026-11-22: he stood in the middle of Quincy's camp). Set down there
+                ; itself, so his own package keeps him there, not back in their camp.
+                float toward = DPLC:Watch.HeadingOf(ctl.PTickX - at[0], ctl.PTickY - at[1])
+                ctl.PDistantCursor.SetPosition(at[0] + ctl.AGENT_OUT * Math.Sin(toward), at[1] + ctl.AGENT_OUT * Math.Cos(toward), at[2])
                 DPLC:Ground.Settle(ctl.PDistantCursor)
-                Actor[] one = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 200.0, 600.0, None, 3)
+                Actor[] one = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 1, 360.0, 0.0, 80.0, None, 3)
                 if one.Length > 0
                     Actor newAgent = one[0]
                     ctl.PAgentActor = newAgent
                     newAgent.SetValue(Game.GetAggressionAV(), 0.0)
+                    ; His name shows who he is and what he passes for: "Agent Walter
+                    ; Nash (Gunner Private)". A levelled actor's base is his own
+                    ; (a temporary form, FF......), so renaming it names him alone.
+                    string disguise = newAgent.GetDisplayName()
+                    string agentName = DPLC:Agents.AgentNameIn(ctl, zones[i])
+                    ActorBase own = newAgent.GetLeveledActorBase()
+                    int ownId = 0
+                    if own
+                        ownId = own.GetFormID()
+                    endif
+                    if own && agentName != "" && ownId >= -16777216 && ownId < 0
+                        own.SetName("Agent " + agentName + " (" + disguise + ")")
+                    endif
+                    newAgent.StartSneaking()
                     ; No sign on him (it would give him away to them): he stays in their
                     ; faction, and is our ally too, so neither side shoots him; the
                     ; player's crosshair shows him friendly.
@@ -726,7 +744,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     newAgent.StopCombat()
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
-                    Debug.Notification("Our agent is among them near here, in their colours.")
+                    Debug.Notification("Our agent waits near here, out of their sight, in their colours.")
                 endif
             endif
             return

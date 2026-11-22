@@ -189,7 +189,7 @@ enum class EventType : std::uint8_t {
     SiteTaken,            // an empty place was taken: note, faction, flag = by us
     Encirclement,         // a sector cut off, freed, given up or broken out: zone, note, flag = ours
     // 2026-11-22 (save v29)
-    LeaderFound,          // an agent found the leader of `zone` (the game marks him)
+    LeaderFound,          // an agent found the leader of `zone`; note = the agent's name
     OurRelief,            // relief we sent: ours = men, flag = arrived (false: lost on the way or
                           // came back), node / zone / caravan = where to, pos = target, note
 };

@@ -1122,6 +1122,18 @@ std::vector<RE::BSFixedString> SpyAgentRows(std::monostate) {
     return out;
 }
 
+// The name of our agent working in a sector now ("" none).
+RE::BSFixedString SpyAgentNameIn(std::monostate, RE::BSFixedString a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const int zone = rt.Sim().findZone(a_zone.c_str());
+    for (const auto& j : rt.Sim().spyJobs())
+        if (j.zone == zone && zone >= 0)
+            if (const Soldier* s = rt.Sim().soldier(j.agent)) return s->name.c_str();
+    return "";
+}
+
 float EnemySpyLevel(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2464,6 +2476,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SpyTargetsFor);
     BIND(SpyAgentRows);
     BIND(EnemySpyLevel);
+    BIND(SpyAgentNameIn);
     BIND(ZoneLeaderRefs);
     BIND(LeaderKilled);
     BIND(ReliefTargets);

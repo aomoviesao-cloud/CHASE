@@ -554,7 +554,7 @@ void LogisticsSim::stepSpies() {
                         found.pos = zones[static_cast<std::size_t>(job.zone)].center;
                         found.faction = zones[static_cast<std::size_t>(job.zone)].faction;
                     }
-                    found.note = e.note;
+                    found.note = agent->name;  // the agent who stays with him (named in 3D)
                     emit(std::move(found));
                     break;
                 }

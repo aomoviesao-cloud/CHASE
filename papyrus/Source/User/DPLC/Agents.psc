@@ -323,13 +323,15 @@ Function OnLeaderFound(DPLC:Controller ctl, int i) global
         Debug.Notification("Our agent found no leader alive at " + place + ".")
         return
     endif
-    if !ctl.PLeaderRefs
+    if !ctl.PLeaderRefs || !ctl.PLeaderAgents || ctl.PLeaderAgents.Length != ctl.PLeaderRefs.Length
         ctl.PLeaderRefs = new Actor[0]
         ctl.PLeaderZones = new int[0]
+        ctl.PLeaderAgents = new string[0]
     endif
     if ctl.PLeaderRefs.Find(leader) < 0 && ctl.PLeaderRefs.Length < 20
         ctl.PLeaderRefs.Add(leader)
         ctl.PLeaderZones.Add(zone)
+        ctl.PLeaderAgents.Add(DPLC:Plugin.EventNote(i))  ; the agent's name
         ctl.RegisterForRemoteEvent(leader, "OnDeath")
     endif
     ; No marker by itself (2026-11-22): our agent there shows the way, or the Agents tab
@@ -348,6 +350,24 @@ Actor Function LeaderOf(DPLC:Controller ctl, int aiZone) global
         k += 1
     endwhile
     return None
+EndFunction
+
+; The name of our agent in a sector: the one on a mission there, else the one staying with
+; a leader he found.
+string Function AgentNameIn(DPLC:Controller ctl, string asZone) global
+    string name = DPLC:Plugin.SpyAgentNameIn(asZone)
+    if name != ""
+        return name
+    endif
+    int zone = DPLC:Plugin.FindZone(asZone)
+    int k = 0
+    while ctl.PLeaderZones && ctl.PLeaderAgents && k < ctl.PLeaderZones.Length && k < ctl.PLeaderAgents.Length
+        if ctl.PLeaderZones[k] == zone && ctl.PLeaderAgents[k] != ""
+            return ctl.PLeaderAgents[k]
+        endif
+        k += 1
+    endwhile
+    return ""
 EndFunction
 
 string Function CompassWord(float afHeading) global
@@ -440,6 +460,9 @@ Function LeaderDied(DPLC:Controller ctl, Actor akDead) global
     int zone = ctl.PLeaderZones[at]
     ctl.PLeaderRefs.Remove(at)
     ctl.PLeaderZones.Remove(at)
+    if ctl.PLeaderAgents && at < ctl.PLeaderAgents.Length
+        ctl.PLeaderAgents.Remove(at)
+    endif
     ctl.UnregisterForRemoteEvent(akDead, "OnDeath")
     if DPLC:Plugin.LeaderKilled(zone)
         Debug.Notification("Their leader at " + DPLC:Plugin.ZoneName(zone) + " is dead. They are shaken.")
