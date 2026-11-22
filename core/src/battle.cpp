@@ -16,7 +16,7 @@ const PlanSpec kPlans[] = {
     /* HitAndRun      */ {0.80, 0.50, 1.0, 1.25, 0.80, 3},
     /* FeignedRetreat */ {1.60, 0.80, 2.0, 1.20, 0.80, 6},
     /* NightRaid      */ {1.30, 0.80, 1.3, 1.15, 0.90, 6},
-    /* Barrage        */ {1.00, 0.90, 2.0, 1.00, 1.00, 12},
+    /* Barrage        */ {1.00, 0.90, 1.4, 1.00, 1.00, 12},  // 2026-11-22: was 2.0 (they always routed)
     /* Siege          */ {0.50, 0.30, 0.8, 0.90, 1.20, 48},
 };
 static_assert(sizeof(kPlans) / sizeof(kPlans[0]) == kBattlePlanCount);
@@ -95,6 +95,83 @@ double enemyPlanEdge(EnemyPlan p, BattlePlan ours, bool known) {
     return known ? edge * 0.85 : edge;
 }
 
+const char* defensePlanName(DefensePlan p) {
+    static const char* names[] = {"to stand and fight", "to hold, dug in", "an ambush", "to fall back to an inner line",
+                                  "to come out at us", "to scatter"};
+    const auto i = static_cast<std::size_t>(p);
+    return i < static_cast<std::size_t>(DefensePlan::Count) ? names[i] : "?";
+}
+
+double defensePlanEdge(DefensePlan p, BattlePlan ours, int round) {
+    switch (p) {
+        case DefensePlan::Hold:  // dug in: shells and hunger find fixed positions
+            return ours == BattlePlan::Barrage || ours == BattlePlan::Siege ? 0.9 : 1.2;
+        case DefensePlan::Ambush:  // waiting for us: the first hour hurts, a wide move less
+            if (round > 1) return 1.0;
+            return ours == BattlePlan::Flank || ours == BattlePlan::Encircle ? 1.15 : 1.5;
+        case DefensePlan::FallBack:  // ground given, then an inner line (a ring leaves no way back)
+            if (ours == BattlePlan::Encircle) return 0.9;
+            return round <= 2 ? 0.8 : 1.25;
+        case DefensePlan::Sally:  // they come out: good against men digging in, bad into a trap
+            if (ours == BattlePlan::Ambush || ours == BattlePlan::FeignedRetreat) return 0.85;
+            return ours == BattlePlan::Siege || ours == BattlePlan::Barrage ? 1.25 : 1.1;
+        case DefensePlan::Scatter: return 0.85;
+        default: return 1.0;
+    }
+}
+
+double defenseRoutMult(DefensePlan p) {
+    switch (p) {
+        case DefensePlan::Hold: return 0.5;     // they hold on long after others would run
+        case DefensePlan::Scatter: return 1.5;  // a rabble runs early
+        case DefensePlan::Sally: return 0.8;
+        default: return 1.0;
+    }
+}
+
+const char* defensePlanLine(DefensePlan p) {
+    switch (p) {
+        case DefensePlan::Hold: return "They hold their positions, dug in.";
+        case DefensePlan::Ambush: return "They were waiting for us.";
+        case DefensePlan::FallBack: return "They give ground, back to an inner line.";
+        case DefensePlan::Sally: return "They come out to meet us.";
+        case DefensePlan::Scatter: return "They scatter under our fire.";
+        default: return "";
+    }
+}
+
+double ourDefenseEdge(DefensePlan p, EnemyPlan theirs, int round, bool known) {
+    if (p == DefensePlan::Ambush && !known) return 1.0;  // nobody to wait for: we just stand
+    // their attack read as one of ours, so one table serves both sides
+    BattlePlan as = BattlePlan::Frontal;
+    switch (theirs) {
+        case EnemyPlan::Flank: as = BattlePlan::Flank; break;
+        case EnemyPlan::Swarm: as = BattlePlan::Encircle; break;
+        case EnemyPlan::Siege: as = BattlePlan::Siege; break;
+        case EnemyPlan::Infiltrate: as = BattlePlan::NightRaid; break;
+        default: break;
+    }
+    return defensePlanEdge(p, as, round);
+}
+
+const char* ourDefenseLine(DefensePlan p) {
+    switch (p) {
+        case DefensePlan::Hold: return "We hold our positions, dug in.";
+        case DefensePlan::Ambush: return "We were waiting for them.";
+        case DefensePlan::FallBack: return "We give ground, back to an inner line.";
+        case DefensePlan::Sally: return "We go out to meet them.";
+        case DefensePlan::Scatter: return "Our men scatter and fight on alone.";
+        default: return "";
+    }
+}
+
+const char* ourDefenseName(DefensePlan p) {
+    static const char* names[] = {"Stand and fight", "Hold, dug in", "Ambush (needs warning)", "Fall back to an inner line",
+                                  "Sally out", "Scatter"};
+    const auto i = static_cast<std::size_t>(p);
+    return i < static_cast<std::size_t>(DefensePlan::Count) ? names[i] : "?";
+}
+
 const char* compassWord(double heading) {
     static const char* words[] = {"north", "north-east", "east", "south-east",
                                   "south", "south-west", "west", "north-west"};
@@ -147,6 +224,10 @@ std::string battleNote(const Battle& before, const Battle& after, double ourSide
         return "We turn on them as they chase.";
     if (after.plan == BattlePlan::Flank && !defending && after.round == 2 && before.plan == BattlePlan::Flank)
         return after.backfire ? "The flank group joins the line, battered." : "The flank group hits them" + side + ".";
+    if (!defending && after.round == 2 && after.enemyPlan != 0)  // how they defend shows
+        return defensePlanLine(static_cast<DefensePlan>(std::min<std::uint8_t>(after.enemyPlan, 5)));
+    if (defending && after.round == 2 && after.ourDefense != 0)  // how we defend
+        return ourDefenseLine(static_cast<DefensePlan>(std::min<std::uint8_t>(after.ourDefense, 5)));
     if (after.plan == BattlePlan::Siege) {
         if (after.enemyMorale < 30.0 && before.enemyMorale >= 30.0)
             return "Hunger breaks them; they are wavering.";
@@ -168,6 +249,7 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
     if (b.outcome != BattleOutcome::Ongoing) return b.outcome;
     const PlanSpec& spec = planSpec(b.plan);
     ++b.round;
+    ++b.hours;
 
     // Ordered retreat: in order if morale holds (or only synths), else a rout.
     if (b.retreatOrdered) {
@@ -197,7 +279,12 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
         b.enemy = std::max(0.0, b.enemy * (1.0 - bal.siegeAttritionPerRound));
         b.enemyMorale = std::max(0.0, b.enemyMorale - bal.siegeMoraleDrain);
     }
-    const double factor = b.planFactor * b.supply * split;
+    // How we defend, against their plan (defenses only).
+    const auto ourDef = static_cast<DefensePlan>(std::min<std::uint8_t>(b.ourDefense, 5));
+    const double defEdge = defending ? ourDefenseEdge(ourDef, static_cast<EnemyPlan>(std::min<std::uint8_t>(b.enemyPlan, 4)),
+                                                      b.round, b.enemyKnown)
+                                     : 1.0;
+    const double factor = b.planFactor * b.supply * split * defEdge;
     const double ours = (b.minutemen * spec.minutemen * moraleMult(b.morale) +
                          b.synths * spec.synths) * bal.troopPower * spec.attack * factor +
                         b.fixedDefense +
@@ -205,9 +292,13 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
     const auto enemyPlan = static_cast<EnemyPlan>(std::min<std::uint8_t>(b.enemyPlan, 4));
     // one of theirs against one of ours: hits that much harder and takes that much more killing
     const double unit = std::max(0.1, bal.doctrine(b.faction).unitPower);
+    const auto defense = static_cast<DefensePlan>(std::min<std::uint8_t>(b.enemyPlan, 5));
     const double theirs = b.enemy * unit * bal.troopPower * moraleMult(b.enemyMorale) *
-                          (defending ? enemyPlanEdge(enemyPlan, b.plan, b.enemyKnown) : 1.0);
+                          (defending ? enemyPlanEdge(enemyPlan, b.plan, b.enemyKnown)
+                                     : defensePlanEdge(defense, b.plan, b.round));
     if (defending && enemyPlan == EnemyPlan::Siege && b.hasPeople()) b.morale -= 3.0;  // hunger, nerves
+    if (!defending && defense == DefensePlan::Sally && b.hasPeople()) b.morale -= 2.0;  // they come at us
+    if (defending && ourDef == DefensePlan::Sally) b.enemyMorale -= 2.0;               // we go out at them
 
     const double enemyLoss = std::min(b.enemy, ours * bal.battleLethality / unit);
     const double ourLoss = std::min(b.ours(), theirs * bal.battleLethality * spec.losses);
@@ -233,10 +324,10 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
         b.outcome = BattleOutcome::Lost;  // walls alone do not hold
     } else if (b.enemy < 0.5) {
         b.outcome = BattleOutcome::Won;
-    } else if (!b.enemyNoRout && !encircled && b.enemyMorale < bal.routMorale) {
+    } else if (!b.enemyNoRout && !encircled && b.enemyMorale < bal.routMorale * (defending ? 1.0 : defenseRoutMult(defense))) {
         b.enemyRouted = true;
         b.outcome = BattleOutcome::Won;
-    } else if (b.hasPeople() && b.synths <= 0.0 && b.morale < bal.routMorale) {
+    } else if (b.hasPeople() && b.synths <= 0.0 && b.morale < bal.routMorale * (defending ? defenseRoutMult(ourDef) : 1.0)) {
         b.outcome = BattleOutcome::Routed;  // synths alongside keep the line
         b.minutemen *= 1.0 - bal.battleRoutLoss;
     } else if (b.round >= spec.maxRounds) {

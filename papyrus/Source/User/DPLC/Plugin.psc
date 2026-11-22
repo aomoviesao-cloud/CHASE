@@ -163,6 +163,11 @@ bool Function AgentFell(string asName) global native  ; our agent killed in a fi
 int Function ToggleSpyHidden(int aiRow) global native  ; 1 now hidden, 0 now strikes, -1 not in an enemy sector
 string Function SpyJobName(int aiRow) global native  ; "Sgt. Rosa Whitfield" for that row of SpyAgentRows
 int Function SpyJobRowIn(string asZone) global native  ; the row of our agent in that sector, -1 none
+; Defense plans (2026-11-22): [they attacked us 1/0, our plan, their plan, their 3D break share, ours]
+float[] Function BattleDefense(int aiBattle) global native
+bool Function SetOurDefense(int aiBattle, int aiPlan) global native  ; 0 stand, 1 hold, 2 ambush, 3 fall back, 4 sally, 5 scatter
+string Function OurDefenseName(int aiPlan) global native
+string[] Function BarrageFrom(int aiBattle) global native  ; [the battery's name, "1" if spotted]
 float Function SpyTravelHours(string asZone) global native  ; on foot from the Castle
 bool Function SpyHiddenIn(string asZone) global native  ; our agent there stays hidden when we attack
 bool Function RecallAgent(int aiZone) global native  ; no leader alive for him to stay with: he comes home

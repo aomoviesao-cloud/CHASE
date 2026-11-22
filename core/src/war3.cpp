@@ -52,7 +52,11 @@ double LogisticsSim::reliefAway(int zone) const {
 void LogisticsSim::stepRelief(double dt) {
     auto& zones = threat_.zones();
     for (auto& b : battles_) {
-        if (b.outcome != BattleOutcome::Ongoing || !reliefKind(b.kind) || b.round < balance_.reliefAfterRounds) continue;
+        // By the hours it has gone on, 3D hours too (seen 2026-11-22: a fight the player
+        // was in never got relief, its rounds wait meanwhile); dug in, they call at once.
+        const bool attacked = b.kind == BattleKind::Assault || b.kind == BattleKind::Raid || b.kind == BattleKind::PostAssault;
+        const int after = attacked && b.enemyPlan == static_cast<std::uint8_t>(DefensePlan::Hold) ? 1 : balance_.reliefAfterRounds;
+        if (b.outcome != BattleOutcome::Ongoing || !reliefKind(b.kind) || std::max(b.round, b.hours) < after) continue;
         const Doctrine& d = balance_.doctrine(b.faction);
         if (d.relief <= 0.0) continue;
         int sent = 0;
@@ -67,7 +71,7 @@ void LogisticsSim::stepRelief(double dt) {
             if (zi == b.zone || z.playerHeld || z.skipped || z.activity <= 0.0 || !sameId(z.faction, b.faction)) continue;
             if (zoneInBattle(zi) || reliefAway(zi) >= 0.5 || cutOff(zi)) continue;
             const double dist = distance(z.center, b.pos);
-            if (dist > balance_.reliefRange) continue;
+            if (dist > balance_.reliefRange * std::max(0.1, d.reliefRangeMult)) continue;  // radio, vertibirds, the relay
             if (from < 0 || dist < fromDist) {
                 from = zi;
                 fromDist = dist;

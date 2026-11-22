@@ -208,7 +208,12 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     endif
     ; Morale on both sides. Encircled, they cannot run (unless they saw it coming).
     bool trapped = plan == ctl.PLAN_ENCIRCLE && !ctl.PBattle3DReady
-    bool enemyBreaks = DPLC:MoraleAndCrowd.FactionBreaks(ctl, side3D) && enemy3D.Length > 0 && ((side3D == "gunners" && es.Length >= 4 && es[3] > 0.5) || enemyDead * 2 >= enemy3D.Length)
+    ; they break when this share of them is down (their defense plan: dug in 0.75, a rabble 0.3)
+    float theirBreak = ctl.PBattle3DTheirBreak
+    if theirBreak <= 0.0
+        theirBreak = 0.5
+    endif
+    bool enemyBreaks = DPLC:MoraleAndCrowd.FactionBreaks(ctl, side3D) && enemy3D.Length > 0 && ((side3D == "gunners" && es.Length >= 4 && es[3] > 0.5 && theirBreak < 0.7) || enemyDead >= enemy3D.Length * theirBreak)
     if !ctl.PEnemy3DBroken && !trapped && enemyBreaks
         ctl.PEnemy3DBroken = true
         DPLC:MoraleAndCrowd.TakeCaptives(ctl, false, false)  ; those close by give up, the rest run
@@ -221,7 +226,11 @@ Function CheckBattle3D(DPLC:Controller ctl) global
         endif
     endif
     bool ourBroken = ctl.POur3DBroken
-    if !ourBroken && our3D.Length > 0 && ourDead * 2 >= our3D.Length && now3D[5] < ctl.ESCORT_BREAK_MORALE
+    float ourBreak = ctl.PBattle3DOurBreak  ; how we defend: dug in we hold on longer
+    if ourBreak <= 0.0
+        ourBreak = 0.5
+    endif
+    if !ourBroken && our3D.Length > 0 && ourDead >= our3D.Length * ourBreak && now3D[5] < ctl.ESCORT_BREAK_MORALE
         ctl.POur3DBroken = true
         ourBroken = true
         DPLC:MoraleAndCrowd.BreakGroup(ctl, our3D, ctl.FLEE_OURS3D, marker, ctl.PBattle3DOurSide)
@@ -591,6 +600,40 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
         ctl.PReserve3D = SpawnOurs(ctl, held, fromPlayer, 20.0, 2800.0, 3300.0)
     endif
 
+    ; How each side defends (2026-11-22): the share of its men down before it breaks; their
+    ; ambush when we attack: a third of them were waiting at our flank; their sally: they
+    ; come at us whatever our plan.
+    float[] def = DPLC:Plugin.BattleDefense(aiBattle)
+    ctl.PBattle3DTheirBreak = 0.5
+    ctl.PBattle3DOurBreak = 0.5
+    bool theyAmbush = false
+    bool theySally = false
+    if def.Length >= 5
+        ctl.PBattle3DTheirBreak = def[3]
+        ctl.PBattle3DOurBreak = def[4]
+        theyAmbush = def[0] < 0.5 && (def[2] as int) == 2
+        theySally = def[0] < 0.5 && (def[2] as int) == 4
+    endif
+    if theyAmbush && ctl.PEnemy3D.Length >= 3
+        float side = fromPlayer + 90.0
+        if Utility.RandomInt(0, 1) == 1
+            side = fromPlayer - 90.0
+        endif
+        int a = 0
+        int waiting = ctl.PEnemy3D.Length / 3
+        while a < waiting
+            Actor lying = ctl.PEnemy3D[a]
+            if lying && !lying.IsDead()
+                float dist = Utility.RandomFloat(900.0, 1400.0)
+                float spread = side + Utility.RandomFloat(-20.0, 20.0)
+                lying.MoveTo(akPlayer, dist * Math.Sin(spread), dist * Math.Cos(spread), 0.0)
+                DPLC:Ground.Settle(lying)
+            endif
+            a += 1
+        endwhile
+        Debug.Notification("Battle #" + aiBattle + ": they were waiting for us! Fire from the " + CompassWord(ctl, side) + ".")
+    endif
+
     ; Who opens fire.
     bool enemyAware = true
     bool oursAttack = true
@@ -606,10 +649,14 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
         ; The guns first (the sim only keeps Barrage when guns are in range): our men
         ; wait while the shells fall, then go in (RunPlan3D).
         oursAttack = false
+        ctl.PBarrageSet = false  ; the smoke round marks the target on the first tick
         ctl.PBattle3DShells = 2 + (info[3] as int)
         if ctl.PBattle3DShells > 6
             ctl.PBattle3DShells = 6
         endif
+    endif
+    if theyAmbush || theySally
+        enemyAware = true  ; they open the fight
     endif
     if oursAttack
         StartFighting(ctl, ctl.POur3D, ctl.PEnemy3D)
@@ -802,32 +849,69 @@ bool Function RunPlan3D(DPLC:Controller ctl, Actor akPlayer) global
         return false  ; seen 2026-11-12: a feint fell back after the ghouls were all dead
     endif
     if ctl.PBattle3DPlan == ctl.PLAN_BARRAGE && ctl.PBattle3DPhase == 0
-        ; A smoke round marks the target, then one shell a tick on their positions
-        ; (real explosions: keep clear), then the assault.
+        ; As the game's own artillery smoke grenade (2026-11-22: shells used to land on each
+        ; of them, too strong): a smoke round marks the middle of their group, the guns at
+        ; our battery fire, and after the flight the shells fall scattered round the smoke
+        ; (wider with no spotter near: a post of ours or Railroad intel), one a tick. Real
+        ; explosions: our men wait clear until the guns stop, then go in.
         if ctl.PBattle3DShells > 0
-            Actor aim = None
-            int k = Utility.RandomInt(0, ctl.PEnemy3D.Length - 1)
-            int tries = 0
-            while !aim && tries < ctl.PEnemy3D.Length
-                if ctl.PEnemy3D[k] && !ctl.PEnemy3D[k].IsDead()
-                    aim = ctl.PEnemy3D[k]
+            if !ctl.PBarrageSet
+                float sx = 0.0
+                float sy = 0.0
+                float sz = 0.0
+                int alive = 0
+                int k = 0
+                while k < ctl.PEnemy3D.Length
+                    Actor e = ctl.PEnemy3D[k]
+                    if e && !e.IsDead()
+                        sx += e.GetPositionX()
+                        sy += e.GetPositionY()
+                        sz += e.GetPositionZ()
+                        alive += 1
+                    endif
+                    k += 1
+                endwhile
+                if alive > 0
+                    ctl.PBarrageX = sx / alive
+                    ctl.PBarrageY = sy / alive
+                    ctl.PBarrageZ = sz / alive
+                    ctl.PBarrageSet = true
+                    ctl.PBarrageLandAt = since + 5.0  ; the shells' flight
+                    string[] from = DPLC:Plugin.BarrageFrom(ctl.PBattle3DId)
+                    ctl.PBarrageSpread = 1100.0
+                    string battery = "the Castle"
+                    if from.Length >= 2
+                        battery = from[0]
+                        if from[1] == "1"
+                            ctl.PBarrageSpread = 600.0
+                        endif
+                    endif
+                    ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
+                    if ctl.PDistantCursor && ctl.RedFlareExplosion
+                        ctl.PDistantCursor.SetPosition(ctl.PBarrageX, ctl.PBarrageY, ctl.PBarrageZ)
+                        DPLC:Ground.Settle(ctl.PDistantCursor)
+                        ctl.PDistantCursor.PlaceAtMe(ctl.RedFlareExplosion)  ; the smoke round on the target
+                    endif
+                    string aimed = "spotted"
+                    if ctl.PBarrageSpread > 700.0
+                        aimed = "no spotter: they fall wide"
+                    endif
+                    Debug.Notification("Smoke on the target. The guns at " + battery + " fire (" + aimed + "). Keep clear!")
                 endif
-                k = (k + 1) % ctl.PEnemy3D.Length
-                tries += 1
-            endwhile
-            Form shell = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
-            if aim && shell
-                if since < 6.0
-                    Debug.Notification("Incoming! The guns open up.")
-                endif
+            elseif since >= ctl.PBarrageLandAt
+                Form shell = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
                 ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
-                if ctl.PDistantCursor
-                    ctl.PDistantCursor.SetPosition(aim.GetPositionX() + Utility.RandomFloat(-250.0, 250.0), aim.GetPositionY() + Utility.RandomFloat(-250.0, 250.0), aim.GetPositionZ())
+                if shell && ctl.PDistantCursor
+                    float r = ctl.PBarrageSpread * Math.Sqrt(Utility.RandomFloat(0.0, 1.0))
+                    float a = Utility.RandomFloat(0.0, 360.0)
+                    ctl.PDistantCursor.SetPosition(ctl.PBarrageX + r * Math.Sin(a), ctl.PBarrageY + r * Math.Cos(a), ctl.PBarrageZ)
+                    DPLC:Ground.Settle(ctl.PDistantCursor)
                     ctl.PDistantCursor.PlaceAtMe(shell)
                 endif
+                ctl.PBattle3DShells -= 1
             endif
-            ctl.PBattle3DShells -= 1
         else
+            ctl.PBarrageSet = false
             ctl.PBattle3DPhase = 1
             StartFighting(ctl, ctl.POur3D, ctl.PEnemy3D)
             StartFighting(ctl, ctl.PEnemy3D, ctl.POur3D)

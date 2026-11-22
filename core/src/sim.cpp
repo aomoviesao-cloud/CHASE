@@ -320,6 +320,26 @@ LogisticsSim::GunStatus LogisticsSim::gunStatus() const {
     return GunStatus::NoShells;
 }
 
+std::string LogisticsSim::firingBattery(Vec2 target) const {
+    if (!artillery_) return std::string();
+    std::string best;
+    double bestD = 0.0;
+    auto consider = [&](const std::string& id, bool ready) {
+        const NodeIndex n = graph_.find(id);
+        if (!ready || n == kInvalidNode || isOccupied(n)) return;
+        const double d = distance(graph_.node(n).pos, target);
+        if (d < balance_.artilleryMinRange || d > balance_.artilleryRange) return;
+        if (best.empty() || d < bestD) {
+            best = id;
+            bestD = d;
+        }
+    };
+    consider(balance_.artilleryNode, (artilleryShells_ >= 1 || arsenalShells_ >= 1.0) && now_ >= artilleryReadyAt_);
+    for (const auto& bat : batteries_)
+        if (bat.built && !sameId(bat.node, balance_.artilleryNode)) consider(bat.node, bat.shells >= 1.0 && now_ >= bat.nextReadyAt);
+    return best;
+}
+
 LogisticsSim::GunStatus LogisticsSim::gunStatus(Vec2 target) const {
     if (gunStatus() == GunStatus::None) return GunStatus::None;
     bool anyCovering = false;
@@ -3940,6 +3960,7 @@ void LogisticsSim::stepBattles() {
             // the 3D fight decides meanwhile (in the yard, or the player inside the place)
             if ((rebels && rebels->playerDefending) || b.in3D || (b.fightingInside() && b.playerInsideUntil > now_)) {
                 b.nextRound = now_ + 1.0;
+                ++b.hours;  // the fight goes on in 3D: their relief still comes (war3.cpp)
                 break;
             }
             if (waitingForDark(b)) {  // the men lie low until dark
@@ -4458,6 +4479,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV31(w);
     saveV32(w);
     saveV33(w);
+    saveV34(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4901,6 +4923,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 31 && !loadV31(r)) return fail();
     if (version >= 32 && !loadV32(r)) return fail();
     if (version >= 33 && !loadV33(r)) return fail();
+    if (version >= 34 && !loadV34(r)) return fail();
     refreshAway();  // war7.cpp: places whose leader is at another of his places
     if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp

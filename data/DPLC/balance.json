@@ -181,7 +181,7 @@
   "artilleryNode": "castle",
   "artilleryRange": 50000.0,
   "artilleryMinRange": 2000.0,
-  "artilleryPower": 35.0,
+  "artilleryPower": 20.0,
   "artilleryReloadHours": 12,
   "artilleryNoSpotter": 0.5,
   "arsenalHoursPerShell": 4.0,

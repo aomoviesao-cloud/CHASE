@@ -864,6 +864,79 @@ Actor[] AgentBodies
 string[] AgentBodyNames
 float AgentSpawnAfter = 0.0  ; real time: no matching body found, try again then
 float InsideCallAt = 0.0     ; real time: the next "they hold out inside: go in" reminder
+; The barrage in 3D (2026-11-22): where the smoke round marked, when the shells land, how wide.
+bool BarrageSet = false
+float BarrageX = 0.0
+float BarrageY = 0.0
+float BarrageZ = 0.0
+float BarrageLandAt = 0.0
+float BarrageSpread = 1100.0
+bool Property PBarrageSet
+    bool Function Get()
+        return BarrageSet
+    EndFunction
+    Function Set(bool v)
+        BarrageSet = v
+    EndFunction
+EndProperty
+float Property PBarrageX
+    float Function Get()
+        return BarrageX
+    EndFunction
+    Function Set(float v)
+        BarrageX = v
+    EndFunction
+EndProperty
+float Property PBarrageY
+    float Function Get()
+        return BarrageY
+    EndFunction
+    Function Set(float v)
+        BarrageY = v
+    EndFunction
+EndProperty
+float Property PBarrageZ
+    float Function Get()
+        return BarrageZ
+    EndFunction
+    Function Set(float v)
+        BarrageZ = v
+    EndFunction
+EndProperty
+float Property PBarrageLandAt
+    float Function Get()
+        return BarrageLandAt
+    EndFunction
+    Function Set(float v)
+        BarrageLandAt = v
+    EndFunction
+EndProperty
+float Property PBarrageSpread
+    float Function Get()
+        return BarrageSpread
+    EndFunction
+    Function Set(float v)
+        BarrageSpread = v
+    EndFunction
+EndProperty
+float Battle3DTheirBreak = 0.5  ; the share of each side down before it breaks in 3D (its defense plan)
+float Battle3DOurBreak = 0.5
+float Property PBattle3DTheirBreak
+    float Function Get()
+        return Battle3DTheirBreak
+    EndFunction
+    Function Set(float v)
+        Battle3DTheirBreak = v
+    EndFunction
+EndProperty
+float Property PBattle3DOurBreak
+    float Function Get()
+        return Battle3DOurBreak
+    EndFunction
+    Function Set(float v)
+        Battle3DOurBreak = v
+    EndFunction
+EndProperty
 Location ScanLocation        ; where the player was at the last background marker scan
 float Property PInsideCallAt
     float Function Get()

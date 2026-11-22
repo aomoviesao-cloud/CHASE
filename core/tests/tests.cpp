@@ -1332,6 +1332,8 @@ TEST(busy_roads_get_ambushed_more) {
 TEST(battles_survive_save_load) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();
+    for (auto& d : b.doctrines)
+        if (d.faction == "gunners") d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};  // they just stand: the battle lasts
     LogisticsSim a(g, b, 21);
     a.threat().zones().push_back(gunnerZone("gz", {40000, 0}));
     a.returnTroops(40.0);
@@ -1352,7 +1354,9 @@ TEST(battles_survive_save_load) {
     const Battle* x = a.battle(*id);
     const Battle* y = restored.battle(*id);
     CHECK(x && y);
+    if (!x || !y) return;
     CHECK(y->round == x->round && y->plan == x->plan && y->pendingPlan == x->pendingPlan);
+    CHECK(y->hours == x->hours && y->enemyPlan == x->enemyPlan);
     CHECK_NEAR(y->minutemen, x->minutemen, 1e-12);
     CHECK_NEAR(restored.planFamiliarity("gunners", BattlePlan::Siege), a.planFamiliarity("gunners", BattlePlan::Siege), 1e-12);
     a.advance(5.0);
@@ -1381,6 +1385,8 @@ TEST(fallen_settlement_is_occupied_and_cut_off) {
     RoadGraph g = makeGraph();
     Balance b = noAmbushBalance();
     b.manpowerPerSettlementDay = 1.0;
+    for (auto& d : b.doctrines)
+        if (d.faction == "gunners") d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};  // they just stand (doctrine: its own test)
     LogisticsSim sim(g, b, 4);
     sim.threat().zones().push_back(gunnerZone("gz", {60000, 0}));  // next to the depot
     sim.threat().rebuild();
@@ -1794,6 +1800,10 @@ TEST(artillery_needs_shells_reload_and_a_spotter) {
     CHECK(!sim.spotted(near));
     CHECK(gunsLine(sim, &near).find("No spotter") != std::string::npos);
     CHECK(sim.effectiveOrderPlan(K::Assault, "bridge_raiders", BattlePlan::Barrage) == BattlePlan::Barrage);
+    // The battery that fires (2026-11-22: the 3D shells come from it, round the smoke)
+    CHECK(sim.firingBattery(near) == "sanctuary");
+    CHECK(sim.firingBattery({200000, 0}).empty());
+    CHECK(b.artilleryPower <= 20.0);  // 2026-11-22: a barrage no longer wins alone
 
     // It fires: one shell used, the guns reload, the game is told.
     sim.drainEvents();
@@ -5158,6 +5168,98 @@ TEST(armies_hold_ground_on_the_war_map) {
     CHECK(seen1 && seen2);
     const Vec2 target = war.threat().zones()[0].center;
     CHECK(distance(later, target) < distance(first, target));
+}
+
+// Doctrine on defense (2026-11-22): when we attack, they defend by their doctrine (Gunners
+// dig in, wait for us, give ground; a rabble scatters; mutants come out); dug in they hold
+// on longer and are harder; an ambush only if they knew we were coming. When they attack
+// us, our commander picks how we defend and we can change it. Relief comes by the hours
+// a battle has gone on, 3D hours too, from as far as their doctrine reaches.
+TEST(doctrine_on_defense_both_sides) {
+    using DP = DefensePlan;
+    // the tables
+    CHECK(defensePlanEdge(DP::Hold, BattlePlan::Frontal, 1) > 1.0);
+    CHECK(defensePlanEdge(DP::Hold, BattlePlan::Siege, 1) < 1.0);
+    CHECK(defensePlanEdge(DP::Ambush, BattlePlan::Frontal, 1) > defensePlanEdge(DP::Ambush, BattlePlan::Frontal, 2));
+    CHECK(defensePlanEdge(DP::FallBack, BattlePlan::Frontal, 1) < 1.0 && defensePlanEdge(DP::FallBack, BattlePlan::Frontal, 3) > 1.0);
+    CHECK(defenseRoutMult(DP::Hold) < 1.0 && defenseRoutMult(DP::Scatter) > 1.0);
+    CHECK(ourDefenseEdge(DP::Ambush, EnemyPlan::Assault, 1, false) == 1.0);  // no warning: nobody to wait for
+    CHECK(ourDefenseEdge(DP::Ambush, EnemyPlan::Assault, 1, true) > 1.0);
+
+    // what each side picks
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    int seen[6] = {0, 0, 0, 0, 0, 0};
+    bool ambushWithoutWord = false;
+    for (std::uint64_t seed = 1; seed <= 60; ++seed) {
+        LogisticsSim s(g, b, seed);
+        s.threat().zones().push_back(gunnerZone("gz", {40000, 0}));
+        s.returnTroops(40.0);
+        const auto id = s.orderAssault(0, 25, 0, BattlePlan::Frontal);
+        if (!id || !s.battle(*id)) continue;
+        const Battle* bt = s.battle(*id);
+        ++seen[std::min<int>(bt->enemyPlan, 5)];
+        // an ambush only when their spies told them we were coming
+        if (bt->enemyPlan == static_cast<std::uint8_t>(DP::Ambush) && bt->note.find("knew we were coming") == std::string::npos)
+            ambushWithoutWord = true;
+    }
+    CHECK(seen[static_cast<int>(DP::Hold)] > 0 && seen[static_cast<int>(DP::FallBack)] > 0);
+    CHECK(!ambushWithoutWord);
+    CHECK(seen[static_cast<int>(DP::Scatter)] == 0);  // mercenaries do not scatter
+
+    // our defense: a garrison commander warned of the attack lays an ambush; we can change it
+    LogisticsSim war(g, b, 7);
+    war.threat().zones().push_back(raiderZone());
+    war.threat().rebuild();
+    war.returnTroops(40.0);
+    CHECK(war.lairCleared("lair"));
+    war.assignGarrison(0, 20.0);
+    CHECK(war.addCheckpoint("bridge", 1.0, 2.0).has_value());  // a post sees them: we know
+    const auto cmd = war.enlist(Rank::Sergeant);
+    CHECK(war.appoint(cmd, Duty::Garrison, "bridge_raiders").empty());
+    CHECK(war.lairRespawned("lair"));
+    std::uint32_t defense = 0;
+    for (int h = 0; h < 24 && defense == 0; ++h) {
+        war.advance(1.0);
+        for (const auto& bt : war.battles())
+            if (bt.kind == BattleKind::ZoneDefense && bt.outcome == BattleOutcome::Ongoing) defense = bt.id;
+    }
+    CHECK(defense > 0);
+    if (defense > 0 && war.battle(defense)) {
+        const Battle* bt = war.battle(defense);
+        if (bt->enemyKnown) CHECK(bt->ourDefense == static_cast<std::uint8_t>(DP::Ambush));
+        CHECK(war.setOurDefense(defense, static_cast<int>(DP::Hold)));
+        CHECK(war.battle(defense)->ourDefense == static_cast<std::uint8_t>(DP::Hold));
+        CHECK(!war.setOurDefense(defense, 9));
+    }
+
+    // relief by hours, 3D too; Gunners reach further (radio)
+    CHECK(b.doctrine("gunners").reliefRangeMult > 1.0 && b.doctrine("raiders").reliefRangeMult == 1.0);
+    Balance rb = quietBalance();
+    rb.reliefSpeed = 1e9;
+    for (auto& d : rb.doctrines)
+        if (d.faction == "gunners") {
+            d.relief = 1000.0;  // they always send it when they can
+            d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        }
+    LogisticsSim far(g, rb, 8);
+    far.threat().zones().push_back(gunnerZone("g1", {40000, 0}));
+    far.threat().zones().push_back(gunnerZone("g2", {40000, 55000}));  // 55000 away: past 40000, inside 60000
+    far.threat().rebuild();
+    far.returnTroops(60.0);
+    const auto aid = far.orderAssault(0, 40, 0, BattlePlan::Siege);
+    CHECK(aid.has_value());
+    if (aid && far.battle(*aid)) {
+        const double startEnemy = far.battle(*aid)->startEnemy;
+        CHECK(far.takeBattle3D(*aid));            // the player fights it in 3D meanwhile
+        far.advance(rb.reliefAfterRounds + 1.5);
+        const Battle* bt = far.battle(*aid);
+        CHECK(bt != nullptr);
+        if (bt) {
+            CHECK(bt->round == 0 && bt->hours >= rb.reliefAfterRounds);  // no rounds in 3D, the hours go on
+            CHECK(bt->startEnemy > startEnemy + 0.5 || far.reliefOnWay(*aid) > 0.0);  // relief came from 55000 away
+        }
+    }
 }
 
 // Map rules from the 2026-11-22 play test: a friendly people's home in a sector we take

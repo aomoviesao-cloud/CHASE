@@ -99,6 +99,11 @@ struct Doctrine {
     bool noRout = false;
     bool noSurrender = false;
     bool noPrisoners = false;
+    // How it defends when we attack (DefensePlan weights: Stand, Hold, Ambush, FallBack,
+    // Sally, Scatter; Ambush only when it knew we were coming), and how far it sends relief
+    // (x Balance::reliefRange: a radio net, vertibirds, the relay).
+    std::array<double, 6> defense{1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    double reliefRangeMult = 1.0;
 };
 
 // What a checkpoint costs and gives, by the danger of its site.
@@ -533,7 +538,7 @@ struct Balance {
     std::string artilleryNode = "castle";  // Minutemen artillery after Old Guns
     double artilleryRange = 50000.0;
     double artilleryMinRange = 2000.0;
-    double artilleryPower = 35.0;
+    double artilleryPower = 20.0;  // 2026-11-22: was 35 (a barrage won almost alone)
     // Each shot uses a shell (Castle arsenal or per-settlement battery) and the guns reload
     // for artilleryReloadHours; without a spotter a barrage does artilleryNoSpotter of its power.
     double artilleryReloadHours = 12.0;
@@ -710,10 +715,25 @@ struct Balance {
             if (f == "brotherhood") {  // vertibirds from the Prydwen or the airport
                 d.reliefSpeedMult = 4.0;
                 d.reliefShareMult = 0.5;
+                d.reliefRangeMult = 3.0;
             } else if (f == "institute" || f == "synths") {  // the relay
                 d.reliefTeleport = true;
                 d.reliefShareMult = 0.35;
+                d.reliefRangeMult = 10.0;
+            } else if (f == "gunners") {
+                d.reliefRangeMult = 1.5;  // a radio net and paid men on call
             }
+            // How each defends when we attack (Stand, Hold, Ambush, FallBack, Sally, Scatter):
+            // mercenaries dig in, wait for us and give ground in order; a rabble scatters or
+            // jumps us; super mutants charge; the Brotherhood holds and falls back in order;
+            // the Institute's synths hold and wait; creatures come at us.
+            if (f == "gunners") d.defense = {0.1, 0.35, 0.3, 0.25, 0.1, 0.0};
+            else if (f == "raiders" || f == "forged" || f == "triggermen") d.defense = {0.2, 0.0, 0.25, 0.0, 0.25, 0.3};
+            else if (f == "supermutants") d.defense = {0.2, 0.2, 0.0, 0.0, 0.6, 0.0};
+            else if (f == "brotherhood") d.defense = {0.1, 0.5, 0.1, 0.3, 0.1, 0.0};
+            else if (f == "institute" || f == "synths") d.defense = {0.1, 0.45, 0.3, 0.15, 0.0, 0.0};
+            else if (f == "cultists") d.defense = {0.3, 0.3, 0.2, 0.0, 0.2, 0.0};
+            else if (d.infestation > 0.0 || f == "critters" || f == "machines") d.defense = {0.4, 0.0, 0.1, 0.0, 0.5, 0.0};
         }
         return v;
     }

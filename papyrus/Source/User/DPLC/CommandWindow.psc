@@ -486,21 +486,43 @@ Function RenderBattles(DPLC:Controller ctl) global
         if relief >= 1.0
             info += "Enemy help on its way: " + (relief as int) + " men\n"
         endif
-        info += "\nNew plan: " + DPLC:Plugin.PlanName(ctl.POrderBattlePlan) + "\n" + DPLC:Plugin.PlanBlurb(ctl.POrderBattlePlan) + "\n"
+        float[] def = DPLC:Plugin.BattleDefense(battle)
+        if def.Length >= 5 && def[0] > 0.5
+            ; they came at us: how we defend (2026-11-22), picked by the commander there
+            if ctl.POrderBattlePlan < 0 || ctl.POrderBattlePlan > 5
+                ctl.POrderBattlePlan = def[1] as int
+            endif
+            info += "\nWe defend: " + DPLC:Plugin.OurDefenseName(def[1] as int) + "\nNew: " + DPLC:Plugin.OurDefenseName(ctl.POrderBattlePlan) + "\n" + DefenseBlurb(ctl.POrderBattlePlan) + "\n"
+        else
+            info += "\nNew plan: " + DPLC:Plugin.PlanName(ctl.POrderBattlePlan) + "\n" + DPLC:Plugin.PlanBlurb(ctl.POrderBattlePlan) + "\n"
+        endif
         info += "\nCommander: " + DPLC:HolotapeUI.CommanderName(ctl) + "\nReserve: " + (DPLC:Plugin.Manpower() as int) + " Minutemen"
     endif
     if ctl.PWindowNote != ""
         info += "\n\n" + ctl.PWindowNote
     endif
     string[] plans = new string[0]
-    int p = 0
-    while p < ctl.PLAN_COUNT
-        plans.Add(DPLC:Plugin.PlanName(p))
-        p += 1
-    endwhile
     string planTitle = ""
+    bool defending = false
     if ids.Length > 0
-        planTitle = "New plan"
+        float[] dd = DPLC:Plugin.BattleDefense(DPLC:HolotapeUI.OrderBattle(ctl))
+        defending = dd.Length >= 5 && dd[0] > 0.5
+    endif
+    int p = 0
+    if defending
+        while p < 6
+            plans.Add(DPLC:Plugin.OurDefenseName(p))
+            p += 1
+        endwhile
+        planTitle = "How we defend"
+    else
+        while p < ctl.PLAN_COUNT
+            plans.Add(DPLC:Plugin.PlanName(p))
+            p += 1
+        endwhile
+        if ids.Length > 0
+            planTitle = "New plan"
+        endif
     endif
     string[] b = new string[0]
     b.Add("Enter|X|Send plan")
@@ -511,6 +533,21 @@ Function RenderBattles(DPLC:Controller ctl) global
     string[] empty = new string[0]
     string title = "C.H.A.S.E. Battles"
     WindowShow(ctl, title, info, listTitle, rows, pick, planTitle, plans, ctl.POrderBattlePlan, "", empty, -1, b)
+EndFunction
+
+string Function DefenseBlurb(int aiPlan) global
+    if aiPlan == 1
+        return "Dig in: harder to break, we hold on longer. Shells and hunger hurt dug-in men."
+    elseif aiPlan == 2
+        return "Wait for them where they come: the first hour hurts them. Only when we were warned."
+    elseif aiPlan == 3
+        return "Give ground, then hold an inner line: they gain early, then pay for it."
+    elseif aiPlan == 4
+        return "Go out to meet them: their nerve suffers. Strong against a siege, weak into a trap."
+    elseif aiPlan == 5
+        return "Every man for himself: weaker, and our men break early."
+    endif
+    return "Stand and fight where we are."
 EndFunction
 
 string Function BattlePlaceName(DPLC:Controller ctl, int aiBattle) global
@@ -532,7 +569,10 @@ Function WindowRow(DPLC:Controller ctl, int aiList, int aiIndex) global
         if aiList == 1 && aiIndex >= 0 && aiIndex < ids.Length
             ctl.POrderBattleIndex = aiIndex
             float[] info = DPLC:Plugin.BattlePlanInfo(ids[aiIndex])
-            if info.Length >= 1
+            float[] def = DPLC:Plugin.BattleDefense(ids[aiIndex])
+            if def.Length >= 5 && def[0] > 0.5
+                ctl.POrderBattlePlan = def[1] as int  ; how we defend it now
+            elseif info.Length >= 1
                 ctl.POrderBattlePlan = info[0] as int  ; start from the plan it uses now
             endif
             DPLC:HolotapeUI.MarkBattle(ctl, ids[aiIndex])
@@ -562,7 +602,16 @@ bool Function WindowButton(DPLC:Controller ctl, int aiIndex) global
     if ctl.PWindowScreen == ctl.WINDOW_BATTLES
         int battle = DPLC:HolotapeUI.OrderBattle(ctl)
         if aiIndex == 0
-            ctl.PWindowNote = DPLC:Battle3D.SendBattlePlan(ctl, battle, ctl.POrderBattlePlan)
+            float[] def = DPLC:Plugin.BattleDefense(battle)
+            if def.Length >= 5 && def[0] > 0.5
+                if DPLC:Plugin.SetOurDefense(battle, ctl.POrderBattlePlan)
+                    ctl.PWindowNote = "We defend: " + DPLC:Plugin.OurDefenseName(ctl.POrderBattlePlan) + "."
+                else
+                    ctl.PWindowNote = "That battle is over."
+                endif
+            else
+                ctl.PWindowNote = DPLC:Battle3D.SendBattlePlan(ctl, battle, ctl.POrderBattlePlan)
+            endif
             WindowToast(ctl, ctl.PWindowNote)
         elseif aiIndex == 1
             if battle > 0

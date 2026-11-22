@@ -378,6 +378,34 @@ bool LogisticsSim::loadV33(ByteReader& r) {
     return true;
 }
 
+// ---------------------------------------------------------------- save v34
+
+// Each battle's hours (relief comes by them) and how we defend it, by battle id.
+void LogisticsSim::saveV34(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(battles_.size()));
+    for (const auto& b : battles_) {
+        w.u32(b.id);
+        w.u32(static_cast<std::uint32_t>(std::max(0, b.hours)));
+        w.u8(b.ourDefense);
+    }
+}
+
+bool LogisticsSim::loadV34(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 100000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0, hours = 0;
+        std::uint8_t def = 0;
+        if (!r.u32(id) || !r.u32(hours) || !r.u8(def)) return false;
+        for (auto& b : battles_)
+            if (b.id == id) {
+                b.hours = static_cast<int>(std::min<std::uint32_t>(hours, 100000));
+                b.ourDefense = std::min<std::uint8_t>(def, 5);
+            }
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- save v32
 
 void LogisticsSim::saveV32(ByteWriter& w) const {

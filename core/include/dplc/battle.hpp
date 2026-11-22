@@ -121,8 +121,10 @@ struct Battle {
     double startMinutemen = 0.0, startSynths = 0.0, startEnemy = 0.0;
     BattleOutcome outcome = BattleOutcome::Ongoing;
     std::string note;            // what happened in the last round (battleNote), not saved
-    std::uint8_t enemyPlan = 0;  // EnemyPlan when they attack us (v18, saved apart)
+    std::uint8_t enemyPlan = 0;  // EnemyPlan when they attack us; DefensePlan when we attack (v18, saved apart)
     bool enemyKnown = false;     // our scouts or spies saw it coming
+    int hours = 0;               // hours since it began, 3D hours too (v34): relief comes by them
+    std::uint8_t ourDefense = 0; // DefensePlan when they attack us (v34): how we defend
 
     bool hasPeople() const { return minutemen > 0.0; }
     double ours() const { return minutemen + synths; }
@@ -141,6 +143,26 @@ const char* enemyPlanName(EnemyPlan p);
 // x the enemy's power this round, by its plan against our plan; known in advance
 // (intel) it is 15% weaker. Siege: weaker blows (x0.7) but our morale drains.
 double enemyPlanEdge(EnemyPlan p, BattlePlan ours, bool known);
+
+// How they defend when we attack, by doctrine (2026-11-22: before, they always just
+// stood): Stand (as before), Hold (dug in: harder, hold to lower morale, call relief at
+// once), Ambush (they knew we were coming: the first hour hurts), FallBack (give ground,
+// then an inner line), Sally (come out to meet us: our nerve suffers), Scatter (a rabble:
+// weaker, breaks early).
+enum class DefensePlan : std::uint8_t { Stand, Hold, Ambush, FallBack, Sally, Scatter, Count };
+const char* defensePlanName(DefensePlan p);
+// x their power this round, by their plan against ours.
+double defensePlanEdge(DefensePlan p, BattlePlan ours, int round);
+// x the morale they break at.
+double defenseRoutMult(DefensePlan p);
+// One plain line for the round when their plan shows (round 2 of our attack).
+const char* defensePlanLine(DefensePlan p);
+// The same plans for us when they attack (2026-11-22): x our power against their plan
+// (their EnemyPlan read as the attack it is), and the line for round 2 of our defense.
+// An ambush works only if we knew they were coming (else we just stand).
+double ourDefenseEdge(DefensePlan p, EnemyPlan theirs, int round, bool known);
+const char* ourDefenseLine(DefensePlan p);
+const char* ourDefenseName(DefensePlan p);
 
 // The round report tells what happened, not only
 // numbers. One plain system line (<= 60 chars, ASCII) for the round just fought:

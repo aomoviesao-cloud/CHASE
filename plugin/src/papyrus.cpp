@@ -597,8 +597,12 @@ void LogWarEvent(const LogisticsSim& sim, const SimEvent& e) {
             if (const Battle* b = sim.battle(e.battle)) {
                 line = "Battle #" + std::to_string(b->id) + " " + KindWord(b->kind) + " vs " + b->faction + " at " +
                        (b->node != kInvalidNode ? nodeName(b->node) : zoneName(b->zone)) + ": " + Num(b->minutemen) +
-                       " ours, " + Num(b->enemy) + " theirs, our plan " + planName(b->plan) + ", their plan " +
-                       enemyPlanName(static_cast<EnemyPlan>(std::min<int>(b->enemyPlan, 4))) +
+                       " ours, " + Num(b->enemy) + " theirs, our plan " + planName(b->plan) +
+                       (b->kind == BattleKind::ZoneDefense || b->kind == BattleKind::CheckpointDefense ||
+                                b->kind == BattleKind::SettlementDefense
+                            ? std::string(", we defend: ") + ourDefenseName(static_cast<DefensePlan>(std::min<int>(b->ourDefense, 5))) +
+                                  ", their plan " + enemyPlanName(static_cast<EnemyPlan>(std::min<int>(b->enemyPlan, 4)))
+                            : std::string(", they mean ") + defensePlanName(static_cast<DefensePlan>(std::min<int>(b->enemyPlan, 5)))) +
                        (b->enemyKnown ? " (known)" : "") + ", plan x" + Num(b->planFactor) +
                        (b->note.empty() ? std::string() : " | " + b->note);
             }

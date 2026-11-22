@@ -194,6 +194,28 @@ void LogisticsSim::battleStartedV18(Battle& b) {
             b.note = "Their vertibirds saw us coming.";
         }
     }
+    // How they defend, by doctrine (2026-11-22: before, they always just stood). An ambush
+    // only if they knew we were coming (their spies, their vertibirds, an earlier warning).
+    if (ourAttackKind(b.kind)) {
+        const bool knew = b.note.find("knew we were coming") != std::string::npos ||
+                          b.note.find("saw us coming") != std::string::npos;
+        auto w = balance_.doctrine(b.faction).defense;
+        if (!knew) w[static_cast<std::size_t>(DefensePlan::Ambush)] = 0.0;
+        double total = 0.0;
+        for (const double x : w) total += std::max(0.0, x);
+        std::uint8_t pick = 0;
+        if (total > 0.0) {
+            double r = rng_.uniform() * total;
+            for (std::size_t i = 0; i < w.size(); ++i) {
+                r -= std::max(0.0, w[i]);
+                if (r <= 0.0) {
+                    pick = static_cast<std::uint8_t>(i);
+                    break;
+                }
+            }
+        }
+        b.enemyPlan = pick;
+    }
     // One of our agents in the sector: in a feint he makes it look real from inside (more
     // of them drawn, see the Diversion end); in a real attack he opens the way (their
     // familiarity with our plan counts for nothing, and a little more), unless told to
@@ -210,6 +232,10 @@ void LogisticsSim::battleStartedV18(Battle& b) {
                     b.planFactor = std::max(b.planFactor, 1.0) * 1.1;
                     b.backfire = false;
                     b.note = who + ", our agent inside, opens the way.";
+                    if (b.enemyPlan == static_cast<std::uint8_t>(DefensePlan::Ambush)) {  // the ambush given away
+                        b.enemyPlan = static_cast<std::uint8_t>(DefensePlan::Stand);
+                        b.note += " Their ambush is given away.";
+                    }
                 }
             }
         }
@@ -255,6 +281,37 @@ void LogisticsSim::battleStartedV18(Battle& b) {
         }
         b.morale = std::min(100.0, b.morale + ranks * 1.5);
     }
+    // How we defend (2026-11-22; the player can change it in the Battles tab): the sector's
+    // or post's commander reads the attack (warned: an ambush; a siege: a sally; badly
+    // outnumbered: give ground; else dig in); without one the men stand, or dig in if warned.
+    if (defendingKind(b.kind)) {
+        const Soldier* cmd = nullptr;
+        if (b.kind == BattleKind::ZoneDefense && b.zone >= 0)
+            cmd = onDuty(Duty::Garrison, threat_.zones()[static_cast<std::size_t>(b.zone)].id);
+        else if (b.kind == BattleKind::CheckpointDefense && b.node != kInvalidNode && b.node < graph_.nodeCount())
+            cmd = onDuty(Duty::Post, graph_.node(b.node).id);
+        DefensePlan d = b.enemyKnown ? DefensePlan::Hold : DefensePlan::Stand;
+        if (cmd) {
+            const double unit = std::max(0.1, balance_.doctrine(b.faction).unitPower);
+            if (b.enemyKnown && cmd->rank >= Rank::Corporal) d = DefensePlan::Ambush;
+            else if (b.enemyPlan == static_cast<std::uint8_t>(EnemyPlan::Siege)) d = DefensePlan::Sally;
+            else if (b.enemy * unit > 2.0 * b.ours() + b.fixedDefense / std::max(0.1, balance_.troopPower)) d = DefensePlan::FallBack;
+            else d = DefensePlan::Hold;
+        }
+        b.ourDefense = static_cast<std::uint8_t>(d);
+    }
+}
+
+bool LogisticsSim::setOurDefense(std::uint32_t battleId, int plan) {
+    if (plan < 0 || plan >= static_cast<int>(DefensePlan::Count)) return false;
+    for (auto& b : battles_) {
+        if (b.id != battleId || b.outcome != BattleOutcome::Ongoing || !defendingKind(b.kind)) continue;
+        if (b.ourDefense != static_cast<std::uint8_t>(plan) && b.round > 0 && b.hasPeople())
+            b.morale = std::max(0.0, b.morale - 3.0);  // new orders under fire: a moment of confusion
+        b.ourDefense = static_cast<std::uint8_t>(plan);
+        return true;
+    }
+    return false;
 }
 
 void LogisticsSim::battleEndedV18(const Battle& b) {
@@ -1845,7 +1902,7 @@ bool LogisticsSim::loadV18(ByteReader& r) {
         if (!r.u32(id) || !r.u8(plan) || !r.u8(known)) return false;
         for (auto& b : battles_)
             if (b.id == id) {
-                b.enemyPlan = std::min<std::uint8_t>(plan, 4);
+                b.enemyPlan = std::min<std::uint8_t>(plan, 5);  // EnemyPlan 0..4, DefensePlan 0..5
                 b.enemyKnown = known != 0;
             }
     }

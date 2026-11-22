@@ -1404,6 +1404,58 @@ std::int32_t ToggleSpyHidden(std::monostate, std::int32_t a_row) {
     return hidden ? 1 : 0;
 }
 
+// How a battle is fought on defense (2026-11-22): [they attacked us (1/0), our DefensePlan
+// (when they attacked), their plan (DefensePlan when we attacked, EnemyPlan when they did),
+// the share of their men down at which they break in 3D, the same for ours]; empty if none.
+std::vector<float> BattleDefense(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<float> out;
+    const Battle* b = rt.Loaded() && a_battle > 0 ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b) return out;
+    const bool defense = b->kind == BattleKind::ZoneDefense || b->kind == BattleKind::CheckpointDefense ||
+                         b->kind == BattleKind::SettlementDefense;
+    auto breakShare = [](DefensePlan p) {
+        return p == DefensePlan::Hold ? 0.75f : p == DefensePlan::Scatter ? 0.3f : p == DefensePlan::Sally ? 0.6f : 0.5f;
+    };
+    const auto theirs = static_cast<DefensePlan>(std::min<int>(b->enemyPlan, 5));
+    const auto ours = static_cast<DefensePlan>(std::min<int>(b->ourDefense, 5));
+    out.push_back(defense ? 1.0f : 0.0f);
+    out.push_back(static_cast<float>(b->ourDefense));
+    out.push_back(static_cast<float>(b->enemyPlan));
+    out.push_back(defense ? 0.5f : breakShare(theirs));
+    out.push_back(defense ? breakShare(ours) : 0.5f);
+    return out;
+}
+
+bool SetOurDefense(std::monostate, std::int32_t a_battle, std::int32_t a_plan) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_battle <= 0 || !rt.Sim().setOurDefense(static_cast<std::uint32_t>(a_battle), a_plan)) return false;
+    Log("Battle #" + std::to_string(a_battle) + ": we defend: " + ourDefenseName(static_cast<DefensePlan>(a_plan)));
+    return true;
+}
+
+// The barrage on a battle (2026-11-22): [the battery's name, "1" if a spotter sees the
+// target]; empty if no battery covers it.
+std::vector<RE::BSFixedString> BarrageFrom(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    const Battle* b = rt.Loaded() && a_battle > 0 ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
+    if (!b) return out;
+    std::string id = rt.Sim().firingBattery(b->pos);
+    if (id.empty()) id = rt.Sim().balance().artilleryNode;  // the shells were counted at the start
+    const NodeIndex n = rt.Graph().find(id);
+    out.emplace_back(n != kInvalidNode ? rt.Graph().node(n).name.c_str() : "the Castle");
+    out.emplace_back(rt.Sim().spotted(b->pos) ? "1" : "0");
+    return out;
+}
+
+RE::BSFixedString OurDefenseName(std::monostate, std::int32_t a_plan) {
+    return a_plan >= 0 && a_plan < static_cast<int>(DefensePlan::Count) ? ourDefenseName(static_cast<DefensePlan>(a_plan)) : "";
+}
+
 // The row (SpyAgentRows) of our agent in that sector, -1 none (on the road there counts).
 std::int32_t SpyJobRowIn(std::monostate, RE::BSFixedString a_zone) {
     auto& rt = Runtime::Get();
@@ -2836,6 +2888,10 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ToggleSpyHidden);
     BIND(SpyJobName);
     BIND(SpyJobRowIn);
+    BIND(BattleDefense);
+    BIND(SetOurDefense);
+    BIND(OurDefenseName);
+    BIND(BarrageFrom);
     BIND(SpyHiddenIn);
     BIND(RecallAgent);
     BIND(AgentWaitPoint);
