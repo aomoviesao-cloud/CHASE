@@ -66,6 +66,9 @@ struct Site {
     std::string location;         // "Fallout4.esm|0xID" LCTN, optional
     std::string skipWith;           // left out while this plugin is loaded (as zones)
     std::string needs;              // only while this plugin is loaded (a DLC's place)
+    // Its leaders: Fallout4.esm references of the location ref type Boss in its Location
+    // (tools/esm/site_bosses.py); an agent who finds a sector's leader marks one.
+    std::vector<std::uint32_t> boss;
     std::vector<SitePiece> pieces;  // curated layout; empty = laid out by the game layer
     // runtime (saved v20)
     bool skipped = false;

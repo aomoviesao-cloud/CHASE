@@ -64,6 +64,17 @@ struct Doctrine {
     // of its attacks on us that are feints covering a real attack elsewhere.
     double relief = 0.0;
     double feint = 0.0;
+    // How its relief comes: x the march speed and x the share of men sent (the
+    // Brotherhood by vertibird: fast and few; the Institute's synths by relay: at once and
+    // fewer still, reliefTeleport).
+    double reliefSpeedMult = 1.0;
+    double reliefShareMult = 1.0;
+    bool reliefTeleport = false;
+    // It keeps agents among our settlers (Gunners buy word, the Brotherhood sends recon,
+    // the Institute replaces people): their spies leak our plans to it.
+    bool spies = false;
+    // It keeps stores an agent can burn (Gunners, the Brotherhood).
+    bool stores = false;
     // Encirclement (war5.cpp). encircles (1): an organized army that can cut our sectors
     // off (raiders, super mutants and creatures cannot: their ground only makes roads
     // dangerous). Cut off themselves: cutLoss x Balance::encircleLossPerDay a day;
@@ -256,6 +267,10 @@ struct Balance {
     double frontlineGap = 8000.0;
     double rearAttackFactor = 0.2;   // counterattack rate and power in the rear area
     double zoneHoldHours = 6.0;      // from "attack coming" to the fight
+    // Nobody of ours saw them set out (no manned post near their road or near the target,
+    // no foothold or lookout on their sector, no scouting on it): the word comes only this
+    // long before they arrive.
+    double unseenWarningHours = 0.5;
     double strayDays = 3.0;          // stragglers on the roads after a rout
     double maxZoneModifier = 2.0;    // cap for sectors swollen by retreating troops
     double troopPower = 3.0;         // defense per garrison soldier
@@ -306,12 +321,20 @@ struct Balance {
     std::array<double, 4> rankXp{3.0, 7.0, 12.0, 18.0};
     std::vector<std::string> firstNames;
     std::vector<std::string> lastNames;
-    // Spies: a mission takes spyHours; base success by mission (Recon .. CounterIntel)
-    // + spyPerRank per rank; intel and disinformation last intelDays.
+    // Agents: a mission takes spyHours; base success by mission (Recon, Sabotage, Agitate,
+    // (unused: was Disinform), FindLeader, CounterIntel) + spyPerRank per rank; intel lasts
+    // intelDays. Agents work from spyHome (a settlement of ours): none without it.
     double spyHours = 24.0;
-    std::array<double, 6> spyBase{0.75, 0.5, 0.6, 0.55, 0.3, 0.6};
+    std::array<double, 6> spyBase{0.75, 0.5, 0.6, 0.0, 0.5, 0.6};
     double spyPerRank = 0.08;
     double intelDays = 3.0;
+    std::string spyHome = "castle";
+    // Relief we send to a convoy, settlement or sector under attack: it marches at
+    // ourReliefSpeed (units an hour, straight line x 1.3 for the roads); each enemy
+    // sector its way crosses costs reliefWayLoss x the sector's threat of its men (half
+    // at most).
+    double ourReliefSpeed = 9000.0;
+    double reliefWayLoss = 0.04;
     // The War Map's provinces: provinceSide x provinceSide cells (128 the most). Each
     // cell is the ground of the nearest site within provinceSiteReach world units, and
     // a site goes with the sector (or our settlement) nearest it for its size.
@@ -635,6 +658,16 @@ struct Balance {
             if (f == "gunners") {
                 d.noSurrender = true;
                 d.noPrisoners = true;
+            }
+            // Organized armies: agents among our settlers; how their relief comes.
+            if (f == "gunners" || f == "brotherhood" || f == "institute" || f == "synths") d.spies = true;
+            if (f == "gunners" || f == "brotherhood") d.stores = true;
+            if (f == "brotherhood") {  // vertibirds from the Prydwen or the airport
+                d.reliefSpeedMult = 4.0;
+                d.reliefShareMult = 0.5;
+            } else if (f == "institute" || f == "synths") {  // the relay
+                d.reliefTeleport = true;
+                d.reliefShareMult = 0.35;
             }
         }
         return v;

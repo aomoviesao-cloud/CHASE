@@ -150,6 +150,23 @@ int Function SendSpy(int aiMission, string asTarget) global native  ; 0 recon ..
 float Function SpyChanceNow(int aiMission) global native  ; -1 if no agent is free
 string Function SpyMissionName(int aiMission) global native
 string[] Function SpyZonesNow() global native
+; Agents (the Agents tab, 2026-11-22): from the Castle only; missions 0 scout, 1 burn
+; stores, 2 rally settlers, 4 find their leader, 5 hunt their spies (3 is gone).
+bool Function SpiesReady() global native
+string[] Function SpyTargetsFor(int aiMission) global native
+string[] Function SpyAgentRows() global native
+float Function EnemySpyLevel() global native
+int[] Function ZoneLeaderRefs(int aiZone) global native  ; Fallout4.esm Boss references, nearest first
+bool Function LeaderKilled(int aiZone) global native
+; Relief we send (2026-11-22): kind 0 a convoy under ambush, 1 a settlement of ours, 2 a
+; sector of ours; from "" (the reserve) or a sector of ours.
+string[] Function ReliefTargets(int aiKind) global native
+string[] Function ReliefTargetNames(int aiKind, string[] asIds) global native
+string[] Function ReliefSources() global native
+float Function ReliefMenAt(string asFrom) global native
+float Function ReliefHoursTo(int aiKind, string asTarget, string asFrom) global native
+int Function SendRelief(int aiKind, string asTarget, float afMen, string asFrom) global native
+string[] Function OurReliefRows() global native
 Function SetFrontStance(int aiStance) global native  ; 0 off, 1 attack, 2 hold, 3 fall back
 int Function FrontStanceNow() global native
 Function SetAutoGarrison(bool abOn) global native

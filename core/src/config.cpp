@@ -341,6 +341,11 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
             site.needs = s["needs"].get<std::string>();
             site.skipped = !site.needs.empty();  // until the game says that plugin is loaded
         }
+        if (s.contains("boss") && s["boss"].is_array())
+            for (const auto& id : s["boss"]) {
+                std::uint32_t form = 0;
+                if (id.is_string() && parseHexForm(id.get<std::string>(), form) && form) site.boss.push_back(form);
+            }
         if (s.contains("pieces") && s["pieces"].is_array())
             for (const auto& p : s["pieces"]) {
                 // [form "0x...", x, y, rot]
@@ -666,6 +671,10 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "spyHours", out.spyHours, report, 1.0);
     readNumber(j, "spyPerRank", out.spyPerRank, report);
     readNumber(j, "intelDays", out.intelDays, report);
+    out.spyHome = readString(j, "spyHome", out.spyHome);
+    readNumber(j, "unseenWarningHours", out.unseenWarningHours, report);
+    readNumber(j, "ourReliefSpeed", out.ourReliefSpeed, report, 100.0);
+    readNumber(j, "reliefWayLoss", out.reliefWayLoss, report);
     readNumber(j, "frontOrderHours", out.frontOrderHours, report, 1.0);
     readNumber(j, "frontShare", out.frontShare, report);
     readNumber(j, "garrisonFront", out.garrisonFront, report);

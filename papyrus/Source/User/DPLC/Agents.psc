@@ -1,0 +1,386 @@
+Scriptname DPLC:Agents Hidden
+{The command window's Agents and Relief tabs (2026-11-22), the leaders our agents find,
+ and the relief we send when it reaches a fight the player is in.
+ Agents work from The Castle (none before it is ours). Only the Gunners, the Brotherhood
+ and the Institute keep spies among our settlers. A leader found is marked for the
+ player; his death (seen by the game) weakens his sector. Relief goes to a convoy under
+ ambush, a settlement or a sector of ours under attack, from the reserve or from a
+ sector's garrison, and marches there.}
+
+; ---------------------------------------------------------------- agents
+
+; The missions as listed: scout, burn stores, rally settlers, find their leader, hunt spies.
+int[] Function MissionIds() global
+    int[] ids = new int[5]
+    ids[0] = 0
+    ids[1] = 1
+    ids[2] = 2
+    ids[3] = 4
+    ids[4] = 5
+    return ids
+EndFunction
+
+string Function MissionBlurb(int aiMission) global
+    if aiMission == 0
+        return "Their numbers and plans known for a few days; an attack from there is seen as it sets out."
+    elseif aiMission == 1
+        return "Their stores burn: the sector is weaker for a few days. Only the Gunners and the Brotherhood keep stores."
+    elseif aiMission == 2
+        return "The settlers of an occupied settlement get ready: they rise sooner."
+    elseif aiMission == 4
+        return "The agent finds who leads the sector and where; the marker shows him. Deal with him yourself: his death weakens the sector."
+    endif
+    return "Look for their spies among our settlers: fewer of our plans leak."
+EndFunction
+
+Function RefreshTargets(DPLC:Controller ctl) global
+    int mission = ctl.PSpyMissionNow
+    if mission == 2
+        ctl.PSpyTargets = DPLC:Plugin.OrderTargets(ctl.ORDER_LIBERATE, ctl.PTickX, ctl.PTickY)
+    elseif mission == 5
+        ctl.PSpyTargets = new string[0]
+    else
+        ctl.PSpyTargets = DPLC:Plugin.SpyTargetsFor(mission)
+    endif
+    if !ctl.PSpyTargets || ctl.PSpyTargetIndex >= ctl.PSpyTargets.Length || ctl.PSpyTargetIndex < 0
+        ctl.PSpyTargetIndex = 0
+    endif
+EndFunction
+
+Function RenderAgents(DPLC:Controller ctl) global
+    int[] ids = MissionIds()
+    if ids.Find(ctl.PSpyMissionNow) < 0
+        ctl.PSpyMissionNow = 0
+    endif
+    int mission = ctl.PSpyMissionNow
+    string[] missions = new string[ids.Length]
+    int i = 0
+    while i < ids.Length
+        missions[i] = DPLC:Plugin.SpyMissionName(ids[i])
+        i += 1
+    endwhile
+    bool ready = DPLC:Plugin.SpiesReady()
+    string[] targets = new string[0]
+    int pick = -1
+    if ready
+        RefreshTargets(ctl)
+        if mission == 2
+            targets = DPLC:Plugin.TargetNames(1, ctl.PSpyTargets)
+        elseif mission != 5
+            targets = DPLC:Plugin.TargetNames(0, ctl.PSpyTargets)
+        endif
+        if targets.Length > 0
+            pick = ctl.PSpyTargetIndex
+        endif
+    endif
+    string[] agents = DPLC:Plugin.SpyAgentRows()
+    string info = "AGENTS\n"
+    if !ready
+        info += "Agents work from The Castle. Take it and hold it.\n\nUntil then all we know comes from those who see it: our posts, footholds and lookouts. An attack nobody sees is known only when it is almost there.\n"
+    else
+        info += missions[ids.Find(mission)] + "\n" + MissionBlurb(mission) + "\n\n"
+        if mission == 5
+            info += "Target: our settlers\n"
+        elseif targets.Length == 0
+            info += "Target: none\n"
+        else
+            info += "Target: " + targets[pick] + "\n"
+        endif
+        float chance = DPLC:Plugin.SpyChanceNow(mission)
+        if chance < 0.0
+            info += "No named soldier free to go.\n"
+        else
+            info += "Chance: about " + ((chance * 100.0) as int) + "%. Back in about a day.\n"
+        endif
+    endif
+    float leak = DPLC:Plugin.EnemySpyLevel()
+    string many = "few"
+    if leak >= 0.3
+        many = "many"
+    elseif leak >= 0.15
+        many = "some"
+    endif
+    info += "\nTheir spies among our settlers: " + many + ". Only the Gunners, the Brotherhood and the Institute keep them."
+    if ctl.PWindowNote != ""
+        info += "\n\n" + ctl.PWindowNote
+    endif
+    string[] b = new string[0]
+    b.Add("Enter|X|Send the agent")
+    b.Add("Tab|B|Close")
+    DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Agents", info, "Mission", missions, ids.Find(mission), "Target", targets, pick, "Agents", agents, -1, b)
+EndFunction
+
+string Function SendAgent(DPLC:Controller ctl) global
+    if !DPLC:Plugin.SpiesReady()
+        return "Agents work from The Castle: take it first."
+    endif
+    RefreshTargets(ctl)
+    string target = ""
+    if ctl.PSpyMissionNow != 5
+        if !ctl.PSpyTargets || ctl.PSpyTargets.Length == 0
+            return "No target for this mission."
+        endif
+        target = ctl.PSpyTargets[ctl.PSpyTargetIndex]
+    endif
+    if DPLC:Plugin.SendSpy(ctl.PSpyMissionNow, target) > 0
+        return "The agent is on the way. Report in about a day."
+    endif
+    return "Refused: no named soldier free, or not a target for this mission."
+EndFunction
+
+; ---------------------------------------------------------------- relief
+
+string[] Function ReliefKindNames() global
+    string[] k = new string[3]
+    k[0] = "Convoy under attack"
+    k[1] = "Settlement of ours"
+    k[2] = "Sector of ours"
+    return k
+EndFunction
+
+string Function ReliefSourceName(DPLC:Controller ctl, string asId) global
+    if asId == ""
+        return "The reserve"
+    endif
+    return DPLC:Plugin.ZoneName(DPLC:Plugin.FindZone(asId))
+EndFunction
+
+Function RenderRelief(DPLC:Controller ctl) global
+    int kind = ctl.PReliefKind
+    if kind < 0 || kind > 2
+        kind = 0
+        ctl.PReliefKind = 0
+    endif
+    ctl.PReliefTargets = DPLC:Plugin.ReliefTargets(kind)
+    if ctl.PReliefTargetIndex < 0 || ctl.PReliefTargetIndex >= ctl.PReliefTargets.Length
+        ctl.PReliefTargetIndex = 0
+    endif
+    string[] targetNames = DPLC:Plugin.ReliefTargetNames(kind, ctl.PReliefTargets)
+    ctl.PReliefSources = DPLC:Plugin.ReliefSources()
+    if ctl.PReliefSourceIndex < 0 || ctl.PReliefSourceIndex >= ctl.PReliefSources.Length
+        ctl.PReliefSourceIndex = 0
+    endif
+    string[] sourceNames = new string[ctl.PReliefSources.Length]
+    int i = 0
+    while i < ctl.PReliefSources.Length
+        sourceNames[i] = ReliefSourceName(ctl, ctl.PReliefSources[i])
+        i += 1
+    endwhile
+    string from = ctl.PReliefSources[ctl.PReliefSourceIndex]
+    float can = DPLC:Plugin.ReliefMenAt(from)
+    if ctl.PReliefMen > can as int
+        ctl.PReliefMen = can as int
+    endif
+    if ctl.PReliefMen < 1 && can >= 1.0
+        ctl.PReliefMen = 1
+    endif
+    string info = "RELIEF\n"
+    int pick = -1
+    if ctl.PReliefTargets.Length == 0
+        info += "Nothing of this kind is under attack that we know of.\n(An attack nobody saw coming is known only when it is almost there.)\n"
+    else
+        pick = ctl.PReliefTargetIndex
+        string target = ctl.PReliefTargets[pick]
+        info += "To: " + targetNames[pick] + "\n"
+        info += "From: " + sourceNames[ctl.PReliefSourceIndex] + " (" + (can as int) + " men)\n"
+        info += "Men: " + ctl.PReliefMen + "\n"
+        float hours = DPLC:Plugin.ReliefHoursTo(kind, target, from)
+        if hours >= 0.0
+            info += "There in about " + (((hours * 10.0) as int) as float / 10.0) + " h.\n"
+        endif
+        info += "\nThey march by the roads; enemy ground on the way costs men. Before the attack they stay to hold the place; in the fight they join it; to a convoy they break the ambush or come too late."
+        if from != ""
+            info += " The sector they leave is that much weaker until they are back."
+        endif
+    endif
+    string[] going = DPLC:Plugin.OurReliefRows()
+    if going.Length > 0
+        info += "\n\nOn the way:"
+        i = 0
+        while i < going.Length && i < 5
+            info += "\n- " + going[i]
+            i += 1
+        endwhile
+    endif
+    if ctl.PWindowNote != ""
+        info += "\n\n" + ctl.PWindowNote
+    endif
+    string[] b = new string[0]
+    b.Add("Q|L2|Men -5")
+    b.Add("E|R2|Men +5")
+    b.Add("R|L3|All of them")
+    b.Add("Enter|X|Send relief")
+    b.Add("Tab|B|Close")
+    DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Relief", info, "Help", ReliefKindNames(), kind, "Target", targetNames, pick, "From", sourceNames, ctl.PReliefSourceIndex, b)
+EndFunction
+
+string Function SendRelief(DPLC:Controller ctl) global
+    if !ctl.PReliefTargets || ctl.PReliefTargets.Length == 0
+        return "Nothing to send them to."
+    endif
+    string target = ctl.PReliefTargets[ctl.PReliefTargetIndex]
+    string from = ""
+    if ctl.PReliefSources && ctl.PReliefSourceIndex < ctl.PReliefSources.Length
+        from = ctl.PReliefSources[ctl.PReliefSourceIndex]
+    endif
+    if ctl.PReliefMen < 1
+        return "No men to send."
+    endif
+    if DPLC:Plugin.SendRelief(ctl.PReliefKind, target, ctl.PReliefMen as float, from) > 0
+        return ctl.PReliefMen + " men are on their way."
+    endif
+    return "Refused: they would come too late, or there are no men to send."
+EndFunction
+
+; ---------------------------------------------------------------- rows and buttons
+
+Function Row(DPLC:Controller ctl, int aiList, int aiIndex) global
+    if ctl.PWindowScreen == ctl.WINDOW_AGENTS
+        int[] ids = MissionIds()
+        if aiList == 1 && aiIndex >= 0 && aiIndex < ids.Length
+            ctl.PSpyMissionNow = ids[aiIndex]
+            ctl.PSpyTargetIndex = 0
+        elseif aiList == 2 && aiIndex >= 0
+            ctl.PSpyTargetIndex = aiIndex
+        endif
+    elseif ctl.PWindowScreen == ctl.WINDOW_RELIEF
+        if aiList == 1 && aiIndex >= 0 && aiIndex < 3
+            ctl.PReliefKind = aiIndex
+            ctl.PReliefTargetIndex = 0
+        elseif aiList == 2 && aiIndex >= 0
+            ctl.PReliefTargetIndex = aiIndex
+        elseif aiList == 3 && aiIndex >= 0
+            ctl.PReliefSourceIndex = aiIndex
+        endif
+    endif
+EndFunction
+
+; True when the window closed.
+bool Function Button(DPLC:Controller ctl, int aiIndex) global
+    string note = ""
+    if ctl.PWindowScreen == ctl.WINDOW_AGENTS
+        if aiIndex == 0
+            note = SendAgent(ctl)
+        else
+            DPLC:CommandWindow.CloseWindow(ctl)
+            return true
+        endif
+    else
+        if aiIndex == 0
+            ctl.PReliefMen -= 5
+            if ctl.PReliefMen < 1
+                ctl.PReliefMen = 1
+            endif
+        elseif aiIndex == 1
+            ctl.PReliefMen += 5
+        elseif aiIndex == 2
+            string from = ""
+            if ctl.PReliefSources && ctl.PReliefSourceIndex < ctl.PReliefSources.Length
+                from = ctl.PReliefSources[ctl.PReliefSourceIndex]
+            endif
+            ctl.PReliefMen = DPLC:Plugin.ReliefMenAt(from) as int
+        elseif aiIndex == 3
+            note = SendRelief(ctl)
+        else
+            DPLC:CommandWindow.CloseWindow(ctl)
+            return true
+        endif
+    endif
+    ctl.PWindowNote = note
+    if note != ""
+        DPLC:CommandWindow.WindowToast(ctl, note)
+    endif
+    return false
+EndFunction
+
+; ---------------------------------------------------------------- leaders
+
+; An agent found the leader of a sector: the first of its Boss references alive, not
+; essential or protected, is marked (the C.H.A.S.E. target marker) and watched.
+Function OnLeaderFound(DPLC:Controller ctl, int i) global
+    int zone = DPLC:Plugin.EventZone(i)
+    int[] refs = DPLC:Plugin.ZoneLeaderRefs(zone)
+    Actor leader = None
+    int k = 0
+    while k < refs.Length && !leader
+        Actor a = Game.GetFormFromFile(refs[k], "Fallout4.esm") as Actor
+        if a && !a.IsDead() && !a.IsEssential()
+            ActorBase base = a.GetActorBase()
+            if !base || !base.IsProtected()
+                leader = a
+            endif
+        endif
+        k += 1
+    endwhile
+    string place = DPLC:Plugin.ZoneName(zone)
+    if !leader
+        Debug.Notification("Our agent found no leader alive at " + place + ".")
+        return
+    endif
+    if !ctl.PLeaderRefs
+        ctl.PLeaderRefs = new Actor[0]
+        ctl.PLeaderZones = new int[0]
+    endif
+    if ctl.PLeaderRefs.Find(leader) < 0 && ctl.PLeaderRefs.Length < 20
+        ctl.PLeaderRefs.Add(leader)
+        ctl.PLeaderZones.Add(zone)
+        ctl.RegisterForRemoteEvent(leader, "OnDeath")
+    endif
+    DPLC:HolotapeUI.ShowMarker(ctl, leader, DPLC:HolotapeUI.ZoneNameLocation(ctl, zone))
+    Debug.Notification("The leader at " + place + " is " + leader.GetDisplayName() + ". Marked on your map.")
+EndFunction
+
+Function LeaderDied(DPLC:Controller ctl, Actor akDead) global
+    if !ctl.PLeaderRefs || !akDead
+        return
+    endif
+    int at = ctl.PLeaderRefs.Find(akDead)
+    if at < 0
+        return
+    endif
+    int zone = ctl.PLeaderZones[at]
+    ctl.PLeaderRefs.Remove(at)
+    ctl.PLeaderZones.Remove(at)
+    ctl.UnregisterForRemoteEvent(akDead, "OnDeath")
+    if DPLC:Plugin.LeaderKilled(zone)
+        Debug.Notification("Their leader at " + DPLC:Plugin.ZoneName(zone) + " is dead. They are shaken.")
+    endif
+EndFunction
+
+; ---------------------------------------------------------------- our relief in 3D
+
+; Relief reached a convoy the player is fighting for: our men come in from behind the
+; convoy, away from the attackers' side.
+Function OnOurRelief(DPLC:Controller ctl, int i) global
+    Debug.Notification(DPLC:Plugin.EventNote(i))
+    if !DPLC:Plugin.EventFlag(i)
+        return
+    endif
+    int caravan = DPLC:Plugin.EventCaravan(i)
+    if caravan <= 0 || caravan != ctl.PActiveSOS || !ctl.PSOSMarker || !ctl.PActiveSOSEngaged
+        return
+    endif
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    int count = Math.Ceiling(DPLC:Plugin.EventOurs(i))
+    if count > 6
+        count = 6
+    endif
+    float side = DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction) + 180.0
+    Actor[] men = new Actor[0]
+    int k = 0
+    while soldier && k < count
+        Actor man = ctl.PSOSMarker.PlaceActorAtMe(soldier)
+        if man
+            float d = Utility.RandomFloat(1600.0, 2200.0)
+            float a = side + Utility.RandomFloat(-25.0, 25.0)
+            man.MoveTo(ctl.PSOSMarker, d * Math.Sin(a), d * Math.Cos(a), 0.0)
+            DPLC:Ground.Settle(man)
+            men.Add(man)
+            ctl.PSpawnedConvoy.Add(man)  ; taken away with the convoy's people
+        endif
+        k += 1
+    endwhile
+    if men.Length > 0
+        DPLC:Battle3D.StartFighting(ctl, men, ctl.PSpawnedAttackers)
+    endif
+EndFunction

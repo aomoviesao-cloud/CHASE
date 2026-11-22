@@ -40,6 +40,7 @@ struct InfluenceZone {
     bool underAttack = false;
     bool playerDefending = false;  // the player came; the 3D fight decides
     GameHours attackDeadline = 0.0;
+    GameHours warnAt = 0.0;         // unseen attack: the word comes then (0: given, v29)
     double attackPower = 0.0;
     std::uint8_t defensePlan = 0;   // BattlePlan the garrison uses (round 5)
     double suppression = 0.0;       // a raid on this enemy sector: strength x (1 - this)

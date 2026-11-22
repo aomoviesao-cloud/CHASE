@@ -326,14 +326,7 @@ Function RenderCommand(DPLC:Controller ctl) global
     commanders[0] = "None"
     commanders[1] = "Preston Garvey"
     commanders[2] = "Ronnie Shaw"
-    string[] missions = new string[6]
-    int i = 0
-    while i < 6
-        missions[i] = DPLC:Plugin.SpyMissionName(i)
-        i += 1
-    endwhile
     int stance = DPLC:Plugin.FrontStanceNow()
-    DPLC:HolotapeUI.RefreshSpyTargets(ctl)
     string info = "COMMAND\n"
     float[] n = DPLC:Plugin.ArmyNumbers()
     if n.Length >= 6
@@ -346,22 +339,6 @@ Function RenderCommand(DPLC:Controller ctl) global
     info += "Field commander: " + commanders[ctl.PCommanderNow] + "\n"
     info += "Auto garrisons: " + OnOff(DPLC:Plugin.AutoGarrisonOn()) + "\n"
     info += "Quartermaster: " + OnOff(DPLC:Plugin.QuartermasterOn()) + "\n"
-    string target = DPLC:HolotapeUI.SpyTarget(ctl)
-    if ctl.PSpyMissionNow == 5
-        info += "Spy target: our settlers\n"
-    elseif target == ""
-        info += "Spy target: none\n"
-    elseif ctl.PSpyMissionNow == 2
-        info += "Spy target: " + DPLC:Plugin.NodeName(target) + "\n"
-    else
-        info += "Spy target: " + DPLC:Plugin.ZoneName(DPLC:Plugin.FindZone(target)) + "\n"
-    endif
-    float chance = DPLC:Plugin.SpyChanceNow(ctl.PSpyMissionNow)
-    if chance < 0.0
-        info += "Agents: none free\n"
-    else
-        info += "Spy chance: about " + ((chance * 100.0) as int) + "%\n"
-    endif
     if stance == 0
         info += "\nFront commander off: you give every order."
     elseif stance == 1
@@ -378,24 +355,12 @@ Function RenderCommand(DPLC:Controller ctl) global
         info += "\n\n" + ctl.PWindowNote
     endif
     string[] b = new string[0]
-    b.Add("T|L2|Next spy target")
-    b.Add("Enter|X|Send the agent")
     b.Add("G|Y|Automatic garrisons")
     b.Add("U|Select|Quartermaster")
     b.Add("Tab|B|Close")
-    DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Command", info, "Front commander", stances, stance, "Field commander", commanders, ctl.PCommanderNow, "Spy mission", missions, ctl.PSpyMissionNow, b)
-EndFunction
-
-string Function SendAgent(DPLC:Controller ctl) global
-    DPLC:HolotapeUI.RefreshSpyTargets(ctl)
-    string target = DPLC:HolotapeUI.SpyTarget(ctl)
-    if ctl.PSpyMissionNow != 5 && target == ""
-        return "No target for this mission."
-    endif
-    if DPLC:Plugin.SendSpy(ctl.PSpyMissionNow, target) > 0
-        return "The agent is on the way. Report in about a day."
-    endif
-    return "Refused: no free agent, or not a valid target."
+    string[] empty = new string[0]
+    ; agents have their own tab (2026-11-22)
+    DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Command", info, "Front commander", stances, stance, "Field commander", commanders, ctl.PCommanderNow, "", empty, -1, b)
 EndFunction
 
 ; ---------------------------------------------------------------- reports
@@ -480,7 +445,9 @@ EndFunction
 
 Function PagesRow(DPLC:Controller ctl, int aiList, int aiIndex) global
     int screen = ctl.PWindowScreen
-    if screen == ctl.WINDOW_GARRISONS
+    if screen == ctl.WINDOW_AGENTS || screen == ctl.WINDOW_RELIEF
+        DPLC:Agents.Row(ctl, aiList, aiIndex)
+    elseif screen == ctl.WINDOW_GARRISONS
         if aiList == 1
             ctl.PGarrisonIndex = aiIndex
         endif
@@ -506,9 +473,6 @@ Function PagesRow(DPLC:Controller ctl, int aiList, int aiIndex) global
         elseif aiList == 2 && aiIndex >= 0 && aiIndex < 3
             ctl.PCommanderNow = aiIndex
             DPLC:Plugin.SetFieldCommander(aiIndex)
-        elseif aiList == 3 && aiIndex >= 0 && aiIndex < 6
-            ctl.PSpyMissionNow = aiIndex
-            ctl.PSpyTargetIndex = 0
         endif
     elseif screen == ctl.WINDOW_REPORTS
         if aiList == 1
@@ -522,7 +486,9 @@ EndFunction
 bool Function PagesButton(DPLC:Controller ctl, int aiIndex) global
     int screen = ctl.PWindowScreen
     string note = ""
-    if screen == ctl.WINDOW_GARRISONS
+    if screen == ctl.WINDOW_AGENTS || screen == ctl.WINDOW_RELIEF
+        return DPLC:Agents.Button(ctl, aiIndex)
+    elseif screen == ctl.WINDOW_GARRISONS
         if aiIndex <= 5
             note = MoveGarrison(ctl, aiIndex)
         elseif aiIndex == 6
@@ -550,16 +516,9 @@ bool Function PagesButton(DPLC:Controller ctl, int aiIndex) global
         endif
     elseif screen == ctl.WINDOW_COMMAND
         if aiIndex == 0
-            DPLC:HolotapeUI.RefreshSpyTargets(ctl)
-            if ctl.PSpyTargets && ctl.PSpyTargets.Length > 0
-                ctl.PSpyTargetIndex = (ctl.PSpyTargetIndex + 1) % ctl.PSpyTargets.Length
-            endif
-        elseif aiIndex == 1
-            note = SendAgent(ctl)
-        elseif aiIndex == 2
             DPLC:Plugin.SetAutoGarrison(!DPLC:Plugin.AutoGarrisonOn())
             note = "Automatic garrisons: " + OnOff(DPLC:Plugin.AutoGarrisonOn()) + "."
-        elseif aiIndex == 3
+        elseif aiIndex == 1
             DPLC:Plugin.SetQuartermaster(!DPLC:Plugin.QuartermasterOn())
             note = "Quartermaster: " + OnOff(DPLC:Plugin.QuartermasterOn()) + "."
         else

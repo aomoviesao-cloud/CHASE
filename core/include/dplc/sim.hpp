@@ -188,6 +188,10 @@ enum class EventType : std::uint8_t {
     // 2026-11-15 (save v23, war5.cpp)
     SiteTaken,            // an empty place was taken: note, faction, flag = by us
     Encirclement,         // a sector cut off, freed, given up or broken out: zone, note, flag = ours
+    // 2026-11-22 (save v29)
+    LeaderFound,          // an agent found the leader of `zone` (the game marks him)
+    OurRelief,            // relief we sent: ours = men, flag = arrived (false: lost on the way or
+                          // came back), node / zone / caravan = where to, pos = target, note
 };
 
 // Ranks: notable soldiers rise by surviving and winning.
@@ -211,8 +215,10 @@ struct ArtilleryBattery {
     GameHours nextReadyAt = 0.0;
 };
 
-// Spy missions.
-enum class SpyMission : std::uint8_t { Recon, Sabotage, Agitate, Disinform, Assassinate, CounterIntel, Count };
+// Agent missions. Disinform is gone (2026-11-22: lies mean nothing to a band everyone
+// knows; feints do that job); its slot stays for old saves. FindLeader was Assassinate:
+// the agent finds him, the player deals with him.
+enum class SpyMission : std::uint8_t { Recon, Sabotage, Agitate, Disinform, FindLeader, CounterIntel, Count };
 const char* spyMissionName(SpyMission m);
 struct SpyJob {
     std::uint32_t agent = 0;
@@ -285,6 +291,7 @@ struct SettlementState {
     double garrison = 0.0;       // soldiers from the pool
     bool underAttack = false;
     GameHours attackDeadline = 0.0;
+    GameHours warnAt = 0.0;      // unseen attack: the word comes then (0: given, v29)
     double attackPower = 0.0;
     int attackerZone = -1;
     std::string attacker;        // faction attacking or occupying
@@ -496,6 +503,40 @@ public:
     const std::vector<SpyJob>& spyJobs() const { return spyJobs_; }
     bool intelOn(int zone) const;          // recon: numbers exact, their plan known
     double enemySpies() const { return enemySpies_; }  // 0..1: how much of our plans leaks
+    // Agents work from Balance::spyHome (the Castle): none until we hold it; lost, the
+    // agents out come home.
+    bool spiesAvailable() const;
+    // The mission can be sent at this sector (Sabotage: only where they keep stores).
+    bool spyMissionFits(SpyMission mission, int zone) const;
+    // The leader of a sector found by our agent is dead (the game saw him die): the
+    // sector is weaker (x 0.75) and the faction shaken. False if not an enemy sector.
+    bool leaderKilled(int zone);
+    // Fallout4.esm references that may be a sector's leader: the Boss references of its
+    // faction's places inside it, nearest the sector's heart first.
+    std::vector<std::uint32_t> zoneLeaders(int zone) const;
+    // Whether anyone of ours sees an attack coming: a manned post near the target or near
+    // where they set out, a foothold or lookout on their sector, our scouting on it.
+    bool attackSeen(int fromZone, Vec2 target, double nearTarget) const;
+
+    // ----- relief we send (war2.cpp, save v29) -----
+    // To a convoy under ambush (caravan id), a settlement of ours under attack (node id)
+    // or a sector of ours under attack (zone id): `men` from the reserve (fromZone -1,
+    // they set out from our settlement nearest the target) or from the garrison of a
+    // sector of ours. Returns the relief id, 0 if refused (nothing under attack there,
+    // no men, too late).
+    std::uint32_t sendRelief(int kind, const std::string& target, double men, int fromZone);
+    struct OurReliefInfo {
+        std::uint32_t id = 0;
+        int kind = 0;            // 0 convoy, 1 settlement, 2 sector
+        std::string target;      // caravan id, node id or zone id
+        double men = 0.0;
+        int fromZone = -1;       // -1 the reserve
+        Vec2 from, to;
+        GameHours arrive = 0.0;
+    };
+    const std::vector<OurReliefInfo>& ourReliefs() const { return ourReliefs_; }
+    // Hours for relief from `fromZone` (-1: the reserve) to reach a point.
+    double reliefHours(int fromZone, Vec2 to) const;
 
     // ----- enemy plans (war2.cpp) -----
     // The plan an enemy uses against one of our defenses (EnemyPlan in battle.hpp).
@@ -916,6 +957,7 @@ public:
     const std::vector<LootEntry>& loot() const { return loot_; }
 
     const std::vector<Caravan>& caravans() const { return caravans_; }
+    Vec2 positionOf(const Caravan& c) const { return caravanPos(c); }
     const Caravan* caravan(CaravanId id) const;
     // Where a convoy (or army on the march) is on its road now.
     std::optional<Vec2> caravanPosition(CaravanId id) const;
@@ -927,7 +969,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 28;  // 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 29;  // 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1206,6 +1248,14 @@ private:
     bool loadV27(ByteReader& r);
     void saveV28(ByteWriter& w) const;
     bool loadV28(ByteReader& r);
+    // v29 (war2.cpp): attacks nobody saw yet, relief we sent.
+    void saveV29(ByteWriter& w) const;
+    bool loadV29(ByteReader& r);
+    void stepOurReliefs();
+    void arriveRelief(OurReliefInfo& r);
+    void giveBack(const OurReliefInfo& r, double men);
+    std::vector<OurReliefInfo> ourReliefs_;
+    std::uint32_t nextReliefId_ = 1;
     void resetV25();
     void stepV25(double dt);
     void rebuildThreat();

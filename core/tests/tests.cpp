@@ -14,10 +14,10 @@ namespace {
 
 // Test map (world units):
 //
-//   N1 (20000,20000) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ N2 (60000,20000)      safe northern detour
-//   â”‚                                 â”‚
-//   S (0,0) â”€â”€ A (20000,0) â”€â”€ B bridge (40000,0) â”€â”€ C (60000,0) â”€â”€ D (80000,0)
-//                              â”‚
+//   N1 (20000,20000) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ N2 (60000,20000)      safe northern detour
+//   Ã¢â€â€š                                 Ã¢â€â€š
+//   S (0,0) Ã¢â€â‚¬Ã¢â€â‚¬ A (20000,0) Ã¢â€â‚¬Ã¢â€â‚¬ B bridge (40000,0) Ã¢â€â‚¬Ã¢â€â‚¬ C (60000,0) Ã¢â€â‚¬Ã¢â€â‚¬ D (80000,0)
+//                              Ã¢â€â€š
 //                         lair (40000,-10000)   raiders zone centred on B
 RoadGraph makeGraph() {
     RoadGraph g;
@@ -254,6 +254,9 @@ EdgeIndex edgeBetween(const RoadGraph& g, const char* a, const char* b) {
 Balance quietBalance() {
     Balance b;
     for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    // The older tests read the attack's word at once, as if always seen; the rule that
+    // an unseen attack is told late has its own test (attack_word_needs_eyes).
+    b.unseenWarningHours = 1e6;
     return b;
 }
 
@@ -521,6 +524,7 @@ TEST(counterattacks_hit_the_frontline_more) {
     g.addNode({"camp", "Camp", NodeKind::Lair, {500000, 0}, 0.0, "", "gunners", "", "deep"});
     Balance b;
     b.rearAttackFactor = 0.2;
+    b.unseenWarningHours = 1e6;  // the word at once: this counts attacks, not who saw them
     LogisticsSim sim(g, b, 7);
     sim.threat().zones().push_back(gunnerZone("front", {0, 0}));
     sim.threat().zones().push_back(gunnerZone("enemy", {35000, 0}));
@@ -3238,11 +3242,17 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     CHECK(sim.soldier(vet)->rank == Rank::Sergeant && sim.soldier(vet)->xp >= b.rankXp[1]);
 
     // Spies: recon makes intel; the enemy's plan against our defense is then known.
+    b.spyHome = "sanctuary";  // agents work from here (the Castle in the game)
     LogisticsSim war(g, b, 82);
     war.threat().zones().push_back(raiderZone());
     war.threat().rebuild();
     war.advance(1.0);
-    CHECK(war.spyChance(SpyMission::Recon, war.roster()[0].id) > war.spyChance(SpyMission::Assassinate, war.roster()[0].id));
+    CHECK(war.spyChance(SpyMission::Recon, war.roster()[0].id) > war.spyChance(SpyMission::FindLeader, war.roster()[0].id));
+    CHECK(!war.spiesAvailable() && war.sendSpy(SpyMission::Recon, 0) == 0);  // not ours yet
+    war.setOwnedSettlements({"sanctuary"});
+    CHECK(war.spiesAvailable());
+    CHECK(war.sendSpy(SpyMission::Disinform, 0) == 0);  // gone
+    CHECK(war.sendSpy(SpyMission::Sabotage, 0) == 0);   // raiders keep no stores
     CHECK(war.sendSpy(SpyMission::Recon, 0) != 0);
     CHECK(war.sendSpy(SpyMission::Agitate, -1, "sanctuary") == 0);  // not occupied
     CHECK(war.spyJobs().size() == 1);
@@ -3433,6 +3443,7 @@ TEST(relief_armies_feints_and_the_quartermaster) {
     CHECK_NEAR(sim.reliefAway(1), 0.0, 1e-9);  // the battle is over: they went home
 
     // Feints: an attack on the depot is a feint; the real one hits a sector we hold.
+    b.unseenWarningHours = 1e6;  // the word at once (who sees it has its own test)
     bool feinted = false;
     for (std::uint32_t seed = 1; seed < 40 && !feinted; ++seed) {
         LogisticsSim war(g, b, seed);
@@ -4669,7 +4680,138 @@ TEST(v25_nerve_mercy_fear_gunners_spies_synths_fog_and_save_v25) {
     CHECK(back.isSiteKnown(0) && !back.isSiteDisguised(0));
 }
 
+// The word of an attack comes at once only if someone of ours sees them set out; else
+// unseenWarningHours before they arrive (saved while it waits).
+TEST(attack_word_needs_eyes) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.unseenWarningHours = 0.5;
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.lairCleared("lair");
+    sim.drainEvents();
+    CHECK(sim.lairRespawned("lair"));  // no post, no foothold, no scouting
+    auto attacked = [](const std::vector<SimEvent>& ev) {
+        for (const auto& e : ev)
+            if (e.type == EventType::ZoneAttacked) return &e - ev.data();
+        return std::ptrdiff_t{-1};
+    };
+    CHECK(attacked(sim.drainEvents()) < 0);
+    CHECK(sim.threat().zones()[0].underAttack);
+    sim.advance(b.zoneHoldHours - 1.0);
+    CHECK(attacked(sim.drainEvents()) < 0);
+    // Saved while the word waits: it still comes, once.
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b);
+    back.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    back.advance(0.75);
+    const auto ev = back.drainEvents();
+    const auto at = attacked(ev);
+    CHECK(at >= 0);
+    if (at >= 0) {
+        CHECK(ev[at].flag);  // told late
+        CHECK(ev[at].holdHours <= b.unseenWarningHours + 1e-6);
+    }
+    back.advance(0.1);
+    CHECK(attacked(back.drainEvents()) < 0);
+
+    // A post by the target sees them: the word at once, with the post's extra time.
+    LogisticsSim seen(g, b);
+    seen.threat().zones().push_back(raiderZone());
+    seen.returnTroops(5.0);
+    seen.lairCleared("lair");
+    CHECK(seen.addCheckpoint("bridge", 1.0, 2.0).has_value());
+    seen.drainEvents();
+    CHECK(seen.lairRespawned("lair"));
+    const auto ev2 = seen.drainEvents();
+    const auto at2 = attacked(ev2);
+    CHECK(at2 >= 0 && !ev2[at2].flag);
+    if (at2 >= 0) CHECK_NEAR(ev2[at2].holdHours, b.zoneHoldHours + b.checkpointWarningHours, 1e-9);
+}
+
+// Agents: only the organized armies have spies among us; the leader found is marked,
+// not killed; his death weakens his sector.
+TEST(agents_from_the_castle_and_leaders) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.spyHome = "sanctuary";
+    b.spyBase[4] = 1.0;  // the leader is always found here
+    b.spyPerRank = 0.0;
+    LogisticsSim sim(g, b, 5);
+    sim.threat().zones().push_back(gunnerZone("gunners_here", {40000, 0}));
+    sim.threat().rebuild();
+    sim.advance(1.0);
+    CHECK(!b.doctrine("raiders").spies && !b.doctrine("supermutants").spies);
+    CHECK(b.doctrine("gunners").spies && b.doctrine("institute").spies && b.doctrine("brotherhood").spies);
+    CHECK(b.doctrine("gunners").stores && !b.doctrine("institute").stores);
+    sim.setOwnedSettlements({"sanctuary"});
+    CHECK(sim.spyMissionFits(SpyMission::Sabotage, 0));  // Gunners keep stores
+    const double before = sim.threat().zones()[0].modifier;
+    CHECK(sim.sendSpy(SpyMission::FindLeader, 0) != 0);
+    bool found = false;
+    for (int h = 0; h < 48; ++h) {
+        sim.advance(1.0);
+        for (const auto& e : sim.drainEvents()) found |= e.type == EventType::LeaderFound && e.zone == 0;
+    }
+    CHECK(found);
+    CHECK_NEAR(sim.threat().zones()[0].modifier, before, 1e-12);  // found, not dead
+    CHECK(sim.leaderKilled(0));
+    CHECK_NEAR(sim.threat().zones()[0].modifier, before * 0.75, 1e-12);
+
+    // The home lost: agents out are called back, none can be sent.
+    CHECK(sim.sendSpy(SpyMission::Recon, 0) != 0);
+    sim.setOwnedSettlements({});
+    CHECK(!sim.spiesAvailable() && sim.sendSpy(SpyMission::Recon, 0) == 0);
+    sim.advance(1.0);
+    CHECK(sim.spyJobs().empty());
+}
+
+// Relief we send: it marches, joins a settlement's defense before the attack, goes home
+// if the fight is over, and comes from a sector's garrison or the reserve.
+TEST(relief_we_send) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.ourReliefSpeed = 20000.0;
+    LogisticsSim sim(g, b, 3);
+    sim.threat().zones().push_back(gunnerZone("gunners_here", {40000, -20000}));
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    sim.returnTroops(20.0);
+    CHECK(sim.sendRelief(1, "depot", 5.0, -1) == 0);  // nothing under attack there
+    CHECK(sim.attackSettlement("depot"));
+    const auto id = sim.sendRelief(1, "depot", 8.0, -1);
+    CHECK(id != 0);
+    CHECK_NEAR(sim.manpower(), 12.0, 1e-9);
+    CHECK(sim.ourReliefs().size() == 1);
+    const double hours = sim.ourReliefs()[0].arrive - 0.0;
+    CHECK(hours > 0.0);
+    // from Sanctuary? no: the settlement of ours nearest the depot is the depot itself
+    bool arrived = false;
+    for (int h = 0; h < 4 && !arrived; ++h) {
+        sim.advance(1.0);
+        for (const auto& e : sim.drainEvents()) arrived |= e.type == EventType::OurRelief && e.flag;
+    }
+    CHECK(arrived);
+    CHECK(sim.settlement("depot")->garrison >= 4.0);  // they stay to hold it (some lost on the way at most)
+
+    // Too late for a fight that is over: they go home.
+    LogisticsSim late(g, b, 4);
+    late.threat().zones().push_back(gunnerZone("gunners_here", {40000, -20000}));
+    late.threat().rebuild();
+    late.setOwnedSettlements({"sanctuary", "depot"});
+    late.returnTroops(20.0);
+    CHECK(late.attackSettlement("depot"));
+    CHECK(late.sendRelief(1, "depot", 10.0, -1) != 0);
+    CHECK(late.withdrawSettlement("depot"));
+    for (int h = 0; h < 4; ++h) late.advance(1.0);
+    CHECK_NEAR(late.manpower(), 20.0, 1e-9);
+}
+
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the test it was in
     int failedTests = 0;
     for (const auto& t : dplc_test::registry()) {
         const int before = dplc_test::failures();

@@ -121,6 +121,8 @@ int Property EVENT_SITE_GREW = 43 AutoReadOnly  ; sites (2026-11-12)
 int Property EVENT_SITE_LOST = 44 AutoReadOnly
 int Property EVENT_SITE_TAKEN = 45 AutoReadOnly  ; empty places taken, encirclement (2026-11-15)
 int Property EVENT_ENCIRCLEMENT = 46 AutoReadOnly
+int Property EVENT_LEADER_FOUND = 47 AutoReadOnly  ; agents, relief we send (2026-11-22)
+int Property EVENT_OUR_RELIEF = 48 AutoReadOnly
 
 int Property WAR_SECTOR_ALIAS = 11 AutoReadOnly  ; location alias the attack menu prints
 int Property OCCUPIED_ALIAS = 12 AutoReadOnly  ; ref collection: workshops of occupied settlements
@@ -461,7 +463,83 @@ int Property WINDOW_GARRISONS = 3 AutoReadOnly
 int Property WINDOW_POSTS = 4 AutoReadOnly
 int Property WINDOW_COMMAND = 5 AutoReadOnly
 int Property WINDOW_REPORTS = 6 AutoReadOnly
-int Property WINDOW_TABS = 7 AutoReadOnly
+int Property WINDOW_AGENTS = 7 AutoReadOnly  ; DPLC:Agents (2026-11-22)
+int Property WINDOW_RELIEF = 8 AutoReadOnly
+int Property WINDOW_TABS = 9 AutoReadOnly
+; The Relief tab: what to help, from where, how many.
+int ReliefKind = 0
+string[] ReliefTargets
+int ReliefTargetIndex = 0
+string[] ReliefSources
+int ReliefSourceIndex = 0
+int ReliefMen = 5
+; Leaders our agents found: marked for the player; their death weakens their sector.
+Actor[] LeaderRefs
+int[] LeaderZones
+int Property PReliefKind
+    int Function Get()
+        return ReliefKind
+    EndFunction
+    Function Set(int v)
+        ReliefKind = v
+    EndFunction
+EndProperty
+string[] Property PReliefTargets
+    string[] Function Get()
+        return ReliefTargets
+    EndFunction
+    Function Set(string[] v)
+        ReliefTargets = v
+    EndFunction
+EndProperty
+int Property PReliefTargetIndex
+    int Function Get()
+        return ReliefTargetIndex
+    EndFunction
+    Function Set(int v)
+        ReliefTargetIndex = v
+    EndFunction
+EndProperty
+string[] Property PReliefSources
+    string[] Function Get()
+        return ReliefSources
+    EndFunction
+    Function Set(string[] v)
+        ReliefSources = v
+    EndFunction
+EndProperty
+int Property PReliefSourceIndex
+    int Function Get()
+        return ReliefSourceIndex
+    EndFunction
+    Function Set(int v)
+        ReliefSourceIndex = v
+    EndFunction
+EndProperty
+int Property PReliefMen
+    int Function Get()
+        return ReliefMen
+    EndFunction
+    Function Set(int v)
+        ReliefMen = v
+    EndFunction
+EndProperty
+Actor[] Property PLeaderRefs
+    Actor[] Function Get()
+        return LeaderRefs
+    EndFunction
+    Function Set(Actor[] v)
+        LeaderRefs = v
+    EndFunction
+EndProperty
+int[] Property PLeaderZones
+    int[] Function Get()
+        return LeaderZones
+    EndFunction
+    Function Set(int[] v)
+        LeaderZones = v
+    EndFunction
+EndProperty
 int Property REPORT_LINES = 14 AutoReadOnly  ; lines of a report on one page
 int ReportKind = 0
 int ReportPage = 0
@@ -2876,6 +2954,7 @@ EndEvent
 
 Event Actor.OnDeath(Actor akSender, Actor akKiller)
     DPLC:Checkpoints3D.SetSoldierDied(self, akSender, akKiller)  ; an enemy post's soldier
+    DPLC:Agents.LeaderDied(self, akSender)  ; a leader our agents found
 EndEvent
 
 Function OnDplcMenu(float afList, float afIndex)

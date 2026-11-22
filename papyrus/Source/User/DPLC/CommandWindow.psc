@@ -286,7 +286,7 @@ Function WindowRender(DPLC:Controller ctl) global
         ctl.PWindowScreen = screen
     endif
     ; the tabs (2026-11-21: every holotape menu has its page here)
-    string[] tabs = new string[7]
+    string[] tabs = new string[9]
     tabs[0] = "Orders"
     tabs[1] = "Battles"
     tabs[2] = "Map"
@@ -294,6 +294,8 @@ Function WindowRender(DPLC:Controller ctl) global
     tabs[4] = "Posts"
     tabs[5] = "Command"
     tabs[6] = "Reports"
+    tabs[7] = "Agents"
+    tabs[8] = "Relief"
     Var[] args = new Var[2]
     args[0] = Rows(ctl, tabs)
     args[1] = screen as float
@@ -310,6 +312,10 @@ Function WindowRender(DPLC:Controller ctl) global
         DPLC:WindowPages.RenderCommand(ctl)
     elseif screen == ctl.WINDOW_REPORTS
         DPLC:WindowPages.RenderReports(ctl)
+    elseif screen == ctl.WINDOW_AGENTS
+        DPLC:Agents.RenderAgents(ctl)
+    elseif screen == ctl.WINDOW_RELIEF
+        DPLC:Agents.RenderRelief(ctl)
     else
         RenderOrder(ctl)
     endif

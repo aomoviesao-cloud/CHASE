@@ -216,27 +216,6 @@ int Function SendSupplyRun(DPLC:Controller ctl, string asOrigin, string asArsena
     return id
 EndFunction
 
-Function RefreshSpyTargets(DPLC:Controller ctl) global
-    Actor player = DPLC:WorldData.Me(ctl)
-    if ctl.PSpyMissionNow == 2  ; agitation: occupied settlements
-        ctl.PSpyTargets = DPLC:Plugin.OrderTargets(ctl.ORDER_LIBERATE, ctl.PTickX, ctl.PTickY)
-    elseif ctl.PSpyMissionNow == 5
-        ctl.PSpyTargets = new string[0]
-    else
-        ctl.PSpyTargets = DPLC:Plugin.SpyTargets()
-    endif
-    if !ctl.PSpyTargets || ctl.PSpyTargetIndex >= ctl.PSpyTargets.Length
-        ctl.PSpyTargetIndex = 0
-    endif
-EndFunction
-
-string Function SpyTarget(DPLC:Controller ctl) global
-    if ctl.PSpyMissionNow == 5 || !ctl.PSpyTargets || ctl.PSpyTargetIndex >= ctl.PSpyTargets.Length
-        return ""
-    endif
-    return ctl.PSpyTargets[ctl.PSpyTargetIndex]
-EndFunction
-
 int Function BuildTier(DPLC:Controller ctl, string asSite) global
     if ctl.PChosenTier >= 0 && ctl.PChosenTier < DPLC:Plugin.TierCount()
         return ctl.PChosenTier

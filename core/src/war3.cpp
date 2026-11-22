@@ -14,7 +14,11 @@ namespace dplc {
 namespace {
 constexpr int kSettlementKey = 100000;  // same keys as war2.cpp (zone index, or this + node)
 
-bool reliefKind(BattleKind k) { return k == BattleKind::Assault || k == BattleKind::Liberation; }
+// Our attacks an organized enemy sends help to: its sectors, the settlements it holds,
+// its posts.
+bool reliefKind(BattleKind k) {
+    return k == BattleKind::Assault || k == BattleKind::Liberation || k == BattleKind::PostAssault;
+}
 bool defendingKind(BattleKind k) {
     return k == BattleKind::ZoneDefense || k == BattleKind::SettlementDefense;
 }
@@ -71,21 +75,27 @@ void LogisticsSim::stepRelief(double dt) {
         }
         if (from < 0) continue;
         const auto& z = zones[static_cast<std::size_t>(from)];
+        const double share = balance_.reliefShare * d.reliefShareMult;
         const double men = enemyTroops(z.strength * z.modifier * z.activity * (1.0 - z.suppression) *
                                        balance_.attackPerStrength * d.attackMult) *
-                           balance_.reliefShare * (1.0 - reliefAway(from));
+                           share * (1.0 - reliefAway(from));
         if (men < 1.0) continue;
         ReliefArmy r;
         r.battle = b.id;
         r.fromZone = from;
         r.troops = std::floor(men);
-        r.share = balance_.reliefShare;
-        r.arrive = now_ + std::max(0.5, fromDist / balance_.reliefSpeed);
+        r.share = share;
+        // The Brotherhood by vertibird (fast), the Institute's synths by relay (at once),
+        // the rest on foot.
+        r.arrive = d.reliefTeleport
+                       ? now_ + 0.1
+                       : now_ + std::max(0.25, fromDist / (balance_.reliefSpeed * std::max(0.1, d.reliefSpeedMult)));
         // Seen on the way: a manned post or foothold of ours near their road out, or recon on them.
         for (const auto& cp : threat_.checkpoints())
             if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= 10000.0)
                 r.seen = true;
         r.seen = r.seen || intelOn(from) || footholdNear(z.center, 10000.0);
+        if (d.reliefTeleport) r.seen = false;  // nobody sees the relay coming
         reliefs_.push_back(r);
         if (r.seen) {
             SimEvent e;
@@ -97,8 +107,11 @@ void LogisticsSim::stepRelief(double dt) {
             e.battle = b.id;
             e.ours = r.troops;
             e.holdHours = r.arrive - now_;
-            e.note = "Scouts: " + std::to_string(static_cast<int>(r.troops)) + " " + b.faction + " leave " +
-                     zoneName(from) + " to relieve the battle.";
+            e.note = d.reliefSpeedMult > 1.5
+                         ? "Scouts: vertibirds over " + zoneName(from) + ", " +
+                               std::to_string(static_cast<int>(r.troops)) + " " + b.faction + " coming."
+                         : "Scouts: " + std::to_string(static_cast<int>(r.troops)) + " " + b.faction + " leave " +
+                               zoneName(from) + " to relieve the battle.";
             emit(std::move(e));
         }
     }
@@ -174,7 +187,7 @@ double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone
     }
     if (targets.empty()) return 1.0;
     std::size_t pick = static_cast<std::size_t>(rng_.uniform() * targets.size()) % targets.size();
-    if (rng_.chance(std::min(0.9, enemySpies_ * 2.0)))
+    if (d.spies && rng_.chance(std::min(0.9, enemySpies_ * 2.0)))
         pick = static_cast<std::size_t>(std::min_element(targets.begin(), targets.end(),
                                                          [](const Target& a, const Target& b) {
                                                              return a.defense < b.defense;
@@ -322,6 +335,7 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
 void LogisticsSim::stepV19(double dt) {
     stepRelief(dt);
     stepFeints();
+    stepOurReliefs();  // war2.cpp
 }
 
 // ---------------------------------------------------------------- save v19

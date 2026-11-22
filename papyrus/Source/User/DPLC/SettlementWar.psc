@@ -224,10 +224,25 @@ Function SpawnRelief3D(DPLC:Controller ctl, int aiFromZone, float afMen) global
     if from.Length >= 2
         side = DPLC:DistantFX.HeadingOf(ctl, from[0] - ctl.PBattle3DMarker.GetPositionX(), from[1] - ctl.PBattle3DMarker.GetPositionY())
     endif
-    Actor[] relief = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PBattle3DMarker, ctl.PBattle3DFaction, count, side, 2500.0, 3200.0, DPLC:WorldData.Me(ctl), ctl.PEnemy3D.Length)
+    ; How they come (2026-11-22, lore): the Institute's synths by relay, right by the fight;
+    ; the Brotherhood dropped from vertibirds near it; the rest march in from their side.
+    string side3D = ctl.PBattle3DFaction
+    float near = 2500.0
+    float far = 3200.0
+    string say = "Enemy reinforcements coming in!"
+    if side3D == "synths" || side3D == "institute"
+        near = 400.0
+        far = 900.0
+        say = "Synths teleport in!"
+    elseif side3D == "brotherhood"
+        near = 1200.0
+        far = 1800.0
+        say = "A vertibird drops Brotherhood soldiers!"
+    endif
+    Actor[] relief = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PBattle3DMarker, side3D, count, side, near, far, DPLC:WorldData.Me(ctl), ctl.PEnemy3D.Length)
     DPLC:Battle3D.AddAll(ctl, ctl.PEnemy3D, relief)
     ctl.PBattle3DEnemy += afMen
-    Debug.Notification("Enemy reinforcements coming in!")
+    Debug.Notification(say)
 EndFunction
 
 Function OnWarEvent(DPLC:Controller ctl, int i, int aiType) global

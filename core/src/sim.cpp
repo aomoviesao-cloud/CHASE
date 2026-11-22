@@ -1416,6 +1416,7 @@ void LogisticsSim::emitZone(EventType type, int zone, bool flag) {
         e.winChance = defense + z.attackPower > 0.0 ? defense / (defense + z.attackPower) : 0.0;
         rollEnemyPlan(z.faction, zone, z.center, e.note);  // war2.cpp
         if (feintAt(zone) == 2) e.note = "Scouts: only a few of them. It may be a feint.";  // war3.cpp
+        if (flag) e.note = "Nobody saw them coming: they are almost here.";  // late word (flag)
     }
     emit(std::move(e));
 }
@@ -1433,10 +1434,9 @@ void LogisticsSim::startZoneAttack(int zone, double rateFactor) {
         }
     z.attackPower = z.strength * z.activity * balance_.attackPerStrength * d.attackMult * rateFactor *
                     factionSiteBonus(z.faction);  // their developed sites (war4.cpp)
-    if (feintsOff_) {  // the real strike after a feint: less time to answer it (war3.cpp)
-        z.attackDeadline = now_ + (z.attackDeadline - now_) * balance_.feintWarning;
-    } else {           // or this one is the feint
-        int from = -1;
+    // Where they set out: their nearest sector.
+    int from = -1;
+    {
         const auto& zones = threat_.zones();
         for (std::size_t i = 0; i < zones.size(); ++i) {
             const auto& o = zones[i];
@@ -1444,7 +1444,18 @@ void LogisticsSim::startZoneAttack(int zone, double rateFactor) {
             if (from < 0 || distance(o.center, z.center) < distance(zones[static_cast<std::size_t>(from)].center, z.center))
                 from = static_cast<int>(i);
         }
+    }
+    if (feintsOff_) {  // the real strike after a feint: less time to answer it (war3.cpp)
+        z.attackDeadline = now_ + (z.attackDeadline - now_) * balance_.feintWarning;
+    } else {           // or this one is the feint
         z.attackPower *= planFeint(z.faction, zone, from, z.center);
+    }
+    // The word comes now only if someone of ours sees them set out (war2.cpp).
+    z.warnAt = 0.0;
+    if (!attackSeen(from, z.center, z.radius)) {
+        z.warnAt = std::max(now_, z.attackDeadline - balance_.unseenWarningHours);
+        if (z.warnAt > now_) return;  // stepUnseenWarnings gives it then
+        z.warnAt = 0.0;
     }
     emitZone(EventType::ZoneAttacked, zone);
 }
@@ -1598,6 +1609,10 @@ void LogisticsSim::stepWar(double dt) {
             changed = true;
         }
         if (z.underAttack) {
+            if (z.warnAt > 0.0 && now_ >= z.warnAt) {  // nobody saw them: the garrison sees them at the edge
+                z.warnAt = 0.0;
+                emitZone(EventType::ZoneAttacked, zi, true);
+            }
             if (z.playerDefending || now_ < z.attackDeadline || zoneInBattle(zi)) continue;
             // The attack arrives: the garrison and checkpoints fight it in rounds.
             Battle b;
@@ -1783,6 +1798,7 @@ void LogisticsSim::emitSettlement(EventType type, const SettlementState& s, bool
         rollEnemyPlan(s.attacker, 100000 + static_cast<int>(s.node), e.pos, e.note);  // war2.cpp
         if (feintAt(100000 + static_cast<int>(s.node)) == 2)  // war3.cpp
             e.note = "Scouts: only a few of them. It may be a feint.";
+        if (flag) e.note = "Nobody saw them coming: they are almost here.";  // late word (flag)
     }
     emit(std::move(e));
 }
@@ -1807,6 +1823,13 @@ void LogisticsSim::startSettlementAttack(SettlementState& s, int zone) {
         s.attackDeadline = now_ + (s.attackDeadline - now_) * balance_.feintWarning;
     else
         s.attackPower *= planFeint(z.faction, 100000 + static_cast<int>(s.node), zone, p);
+    // The word comes now only if someone of ours sees them set out (war2.cpp).
+    s.warnAt = 0.0;
+    if (!attackSeen(zone, p, balance_.homeRange)) {
+        s.warnAt = std::max(now_, s.attackDeadline - balance_.unseenWarningHours);
+        if (s.warnAt > now_) return;  // stepUnseenWarnings gives it then
+        s.warnAt = 0.0;
+    }
     emitSettlement(EventType::SettlementAttacked, s);
 }
 
@@ -2048,6 +2071,10 @@ void LogisticsSim::stepSettlements(double dt) {
             continue;
         }
         if (s.underAttack) {
+            if (s.warnAt > 0.0 && now_ >= s.warnAt) {  // nobody saw them: the settlers see them now
+                s.warnAt = 0.0;
+                emitSettlement(EventType::SettlementAttacked, s, true);
+            }
             if (!s.playerDefending && now_ >= s.attackDeadline) defendSettlement(s);
             continue;
         }
@@ -4039,6 +4066,8 @@ void LogisticsSim::reset() {
     resetV19();
     resetV23();
     resetV25();
+    ourReliefs_.clear();
+    nextReliefId_ = 1;
     recruitSettlements_ = 0;
     recruitBonus_ = 0.0;
     synths_ = 0.0;
@@ -4375,6 +4404,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV26(w);
     saveV27(w);
     saveV28(w);
+    saveV29(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4813,6 +4843,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 26 && !loadV26(r)) return fail();
     if (version >= 27 && !loadV27(r)) return fail();
     if (version >= 28 && !loadV28(r)) return fail();
+    if (version >= 29 && !loadV29(r)) return fail();
     updateZoneActivity();  // vacant sectors carry no threat
     rebuildThreat();
 

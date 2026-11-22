@@ -1076,6 +1076,248 @@ std::vector<RE::BSFixedString> SpyZonesNow(std::monostate) {
     return out;
 }
 
+// ------------------------------------------------------------- agents (the Agents tab, 2026-11-22)
+
+// Agents work from the Castle (Balance::spyHome): none until we hold it.
+bool SpiesReady(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().spiesAvailable();
+}
+
+// Enemy sectors (ids) the mission can go to (Recon, Sabotage only where they keep stores,
+// FindLeader).
+std::vector<RE::BSFixedString> SpyTargetsFor(std::monostate, std::int32_t a_mission) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return out;
+    const auto m = static_cast<SpyMission>(a_mission);
+    for (const auto& id : rt.Sim().spyTargets())
+        if (rt.Sim().spyMissionFits(m, rt.Sim().findZone(id))) out.emplace_back(id.c_str());
+    return out;
+}
+
+// One line per agent out and per named soldier free to go.
+std::vector<RE::BSFixedString> SpyAgentRows(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    for (const auto& j : sim.spyJobs()) {
+        const Soldier* s = sim.soldier(j.agent);
+        if (!s) continue;
+        std::string where = j.zone >= 0 ? sim.zoneName(j.zone)
+                            : j.node != kInvalidNode ? sim.graph().node(j.node).name
+                                                     : std::string("our settlements");
+        const int hours = static_cast<int>(std::ceil(std::max(0.0, j.due - sim.now())));
+        out.emplace_back((std::string(rankName(s->rank)) + " " + s->name + ": " + spyMissionName(j.mission) + ", " +
+                          where + " (" + std::to_string(hours) + " h)")
+                             .c_str());
+    }
+    int free = 0;
+    for (const auto& s : sim.roster()) free += s.status == 0 && s.posting == 0 ? 1 : 0;
+    out.emplace_back((std::to_string(free) + " named soldiers free to go").c_str());
+    return out;
+}
+
+float EnemySpyLevel(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().enemySpies()) : 0.0f;
+}
+
+// Fallout4.esm references that may be the sector's leader, nearest its heart first.
+std::vector<std::int32_t> ZoneLeaderRefs(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (std::uint32_t id : rt.Sim().zoneLeaders(a_zone)) out.push_back(static_cast<std::int32_t>(id));
+    return out;
+}
+
+// The leader our agent found is dead (the game saw him die).
+bool LeaderKilled(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !rt.Sim().leaderKilled(a_zone)) return false;
+    Log("Leader of " + rt.Sim().zoneName(a_zone) + " killed: the sector is weaker");
+    InvalidateMapCaches();
+    return true;
+}
+
+// ------------------------------------------------------------- relief we send (2026-11-22)
+
+namespace {
+bool settlementFighting(const LogisticsSim& sim, NodeIndex n) {
+    for (const auto& b : sim.battles())
+        if (b.node == n && b.kind == BattleKind::SettlementDefense && b.outcome == BattleOutcome::Ongoing) return true;
+    return false;
+}
+bool zoneFighting(const LogisticsSim& sim, int zone) {
+    for (const auto& b : sim.battles())
+        if (b.zone == zone && b.kind == BattleKind::ZoneDefense && b.outcome == BattleOutcome::Ongoing) return true;
+    return false;
+}
+}  // namespace
+
+// What can be helped: kind 0 convoys under ambush (caravan ids), 1 settlements of ours
+// under attack (node ids), 2 sectors of ours under attack (zone ids). Only what we know
+// of: an attack nobody has seen yet is not listed.
+std::vector<RE::BSFixedString> ReliefTargets(std::monostate, std::int32_t a_kind) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    if (a_kind == 0) {
+        for (const auto& c : sim.caravans())
+            if (c.state == CaravanState::UnderAttack) out.emplace_back(std::to_string(c.id).c_str());
+    } else if (a_kind == 1) {
+        for (const auto& s : sim.settlements())
+            if (!s.occupied && ((s.underAttack && s.warnAt <= 0.0) || settlementFighting(sim, s.node)))
+                out.emplace_back(sim.graph().node(s.node).id.c_str());
+    } else if (a_kind == 2) {
+        const auto& zones = sim.threat().zones();
+        for (std::size_t i = 0; i < zones.size(); ++i)
+            if (zones[i].playerHeld && ((zones[i].underAttack && zones[i].warnAt <= 0.0) || zoneFighting(sim, static_cast<int>(i))))
+                out.emplace_back(zones[i].id.c_str());
+    }
+    return out;
+}
+
+// Their names, in the same order.
+std::vector<RE::BSFixedString> ReliefTargetNames(std::monostate, std::int32_t a_kind, std::vector<RE::BSFixedString> a_ids) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    for (const auto& idf : a_ids) {
+        const std::string id = idf.c_str();
+        std::string name = id;
+        if (a_kind == 0) {
+            name = "Convoy #" + id;
+        } else if (a_kind == 1) {
+            const NodeIndex n = sim.graph().find(id);
+            if (n != kInvalidNode) name = sim.graph().node(n).name;
+        } else {
+            const int z = sim.findZone(id);
+            if (z >= 0) name = sim.zoneName(z);
+        }
+        out.emplace_back(name.c_str());
+    }
+    return out;
+}
+
+// Where help can come from: "" the reserve first, then our sectors with men to spare
+// that are not fighting themselves.
+std::vector<RE::BSFixedString> ReliefSources(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    out.emplace_back("");
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    const auto& zones = sim.threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i)
+        if (zones[i].playerHeld && zones[i].garrison >= 1.0 && !zones[i].underAttack &&
+            !zoneFighting(sim, static_cast<int>(i)))
+            out.emplace_back(zones[i].id.c_str());
+    return out;
+}
+
+// Men a source can send (the reserve, or a sector's garrison).
+float ReliefMenAt(std::monostate, RE::BSFixedString a_from) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0.0f;
+    const std::string from = a_from.c_str();
+    if (from.empty()) return static_cast<float>(std::floor(rt.Sim().manpower()));
+    const int z = rt.Sim().findZone(from);
+    return z >= 0 ? static_cast<float>(std::floor(rt.Sim().threat().zones()[static_cast<std::size_t>(z)].garrison)) : 0.0f;
+}
+
+namespace {
+bool reliefTargetPos(const LogisticsSim& sim, int kind, const std::string& id, Vec2& to) {
+    if (kind == 0) {
+        for (const auto& c : sim.caravans())
+            if (std::to_string(c.id) == id) {
+                to = sim.positionOf(c);
+                return true;
+            }
+    } else if (kind == 1) {
+        const NodeIndex n = sim.graph().find(id);
+        if (n != kInvalidNode) {
+            to = sim.graph().node(n).pos;
+            return true;
+        }
+    } else {
+        const int z = sim.findZone(id);
+        if (z >= 0) {
+            to = sim.threat().zones()[static_cast<std::size_t>(z)].center;
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
+// Hours for help from a source to reach the target, -1 if unknown.
+float ReliefHoursTo(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, RE::BSFixedString a_from) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1.0f;
+    Vec2 to;
+    if (!reliefTargetPos(rt.Sim(), a_kind, a_target.c_str(), to)) return -1.0f;
+    const std::string from = a_from.c_str();
+    return static_cast<float>(rt.Sim().reliefHours(from.empty() ? -1 : rt.Sim().findZone(from), to));
+}
+
+// Sends it: the relief id, 0 if refused.
+std::int32_t SendRelief(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_men, RE::BSFixedString a_from) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const std::string from = a_from.c_str();
+    const int fromZone = from.empty() ? -1 : rt.Sim().findZone(from);
+    if (!from.empty() && fromZone < 0) return 0;
+    const auto id = rt.Sim().sendRelief(a_kind, a_target.c_str(), a_men, fromZone);
+    if (id) {
+        Log("Relief #" + std::to_string(id) + " sent: kind " + std::to_string(a_kind) + " to '" + a_target.c_str() +
+            "', " + std::to_string(static_cast<int>(a_men)) + " men from '" + from + "'");
+        InvalidateMapCaches();
+    }
+    return static_cast<std::int32_t>(id);
+}
+
+// Our relief on its way, one line each.
+std::vector<RE::BSFixedString> OurReliefRows(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    for (const auto& r : sim.ourReliefs()) {
+        std::string where = r.target;
+        if (r.kind == 0) where = "convoy #" + r.target;
+        else if (r.kind == 1) {
+            const NodeIndex n = sim.graph().find(r.target);
+            if (n != kInvalidNode) where = sim.graph().node(n).name;
+        } else {
+            const int z = sim.findZone(r.target);
+            if (z >= 0) where = sim.zoneName(z);
+        }
+        const int hours = static_cast<int>(std::ceil(std::max(0.0, r.arrive - sim.now()) * 10.0));
+        out.emplace_back((std::to_string(static_cast<int>(r.men)) + " men to " + where + ", " +
+                          std::to_string(hours / 10) + "." + std::to_string(hours % 10) + " h")
+                             .c_str());
+    }
+    return out;
+}
+
 // 0 off, 1 attack, 2 hold, 3 fall back.
 void SetFrontStance(std::monostate, std::int32_t a_stance) {
     auto& rt = Runtime::Get();
@@ -2218,6 +2460,19 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SpyChanceNow);
     BIND(SpyMissionName);
     BIND(SpyZonesNow);
+    BIND(SpiesReady);
+    BIND(SpyTargetsFor);
+    BIND(SpyAgentRows);
+    BIND(EnemySpyLevel);
+    BIND(ZoneLeaderRefs);
+    BIND(LeaderKilled);
+    BIND(ReliefTargets);
+    BIND(ReliefTargetNames);
+    BIND(ReliefSources);
+    BIND(ReliefMenAt);
+    BIND(ReliefHoursTo);
+    BIND(SendRelief);
+    BIND(OurReliefRows);
     BIND(SetFrontStance);
     BIND(FrontStanceNow);
     BIND(SetAutoGarrison);

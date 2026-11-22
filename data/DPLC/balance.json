@@ -33,6 +33,15 @@
   "frontlineGap": 8000,
   "rearAttackFactor": 0.2,
   "zoneHoldHours": 6,
+  // An attack nobody of ours sees set out (no manned post near their road or the target,
+  // no foothold or lookout on them, no scouting) is known only this long before it hits.
+  "unseenWarningHours": 0.5,
+  // Agents work from this settlement of ours (none before it is ours). Relief we send
+  // marches at ourReliefSpeed units an hour; each enemy sector crossed costs
+  // reliefWayLoss x its threat of the men (half at most).
+  "spyHome": "castle",
+  "ourReliefSpeed": 9000,
+  "reliefWayLoss": 0.04,
   "strayDays": 3,
   "maxZoneModifier": 2.0,
   "troopPower": 3,
