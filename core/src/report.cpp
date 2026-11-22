@@ -336,6 +336,63 @@ std::string dailyReport(const LogisticsSim& sim) {
     return out;
 }
 
+std::string soldierDoing(const LogisticsSim& sim, const Soldier& s) {
+    if (s.status == 1) return "fallen";
+    if (s.status == 2) {
+        if (s.capturedIn.empty()) return "captured";
+        const int zi = sim.findZone(s.capturedIn);
+        return "captured in " + (zi >= 0 ? sim.zoneName(zi) : s.capturedIn);
+    }
+    std::string what;
+    switch (s.duty) {
+        case Duty::Front: what = "front commander"; break;
+        case Duty::Garrison: {
+            const int zi = sim.findZone(s.dutyRef);
+            what = "commands " + (zi >= 0 ? sim.zoneName(zi) : s.dutyRef);
+            break;
+        }
+        case Duty::Post: {
+            const NodeIndex n = sim.graph().find(s.dutyRef);
+            what = "commands the post at " + (n != kInvalidNode ? sim.graph().node(n).name : s.dutyRef);
+            break;
+        }
+        case Duty::March: what = "on the march"; break;
+        case Duty::Relief: what = "leading relief"; break;
+        default: break;
+    }
+    if (s.posting != 0) {
+        const std::string now = s.role == 1 ? "on a mission" : "in battle";
+        what = what.empty() ? now : what + ", " + now;
+    }
+    if (what.empty()) what = "ready";
+    return s.role == 1 && s.duty == Duty::None ? "agent, " + what : what;
+}
+
+std::string soldierProfile(const LogisticsSim& sim, std::uint32_t id, std::size_t skip, std::size_t lines) {
+    const Soldier* s = sim.soldier(id);
+    if (!s) return "";
+    std::string out = std::string(rankName(s->rank)) + " " + s->name + "\n";
+    out += "Now: " + soldierDoing(sim, *s) + "\n";
+    const auto r = static_cast<std::size_t>(s->rank);
+    if (s->status == 0 && s->rank < Rank::Captain && r < sim.balance().rankXp.size())
+        out += "Experience: " + fmt("%.0f", s->xp) + " of " + fmt("%.0f", sim.balance().rankXp[r]) + " for " +
+               rankName(static_cast<Rank>(r + 1)) + "\n";
+    out += "Served since day " + std::to_string(static_cast<int>(s->enlistedAt / 24.0) + 1) + "\n";
+    out += "Battles " + std::to_string(s->battles) + ", won " + std::to_string(s->wins) + "; missions " +
+           std::to_string(s->missions) + ", done " + std::to_string(s->missionsOk);
+    if (s->captured > 0) out += "; captured " + std::to_string(s->captured) + (s->captured == 1 ? " time" : " times");
+    out += "\n";
+    if (s->record.empty()) return out;
+    out += "\nRecord (newest first):\n";
+    const std::size_t total = s->record.size();
+    for (std::size_t k = skip; k < total && k < skip + lines; ++k) out += s->record[total - 1 - k].text + "\n";
+    if (total > lines) {
+        const std::size_t shown = std::min(total, skip + lines);
+        out += "(" + std::to_string(skip + 1) + "-" + std::to_string(shown) + " of " + std::to_string(total) + ")\n";
+    }
+    return out;
+}
+
 std::string rosterReport(const LogisticsSim& sim, std::size_t maxLines) {
     std::string out = "NAMED SOLDIERS\n";
     std::vector<const Soldier*> activeList;
@@ -360,9 +417,7 @@ std::string rosterReport(const LogisticsSim& sim, std::size_t maxLines) {
     std::size_t lines = 0;
     for (const Soldier* s : activeList) {
         if (lines >= activeCap) break;
-        const std::string where = s->role == 1 && s->posting ? "on a mission" : s->posting ? "in battle" : "ready";
-        out += fit(std::string(rankName(s->rank)) + " " + s->name + ", " + (s->role == 1 ? "agent, " : "") + where,
-                   kTerminalWidth) + "\n";
+        out += fit(std::string(rankName(s->rank)) + " " + s->name + ", " + soldierDoing(sim, *s), kTerminalWidth) + "\n";
         ++lines;
     }
     for (const Soldier* s : caughtList) {

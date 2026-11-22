@@ -38,21 +38,6 @@ bool spyEligibleZone(const InfluenceZone& z, const Balance& b) {
 // Gunners buy word, the Brotherhood sends recon, the Institute replaces people.
 bool factionHasSpies(const std::string& faction, const Balance& b) { return b.doctrine(faction).spies; }
 
-template <typename EmitFn>
-void promoteSoldier(Soldier& s, const Balance& balance, GameHours now, std::uint32_t battleId, EmitFn&& emitEvent) {
-    while (s.status == 0 && s.rank < Rank::Captain &&
-           s.xp >= balance.rankXp[static_cast<std::size_t>(s.rank)]) {
-        s.rank = static_cast<Rank>(static_cast<int>(s.rank) + 1);
-        SimEvent e;
-        e.type = EventType::SoldierPromoted;
-        e.time = now;
-        e.battle = battleId;
-        e.round = static_cast<int>(s.rank);
-        e.note = std::string(rankName(s.rank)) + " " + s.name;
-        emitEvent(std::move(e));
-    }
-}
-
 // Cap active dedicated agents so high-rank veterans return to line duty instead of
 // draining the battle officer pool permanently.
 void rebalanceAgentRoles(std::vector<Soldier>& roster, Soldier* preferBack = nullptr) {
@@ -65,7 +50,7 @@ void rebalanceAgentRoles(std::vector<Soldier>& roster, Soldier* preferBack = nul
     }
     const int agentCap = std::clamp(active / 5, 1, 4);
     auto needsDemote = [&]() { return agents > agentCap || (active >= 4 && line < 3); };
-    if (preferBack && preferBack->status == 0 && preferBack->posting == 0 && preferBack->role == 1 && needsDemote()) {
+    if (preferBack && soldierFree(*preferBack) && preferBack->role == 1 && needsDemote()) {
         preferBack->role = 0;
         --agents;
         ++line;
@@ -73,7 +58,7 @@ void rebalanceAgentRoles(std::vector<Soldier>& roster, Soldier* preferBack = nul
     while (needsDemote()) {
         Soldier* pick = nullptr;
         for (auto& s : roster) {
-            if (s.status != 0 || s.posting != 0 || s.role != 1) continue;
+            if (!soldierFree(s) || s.role != 1) continue;
             if (!pick || s.rank < pick->rank) pick = &s;
         }
         if (!pick) break;
@@ -100,6 +85,9 @@ const char* spyMissionName(SpyMission m) {
 void LogisticsSim::resetV18() {
     roster_.clear();
     nextSoldierId_ = 1;
+    historyLength_ = 0;
+    orderPicks_.clear();
+    pendingOfficers_.clear();
     spyJobs_.clear();
     intelUntil_.clear();
     disinfoUntil_.clear();
@@ -139,7 +127,9 @@ std::uint32_t LogisticsSim::enlist(Rank rank) {
     s.rank = std::min(rank, Rank::Captain);
     const auto r = static_cast<std::size_t>(s.rank);
     s.xp = r > 0 ? balance_.rankXp[r - 1] : 0.0;
+    s.enlistedAt = now_;
     roster_.push_back(s);
+    noteSoldier(roster_.back(), std::string("enlisted as ") + rankName(s.rank) + ".");
     return s.id;
 }
 
@@ -222,7 +212,10 @@ void LogisticsSim::battleStartedV18(Battle& b) {
             }
         }
     }
-    // Up to three named soldiers go with a real force; their ranks steady the men.
+    // Up to three named soldiers go with a real force; their ranks steady the men. The
+    // ones the player picked for this order go (else the free ones); in a defense, the
+    // commander of that sector's garrison or of that post leads it, his rank steadying
+    // the men and sharpening the defense.
     if (b.minutemen >= 5.0 && (ourAttackKind(b.kind) || defendingKind(b.kind))) {
         int posted = 0;
         double ranks = 0.0;
@@ -232,13 +225,31 @@ void LogisticsSim::battleStartedV18(Battle& b) {
             ranks += static_cast<double>(s.rank);
             ++posted;
         };
-        for (auto& s : roster_) {
-            if (posted >= 3) break;
-            if (s.role == 0 && s.status == 0 && s.posting == 0) post(s);
+        const Soldier* holder = nullptr;
+        if (b.kind == BattleKind::ZoneDefense && b.zone >= 0)
+            holder = onDuty(Duty::Garrison, threat_.zones()[static_cast<std::size_t>(b.zone)].id);
+        else if (b.kind == BattleKind::CheckpointDefense && b.node != kInvalidNode && b.node < graph_.nodeCount())
+            holder = onDuty(Duty::Post, graph_.node(b.node).id);
+        Soldier* lead = holder ? soldierMut(holder->id) : nullptr;
+        if (lead && lead->posting == 0) {
+            post(*lead);
+            b.planFactor *= 1.0 + 0.05 * (static_cast<double>(lead->rank) + 1.0);
+            b.note = std::string(rankName(lead->rank)) + " " + lead->name + " leads the defense.";
         }
-        for (auto& s : roster_) {
-            if (posted >= 3) break;
-            if (s.role == 1 && s.status == 0 && s.posting == 0) post(s);
+        const bool picked = ourAttackKind(b.kind) && !pendingOfficers_.empty();
+        if (picked) {
+            for (const auto id : pendingOfficers_)
+                if (Soldier* s = soldierMut(id); s && soldierFree(*s) && posted < 3) post(*s);
+            pendingOfficers_.clear();
+        } else {
+            for (auto& s : roster_) {
+                if (posted >= 3) break;
+                if (s.role == 0 && soldierFree(s)) post(s);
+            }
+            for (auto& s : roster_) {
+                if (posted >= 3) break;
+                if (s.role == 1 && soldierFree(s)) post(s);
+            }
         }
         b.morale = std::min(100.0, b.morale + ranks * 1.5);
     }
@@ -266,9 +277,12 @@ void LogisticsSim::battleEndedV18(const Battle& b) {
                 if (caught) {
                     s.status = 2;
                     s.capturedIn = threat_.zones()[static_cast<std::size_t>(b.zone)].id;
+                    ++s.captured;
+                    noteSoldier(s, "caught at " + zoneName(b.zone) + " after our attack failed.");
                     e.note = std::string(rankName(s.rank)) + " " + s.name;
                 } else {
                     s.xp += 1.0;
+                    noteSoldier(s, "turned on them at " + zoneName(b.zone) + "; home, his cover gone.");
                     e.note = std::string(rankName(s.rank)) + " " + s.name + " is home from " + zoneName(b.zone) +
                              ", the cover gone.";
                 }
@@ -282,13 +296,15 @@ void LogisticsSim::battleEndedV18(const Battle& b) {
     const double start = std::max(1.0, b.startMinutemen);
     const double lost = std::clamp(1.0 - b.minutemen / start, 0.0, 1.0);
     const bool outnumbered = b.startEnemy > b.startMinutemen + b.startSynths;
-    auto emitFn = [&](SimEvent e) { emit(std::move(e)); };
+    const std::string place = battlePlace(b);
     for (auto& s : roster_) {
         if (s.role != 0 || s.status != 0 || s.posting != b.id) continue;
         s.posting = 0;
         const double death = std::clamp(lost * 0.8 * (1.0 - 0.12 * static_cast<double>(s.rank)), 0.0, 0.9);
         if (rng_.chance(death)) {
             s.status = 1;
+            ++s.battles;
+            noteSoldier(s, "fell at " + place + ".");
             SimEvent e;
             e.type = EventType::SoldierFell;
             e.time = now_;
@@ -299,8 +315,14 @@ void LogisticsSim::battleEndedV18(const Battle& b) {
             continue;
         }
         if (realFight) {
+            ++s.battles;
+            s.wins += won ? 1 : 0;
+            noteSoldier(s, std::string(won ? "won" : "lost") + " at " + place + (outnumbered ? ", outnumbered." : "."));
             s.xp += 1.0 + (won ? 1.0 : 0.0) + (outnumbered ? 1.0 : 0.0);
-            promoteSoldier(s, balance_, now_, b.id, emitFn);
+            promote(s, b.id);
+        } else {
+            noteSoldier(s, std::string(b.outcome == BattleOutcome::Withdrew ? "withdrew from " : "fell back from ") + place +
+                               ".");
         }
     }
 }
@@ -381,6 +403,7 @@ void LogisticsSim::freeCapturedSpiesIn(int zone) {
             s.posting = 0;
             s.capturedIn.clear();
             freed = true;
+            noteSoldier(s, "rescued from " + zoneName(zone) + ".");
             SimEvent e;
             e.type = EventType::SpyReport;
             e.time = now_;
@@ -434,6 +457,7 @@ bool LogisticsSim::agentFell(const std::string& name) {
         if (s.status != 0 || s.name != name) continue;
         s.status = 1;
         s.posting = 0;
+        noteSoldier(s, "killed in a fight we saw.");
         spyJobs_.erase(std::remove_if(spyJobs_.begin(), spyJobs_.end(), [&](const SpyJob& j) { return j.agent == s.id; }),
                        spyJobs_.end());
         SimEvent e;
@@ -475,6 +499,7 @@ bool LogisticsSim::recallAgent(int zone, const std::string& why) {
             e.flag = true;
             e.note = std::string(rankName(s.rank)) + " " + s.name + " is home from " + zoneName(zone) + ": " + why + ".";
             emit(std::move(e));
+            noteSoldier(s, "home from " + zoneName(zone) + ": " + why + ".");
             rebalanceAgentRoles(roster_, &s);
             break;
         }
@@ -560,7 +585,7 @@ std::vector<std::uint32_t> LogisticsSim::zoneLeaders(int zone) const {
     return out;
 }
 
-std::uint32_t LogisticsSim::sendSpy(SpyMission mission, int zone, const std::string& nodeId) {
+std::uint32_t LogisticsSim::sendSpy(SpyMission mission, int zone, const std::string& nodeId, std::uint32_t chosen) {
     if (mission >= SpyMission::Count || mission == SpyMission::Disinform || !spiesAvailable()) return 0;
     NodeIndex node = kInvalidNode;
     if (mission == SpyMission::Agitate) {
@@ -569,13 +594,19 @@ std::uint32_t LogisticsSim::sendSpy(SpyMission mission, int zone, const std::str
     } else if (mission != SpyMission::CounterIntel) {
         if (!spyMissionFits(mission, zone)) return 0;
     }
-    // The free soldier of the highest rank (agents first).
+    // The one the player chose, else the free soldier of the highest rank (agents first).
     Soldier* best = nullptr;
-    for (auto& s : roster_) {
-        if (s.status != 0 || s.posting != 0) continue;
-        if (!best || (s.role > best->role) || (s.role == best->role && s.rank > best->rank)) best = &s;
+    if (chosen != 0) {
+        best = soldierMut(chosen);
+        if (!best || !soldierFree(*best)) return 0;
+    } else {
+        for (auto& s : roster_) {
+            if (!soldierFree(s)) continue;
+            if (!best || (s.role > best->role) || (s.role == best->role && s.rank > best->rank)) best = &s;
+        }
     }
     if (!best) return 0;
+    std::erase(orderPicks_, best->id);
     best->role = 1;
     best->posting = 1;
     SpyJob job;
@@ -592,7 +623,6 @@ void LogisticsSim::stepSpies() {
     auto& zones = threat_.zones();
     if (intelUntil_.size() < zones.size()) intelUntil_.resize(zones.size(), 0.0);
     if (disinfoUntil_.size() < zones.size()) disinfoUntil_.resize(zones.size(), 0.0);
-    auto emitFn = [&](SimEvent ev) { emit(std::move(ev)); };
     auto markPendingPlansKnown = [&](int reconZone) {
         const auto& sourceZ = zones[static_cast<std::size_t>(reconZone)];
         for (auto& p : pendingEnemyPlans_) {
@@ -678,6 +708,7 @@ void LogisticsSim::stepSpies() {
             e.flag = false;
             e.note = who + ": " + where + " is no longer held by the enemy; returned safely.";
             emit(std::move(e));
+            noteSoldier(*agent, "came home from " + where + ": no longer theirs.");
             rebalanceAgentRoles(roster_, agent);
             continue;
         }
@@ -785,7 +816,12 @@ void LogisticsSim::stepSpies() {
             }
         }
         emit(std::move(e));
-        promoteSoldier(*agent, balance_, now_, 0, emitFn);
+        ++agent->missions;
+        agent->missionsOk += ok ? 1 : 0;
+        noteSoldier(*agent, std::string(spyMissionName(job.mission)) + " at " + where + ": " +
+                                (ok ? "done." : agent->status == 2 ? "caught." : "failed."));
+        if (agent->status == 2) ++agent->captured;
+        promote(*agent, 0);
         if (agent->status == 0) rebalanceAgentRoles(roster_, agent);
     }
     agitated_.erase(std::remove_if(agitated_.begin(), agitated_.end(), [&](const auto& a) { return a.second <= now_; }),
@@ -813,6 +849,7 @@ void LogisticsSim::stepSpies() {
             s.status = 0;
             s.posting = 0;
             s.capturedIn.clear();
+            noteSoldier(s, "returned from captivity.");
             SimEvent e;
             e.type = EventType::SpyReport;
             e.time = now_;
@@ -851,7 +888,9 @@ void LogisticsSim::stepFronts(double dt) {
             }
         }
     }
-    if (frontStance_ == FrontStance::FallBack) {
+    // The front commander is a named soldier (v31): nobody appointed, nothing happens here.
+    const FrontStance stance = activeFront();
+    if (stance == FrontStance::FallBack) {
         // Pull the garrison out of a sector it cannot hold (it lives to fight again).
         for (std::size_t i = 0; i < zones.size(); ++i) {
             auto& z = zones[i];
@@ -880,7 +919,7 @@ void LogisticsSim::stepFronts(double dt) {
             }
         }
     }
-    if (frontStance_ != FrontStance::Attack || now_ < nextFrontOrder_) return;
+    if (stance != FrontStance::Attack || now_ < nextFrontOrder_) return;
     for (const auto& c : caravans_)
         if (c.march) return;  // one army at a time
     for (const auto& b : battles_)
@@ -950,7 +989,10 @@ void LogisticsSim::stepFronts(double dt) {
     if (best < 0 || bestOdds < 0.55) return;
     const auto march = startMarch(OrderKind::Assault, zones[static_cast<std::size_t>(best)].id, troops, 0.0, bestPlan);
     if (!march) return;
-    nextFrontOrder_ = now_ + balance_.frontOrderHours;
+    // A higher rank knows when to strike again: Sgt. x1.1 the wait, Lt. x0.95, Capt. x0.8.
+    const Soldier* fc = frontCommander();
+    const double rankWait = fc ? 1.4 - 0.15 * static_cast<double>(fc->rank) : 1.0;
+    nextFrontOrder_ = now_ + balance_.frontOrderHours * rankWait;
     SimEvent e;
     e.type = EventType::FrontOrder;
     e.time = now_;
@@ -958,9 +1000,11 @@ void LogisticsSim::stepFronts(double dt) {
     e.zone = best;
     e.pos = zones[static_cast<std::size_t>(best)].center;
     e.ours = troops;
-    e.note = std::string("The front commander sends ") + std::to_string(static_cast<int>(troops)) +
-             " men against " + zoneName(best) + ".";
+    const std::string who = fc ? std::string(rankName(fc->rank)) + " " + fc->name : std::string("The front commander");
+    e.note = who + " sends " + std::to_string(static_cast<int>(troops)) + " men against " + zoneName(best) + ".";
     emit(std::move(e));
+    if (fc) noteSoldier(*soldierMut(fc->id), "sent " + std::to_string(static_cast<int>(troops)) + " men against " +
+                                                  zoneName(best) + ".");
 }
 
 // ---------------------------------------------------------------- provinces
@@ -1576,6 +1620,7 @@ void LogisticsSim::stepV18(double dt) {
         if (!first && hasSpyEnemy) enemySpies_ = std::min(0.5, enemySpies_ + 0.01);  // they keep trying
     }
     stepSpies();
+    stepDuties();  // war6.cpp
     stepFronts(dt);
     stepProvinces(dt);
     if (nextDailyReport_ <= 0.0) {
@@ -1772,9 +1817,12 @@ double LogisticsSim::reliefHours(int fromZone, Vec2 to) const {
     return std::max(0.25, distance(from, to) * 1.3 / std::max(100.0, balance_.ourReliefSpeed));
 }
 
-std::uint32_t LogisticsSim::sendRelief(int kind, const std::string& target, double men, int fromZone) {
+std::uint32_t LogisticsSim::sendRelief(int kind, const std::string& target, double men, int fromZone,
+                                       std::uint32_t officer) {
     men = std::floor(men);
     if (men < 1.0 || kind < 0 || kind > 2) return 0;
+    Soldier* leader = officer ? soldierMut(officer) : nullptr;
+    if (officer && (!leader || !soldierFree(*leader))) return 0;
     auto& zones = threat_.zones();
     Vec2 to;
     GameHours lastUseful = -1.0;  // after this it is pointless (a convoy's fight is over)
@@ -1834,6 +1882,16 @@ std::uint32_t LogisticsSim::sendRelief(int kind, const std::string& target, doub
     }
     r.arrive = now_ + hours;
     ourReliefs_.push_back(r);
+    if (leader) {
+        leader->duty = Duty::Relief;
+        leader->dutyRef = std::to_string(r.id);
+        leader->role = 0;
+        std::erase(orderPicks_, leader->id);
+        noteSoldier(*leader, "leads " + std::to_string(static_cast<int>(men)) + " men to relieve " +
+                                 (kind == 0 ? std::string("a convoy") : kind == 1 ? graph_.node(graph_.find(target)).name
+                                                                                  : zoneName(findZone(target))) +
+                                 ".");
+    }
     return r.id;
 }
 
@@ -1862,7 +1920,18 @@ void LogisticsSim::arriveRelief(OurReliefInfo& r) {
         if (distance(nearest, z.center) > z.radius) continue;
         lossShare += balance_.reliefWayLoss * z.strength * z.activity * (1.0 - z.suppression);
     }
+    // A named soldier leading them loses fewer on the way (x0.9 a rank: a Captain x0.6).
+    const Soldier* leading = onDuty(Duty::Relief, std::to_string(r.id));
+    if (leading) lossShare *= 1.0 - 0.1 * static_cast<double>(leading->rank);
     const double men = std::floor(r.men * (1.0 - std::clamp(lossShare, 0.0, 0.5)));
+    // He joins the fight they reach (or steadies the men of the place they reach).
+    auto officerJoins = [&](Battle* fight) {
+        if (!leading || !fight) return;
+        Soldier* s = soldierMut(leading->id);
+        if (!s || s->posting != 0) return;
+        s->posting = fight->id;
+        fight->morale = std::min(100.0, fight->morale + static_cast<double>(s->rank) * 1.5);
+    };
     SimEvent e;
     e.type = EventType::OurRelief;
     e.time = now_;
@@ -1915,6 +1984,7 @@ void LogisticsSim::arriveRelief(OurReliefInfo& r) {
             joined = true;
             fight->minutemen += men;
             fight->morale = std::min(100.0, fight->morale + balance_.reinforceMorale);
+            officerJoins(fight);
             e.note = std::to_string(static_cast<int>(men)) + " of our men join the fight at " +
                      graph_.node(s->node).name + ".";
         } else if (s && s->underAttack && !s->occupied) {
@@ -1934,6 +2004,7 @@ void LogisticsSim::arriveRelief(OurReliefInfo& r) {
             joined = true;
             fight->minutemen += men;
             fight->morale = std::min(100.0, fight->morale + balance_.reinforceMorale);
+            officerJoins(fight);
             e.note = std::to_string(static_cast<int>(men)) + " of our men join the fight at " + zoneName(zi) + ".";
         } else if (zi >= 0 && zones[static_cast<std::size_t>(zi)].playerHeld &&
                    zones[static_cast<std::size_t>(zi)].underAttack) {

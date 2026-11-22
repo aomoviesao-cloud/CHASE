@@ -197,6 +197,16 @@ enum class EventType : std::uint8_t {
 // Ranks: notable soldiers rise by surviving and winning.
 enum class Rank : std::uint8_t { Private, Corporal, Sergeant, Lieutenant, Captain, Count };
 const char* rankName(Rank r);       // "Pvt." ...
+// A standing post a named soldier holds (v31), besides a battle or a mission (posting):
+// with an army on the march (dutyRef = caravan id), the front commander, the commander of
+// a held sector's garrison (zone id), of one of our posts (node id), of relief on its way
+// (relief id).
+enum class Duty : std::uint8_t { None, March, Front, Garrison, Post, Relief, Count };
+const char* dutyName(Duty d);
+struct SoldierNote {
+    GameHours time = 0.0;
+    std::string text;
+};
 struct Soldier {
     std::uint32_t id = 0;
     std::string name;
@@ -206,7 +216,15 @@ struct Soldier {
     std::uint8_t status = 0;        // 0 active, 1 fallen, 2 captured
     std::uint32_t posting = 0;      // battle id (line) or mission index + 1 (agent); 0 = free
     std::string capturedIn;         // enemy zone id where an agent was captured (v25)
+    // v31: his standing post, and his service record.
+    Duty duty = Duty::None;
+    std::string dutyRef;
+    GameHours enlistedAt = 0.0;
+    std::uint16_t battles = 0, wins = 0, missions = 0, missionsOk = 0, captured = 0;
+    std::vector<SoldierNote> record;  // oldest first, at most LogisticsSim::historyCap()
 };
+// Alive, not captured, not in a battle or on a mission, holding no post.
+inline bool soldierFree(const Soldier& s) { return s.status == 0 && s.posting == 0 && s.duty == Duty::None; }
 
 struct ArtilleryBattery {
     std::string node;
@@ -499,11 +517,37 @@ public:
     std::vector<std::uint32_t> soldiersIn(std::uint32_t battle) const;
     // Adds a named soldier now (console tests; the roster also grows by itself).
     std::uint32_t enlist(Rank rank = Rank::Private);
+    // How long each soldier's record is kept: 0 short (8 lines), 1 long (32), 2 full.
+    int historyLength() const { return historyLength_; }
+    void setHistoryLength(int n);
+    std::size_t historyCap() const;
+    // Who holds a post (null if nobody): Front (ref ""), Garrison (zone id), Post (node id),
+    // Relief (relief id), March (caravan id: the first of them).
+    const Soldier* onDuty(Duty d, const std::string& ref = std::string()) const;
+    const Soldier* frontCommander() const { return onDuty(Duty::Front); }
+    // Appoints a free soldier (or one already holding another post, who leaves it) to the
+    // front (Sergeant or higher), a held sector's garrison or one of our posts; whoever held
+    // it before is free again. "" done, else why not.
+    std::string appoint(std::uint32_t soldier, Duty d, const std::string& ref = std::string());
+    // Takes him off his standing post. False if he holds none.
+    bool relieve(std::uint32_t soldier);
+    // The named soldiers the player picked to go with the next order he sends (up to 3).
+    const std::vector<std::uint32_t>& orderPicks() const { return orderPicks_; }
+    // Picks or unpicks him; returns whether he is picked now (false also if refused).
+    bool toggleOrderPick(std::uint32_t soldier);
+    // The next order the player sends takes the picked soldiers (else the best free ones);
+    // the front commander's own orders never do. Clear after the order went (or not).
+    void usePickedOfficers();
+    void clearPendingOfficers() { pendingOfficers_.clear(); }
+    // The stance the front commander follows: Off while no one is appointed.
+    FrontStance activeFront() const { return frontCommander() ? frontStance_ : FrontStance::Off; }
 
     // ----- spies (war2.cpp) -----
     // Sends a free agent on a mission (zone: an enemy sector; node: an occupied
     // settlement for Agitate). Returns the agent id, 0 if refused.
-    std::uint32_t sendSpy(SpyMission mission, int zone, const std::string& nodeId = std::string());
+    // agent: the soldier to send (0: the best free one).
+    std::uint32_t sendSpy(SpyMission mission, int zone, const std::string& nodeId = std::string(),
+                          std::uint32_t agent = 0);
     // Chance (0..1) the mission succeeds with this agent (by rank; harder missions lower).
     double spyChance(SpyMission mission, std::uint32_t agent) const;
     const std::vector<SpyJob>& spyJobs() const { return spyJobs_; }
@@ -546,7 +590,9 @@ public:
     // they set out from our settlement nearest the target) or from the garrison of a
     // sector of ours. Returns the relief id, 0 if refused (nothing under attack there,
     // no men, too late).
-    std::uint32_t sendRelief(int kind, const std::string& target, double men, int fromZone);
+    // officer: a free named soldier to lead them (0 none): fewer lost on the way by his
+    // rank, and he joins the fight they reach.
+    std::uint32_t sendRelief(int kind, const std::string& target, double men, int fromZone, std::uint32_t officer = 0);
     struct OurReliefInfo {
         std::uint32_t id = 0;
         int kind = 0;            // 0 convoy, 1 settlement, 2 sector
@@ -991,7 +1037,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 30;  // 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 31;  // 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1166,6 +1212,9 @@ private:
     // v18 (war2.cpp)
     std::vector<Soldier> roster_;
     std::uint32_t nextSoldierId_ = 1;
+    int historyLength_ = 0;                       // v31
+    std::vector<std::uint32_t> orderPicks_;       // v31
+    std::vector<std::uint32_t> pendingOfficers_;  // the order being sent now (not saved)
     std::vector<SpyJob> spyJobs_;
     std::vector<GameHours> intelUntil_;       // by zone
     std::vector<GameHours> disinfoUntil_;     // by zone: their reading of our plans is fooled
@@ -1275,6 +1324,17 @@ private:
     bool loadV29(ByteReader& r);
     void saveV30(ByteWriter& w) const;
     bool loadV30(ByteReader& r);
+    void saveV31(ByteWriter& w) const;
+    bool loadV31(ByteReader& r);
+    // Named soldiers (war6.cpp, v31): a line in his record; promotion with its line; the
+    // posts whose reason is gone given up (army arrived, sector lost, post gone, relief done).
+    Soldier* soldierMut(std::uint32_t id);
+    void noteSoldier(Soldier& s, std::string text);
+    void promote(Soldier& s, std::uint32_t battle);
+    void stepDuties();
+    std::string battlePlace(const Battle& b) const;
+    // Old saves with a front stance and no front commander: the best named man takes it.
+    void appointDefaultFront();
     // A feint ended at a sector where our agent is: he made it look real (war2.cpp).
     void agentInFeint(const Battle& b, bool seenThrough, double share, double known);
     void stepOurReliefs();

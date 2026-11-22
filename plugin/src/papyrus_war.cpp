@@ -226,7 +226,9 @@ std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return 0;
     std::uint32_t battle = 0;
+    rt.Sim().usePickedOfficers();  // the named soldiers picked in the Soldiers tab go with it
     const auto id = rt.Sim().startMarch(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan), &battle);
+    rt.Sim().clearPendingOfficers();
     if (!id) {
         Log(std::string("March refused: ") + a_target.c_str());
         return 0;
@@ -1040,19 +1042,25 @@ std::vector<float> LastSalvage(std::monostate) {
 
 // Spies: mission 0 recon, 1 sabotage, 2 agitation, 3 disinformation, 4 assassination,
 // 5 counter-intelligence. The agent id, 0 if refused.
-std::int32_t SendSpy(std::monostate, std::int32_t a_mission, RE::BSFixedString a_target) {
+// a_agent: the named soldier to send (0: the best free one).
+std::int32_t SendSpyBy(std::monostate, std::int32_t a_mission, RE::BSFixedString a_target, std::int32_t a_agent) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return 0;
     const auto m = static_cast<SpyMission>(a_mission);
     const std::string target = a_target.c_str();
     const int zone = m == SpyMission::Agitate || m == SpyMission::CounterIntel ? -1 : rt.Sim().findZone(target);
-    const auto id = rt.Sim().sendSpy(m, zone, m == SpyMission::Agitate ? target : std::string());
+    const auto id = rt.Sim().sendSpy(m, zone, m == SpyMission::Agitate ? target : std::string(),
+                                     static_cast<std::uint32_t>(std::max(0, a_agent)));
     if (id) {
         Log("Spy sent: " + std::string(spyMissionName(m)) + " at '" + target + "', agent " + std::to_string(id));
         InvalidateMapCaches();
     }
     return static_cast<std::int32_t>(id);
+}
+
+std::int32_t SendSpy(std::monostate, std::int32_t a_mission, RE::BSFixedString a_target) {
+    return SendSpyBy({}, a_mission, a_target, 0);
 }
 
 // The chance the best free agent would have (0..1), -1 if none is free.
@@ -1062,9 +1070,218 @@ float SpyChanceNow(std::monostate, std::int32_t a_mission) {
     if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return -1.0f;
     const Soldier* best = nullptr;
     for (const auto& s : rt.Sim().roster())
-        if (s.status == 0 && s.posting == 0 && (!best || s.role > best->role || (s.role == best->role && s.rank > best->rank)))
+        if (soldierFree(s) && (!best || s.role > best->role || (s.role == best->role && s.rank > best->rank)))
             best = &s;
     return best ? static_cast<float>(rt.Sim().spyChance(static_cast<SpyMission>(a_mission), best->id)) : -1.0f;
+}
+
+// The chance this named soldier would have on the mission (0..1), -1 if he is not free.
+float SpyChanceFor(std::monostate, std::int32_t a_mission, std::int32_t a_soldier) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count) || a_soldier <= 0) return -1.0f;
+    const Soldier* s = rt.Sim().soldier(static_cast<std::uint32_t>(a_soldier));
+    if (!s || !soldierFree(*s)) return -1.0f;
+    return static_cast<float>(rt.Sim().spyChance(static_cast<SpyMission>(a_mission), s->id));
+}
+
+// ------------------------------------------------------------- named soldiers by choice (v31)
+
+namespace {
+std::string soldierLabel(const Soldier& s) { return std::string(rankName(s.rank)) + " " + s.name; }
+
+// Active by rank (highest first), then captured, then the last fallen.
+std::vector<const Soldier*> soldiersListed(const LogisticsSim& sim) {
+    std::vector<const Soldier*> active, caught, fallen;
+    for (const auto& s : sim.roster()) (s.status == 0 ? active : s.status == 2 ? caught : fallen).push_back(&s);
+    auto byRank = [](const Soldier* a, const Soldier* b) { return a->rank > b->rank; };
+    std::stable_sort(active.begin(), active.end(), byRank);
+    std::stable_sort(caught.begin(), caught.end(), byRank);
+    if (fallen.size() > 10) fallen.erase(fallen.begin(), fallen.end() - 10);
+    std::reverse(fallen.begin(), fallen.end());
+    std::vector<const Soldier*> out = active;
+    out.insert(out.end(), caught.begin(), caught.end());
+    out.insert(out.end(), fallen.begin(), fallen.end());
+    return out;
+}
+}  // namespace
+
+std::vector<std::int32_t> SoldierIds(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (const Soldier* s : soldiersListed(rt.Sim())) out.push_back(static_cast<std::int32_t>(s->id));
+    return out;
+}
+
+// One line each, as SoldierIds: "Sgt. Walter Nash: front commander", "+" if picked for the next order.
+std::vector<RE::BSFixedString> SoldierRows(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& picks = rt.Sim().orderPicks();
+    for (const Soldier* s : soldiersListed(rt.Sim())) {
+        const bool picked = std::find(picks.begin(), picks.end(), s->id) != picks.end();
+        out.emplace_back(((picked ? "+ " : "") + soldierLabel(*s) + ": " + soldierDoing(rt.Sim(), *s)).c_str());
+    }
+    return out;
+}
+
+RE::BSFixedString SoldierName(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Soldier* s = rt.Loaded() && a_id > 0 ? rt.Sim().soldier(static_cast<std::uint32_t>(a_id)) : nullptr;
+    return s ? soldierLabel(*s).c_str() : "";
+}
+
+bool SoldierFree(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Soldier* s = rt.Loaded() && a_id > 0 ? rt.Sim().soldier(static_cast<std::uint32_t>(a_id)) : nullptr;
+    return s && soldierFree(*s);
+}
+
+// The free named soldiers, highest rank first.
+std::vector<std::int32_t> FreeSoldierIds(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded()) return out;
+    for (const Soldier* s : soldiersListed(rt.Sim()))
+        if (soldierFree(*s)) out.push_back(static_cast<std::int32_t>(s->id));
+    return out;
+}
+
+RE::BSFixedString SoldierProfile(std::monostate, std::int32_t a_id, std::int32_t a_skip, std::int32_t a_lines) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_id <= 0) return "";
+    return soldierProfile(rt.Sim(), static_cast<std::uint32_t>(a_id), static_cast<std::size_t>(std::max(0, a_skip)),
+                          static_cast<std::size_t>(std::max(1, a_lines)))
+        .c_str();
+}
+
+// The posts a named soldier can be given: "front", "g:<sector id>" (held sectors),
+// "p:<node id>" (our posts).
+std::vector<RE::BSFixedString> DutyKeys(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    out.emplace_back("front");
+    for (const auto& z : rt.Sim().threat().zones())
+        if (z.playerHeld && !z.skipped) out.emplace_back(("g:" + z.id).c_str());
+    for (const auto& cp : rt.Sim().threat().checkpoints())
+        if (cp.node < rt.Graph().nodeCount()) out.emplace_back(("p:" + rt.Graph().node(cp.node).id).c_str());
+    return out;
+}
+
+namespace {
+bool dutyOfKey(const std::string& key, Duty& d, std::string& ref) {
+    if (key == "front") {
+        d = Duty::Front;
+        ref.clear();
+        return true;
+    }
+    if (key.size() > 2 && key[1] == ':' && (key[0] == 'g' || key[0] == 'p')) {
+        d = key[0] == 'g' ? Duty::Garrison : Duty::Post;
+        ref = key.substr(2);
+        return true;
+    }
+    return false;
+}
+}  // namespace
+
+// One line per DutyKeys entry: the post and who holds it.
+std::vector<RE::BSFixedString> DutyRows(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    auto holder = [&](Duty d, const std::string& ref) {
+        const Soldier* s = sim.onDuty(d, ref);
+        return s ? soldierLabel(*s) : std::string("nobody");
+    };
+    out.emplace_back(("Front commander: " + holder(Duty::Front, "")).c_str());
+    const auto& zones = sim.threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i)
+        if (zones[i].playerHeld && !zones[i].skipped)
+            out.emplace_back((sim.zoneName(static_cast<int>(i)) + ": " + holder(Duty::Garrison, zones[i].id)).c_str());
+    for (const auto& cp : sim.threat().checkpoints())
+        if (cp.node < rt.Graph().nodeCount())
+            out.emplace_back(("Post, " + rt.Graph().node(cp.node).name + ": " + holder(Duty::Post, rt.Graph().node(cp.node).id)).c_str());
+    return out;
+}
+
+// Gives the post (a DutyKeys entry) to the named soldier: "" done, else why not.
+RE::BSFixedString AppointTo(std::monostate, std::int32_t a_id, RE::BSFixedString a_key) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_id <= 0) return "Pick a soldier.";
+    Duty d = Duty::None;
+    std::string ref;
+    if (!dutyOfKey(a_key.c_str(), d, ref)) return "Pick a post.";
+    const std::string why = rt.Sim().appoint(static_cast<std::uint32_t>(a_id), d, ref);
+    if (why.empty()) {
+        Log("Appointed soldier " + std::to_string(a_id) + " to " + a_key.c_str());
+        InvalidateMapCaches();
+    }
+    return why.c_str();
+}
+
+bool RelieveSoldier(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && a_id > 0 && rt.Sim().relieve(static_cast<std::uint32_t>(a_id));
+}
+
+// Picks / unpicks him for the next order: 1 picked, 0 not (refused: busy, or three picked).
+std::int32_t ToggleOrderPick(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && a_id > 0 && rt.Sim().toggleOrderPick(static_cast<std::uint32_t>(a_id)) ? 1 : 0;
+}
+
+bool IsOrderPick(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_id <= 0) return false;
+    const auto& p = rt.Sim().orderPicks();
+    return std::find(p.begin(), p.end(), static_cast<std::uint32_t>(a_id)) != p.end();
+}
+
+// "Sgt. A, Cpl. B" picked for the next order, "" none.
+RE::BSFixedString OrderPickNames(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    std::string out;
+    for (const auto id : rt.Sim().orderPicks())
+        if (const Soldier* s = rt.Sim().soldier(id)) out += (out.empty() ? "" : ", ") + soldierLabel(*s);
+    return out.c_str();
+}
+
+// The front commander, "" none.
+RE::BSFixedString FrontCommanderName(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Soldier* s = rt.Loaded() ? rt.Sim().frontCommander() : nullptr;
+    return s ? soldierLabel(*s).c_str() : "";
+}
+
+std::int32_t HistoryLength(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().historyLength() : 0;
+}
+
+void SetHistoryLength(std::monostate, std::int32_t a_length) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) rt.Sim().setHistoryLength(a_length);
 }
 
 RE::BSFixedString SpyMissionName(std::monostate, std::int32_t a_mission) {
@@ -1135,7 +1352,7 @@ std::vector<RE::BSFixedString> SpyAgentRows(std::monostate) {
         out.emplace_back(line.c_str());
     }
     int free = 0;
-    for (const auto& s : sim.roster()) free += s.status == 0 && s.posting == 0 ? 1 : 0;
+    for (const auto& s : sim.roster()) free += soldierFree(s) ? 1 : 0;
     out.emplace_back((std::to_string(free) + " named soldiers free to go").c_str());
     return out;
 }
@@ -1368,20 +1585,26 @@ float ReliefHoursTo(std::monostate, std::int32_t a_kind, RE::BSFixedString a_tar
 }
 
 // Sends it: the relief id, 0 if refused.
-std::int32_t SendRelief(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_men, RE::BSFixedString a_from) {
+std::int32_t SendReliefWith(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_men,
+                            RE::BSFixedString a_from, std::int32_t a_officer) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return 0;
     const std::string from = a_from.c_str();
     const int fromZone = from.empty() ? -1 : rt.Sim().findZone(from);
     if (!from.empty() && fromZone < 0) return 0;
-    const auto id = rt.Sim().sendRelief(a_kind, a_target.c_str(), a_men, fromZone);
+    const auto id = rt.Sim().sendRelief(a_kind, a_target.c_str(), a_men, fromZone,
+                                        static_cast<std::uint32_t>(std::max(0, a_officer)));
     if (id) {
         Log("Relief #" + std::to_string(id) + " sent: kind " + std::to_string(a_kind) + " to '" + a_target.c_str() +
             "', " + std::to_string(static_cast<int>(a_men)) + " men from '" + from + "'");
         InvalidateMapCaches();
     }
     return static_cast<std::int32_t>(id);
+}
+
+std::int32_t SendRelief(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, float a_men, RE::BSFixedString a_from) {
+    return SendReliefWith({}, a_kind, a_target, a_men, a_from, 0);
 }
 
 // Our relief on its way, one line each.
@@ -2548,7 +2771,25 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ArmyNumbers);
     BIND(LastSalvage);
     BIND(SendSpy);
+    BIND(SendSpyBy);
     BIND(SpyChanceNow);
+    BIND(SpyChanceFor);
+    BIND(SoldierIds);
+    BIND(SoldierRows);
+    BIND(SoldierName);
+    BIND(SoldierFree);
+    BIND(FreeSoldierIds);
+    BIND(SoldierProfile);
+    BIND(DutyKeys);
+    BIND(DutyRows);
+    BIND(AppointTo);
+    BIND(RelieveSoldier);
+    BIND(ToggleOrderPick);
+    BIND(IsOrderPick);
+    BIND(OrderPickNames);
+    BIND(FrontCommanderName);
+    BIND(HistoryLength);
+    BIND(SetHistoryLength);
     BIND(SpyMissionName);
     BIND(SpyZonesNow);
     BIND(SpiesReady);
@@ -2571,6 +2812,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ReliefMenAt);
     BIND(ReliefHoursTo);
     BIND(SendRelief);
+    BIND(SendReliefWith);
     BIND(OurReliefRows);
     BIND(SetFrontStance);
     BIND(FrontStanceNow);

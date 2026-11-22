@@ -163,6 +163,26 @@ bool Function AgentFell(string asName) global native  ; our agent killed in a fi
 int Function ToggleSpyHidden(int aiRow) global native  ; 1 now hidden, 0 now strikes, -1 not in an enemy sector
 bool Function SpyHiddenIn(string asZone) global native  ; our agent there stays hidden when we attack
 bool Function RecallAgent(int aiZone) global native  ; no leader alive for him to stay with: he comes home
+; Named soldiers by choice (2026-11-22, save v31): the Soldiers tab, pickers in Agents and Relief.
+int Function SendSpyBy(int aiMission, string asTarget, int aiAgent) global native  ; aiAgent 0: the best free one
+float Function SpyChanceFor(int aiMission, int aiSoldier) global native  ; -1 if he is not free
+int Function SendReliefWith(int aiKind, string asTarget, float afMen, string asFrom, int aiOfficer) global native
+int[] Function SoldierIds() global native  ; active by rank, captured, the last fallen
+string[] Function SoldierRows() global native  ; as SoldierIds; "+ " picked for the next order
+string Function SoldierName(int aiId) global native  ; "Sgt. Walter Nash"
+bool Function SoldierFree(int aiId) global native
+int[] Function FreeSoldierIds() global native
+string Function SoldierProfile(int aiId, int aiSkip, int aiLines) global native
+string[] Function DutyKeys() global native  ; "front", "g:<sector>", "p:<node>"
+string[] Function DutyRows() global native  ; as DutyKeys: the post and who holds it
+string Function AppointTo(int aiId, string asKey) global native  ; "" done, else why not
+bool Function RelieveSoldier(int aiId) global native
+int Function ToggleOrderPick(int aiId) global native  ; 1 picked, 0 not
+bool Function IsOrderPick(int aiId) global native  ; picked for the next order
+string Function OrderPickNames() global native  ; "" none picked
+string Function FrontCommanderName() global native  ; "" nobody
+int Function HistoryLength() global native  ; 0 short, 1 long, 2 full
+Function SetHistoryLength(int aiLength) global native
 ; [x, y] where our agent waits: from their place toward the player, clear of their people's ground
 float[] Function AgentWaitPoint(int aiZone, float afHeartX, float afHeartY, float afFromX, float afFromY, float afMinOut, float afMaxOut) global native
 string Function BattleZoneId(int aiBattle) global native  ; the sector a battle is for, "" none

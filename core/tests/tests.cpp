@@ -3359,7 +3359,8 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     CHECK(placed.provinces()[static_cast<std::size_t>(placed.provinceAt(camp.pos))] == 1);
     CHECK(placed.provinces()[static_cast<std::size_t>(placed.provinceAt(far.pos))] == -1);
 
-    // Front commander: attack stance sends an army on his own.
+    // Front commander: a named soldier appointed (Sergeant or higher); in attack stance he
+    // sends an army on his own. Nobody appointed: nothing happens.
     LogisticsSim front(g, b, 83);
     front.threat().zones().push_back(raiderZone());
     front.threat().rebuild();
@@ -3368,6 +3369,13 @@ TEST(war_costs_ranks_spies_fronts_and_provinces) {
     front.setFrontStance(FrontStance::Attack);
     front.advance(1.0);
     bool ordered = false;
+    for (const auto& e : front.drainEvents()) ordered |= e.type == EventType::FrontOrder;
+    CHECK(!ordered && front.activeFront() == FrontStance::Off);
+    const auto pvt = front.enlist(Rank::Private);
+    CHECK(!front.appoint(pvt, Duty::Front).empty());  // too junior
+    const auto sgt = front.enlist(Rank::Sergeant);
+    CHECK(front.appoint(sgt, Duty::Front).empty() && front.frontCommander() && front.frontCommander()->id == sgt);
+    front.advance(1.0);
     for (const auto& e : front.drainEvents()) ordered |= e.type == EventType::FrontOrder;
     CHECK(ordered);
 
@@ -4895,6 +4903,137 @@ TEST(agent_sells_a_feint_and_may_stay_hidden) {
         inside.advance(1.0);
         CHECK(inside.spyJobs().empty());  // the sector ours: nothing left to stay for
     }
+}
+
+// Named soldiers by choice: the ones picked go with the next order (marching with the army
+// and leading its battle), an agent is chosen by name, a garrison commander leads his
+// sector's defense, relief has an officer, every soldier keeps a record (its length the
+// player's choice), all of it kept by a save; posts whose reason is gone are given up.
+TEST(named_soldiers_by_choice) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;
+    b.ambushPerHour = {0, 0, 0, 0, 0, 0};
+    b.spyHome = "sanctuary";
+    LogisticsSim sim(g, b, 21);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(80.0);
+    sim.advance(1.0);
+    const auto cpl = sim.enlist(Rank::Corporal);
+    const auto lt = sim.enlist(Rank::Lieutenant);
+    const auto sgt = sim.enlist(Rank::Sergeant);
+    CHECK(!sim.soldier(cpl)->record.empty() &&
+          sim.soldier(cpl)->record.back().text.find("enlisted as Cpl.") != std::string::npos);
+
+    // Picked for the next order: they march with it and lead its battle.
+    CHECK(sim.toggleOrderPick(cpl) && sim.toggleOrderPick(lt));
+    CHECK(!sim.toggleOrderPick(lt) && sim.toggleOrderPick(lt));  // off, on again
+    sim.usePickedOfficers();
+    CHECK(sim.orderPicks().empty());
+    using K = LogisticsSim::OrderKind;
+    const auto march = sim.startMarch(K::Assault, "bridge_raiders", 30.0, 0.0, BattlePlan::Frontal);
+    sim.clearPendingOfficers();
+    CHECK(march && *march > 0);
+    CHECK(sim.soldier(cpl)->duty == Duty::March && sim.soldier(lt)->duty == Duty::March);
+    CHECK(!soldierFree(*sim.soldier(lt)) && soldierFree(*sim.soldier(sgt)));
+    std::uint32_t battle = 0;
+    for (int h = 0; h < 30 && battle == 0; ++h) {
+        sim.advance(1.0);
+        for (const auto& e : sim.drainEvents())
+            if (e.type == EventType::MarchArrived) battle = e.battle;
+    }
+    CHECK(battle > 0);
+    const auto in = sim.soldiersIn(battle);
+    CHECK(in.size() == 2 && std::find(in.begin(), in.end(), cpl) != in.end() &&
+          std::find(in.begin(), in.end(), lt) != in.end());
+    CHECK(std::find(in.begin(), in.end(), sgt) == in.end());  // not picked: stays
+    for (int h = 0; h < 48 && sim.battle(battle) && sim.battle(battle)->outcome == BattleOutcome::Ongoing; ++h)
+        sim.advance(1.0);
+    const Soldier* vet = sim.soldier(lt);
+    CHECK(vet->battles == 1 && vet->duty == Duty::None);
+    bool fought = false;
+    for (const auto& n : vet->record)
+        fought |= n.text.find(" at ") != std::string::npos && n.text.rfind("Day ", 0) == 0 &&
+                  (n.text.find("won") != std::string::npos || n.text.find("lost") != std::string::npos ||
+                   n.text.find("fell") != std::string::npos);
+    CHECK(fought);
+
+    // An agent chosen by name; one busy cannot go.
+    const auto agent = sim.enlist(Rank::Private);
+    InfluenceZone gunners = gunnerZone("spy_gunners", {80000, 30000});
+    sim.threat().zones().push_back(gunners);
+    sim.threat().rebuild();
+    CHECK(sim.sendSpy(SpyMission::Recon, 1, "", agent) == agent);
+    CHECK(sim.sendSpy(SpyMission::Recon, 1, "", agent) == 0);
+
+    // A garrison commander leads his sector's defense; the sector lost, he is free again.
+    LogisticsSim war(g, b, 22);
+    war.threat().zones().push_back(raiderZone());
+    war.threat().rebuild();
+    war.returnTroops(40.0);
+    CHECK(war.lairCleared("lair"));
+    CHECK_NEAR(war.assignGarrison(0, 20.0), 20.0, 1e-9);
+    const auto cmd = war.enlist(Rank::Captain);
+    CHECK(war.appoint(cmd, Duty::Garrison, "nowhere").size() > 0);
+    CHECK(war.appoint(cmd, Duty::Garrison, "bridge_raiders").empty());
+    CHECK(war.onDuty(Duty::Garrison, "bridge_raiders") && war.onDuty(Duty::Garrison, "bridge_raiders")->id == cmd);
+    const auto other = war.enlist(Rank::Sergeant);
+    CHECK(war.appoint(other, Duty::Garrison, "bridge_raiders").empty());  // takes over
+    CHECK(war.soldier(cmd)->duty == Duty::None && war.soldier(other)->duty == Duty::Garrison);
+    CHECK(war.appoint(cmd, Duty::Garrison, "bridge_raiders").empty());
+    CHECK(war.lairRespawned("lair"));
+    std::uint32_t defense = 0;
+    for (int h = 0; h < 24 && defense == 0; ++h) {
+        war.advance(1.0);
+        for (const auto& bt : war.battles())
+            if (bt.kind == BattleKind::ZoneDefense && bt.zone == 0) defense = bt.id;
+    }
+    CHECK(defense > 0);
+    const auto def = war.soldiersIn(defense);
+    CHECK(std::find(def.begin(), def.end(), cmd) != def.end());
+    if (war.soldier(cmd)->status == 0 && war.relieve(cmd)) CHECK(war.soldier(cmd)->duty == Duty::None);
+    CHECK(!war.relieve(cmd));
+
+    // Relief with an officer.
+    LogisticsSim help(g, b, 23);
+    help.threat().zones().push_back(raiderZone());
+    help.threat().rebuild();
+    help.setOwnedSettlements({"sanctuary", "depot"});
+    help.returnTroops(30.0);
+    const auto officer = help.enlist(Rank::Lieutenant);
+    const bool attacked = help.attackSettlement("depot");
+    CHECK(attacked);
+    if (attacked) {
+        const auto rid = help.sendRelief(1, "depot", 8.0, -1, officer);
+        CHECK(rid != 0 && help.soldier(officer)->duty == Duty::Relief);
+        CHECK(help.sendRelief(1, "depot", 2.0, -1, officer) == 0);  // he is already leading one
+        for (int h = 0; h < 48 && help.soldier(officer)->duty == Duty::Relief; ++h) help.advance(1.0);
+        CHECK(help.soldier(officer)->duty == Duty::None);
+    }
+
+    // Records: their length is the player's; a save keeps posts, records and picks.
+    sim.setHistoryLength(0);
+    for (int i = 0; i < 20; ++i) sim.setHistoryLength(0);
+    const auto rookie = sim.enlist(Rank::Private);
+    CHECK(sim.appoint(sgt, Duty::Front).empty());
+    CHECK(sim.toggleOrderPick(rookie));
+    CHECK(sim.historyCap() == 8);
+    sim.setHistoryLength(2);
+    CHECK(sim.historyCap() > 32);
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b);
+    back.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.historyLength() == 2 && back.frontCommander() && back.frontCommander()->id == sgt);
+    CHECK(back.orderPicks().size() == 1 && back.orderPicks()[0] == rookie);
+    CHECK(back.soldier(lt) && back.soldier(lt)->battles == vet->battles &&
+          back.soldier(lt)->record.size() == sim.soldier(lt)->record.size());
+    back.setHistoryLength(0);
+    for (const auto& s : back.roster()) CHECK(s.record.size() <= 8);
 }
 
 // Where our agent waits for the player: out of their people's ground, on the player's side.

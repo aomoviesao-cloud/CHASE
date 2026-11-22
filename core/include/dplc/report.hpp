@@ -27,6 +27,11 @@ std::string battleReport(const LogisticsSim& sim, std::size_t maxLines = 12);
 std::string dailyReport(const LogisticsSim& sim);
 // The named soldiers: rank, name, where they are.
 std::string rosterReport(const LogisticsSim& sim, std::size_t maxLines = 14);
+// What a named soldier is doing now, in a few words ("ready", "front commander", ...).
+std::string soldierDoing(const LogisticsSim& sim, const Soldier& s);
+// One named soldier: rank, what he does, his record in numbers, then `lines` lines of his
+// record, newest first, from `skip` lines back.
+std::string soldierProfile(const LogisticsSim& sim, std::uint32_t id, std::size_t skip, std::size_t lines);
 std::string sosMessage(const SimEvent& e, const RoadGraph& graph);
 
 // Fits a string into `width` columns, cutting with "." if needed.

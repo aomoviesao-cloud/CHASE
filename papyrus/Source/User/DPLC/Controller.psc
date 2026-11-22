@@ -465,7 +465,9 @@ int Property WINDOW_COMMAND = 5 AutoReadOnly
 int Property WINDOW_REPORTS = 6 AutoReadOnly
 int Property WINDOW_AGENTS = 7 AutoReadOnly  ; DPLC:Agents (2026-11-22)
 int Property WINDOW_RELIEF = 8 AutoReadOnly
-int Property WINDOW_TABS = 9 AutoReadOnly
+int Property WINDOW_SOLDIERS = 9 AutoReadOnly  ; DPLC:Soldiers (2026-11-22)
+int Property WINDOW_TABS = 10 AutoReadOnly
+int Property SOLDIER_RECORD_LINES = 10 AutoReadOnly  ; record lines a page in the Soldiers tab
 ; The Relief tab: what to help, from where, how many.
 int ReliefKind = 0
 string[] ReliefTargets
@@ -796,6 +798,11 @@ int SpyMissionNow = 0
 string[] SpyTargets
 int SpyTargetIndex = 0
 int SpyAgentRow = -1  ; the agent picked in the Agents list (Strike / Stay hidden)
+int SpyAgentPick = 0  ; the named soldier to send as the agent (0: the best free one)
+int ReliefOfficer = 0  ; the named soldier to lead relief (0: none)
+int SoldierIndex = 0  ; the Soldiers tab: soldier, post, record page
+int DutyIndex = 0
+int RecordSkip = 0
 int Property SUPPLY_SCAN_MAX = 200 AutoReadOnly
 int Property SUPPLY_KINDS_MAX = 40 AutoReadOnly
 
@@ -2309,6 +2316,46 @@ int Property PSpyAgentRow
     EndFunction
     Function Set(int v)
         SpyAgentRow = v
+    EndFunction
+EndProperty
+int Property PSpyAgentPick
+    int Function Get()
+        return SpyAgentPick
+    EndFunction
+    Function Set(int v)
+        SpyAgentPick = v
+    EndFunction
+EndProperty
+int Property PReliefOfficer
+    int Function Get()
+        return ReliefOfficer
+    EndFunction
+    Function Set(int v)
+        ReliefOfficer = v
+    EndFunction
+EndProperty
+int Property PSoldierIndex
+    int Function Get()
+        return SoldierIndex
+    EndFunction
+    Function Set(int v)
+        SoldierIndex = v
+    EndFunction
+EndProperty
+int Property PDutyIndex
+    int Function Get()
+        return DutyIndex
+    EndFunction
+    Function Set(int v)
+        DutyIndex = v
+    EndFunction
+EndProperty
+int Property PRecordSkip
+    int Function Get()
+        return RecordSkip
+    EndFunction
+    Function Set(int v)
+        RecordSkip = v
     EndFunction
 EndProperty
 string Property PCampNode

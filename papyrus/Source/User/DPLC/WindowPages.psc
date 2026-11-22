@@ -336,6 +336,11 @@ Function RenderCommand(DPLC:Controller ctl) global
         info += "Supplies: " + (n[4] as int) + "\n"
     endif
     info += "Front: " + stances[stance] + "\n"
+    string fc = DPLC:Plugin.FrontCommanderName()
+    if fc == ""
+        fc = "nobody (appoint one in the Soldiers tab: until then the front waits)"
+    endif
+    info += "Front commander: " + fc + "\n"
     info += "Field commander: " + commanders[ctl.PCommanderNow] + "\n"
     info += "Auto garrisons: " + OnOff(DPLC:Plugin.AutoGarrisonOn()) + "\n"
     info += "Quartermaster: " + OnOff(DPLC:Plugin.QuartermasterOn()) + "\n"
@@ -447,6 +452,8 @@ Function PagesRow(DPLC:Controller ctl, int aiList, int aiIndex) global
     int screen = ctl.PWindowScreen
     if screen == ctl.WINDOW_AGENTS || screen == ctl.WINDOW_RELIEF
         DPLC:Agents.Row(ctl, aiList, aiIndex)
+    elseif screen == ctl.WINDOW_SOLDIERS
+        DPLC:Soldiers.Row(ctl, aiList, aiIndex)
     elseif screen == ctl.WINDOW_GARRISONS
         if aiList == 1
             ctl.PGarrisonIndex = aiIndex
@@ -488,6 +495,8 @@ bool Function PagesButton(DPLC:Controller ctl, int aiIndex) global
     string note = ""
     if screen == ctl.WINDOW_AGENTS || screen == ctl.WINDOW_RELIEF
         return DPLC:Agents.Button(ctl, aiIndex)
+    elseif screen == ctl.WINDOW_SOLDIERS
+        return DPLC:Soldiers.Button(ctl, aiIndex)
     elseif screen == ctl.WINDOW_GARRISONS
         if aiIndex <= 5
             note = MoveGarrison(ctl, aiIndex)

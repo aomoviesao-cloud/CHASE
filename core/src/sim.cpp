@@ -2420,7 +2420,16 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
         const int vacantZone = kind == OrderKind::Assault ? findZone(c.marchTarget) : -1;
         const bool occupied = vacantZone >= 0 && threat_.zones()[static_cast<std::size_t>(vacantZone)].vacant &&
                               occupyVacant(vacantZone, c.escortTroops);
+        // The named soldiers who marched with it lead its battle (war6.cpp).
+        pendingOfficers_.clear();
+        for (auto& s : roster_)
+            if (s.status == 0 && s.duty == Duty::March && s.dutyRef == std::to_string(c.id)) {
+                s.duty = Duty::None;
+                s.dutyRef.clear();
+                pendingOfficers_.push_back(s.id);
+            }
         const auto id = occupied ? std::optional<std::uint32_t>{} : sendOrder(kind, c.marchTarget, c.escortTroops, c.escortSynths, plan);
+        pendingOfficers_.clear();
         SimEvent e;
         e.flag = occupied;
         e.type = EventType::MarchArrived;
@@ -3094,6 +3103,16 @@ std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::str
     ++stats_.dispatched;
     const CaravanId id = c.id;
     caravans_.push_back(std::move(c));
+    // The named soldiers the player picked march with it (war6.cpp); they join its battle.
+    for (const auto sid : pendingOfficers_) {
+        Soldier* s = soldierMut(sid);
+        if (!s || !soldierFree(*s)) continue;
+        s->duty = Duty::March;
+        s->dutyRef = std::to_string(id);
+        s->role = 0;
+        noteSoldier(*s, "marches on " + (findZone(target) >= 0 ? zoneName(findZone(target)) : graph_.node(dest).name) + ".");
+    }
+    pendingOfficers_.clear();
     return id;
 }
 
@@ -4415,6 +4434,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV28(w);
     saveV29(w);
     saveV30(w);
+    saveV31(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4855,6 +4875,8 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 28 && !loadV28(r)) return fail();
     if (version >= 29 && !loadV29(r)) return fail();
     if (version >= 30 && !loadV30(r)) return fail();
+    if (version >= 31 && !loadV31(r)) return fail();
+    if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp
     updateZoneActivity();  // vacant sectors carry no threat
     rebuildThreat();

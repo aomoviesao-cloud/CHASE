@@ -1,0 +1,268 @@
+// Named soldiers by choice (save v31): the posts they hold (with an army on the march,
+// front commander, commander of a sector's garrison, of a post, of relief on its way),
+// the soldiers the player picks for his next order, and each one's service record.
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+#include "dplc/sim.hpp"
+
+namespace dplc {
+
+namespace {
+constexpr std::size_t kOrderPicks = 3;
+constexpr std::size_t kHistoryCaps[] = {8, 32, 500};  // short, long, full (500: no save grows forever)
+
+std::string dayOf(GameHours t) { return "Day " + std::to_string(static_cast<int>(std::floor(t / 24.0)) + 1); }
+}  // namespace
+
+const char* dutyName(Duty d) {
+    static const char* names[] = {"", "with an army on the march", "front commander", "garrison commander",
+                                  "post commander", "leading relief"};
+    const auto i = static_cast<std::size_t>(d);
+    return i < static_cast<std::size_t>(Duty::Count) ? names[i] : "";
+}
+
+void LogisticsSim::setHistoryLength(int n) {
+    historyLength_ = std::clamp(n, 0, 2);
+    const std::size_t cap = historyCap();
+    for (auto& s : roster_)
+        if (s.record.size() > cap) s.record.erase(s.record.begin(), s.record.end() - static_cast<std::ptrdiff_t>(cap));
+}
+
+std::size_t LogisticsSim::historyCap() const { return kHistoryCaps[std::clamp(historyLength_, 0, 2)]; }
+
+Soldier* LogisticsSim::soldierMut(std::uint32_t id) {
+    for (auto& s : roster_)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+
+void LogisticsSim::noteSoldier(Soldier& s, std::string text) {
+    s.record.push_back({now_, dayOf(now_) + ": " + std::move(text)});
+    const std::size_t cap = historyCap();
+    if (s.record.size() > cap) s.record.erase(s.record.begin(), s.record.end() - static_cast<std::ptrdiff_t>(cap));
+}
+
+void LogisticsSim::promote(Soldier& s, std::uint32_t battle) {
+    while (s.status == 0 && s.rank < Rank::Captain && s.xp >= balance_.rankXp[static_cast<std::size_t>(s.rank)]) {
+        s.rank = static_cast<Rank>(static_cast<int>(s.rank) + 1);
+        SimEvent e;
+        e.type = EventType::SoldierPromoted;
+        e.time = now_;
+        e.battle = battle;
+        e.round = static_cast<int>(s.rank);
+        e.note = std::string(rankName(s.rank)) + " " + s.name;
+        emit(std::move(e));
+        noteSoldier(s, std::string("promoted to ") + rankName(s.rank) + ".");
+    }
+}
+
+std::string LogisticsSim::battlePlace(const Battle& b) const {
+    if (b.node != kInvalidNode && b.node < graph_.nodeCount()) return graph_.node(b.node).name;
+    if (b.zone >= 0 && static_cast<std::size_t>(b.zone) < threat_.zones().size()) return zoneName(b.zone);
+    return "the field";
+}
+
+const Soldier* LogisticsSim::onDuty(Duty d, const std::string& ref) const {
+    for (const auto& s : roster_)
+        if (s.status == 0 && s.duty == d && (d == Duty::Front || sameId(s.dutyRef, ref))) return &s;
+    return nullptr;
+}
+
+std::string LogisticsSim::appoint(std::uint32_t id, Duty d, const std::string& ref) {
+    Soldier* s = soldierMut(id);
+    if (!s || s->status != 0) return "He is not with us.";
+    if (s->posting != 0) return s->name + " is in a battle or on a mission.";
+    if (s->duty == Duty::March || s->duty == Duty::Relief) return s->name + " is on the march.";
+    std::string where;
+    if (d == Duty::Front) {
+        if (s->rank < Rank::Sergeant) return "The front needs a Sergeant or higher.";
+        where = "the front";
+    } else if (d == Duty::Garrison) {
+        const int zi = findZone(ref);
+        if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].playerHeld) return "That sector is not ours.";
+        where = "the garrison at " + zoneName(zi);
+    } else if (d == Duty::Post) {
+        const NodeIndex n = graph_.find(ref);
+        const bool ours = n != kInvalidNode && std::any_of(threat_.checkpoints().begin(), threat_.checkpoints().end(),
+                                                           [&](const Checkpoint& cp) { return cp.node == n; });
+        if (!ours) return "We hold no post there.";
+        where = "the post at " + graph_.node(n).name;
+    } else {
+        return "Not a post to appoint to.";
+    }
+    if (s->duty == d && (d == Duty::Front || sameId(s->dutyRef, ref))) return "";  // already there
+    for (auto& o : roster_)  // whoever held it before steps down
+        if (o.id != s->id && o.status == 0 && o.duty == d && (d == Duty::Front || sameId(o.dutyRef, ref))) {
+            o.duty = Duty::None;
+            o.dutyRef.clear();
+            noteSoldier(o, "relieved: " + s->name + " takes over " + where + ".");
+        }
+    if (s->duty != Duty::None) noteSoldier(*s, std::string("leaves his post (") + dutyName(s->duty) + ").");
+    s->duty = d;
+    s->dutyRef = d == Duty::Front ? std::string() : ref;
+    s->role = 0;
+    std::erase(orderPicks_, s->id);
+    noteSoldier(*s, "takes command of " + where + ".");
+    return "";
+}
+
+bool LogisticsSim::relieve(std::uint32_t id) {
+    Soldier* s = soldierMut(id);
+    if (!s || s->status != 0 || s->duty == Duty::None || s->duty == Duty::March || s->duty == Duty::Relief) return false;
+    noteSoldier(*s, std::string("relieved (") + dutyName(s->duty) + ").");
+    s->duty = Duty::None;
+    s->dutyRef.clear();
+    return true;
+}
+
+bool LogisticsSim::toggleOrderPick(std::uint32_t id) {
+    if (std::find(orderPicks_.begin(), orderPicks_.end(), id) != orderPicks_.end()) {
+        std::erase(orderPicks_, id);
+        return false;
+    }
+    const Soldier* s = soldier(id);
+    if (!s || !soldierFree(*s) || orderPicks_.size() >= kOrderPicks) return false;
+    orderPicks_.push_back(id);
+    return true;
+}
+
+void LogisticsSim::usePickedOfficers() {
+    pendingOfficers_.clear();
+    for (const auto id : orderPicks_)
+        if (const Soldier* s = soldier(id); s && soldierFree(*s)) pendingOfficers_.push_back(id);
+    orderPicks_.clear();
+}
+
+// A post whose reason is gone is given up; picks no longer free are dropped.
+void LogisticsSim::stepDuties() {
+    const auto& zones = threat_.zones();
+    for (auto& s : roster_) {
+        if (s.duty == Duty::None) continue;
+        if (s.status != 0) {
+            s.duty = Duty::None;
+            s.dutyRef.clear();
+            continue;
+        }
+        bool done = false;
+        std::string why;
+        switch (s.duty) {
+            case Duty::March: {
+                CaravanId id = 0;
+                try {
+                    id = static_cast<CaravanId>(std::stoul(s.dutyRef));
+                } catch (...) {
+                }
+                const Caravan* c = caravan(id);
+                done = !c || !c->march;
+                why = "back from the march.";
+                break;
+            }
+            case Duty::Relief: {
+                std::uint32_t id = 0;
+                try {
+                    id = static_cast<std::uint32_t>(std::stoul(s.dutyRef));
+                } catch (...) {
+                }
+                done = std::none_of(ourReliefs_.begin(), ourReliefs_.end(), [&](const OurReliefInfo& r) { return r.id == id; });
+                why = "the relief he led is over.";
+                break;
+            }
+            case Duty::Garrison: {
+                const int zi = findZone(s.dutyRef);
+                done = zi < 0 || !zones[static_cast<std::size_t>(zi)].playerHeld;
+                why = "his sector" + (zi >= 0 ? " at " + zoneName(zi) : std::string()) + " is lost; he came home.";
+                break;
+            }
+            case Duty::Post: {
+                const NodeIndex n = graph_.find(s.dutyRef);
+                done = n == kInvalidNode || std::none_of(threat_.checkpoints().begin(), threat_.checkpoints().end(),
+                                                         [&](const Checkpoint& cp) { return cp.node == n; });
+                why = "his post is gone; he came home.";
+                break;
+            }
+            default: break;
+        }
+        if (!done) continue;
+        s.duty = Duty::None;
+        s.dutyRef.clear();
+        noteSoldier(s, why);
+    }
+    std::erase_if(orderPicks_, [&](std::uint32_t id) {
+        const Soldier* s = soldier(id);
+        return !s || !soldierFree(*s);
+    });
+}
+
+void LogisticsSim::appointDefaultFront() {
+    if (frontStance_ == FrontStance::Off || frontCommander()) return;
+    Soldier* best = nullptr;
+    for (auto& s : roster_)
+        if (soldierFree(s) && s.rank >= Rank::Sergeant && (!best || s.rank > best->rank)) best = &s;
+    if (best) appoint(best->id, Duty::Front);
+}
+
+// ---------------------------------------------------------------- save v31
+
+void LogisticsSim::saveV31(ByteWriter& w) const {
+    w.u8(static_cast<std::uint8_t>(historyLength_));
+    w.u32(static_cast<std::uint32_t>(roster_.size()));
+    for (const auto& s : roster_) {
+        w.u32(s.id);
+        w.u8(static_cast<std::uint8_t>(s.duty));
+        w.str(s.dutyRef);
+        w.f64(s.enlistedAt);
+        for (const std::uint16_t v : {s.battles, s.wins, s.missions, s.missionsOk, s.captured}) w.u32(v);
+        w.u32(static_cast<std::uint32_t>(s.record.size()));
+        for (const auto& n : s.record) {
+            w.f64(n.time);
+            w.str(n.text);
+        }
+    }
+    w.u32(static_cast<std::uint32_t>(orderPicks_.size()));
+    for (const auto id : orderPicks_) w.u32(id);
+}
+
+bool LogisticsSim::loadV31(ByteReader& r) {
+    std::uint8_t len = 0;
+    std::uint32_t n = 0;
+    if (!r.u8(len) || !r.count(n, 100000)) return false;
+    historyLength_ = std::min<int>(len, 2);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0, m = 0;
+        std::uint8_t duty = 0;
+        std::string ref;
+        double enlisted = 0.0;
+        std::uint32_t counts[5] = {};
+        if (!r.u32(id) || !r.u8(duty) || !r.str(ref, 256) || !r.f64(enlisted)) return false;
+        for (auto& c : counts)
+            if (!r.u32(c)) return false;
+        if (!r.count(m, 1000)) return false;
+        std::vector<SoldierNote> record(m);
+        for (auto& note : record)
+            if (!r.f64(note.time) || !r.str(note.text, 512)) return false;
+        Soldier* s = soldierMut(id);
+        if (!s) continue;
+        s->duty = static_cast<Duty>(std::min<std::uint8_t>(duty, static_cast<std::uint8_t>(Duty::Count) - 1));
+        s->dutyRef = std::move(ref);
+        s->enlistedAt = enlisted;
+        s->battles = static_cast<std::uint16_t>(std::min<std::uint32_t>(counts[0], 65535));
+        s->wins = static_cast<std::uint16_t>(std::min<std::uint32_t>(counts[1], 65535));
+        s->missions = static_cast<std::uint16_t>(std::min<std::uint32_t>(counts[2], 65535));
+        s->missionsOk = static_cast<std::uint16_t>(std::min<std::uint32_t>(counts[3], 65535));
+        s->captured = static_cast<std::uint16_t>(std::min<std::uint32_t>(counts[4], 65535));
+        s->record = std::move(record);
+    }
+    if (!r.count(n, 16)) return false;
+    orderPicks_.clear();
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0;
+        if (!r.u32(id)) return false;
+        orderPicks_.push_back(id);
+    }
+    return true;
+}
+
+}  // namespace dplc

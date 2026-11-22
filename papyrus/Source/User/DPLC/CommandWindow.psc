@@ -286,7 +286,7 @@ Function WindowRender(DPLC:Controller ctl) global
         ctl.PWindowScreen = screen
     endif
     ; the tabs (2026-11-21: every holotape menu has its page here)
-    string[] tabs = new string[9]
+    string[] tabs = new string[10]
     tabs[0] = "Orders"
     tabs[1] = "Battles"
     tabs[2] = "Map"
@@ -296,6 +296,7 @@ Function WindowRender(DPLC:Controller ctl) global
     tabs[6] = "Reports"
     tabs[7] = "Agents"
     tabs[8] = "Relief"
+    tabs[9] = "Soldiers"
     Var[] args = new Var[2]
     args[0] = Rows(ctl, tabs)
     args[1] = screen as float
@@ -316,6 +317,8 @@ Function WindowRender(DPLC:Controller ctl) global
         DPLC:Agents.RenderAgents(ctl)
     elseif screen == ctl.WINDOW_RELIEF
         DPLC:Agents.RenderRelief(ctl)
+    elseif screen == ctl.WINDOW_SOLDIERS
+        DPLC:Soldiers.Render(ctl)
     else
         RenderOrder(ctl)
     endif
@@ -390,6 +393,11 @@ string Function OrderInfo(DPLC:Controller ctl) global
         text += "Synths: " + (DPLC:Plugin.Synths() as int) + " (cap " + (DPLC:Plugin.MaxOrderSynths() as int) + ", teleport cd " + (DPLC:Plugin.SynthTeleportCooldown() as int) + " h)\n"
     endif
     text += "Commander: " + DPLC:HolotapeUI.CommanderName(ctl) + "\n"
+    string officers = DPLC:Plugin.OrderPickNames()
+    if officers == ""
+        officers = "the best free men (pick them in the Soldiers tab)"
+    endif
+    text += "Named soldiers: " + officers + "\n"
     if target != ""
         float[] tPos
         if DPLC:HolotapeUI.OrderOnNode(ctl)

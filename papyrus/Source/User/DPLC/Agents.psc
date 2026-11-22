@@ -90,7 +90,14 @@ Function RenderAgents(DPLC:Controller ctl) global
         else
             info += "Target: " + targets[pick] + "\n"
         endif
+        ctl.PSpyAgentPick = DPLC:Soldiers.StillFree(ctl.PSpyAgentPick)
         float chance = DPLC:Plugin.SpyChanceNow(mission)
+        if ctl.PSpyAgentPick > 0
+            info += "Agent: " + DPLC:Plugin.SoldierName(ctl.PSpyAgentPick) + "\n"
+            chance = DPLC:Plugin.SpyChanceFor(mission, ctl.PSpyAgentPick)
+        else
+            info += "Agent: the best free one (N picks one by name)\n"
+        endif
         if chance < 0.0
             info += "No named soldier free to go.\n"
         else
@@ -114,6 +121,7 @@ Function RenderAgents(DPLC:Controller ctl) global
     b.Add("F|Y|Find our agent")
     b.Add("L|Select|Mark their leader")
     b.Add("H|R3|Strike / Stay hidden")
+    b.Add("N|L3|Agent: next")
     b.Add("Tab|B|Close")
     DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Agents", info, "Mission", missions, ids.Find(mission), "Target", targets, pick, "Agents", agents, agentPick, b)
 EndFunction
@@ -130,8 +138,10 @@ string Function SendAgent(DPLC:Controller ctl) global
         endif
         target = ctl.PSpyTargets[ctl.PSpyTargetIndex]
     endif
-    if DPLC:Plugin.SendSpy(ctl.PSpyMissionNow, target) > 0
-        return "The agent is on the way. Report in about a day."
+    int sent = DPLC:Plugin.SendSpyBy(ctl.PSpyMissionNow, target, DPLC:Soldiers.StillFree(ctl.PSpyAgentPick))
+    if sent > 0
+        ctl.PSpyAgentPick = 0
+        return DPLC:Plugin.SoldierName(sent) + " is on the way. Report in about a day."
     endif
     return "Refused: no named soldier free, or not a target for this mission."
 EndFunction
@@ -213,6 +223,12 @@ Function RenderRelief(DPLC:Controller ctl) global
         info += "To: " + targetNames[pick] + "\n"
         info += "From: " + sourceNames[ctl.PReliefSourceIndex] + " (" + (can as int) + " men)\n"
         info += "Men: " + ctl.PReliefMen + "\n"
+        ctl.PReliefOfficer = DPLC:Soldiers.StillFree(ctl.PReliefOfficer)
+        if ctl.PReliefOfficer > 0
+            info += "Officer: " + DPLC:Plugin.SoldierName(ctl.PReliefOfficer) + " (fewer lost on the way; he joins the fight)\n"
+        else
+            info += "Officer: none (O picks a named soldier)\n"
+        endif
         float hours = DPLC:Plugin.ReliefHoursTo(kind, target, from)
         if hours >= 0.0
             info += "There in about " + (((hours * 10.0) as int) as float / 10.0) + " h.\n"
@@ -239,6 +255,7 @@ Function RenderRelief(DPLC:Controller ctl) global
     b.Add("E|R2|Men +5")
     b.Add("R|L3|All of them")
     b.Add("Enter|X|Send relief")
+    b.Add("O|R3|Officer: next")
     b.Add("Tab|B|Close")
     DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Relief", info, "Help", ReliefKindNames(), kind, "Target", targetNames, pick, "From", sourceNames, ctl.PReliefSourceIndex, b)
 EndFunction
@@ -255,7 +272,12 @@ string Function SendRelief(DPLC:Controller ctl) global
     if ctl.PReliefMen < 1
         return "No men to send."
     endif
-    if DPLC:Plugin.SendRelief(ctl.PReliefKind, target, ctl.PReliefMen as float, from) > 0
+    int officer = DPLC:Soldiers.StillFree(ctl.PReliefOfficer)
+    if DPLC:Plugin.SendReliefWith(ctl.PReliefKind, target, ctl.PReliefMen as float, from, officer) > 0
+        ctl.PReliefOfficer = 0
+        if officer > 0
+            return ctl.PReliefMen + " men are on their way, led by " + DPLC:Plugin.SoldierName(officer) + "."
+        endif
         return ctl.PReliefMen + " men are on their way."
     endif
     return "Refused: they would come too late, or there are no men to send."
@@ -298,6 +320,13 @@ bool Function Button(DPLC:Controller ctl, int aiIndex) global
             note = MarkLeader(ctl)
         elseif aiIndex == 3
             note = ToggleHidden(ctl)
+        elseif aiIndex == 4
+            ctl.PSpyAgentPick = DPLC:Soldiers.NextFree(ctl.PSpyAgentPick)
+            if ctl.PSpyAgentPick > 0
+                note = "Agent: " + DPLC:Plugin.SoldierName(ctl.PSpyAgentPick) + "."
+            else
+                note = "Agent: the best free one."
+            endif
         else
             DPLC:CommandWindow.CloseWindow(ctl)
             return true
@@ -318,6 +347,13 @@ bool Function Button(DPLC:Controller ctl, int aiIndex) global
             ctl.PReliefMen = DPLC:Plugin.ReliefMenAt(from) as int
         elseif aiIndex == 3
             note = SendRelief(ctl)
+        elseif aiIndex == 4
+            ctl.PReliefOfficer = DPLC:Soldiers.NextFree(ctl.PReliefOfficer)
+            if ctl.PReliefOfficer > 0
+                note = "Officer: " + DPLC:Plugin.SoldierName(ctl.PReliefOfficer) + "."
+            else
+                note = "No named soldier leads them."
+            endif
         else
             DPLC:CommandWindow.CloseWindow(ctl)
             return true

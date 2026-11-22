@@ -772,11 +772,11 @@ void LogisticsSim::stepV23(double dt) {
                 if (ring < 0 || distance(o.center, z.center) < distance(zones[static_cast<std::size_t>(ring)].center, z.center))
                     ring = static_cast<int>(k);
             }
-            if (frontStance_ == FrontStance::FallBack && days >= 1.0) {
+            if (activeFront() == FrontStance::FallBack && days >= 1.0) {
                 breakOut(zi);
                 continue;
             }
-            if (frontStance_ == FrontStance::Attack && ring >= 0 && now_ >= nextRingOrder_) {
+            if (activeFront() == FrontStance::Attack && ring >= 0 && now_ >= nextRingOrder_) {
                 const bool busy = std::any_of(caravans_.begin(), caravans_.end(), [](const Caravan& c) { return c.march; }) ||
                                   std::any_of(battles_.begin(), battles_.end(), [](const Battle& b) {
                                       return b.outcome == BattleOutcome::Ongoing && b.kind == BattleKind::Assault;
