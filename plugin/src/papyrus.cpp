@@ -91,6 +91,7 @@ std::string Dec(double v) {
 }
 
 std::string Title(std::string s) {
+    if (const auto at = s.find("_remnant"); at != std::string::npos) s.replace(at, 8, " remnant");  // map side of a destroyed faction
     if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
     return s;
 }

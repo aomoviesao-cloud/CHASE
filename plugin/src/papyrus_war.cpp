@@ -2283,7 +2283,7 @@ RE::TESFaction* NativeFaction(const std::string& a_native) {
         {"mirelurks", 0x0002689D},  {"deathclaws", 0x0001E722},   {"forged", 0x0013101D},
         {"cultists", 0x0002FB84},   {"synths", 0x00083B31},       {"machines", 0x00058304},
         {"triggermen", 0x00083AD0}, {"brotherhood", 0x0005DE41},  {"railroad", 0x000994F6},
-        {"institute", 0x0005E558},  {"critters", 0x00022B31},     {"raiders", 0x0001CBED}};
+        {"institute", 0x00083B31},  {"critters", 0x00022B31},     {"raiders", 0x0001CBED}};  // the Institute out here: its synths
     for (const auto& [name, id] : kForms)
         if (_stricmp(name, a_native.c_str()) == 0) return RE::TESForm::GetFormByID<RE::TESFaction>(id);
     return nullptr;

@@ -18,7 +18,7 @@ SIDES = [
     ('supermutant', 'supermutants'), ('mutanthound', 'supermutants'), ('mirelurk', 'mirelurks'),
     ('feralghoul', 'ghouls'), ('deathclaw', 'deathclaws'), ('gunner', 'gunners'), ('raider', 'raiders'),
     ('brotherhood', 'brotherhood'), ('bos', 'brotherhood'), ('railroad', 'railroad'),
-    ('institute', 'synths'), ('synth', 'synths'), ('minutem', 'minutemen'),
+    ('institute', 'institute'), ('synth', 'institute'), ('minutem', 'minutemen'),
     ('diamondcity', 'diamondcity'), ('dmnd', 'diamondcity'), ('goodneighbor', 'goodneighbor'),
     ('vault81', 'vault81'), ('covenant', 'covenant'), ('atomcat', 'atomcats'),
     ('bunkerhill', 'bunkerhill'), ('workshopnpc', 'settlers'), ('settler', 'settlers'),

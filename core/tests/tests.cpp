@@ -4779,6 +4779,19 @@ TEST(agents_from_the_castle_and_leaders) {
     CHECK(sim.spyJobs().empty());
 }
 
+// One side: the Institute's synths in the field are the Institute ("synths" in older data
+// reads as "institute").
+TEST(synths_are_the_institute) {
+    std::vector<InfluenceZone> zones;
+    ConfigReport report;
+    CHECK(loadZones(R"({"zones": [{"id": "hagen", "faction": "synths", "center": [0, 0], "radius": 5000, "strength": 4}]})",
+                    zones, report));
+    CHECK(zones.size() == 1 && zones[0].faction == "institute");
+    std::vector<Site> sites;
+    CHECK(loadSites(R"({"sites": [{"id": "arcjet", "name": "ArcJet", "pos": [0, 0], "native": "synths"}]})", sites, report));
+    CHECK(sites.size() == 1 && sites[0].native == "institute");
+}
+
 // names.json keeps men's and women's first names apart; a soldier's sex follows his or
 // her first name (the agent in disguise takes an enemy of the same sex). An old single
 // "first" list still loads.

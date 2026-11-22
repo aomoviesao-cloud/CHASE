@@ -277,7 +277,7 @@
     "gunners": {"soldier": "0x0022B62F", "swap": {"0x0016BD74": "0", "0x0016BD71": "0", "0x0021C948": "0x0021C962"}},
     "raiders": {"soldier": "0x0022B62E", "swap": {"0x0016BD74": "0x001EDF02", "0x0016BD71": "0x001EDEF8", "0x00064130": "0x002039EC", "0x001939CA": "0x00038C1E", "0x00060CB4": "0x00038C1E"}},
     "brotherhood": {"soldier": "0x0007533C", "swap": {"0x0016BD74": "0x0017FE26", "0x0016BD71": "0x0017FE2C", "0x0021C948": "0x000E0F8C"}},
-    "synths": {"soldier": "0x0007533A", "swap": {"0x0016BD74": "0x001824DE", "0x0016BD71": "0x001824E1", "0x00060CB4": "0x001E7820"}},
+    "institute": {"soldier": "0x0007533A", "swap": {"0x0016BD74": "0x001824DE", "0x0016BD71": "0x001824E1", "0x00060CB4": "0x001E7820"}},
     "supermutants": {"soldier": "0x000D2289", "swap": {"0x0016BD74": "0x002039E4", "0x0016BD71": "0x002039E4"}},
     "forged": {"soldier": "0x0013101C", "swap": {"0x0016BD74": "0x001EDF02", "0x0016BD71": "0"}},
     "triggermen": {"soldier": "0x00083AD6", "swap": {"0x0016BD74": "0", "0x0016BD71": "0"}}
@@ -1000,11 +1000,9 @@
     // Hostile robots guarding a place (they stay, they never attack out or run).
     "machines":     {"residual": 0.0, "retreatShare": 0.0, "routResidual": 0.0, "attackPerDay": 0.0, "attackMult": 1.2, "learning": 0.0,
                      "unitPower": 1.2, "noRout": true, "noSurrender": true},
-    // The Institute's synths in the field (Fort Hagen, ArcJet): machines, they never run.
-    "synths":       {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0.05, "attackMult": 1.4, "learning": 0.8,
-                     "salvageWeapons": 6, "salvageSupplies": 15,
-                     "noRout": true, "noSurrender": true},
-    // The Institute as an organized war faction: teleports synths, never routes or surrenders.
+    // The Institute, its synths in the field too (Fort Hagen, ArcJet, Malden; one side, as
+    // "synths" in older data): an organized war faction, teleports synths, never routs or
+    // surrenders.
     "institute":    {"residual": 0.2, "retreatShare": 0.0, "routResidual": 0.2, "attackPerDay": 0.15, "attackMult": 1.4, "learning": 0.8,
                      "salvageWeapons": 8, "salvageSupplies": 20, "plans": [0.3, 0.2, 0.1, 0.1, 0.3],
                      "relief": 0.2, "feint": 0.2, "encircles": 1.0, "cutSurrender": 1.0, "cutBreakout": 0, "unitPower": 1.4,

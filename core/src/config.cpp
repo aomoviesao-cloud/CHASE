@@ -43,6 +43,14 @@ std::string readString(const json& j, const char* key, const std::string& fallba
     return (it != j.end() && it->is_string()) ? it->get<std::string>() : fallback;
 }
 
+// One name per side: the Institute's synths in the field are the Institute ("synths" in
+// older data reads as "institute").
+std::string factionId(const std::string& f) {
+    std::string low = f;
+    for (auto& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return low == "synths" ? std::string("institute") : f;
+}
+
 double readDouble(const json& j, const char* key, double fallback = 0.0) {
     const auto it = j.find(key);
     return (it != j.end() && it->is_number()) ? it->get<double>() : fallback;
@@ -247,7 +255,7 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
         }
         if (n["pos"].size() >= 3 && n["pos"][2].is_number()) node.z = n["pos"][2].get<double>();
         node.form = readString(n, "form");
-        node.faction = readString(n, "faction");
+        node.faction = factionId(readString(n, "faction"));
         node.location = readString(n, "location");
         node.zone = readString(n, "zone");
         if (n.contains("biome") && n["biome"].is_string()) node.biome = parseBiome(n["biome"].get<std::string>());
@@ -317,10 +325,10 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
         if (s.contains("disguised") && s["disguised"].is_boolean()) site.disguised = s["disguised"].get<bool>();
         if (s.contains("coverName") && s["coverName"].is_string()) site.coverName = s["coverName"].get<std::string>();
         if (s.contains("coverFaction") && s["coverFaction"].is_string())
-            site.coverFaction = s["coverFaction"].get<std::string>();
+            site.coverFaction = factionId(s["coverFaction"].get<std::string>());
         if (s.contains("kind") && s["kind"].is_number_integer()) site.kind = s["kind"].get<int>();
         if (s.contains("marker") && s["marker"].is_string()) site.marker = s["marker"].get<std::string>();
-        if (s.contains("native") && s["native"].is_string()) site.native = s["native"].get<std::string>();
+        if (s.contains("native") && s["native"].is_string()) site.native = factionId(s["native"].get<std::string>());
         if (s.contains("folk") && s["folk"].is_array() && s["folk"].size() >= 2 && s["folk"][0].is_number() &&
             s["folk"][1].is_number()) {
             site.folkOut = std::max(0, s["folk"][0].get<int>());
@@ -448,7 +456,7 @@ bool loadZones(const std::string& text, std::vector<InfluenceZone>& out, ConfigR
             continue;
         }
         zone.id = z["id"].get<std::string>();
-        zone.faction = z["faction"].get<std::string>();
+        zone.faction = factionId(z["faction"].get<std::string>());
         if (!z.contains("center") || !readVec2(z["center"], zone.center)) {
             report.errors.push_back("zones.json: zone '" + zone.id + "' needs center [x, y]");
             continue;
@@ -886,7 +894,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         std::vector<Balance::FactionSet> sets;
         for (const auto& [faction, f] : j["checkpointFactions"].items()) {
             if (!f.is_object()) continue;
-            Balance::FactionSet set{faction, f.contains("soldier") ? readFormId(f["soldier"]) : 0, {}};
+            Balance::FactionSet set{factionId(faction), f.contains("soldier") ? readFormId(f["soldier"]) : 0, {}};
             if (f.contains("swap") && f["swap"].is_object())
                 for (const auto& [from, to] : f["swap"].items()) {
                     std::uint32_t id = 0;
@@ -921,8 +929,10 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         }
     }
     if (j.contains("doctrine") && j["doctrine"].is_object()) {
-        for (const auto& [faction, d] : j["doctrine"].items()) {
+        for (const auto& [rawFaction, d] : j["doctrine"].items()) {
             if (!d.is_object()) continue;
+            const std::string faction = factionId(rawFaction);
+            if (faction != rawFaction && j["doctrine"].contains(faction)) continue;  // the Institute's own wins
             Doctrine doc = out.doctrine(faction);  // start from the built-in values
             doc.faction = faction;
             readNumber(d, "residual", doc.residual, report);

@@ -26,7 +26,7 @@
     // Feral ghouls and mixed urban sectors (Malden Center: synths; Mass Pike Tunnel:
     // ghouls; Revere Beach & Kendall Hospital: raiders; Mass Bay: Gunners; Kingsport:
     // Children of Atom).
-    {"id": "malden_ghouls",   "faction": "synths", "center": [16300, 57600],   "radius": 9000,  "strength": 3, "name": "Malden", "clear": "area", "location": "Fallout4.esm|0x00038DD9"},
+    {"id": "malden_ghouls",   "faction": "institute", "center": [16300, 57600],   "radius": 9000,  "strength": 3, "name": "Malden", "clear": "area", "location": "Fallout4.esm|0x00038DD9"},
     {"id": "wildwood",        "faction": "ghouls", "center": [-11694, 67820],  "radius": 5000,  "strength": 2, "name": "Wildwood Cemetery", "location": "Fallout4.esm|0x0003757B"},
     {"id": "mass_pike",       "faction": "ghouls", "center": [-17500, -32850], "radius": 13000, "strength": 3, "name": "Mass Pike Tunnel", "clear": "area", "location": "Fallout4.esm|0x0007D930", "flank": false},
     {"id": "kendall",         "faction": "raiders", "center": [-15165, 9908],   "radius": 5000,  "strength": 3, "name": "Kendall Hospital", "location": "Fallout4.esm|0x0019D3F8"},
@@ -64,8 +64,8 @@
 
     // Strongholds added 2026-11-12 (each checked on the Fallout wiki). Quest places
     // (Fort Hagen, ArcJet: synths; Fort Strong) are never no man's land.
-    {"id": "fort_hagen", "faction": "synths", "center": [-87979, -5675], "radius": 5000, "strength": 4, "name": "Fort Hagen", "location": "Fallout4.esm|0x000BAACA"},
-    {"id": "arcjet", "faction": "synths", "center": [-67592, 20064], "radius": 3000, "strength": 3, "name": "ArcJet Systems", "location": "Fallout4.esm|0x000807EA"},
+    {"id": "fort_hagen", "faction": "institute", "center": [-87979, -5675], "radius": 5000, "strength": 4, "name": "Fort Hagen", "location": "Fallout4.esm|0x000BAACA"},
+    {"id": "arcjet", "faction": "institute", "center": [-67592, 20064], "radius": 3000, "strength": 3, "name": "ArcJet Systems", "location": "Fallout4.esm|0x000807EA"},
     {"id": "fort_strong", "faction": "supermutants", "center": [76976, -17488], "radius": 5000, "strength": 4, "name": "Fort Strong", "location": "Fallout4.esm|0x00039D8F"},
     {"id": "boston_library", "faction": "supermutants", "center": [-3490, -22646], "radius": 7000, "strength": 3, "name": "Boston Public Library", "location": "Fallout4.esm|0x00090848"},
     {"id": "faneuil_hall", "faction": "supermutants", "center": [26407, -5546], "radius": 3000, "strength": 3, "name": "Faneuil Hall", "location": "Fallout4.esm|0x0005885F"},

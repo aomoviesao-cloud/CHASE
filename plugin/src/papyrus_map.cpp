@@ -936,7 +936,12 @@ std::vector<float> SupplyRunInfo(std::monostate) {
 std::string MapSide(const LogisticsSim& sim, const std::string& faction) {
     if (sameId(faction, "us")) return "minutemen";
     const Doctrine& d = sim.balance().doctrine(faction);
-    return d.infestation > 0.0 || d.roaming > 0.0 ? std::string("wild") : faction;
+    if (d.infestation > 0.0 || d.roaming > 0.0) return "wild";
+    // A quest faction destroyed (the Institute, the Brotherhood, the Railroad): what is
+    // left of it fades as its remnant, named so on the map.
+    if (const FactionState* fs = sim.faction(faction); fs && fs->standing == FactionStanding::Destroyed)
+        return faction + "_remnant";
+    return faction;
 }
 
 void ClearSupplyRunsWaiting() { g_supplyRunsWaiting.clear(); }

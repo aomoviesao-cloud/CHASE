@@ -1262,7 +1262,7 @@ int Function FactionFormOf(DPLC:Controller ctl, string asFaction) global
     elseif asFaction == "railroad"
         return 0x000994F6  ; RailroadFaction
     elseif asFaction == "institute"
-        return 0x0005E558  ; InstituteFaction
+        return 0x00083B31  ; SynthFaction: the Institute's people out in the Commonwealth are its synths
     elseif asFaction == "critters"
         return 0x00022B31  ; CreatureFaction
     endif
