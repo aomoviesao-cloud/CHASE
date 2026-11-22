@@ -712,8 +712,8 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                 ctl.PDistantCursor.SetPosition(at[0] + ctl.AGENT_OUT * Math.Sin(toward), at[1] + ctl.AGENT_OUT * Math.Cos(toward), at[2])
                 DPLC:Ground.Settle(ctl.PDistantCursor)
                 ; The disguise is of the agent's own sex: a woman's name, one of their
-                ; women (tried a few times from their levelled list; a side with no
-                ; women, as super mutants, gives what it has).
+                ; women (tried a few times from their levelled list, then the last one
+                ; is kept). Agents only go among people (no super mutants or synths).
                 string agentFor = DPLC:Agents.AgentNameIn(ctl, zones[i])
                 int wantSex = 0
                 if agentFor != "" && DPLC:Plugin.NameIsFemale(agentFor)

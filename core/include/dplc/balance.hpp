@@ -78,6 +78,9 @@ struct Doctrine {
     bool aerialRecon = false;
     // It keeps stores an agent can burn (Gunners, the Brotherhood).
     bool stores = false;
+    // Our agents can pass for one of its people (humans: raiders, Gunners, ...). Super
+    // mutants eat people, synths and creatures are no one to pass for: no agent goes there.
+    bool passable = false;
     // Encirclement (war5.cpp). encircles (1): an organized army that can cut our sectors
     // off (raiders, super mutants and creatures cannot: their ground only makes roads
     // dangerous). Cut off themselves: cutLoss x Balance::encircleLossPerDay a day;
@@ -678,6 +681,9 @@ struct Balance {
             if (f == "gunners" || f == "institute" || f == "synths") d.spies = true;
             if (f == "brotherhood") d.aerialRecon = true;  // lore: recon squads, vertibirds
             if (f == "gunners" || f == "brotherhood") d.stores = true;
+            if (f == "raiders" || f == "gunners" || f == "triggermen" || f == "forged" || f == "brotherhood" ||
+                f == "cultists" || f == "railroad")
+                d.passable = true;
             if (f == "brotherhood") {  // vertibirds from the Prydwen or the airport
                 d.reliefSpeedMult = 4.0;
                 d.reliefShareMult = 0.5;

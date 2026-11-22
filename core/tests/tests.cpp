@@ -4749,8 +4749,16 @@ TEST(agents_from_the_castle_and_leaders) {
     // The Brotherhood keeps no spies among us: it watches from its vertibirds.
     CHECK(!b.doctrine("brotherhood").spies && b.doctrine("brotherhood").aerialRecon);
     CHECK(b.doctrine("gunners").stores && !b.doctrine("institute").stores);
+    // No agent among those he cannot pass for: super mutants eat people; synths, creatures.
+    CHECK(b.doctrine("raiders").passable && b.doctrine("gunners").passable);
+    CHECK(!b.doctrine("supermutants").passable && !b.doctrine("synths").passable && !b.doctrine("ghouls").passable);
     sim.setOwnedSettlements({"sanctuary"});
     CHECK(sim.spyMissionFits(SpyMission::Sabotage, 0));  // Gunners keep stores
+    InfluenceZone mutants = gunnerZone("mutants_here", {80000, -20000});
+    mutants.faction = "supermutants";
+    sim.threat().zones().push_back(mutants);
+    sim.threat().rebuild();
+    CHECK(!sim.spyMissionFits(SpyMission::Recon, 1) && sim.sendSpy(SpyMission::Recon, 1) == 0);
     const double before = sim.threat().zones()[0].modifier;
     CHECK(sim.sendSpy(SpyMission::FindLeader, 0) != 0);
     bool found = false;

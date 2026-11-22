@@ -26,10 +26,9 @@ bool ourAttackKind(BattleKind k) {
            k == BattleKind::PostAssault || k == BattleKind::Diversion || k == BattleKind::Spoiling;
 }
 
-bool factionUsesSpies(const std::string& faction, const Balance& b) {
-    const Doctrine& d = b.doctrine(faction);
-    return d.infestation <= 0.0 && d.roaming <= 0.0 && !sameId(faction, "machines");
-}
+// Our agents go only where they can pass for one of them (Doctrine::passable): not among
+// super mutants (they eat people), synths, creatures or machines.
+bool factionUsesSpies(const std::string& faction, const Balance& b) { return b.doctrine(faction).passable; }
 
 bool spyEligibleZone(const InfluenceZone& z, const Balance& b) {
     return !z.playerHeld && !z.skipped && !z.vacant && z.activity > 0.0 && factionUsesSpies(z.faction, b);
