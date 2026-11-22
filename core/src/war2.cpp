@@ -1851,4 +1851,19 @@ bool LogisticsSim::loadV29(ByteReader& r) {
     return true;
 }
 
+// Saves from before the Institute and its synths were one side hold "synths" here and
+// there: they read as "institute".
+void LogisticsSim::oneInstitute() {
+    const auto fix = [](std::string& f) {
+        if (sameId(f, "synths")) f = "institute";
+    };
+    for (auto& s : settlements_) fix(s.attacker);
+    for (auto& s : sites_) fix(s.owner);
+    for (auto& cp : threat_.checkpoints()) fix(cp.faction);
+    for (auto& p : threat_.enemyPosts()) fix(p.faction);
+    for (auto& b : battles_) fix(b.faction);
+    for (auto& c : caravans_) fix(c.attackerFaction);
+    for (auto& t : tightUntil_) fix(t.first);
+}
+
 }  // namespace dplc

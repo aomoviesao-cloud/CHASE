@@ -4790,6 +4790,20 @@ TEST(synths_are_the_institute) {
     std::vector<Site> sites;
     CHECK(loadSites(R"({"sites": [{"id": "arcjet", "name": "ArcJet", "pos": [0, 0], "native": "synths"}]})", sites, report));
     CHECK(sites.size() == 1 && sites[0].native == "institute");
+
+    // An older save with an enemy post of "synths": it loads as the Institute's.
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    CHECK(sim.addEnemyPost("c", "synths").has_value());
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b);
+    back.threat().zones().push_back(raiderZone());
+    ByteReader r(w.data());
+    CHECK(back.load(r));
+    CHECK(!back.threat().enemyPosts().empty() && back.threat().enemyPosts()[0].faction == "institute");
 }
 
 // names.json keeps men's and women's first names apart; a soldier's sex follows his or

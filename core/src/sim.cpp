@@ -4844,6 +4844,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 27 && !loadV27(r)) return fail();
     if (version >= 28 && !loadV28(r)) return fail();
     if (version >= 29 && !loadV29(r)) return fail();
+    oneInstitute();  // war2.cpp
     updateZoneActivity();  // vacant sectors carry no threat
     rebuildThreat();
 

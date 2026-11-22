@@ -1254,6 +1254,7 @@ private:
     void stepOurReliefs();
     void arriveRelief(OurReliefInfo& r);
     void giveBack(const OurReliefInfo& r, double men);
+    void oneInstitute();  // after a load: "synths" -> "institute"
     std::vector<OurReliefInfo> ourReliefs_;
     std::uint32_t nextReliefId_ = 1;
     void resetV25();
