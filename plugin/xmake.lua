@@ -69,6 +69,13 @@ task("dplc-package")
         for _, f in ipairs({ "roads.json", "zones.json", "balance.json", "road_pieces.json", "site_refs.json", "names.json", "sites.json", "footholds.json", "road_paths.json", "wild.json", "ground.json" }) do
             os.cp(path.join(repo, "data", "DPLC", f), path.join(stage, "DPLC") .. "/")
         end
+        -- The whole map's ground and obstacles (built from the game's Fallout4.esm, not in git).
+        local world = path.join(repo, "data", "DPLC", "world.bin")
+        if os.isfile(world) then
+            os.cp(world, path.join(stage, "DPLC") .. "/")
+        else
+            cprint("${yellow}no world.bin${clear} (run `xmake dplc-world` first)")
+        end
         local roots = { "F4SE", "DPLC" }
         local pex = path.join(repo, "out", "papyrus", "Scripts")
         if os.isdir(pex) then
@@ -111,6 +118,35 @@ task("dplc-package")
         for _, f in ipairs(os.files(path.join(stage, "**"))) do
             print("  " .. path.relative(f, stage))
         end
+    end)
+
+-- `xmake dplc-world --game="<Fallout 4 folder>"` (or set XSE_FO4_GAME_PATH): reads the
+-- game's own Data/Fallout4.esm with tools/esm/world.py (Python 3) and writes
+-- data/DPLC/world.bin: the whole map's landscape, water and obstacles for the planner.
+-- Not kept in git (built from the game's file); dplc-package ships it.
+task("dplc-world")
+    set_menu({
+        usage = "xmake dplc-world [options]",
+        description = "Build data/DPLC/world.bin from Fallout4.esm.",
+        options = {
+            { "g", "game", "kv", nil, "Fallout 4 install folder (default: XSE_FO4_GAME_PATH)." }
+        }
+    })
+    on_run(function()
+        import("core.base.option")
+        local game = option.get("game") or os.getenv("XSE_FO4_GAME_PATH")
+        if not game then
+            raise("Pass --game=\"<Fallout 4 folder>\" or set XSE_FO4_GAME_PATH.")
+        end
+        local esm = path.join(game, "Data", "Fallout4.esm")
+        if not os.isfile(esm) then
+            raise("%s not found.", esm)
+        end
+        local repo = path.directory(os.projectdir())
+        local data = path.join(repo, "data", "DPLC")
+        os.execv("python", { "-I", path.join(repo, "tools", "esm", "world.py"), esm,
+                             path.join(data, "road_pieces.json"), path.join(data, "world.bin") })
+        cprint("${bright green}built${clear} %s", path.join(data, "world.bin"))
     end)
 
 -- `xmake dplc-papyrus --game="<Fallout 4 folder>"` (or set XSE_FO4_GAME_PATH):

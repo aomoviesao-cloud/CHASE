@@ -10,3 +10,4 @@ CMakeUserPresets.json
 vcpkg_installed/
 .xmake/
 vsxmake*/
+data/DPLC/world.bin

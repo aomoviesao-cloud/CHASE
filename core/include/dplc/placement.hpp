@@ -3,6 +3,7 @@
 // the node) and clear of what is already there (buildings, trees, other mods'
 // objects). Pure geometry; the plugin feeds it the references near the site.
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -61,7 +62,11 @@ struct GroundFloor {
     Footprint shape;  // zMax = its top
 };
 
+class WorldMap;
+
 struct GroundMap {
+    // The whole map (world.bin): asked first; the grids answer where it has no cell.
+    std::shared_ptr<const WorldMap> world;
     double step = 128.0;
     int n = 25;
     double stepUp = 150.0;
@@ -77,7 +82,7 @@ struct GroundMap {
     // there is on the ground (a street laid over the land), not on a roof. Empty off the grids.
     std::optional<bool> onSurface(Vec2 p, double z, double tolerance) const;
     const GroundGrid* nodeGrid(const std::string& id) const;
-    bool empty() const { return grids.empty(); }
+    bool empty() const;
 };
 
 struct RoadSpot {

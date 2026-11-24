@@ -191,6 +191,21 @@ bool Runtime::LoadData() {
         } else {
             Log("ground.json missing: sets and men placed from map marker heights");
         }
+        if (ReadFile(DataDir() / "world.bin", text)) {
+            auto world = std::make_shared<WorldMap>();
+            ConfigReport worldRep;
+            if (loadWorld(text, *world, worldRep)) {
+                Log("World: " + std::to_string(world->cellCount()) + " cells, " +
+                    std::to_string(world->floorCount()) + " floors, " + std::to_string(world->obstacleCount()) +
+                    " obstacles, " + std::to_string(world->roadCount()) + " road lines");
+                ground.world = std::move(world);
+            }
+            LogReport("world.bin", worldRep);
+            text.clear();
+            text.shrink_to_fit();
+        } else {
+            Log("world.bin missing: the ground is known only round places and roads");
+        }
         ground_ = std::move(ground);  // read only by the placing code; not part of the sim
 
         // Preserve the running state across a data reload by round-tripping a save.

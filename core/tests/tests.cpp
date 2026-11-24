@@ -4197,6 +4197,67 @@ TEST(ground_is_where_a_dropped_thing_lands) {
     CHECK(g.onSurface({10, 10}, 515.0, 60.0).value_or(false));
 }
 
+// The whole map (world.bin): one cell's landscape, a slab, a wall and a road read back from
+// the bytes tools/esm/world.py writes; the ground anywhere on the cell, things near a point
+// found once each, nothing known off the cells; GroundMap asks it first.
+TEST(world_map_reads_the_whole_land) {
+    std::string b = "DPLW";
+    auto put = [&](auto v) { b.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    put(std::uint32_t{1});
+    put(450.0f);
+    put(std::uint32_t{1});  // cells
+    put(std::uint32_t{1});  // floors
+    put(std::uint32_t{1});  // obstacles
+    put(std::uint32_t{1});  // roads
+    // cell (1, 0): land rising along x, 1000 + 10 per vertex (128 apart)
+    put(std::int16_t{1});
+    put(std::int16_t{0});
+    put(300.0f);
+    put(1000.0f);
+    for (int j = 0; j < 33; ++j)
+        for (int i = 0; i < 33; ++i) put(static_cast<std::uint16_t>(i * 10));
+    auto shape = [&](float x, float y, float z, std::uint16_t hx, std::uint16_t hy, std::uint16_t tall,
+                     std::uint16_t heading) {
+        put(x);
+        put(y);
+        put(z);
+        put(hx);
+        put(hy);
+        put(tall);
+        put(heading);
+    };
+    shape(5000, 500, 1500, 100, 100, 40, 0);   // a slab whose top is 1540
+    shape(6000, 2000, 1000, 50, 200, 300, 9000);  // a wall turned 90 degrees
+    b.push_back(static_cast<char>(0));
+    for (float v : {4096.0f, 3000.0f, 8192.0f, 3000.0f, 300.0f, 1000.0f, 1100.0f}) put(v);
+
+    ConfigReport rep;
+    WorldMap w;
+    CHECK(loadWorld(b, w, rep) && rep.ok());
+    CHECK(w.cellCount() == 1 && w.floorCount() == 1 && w.obstacleCount() == 1 && w.roadCount() == 1);
+    CHECK_NEAR(*w.landAt({4096 + 64, 100}), 1005.0, 1e-3);  // halfway between vertex 0 and 1
+    CHECK(!w.landAt({100, 100}));                             // off the cells
+    CHECK_NEAR(*w.waterAt({5000, 100}), 300.0, 1e-6);
+    CHECK_NEAR(*w.groundAt({5000, 500}, 1600.0), 1540.0, 1e-3);  // on the slab
+    CHECK_NEAR(*w.groundAt({5000, 500}, 0.0), 1070.625, 1e-3);   // under it: the land
+    CHECK(w.onSurface({5000, 500}, 1545.0, 30.0).value_or(false));
+    // the wall turned 90 degrees: its long side runs along x
+    const auto near = w.obstaclesNear({6150, 2000}, 10.0);
+    CHECK(near.size() == 1 && contains(near[0]->shape, {6150, 2000}) && !contains(near[0]->shape, {6000, 2150}));
+    CHECK(w.obstaclesNear({6000, 3000}, 100.0).empty());
+    CHECK(w.roadsNear({6000, 3200}, 10.0).size() == 1 && w.roadsNear({6000, 4000}, 10.0).empty());
+    // cut short: refused, nothing kept
+    WorldMap cut;
+    ConfigReport rep2;
+    CHECK(!loadWorld(std::string_view(b).substr(0, b.size() - 4), cut, rep2) && cut.empty() && !rep2.ok());
+
+    GroundMap g;
+    g.world = std::make_shared<WorldMap>(w);
+    CHECK(!g.empty());
+    CHECK_NEAR(*g.at({5000, 500}, 1600.0), 1540.0, 1e-3);
+    CHECK(!g.at({100, 100}, 0.0));
+}
+
 // The player inside the place: the game's own people there stand for those inside (one a
 // head; fewer in the sim = some found dead, more = extras), no hourly inside rounds while
 // he is in, each kill counts once, all dead (or the last few giving up) takes the place.

@@ -1,6 +1,8 @@
 #include "dplc/placement.hpp"
 
 #include <algorithm>
+
+#include "dplc/world.hpp"
 #include <cmath>
 
 namespace dplc {
@@ -235,7 +237,11 @@ bool contains(const Footprint& f, Vec2 p) {
            std::abs(dot(d, headingForward(f.heading))) <= f.halfY;
 }
 
+bool GroundMap::empty() const { return grids.empty() && (!world || world->empty()); }
+
 std::optional<double> GroundMap::landAt(Vec2 p) const {
+    if (world)
+        if (auto v = world->landAt(p)) return v;
     const double span = step * (n - 1);
     const GroundGrid* best = nullptr;
     double bestD = 0.0;
@@ -258,6 +264,8 @@ std::optional<double> GroundMap::landAt(Vec2 p) const {
 }
 
 std::optional<double> GroundMap::at(Vec2 p, double z) const {
+    if (world)
+        if (auto v = world->groundAt(p, z, stepUp)) return v;
     const auto land = landAt(p);
     if (!land) return std::nullopt;
     double under = *land <= z + stepUp ? *land : -1e18;
@@ -273,6 +281,8 @@ std::optional<double> GroundMap::at(Vec2 p, double z) const {
 }
 
 std::optional<bool> GroundMap::onSurface(Vec2 p, double z, double tolerance) const {
+    if (world)
+        if (auto v = world->onSurface(p, z, tolerance)) return v;
     const auto land = landAt(p);
     if (!land) return std::nullopt;
     if (std::abs(*land - z) <= tolerance) return true;
@@ -285,6 +295,8 @@ std::optional<bool> GroundMap::onSurface(Vec2 p, double z, double tolerance) con
 }
 
 std::optional<double> GroundMap::waterAt(Vec2 p) const {
+    if (world)
+        if (auto v = world->waterAt(p)) return v;
     const double span = step * (n - 1);
     for (const auto& g : grids)
         if (p.x >= g.x0 && p.y >= g.y0 && p.x <= g.x0 + span && p.y <= g.y0 + span) return g.water;

@@ -12,6 +12,7 @@
 #include "dplc/road_graph.hpp"
 #include "dplc/sites.hpp"
 #include "dplc/threat.hpp"
+#include "dplc/world.hpp"
 
 namespace dplc {
 

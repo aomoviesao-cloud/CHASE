@@ -185,6 +185,44 @@ int main(int argc, char** argv) {
         loadWild(text, wild, wr);
         errors += printReport("wild.json", wr);
     }
+    // dplc_cli <data-dir> --world: reads world.bin and checks its landscape against
+    // ground.json's grids (the same land from the same Fallout4.esm, two tools).
+    if (argc >= 3 && std::string(argv[2]) == "--world") {
+        WorldMap world;
+        GroundMap ground;
+        ConfigReport wr, gr;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!readFile(dir + "/world.bin", text) || !loadWorld(text, world, wr)) {
+            printReport("world.bin", wr);
+            std::printf("no world.bin (xmake dplc-world)\n");
+            return 1;
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("world.bin: %zu cells, %zu floors, %zu obstacles, %zu road lines, read in %.0f ms\n",
+                    world.cellCount(), world.floorCount(), world.obstacleCount(), world.roadCount(), ms);
+        if (!readFile(dir + "/ground.json", text) || !loadGround(text, ground, gr)) return 0;
+        double worst = 0.0, sum = 0.0;
+        int count = 0, off = 0;
+        for (const auto& g : ground.grids) {
+            for (int j = 0; j < ground.n; j += 4) {
+                for (int i = 0; i < ground.n; i += 4) {
+                    const Vec2 p{g.x0 + i * ground.step, g.y0 + j * ground.step};
+                    const auto w = world.landAt(p);
+                    if (!w) {
+                        ++off;
+                        continue;
+                    }
+                    const double d = std::abs(*w - g.h[static_cast<std::size_t>(j * ground.n + i)]);
+                    worst = std::max(worst, d);
+                    sum += d;
+                    ++count;
+                }
+            }
+        }
+        std::printf("landscape vs ground.json: %d points, mean diff %.2f, worst %.2f, %d off world.bin\n", count,
+                    count ? sum / count : 0.0, worst, off);
+        return 0;
+    }
     // dplc_cli <data-dir> --provinces > grid.txt: the war map's province grid as the
     // DLL's MapProvinces gives it to the window (a fresh game: no sector held).
     if (argc >= 3 && std::string(argv[2]) == "--provinces") {
