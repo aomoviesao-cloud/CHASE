@@ -2,8 +2,11 @@
 
 #include "papyrus_internal.hpp"
 
+#include "dplc/world.hpp"
+
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -79,6 +82,74 @@ std::optional<Footprint> FootprintOf(RE::TESObjectREFR* a_ref) {
     return f;
 }
 
+// What the game has loaded round a point that Fallout4.esm's data (world.bin,
+// site_refs.json) does not: other mods' objects and workshop builds, as obstacles and road
+// centre lines. Fallout4.esm's own references are skipped (the data has them, with their
+// names, so trees count by the trunk). Main thread. Returns how many references it saw.
+int ScanLoaded(Runtime& a_rt, Vec2 a_center, double a_z, float a_radius, std::vector<RoadSegment>& a_roads,
+               std::vector<Footprint>& a_obstacles) {
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes) return 0;
+    int scanned = 0;
+    const RE::NiPoint3 origin{static_cast<float>(a_center.x), static_cast<float>(a_center.y), static_cast<float>(a_z)};
+    tes->ForEachReferenceInRange(origin, a_radius, [&](RE::TESObjectREFR* a_ref) {
+        ++scanned;
+        if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->Is(RE::ENUM_FORM_ID::kACHR) ||
+            (a_ref->GetFormID() >> 24) == 0) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        auto* base = a_ref->GetObjectReference();
+        constexpr RE::ENUM_FORM_ID kSolid[] = {
+            RE::ENUM_FORM_ID::kSTAT, RE::ENUM_FORM_ID::kSCOL, RE::ENUM_FORM_ID::kMSTT, RE::ENUM_FORM_ID::kFURN,
+            RE::ENUM_FORM_ID::kCONT, RE::ENUM_FORM_ID::kTREE, RE::ENUM_FORM_ID::kDOOR, RE::ENUM_FORM_ID::kFLOR,
+            RE::ENUM_FORM_ID::kTERM, RE::ENUM_FORM_ID::kACTI};
+        if (!base || base->GetFormID() < 0x800 ||
+            std::ranges::none_of(kSolid, [&](RE::ENUM_FORM_ID t) { return base->Is(t); })) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        auto f = FootprintOf(a_ref);
+        if (!f) return RE::BSContainer::ForEachResult::kContinue;
+        if (a_rt.IsRoadPiece(base->GetFormID())) {
+            // Road kit pieces run along their own x axis through their origin.
+            const auto& bd = base->boundData;
+            const double scale = a_ref->refScale ? static_cast<double>(a_ref->refScale) / 100.0 : 1.0;
+            const Vec2 o{static_cast<double>(a_ref->data.location.x), static_cast<double>(a_ref->data.location.y)};
+            const Vec2 right = headingRight(f->heading);
+            const double minX = static_cast<double>(bd.boundMin.x) * scale;
+            const double maxX = static_cast<double>(bd.boundMax.x) * scale;
+            const double halfW =
+                std::min({std::abs(static_cast<double>(bd.boundMin.y)), std::abs(static_cast<double>(bd.boundMax.y)),
+                          600.0}) *
+                scale;
+            a_roads.push_back({{o.x + right.x * minX, o.y + right.y * minX},
+                               {o.x + right.x * maxX, o.y + right.y * maxX},
+                               halfW, f->zMin, f->zMax});
+        } else if (std::max(f->halfX, f->halfY) >= 20.0 && f->zMax - f->zMin >= 40.0) {
+            if (base->Is(RE::ENUM_FORM_ID::kTREE)) {
+                f->halfX = f->halfY = std::min({f->halfX, f->halfY, 48.0});  // the trunk
+            }
+            a_obstacles.push_back(*f);  // flat things (decals, curbs) and small clutter are walked over
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    return scanned;
+}
+
+// A form's own footprint from its bounds (OBND).
+PieceShape ShapeOfForm(std::uint32_t a_form) {
+    PieceShape shape;
+    auto* form = RE::TESForm::GetFormByID(a_form);
+    if (auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr) {
+        const auto& bd = obj->boundData;
+        shape.halfX = std::max(8.0, static_cast<double>(bd.boundMax.x - bd.boundMin.x) * 0.5);
+        shape.halfY = std::max(8.0, static_cast<double>(bd.boundMax.y - bd.boundMin.y) * 0.5);
+        shape.offX = static_cast<double>(bd.boundMin.x + bd.boundMax.x) * 0.5;
+        shape.offY = static_cast<double>(bd.boundMin.y + bd.boundMax.y) * 0.5;
+        shape.height = std::max(16.0, static_cast<double>(bd.boundMax.z - bd.boundMin.z));
+    }
+    return shape;
+}
+
 struct PlannedCheckpointResult {
     double x = 0.0;
     double y = 0.0;
@@ -144,51 +215,7 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
         obstacles = site->obstacles;
         fromEsm = obstacles.size();
     }
-    int scanned = 0;
-    const RE::NiPoint3 origin{static_cast<float>(node.pos.x), static_cast<float>(node.pos.y),
-                              static_cast<float>(node.z)};
-    tes->ForEachReferenceInRange(origin, 3000.0f, [&](RE::TESObjectREFR* a_ref) {
-        ++scanned;
-        // Fallout4.esm's own references are in site_refs.json already (with their names,
-        // so trees count by the trunk); mods' and workshop-built ones are added here.
-        if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->Is(RE::ENUM_FORM_ID::kACHR) ||
-            (a_ref->GetFormID() >> 24) == 0) {
-            return RE::BSContainer::ForEachResult::kContinue;
-        }
-        auto* base = a_ref->GetObjectReference();
-        constexpr RE::ENUM_FORM_ID kSolid[] = {
-            RE::ENUM_FORM_ID::kSTAT, RE::ENUM_FORM_ID::kSCOL, RE::ENUM_FORM_ID::kMSTT, RE::ENUM_FORM_ID::kFURN,
-            RE::ENUM_FORM_ID::kCONT, RE::ENUM_FORM_ID::kTREE, RE::ENUM_FORM_ID::kDOOR, RE::ENUM_FORM_ID::kFLOR,
-            RE::ENUM_FORM_ID::kTERM, RE::ENUM_FORM_ID::kACTI};
-        if (!base || base->GetFormID() < 0x800 ||
-            std::ranges::none_of(kSolid, [&](RE::ENUM_FORM_ID t) { return base->Is(t); })) {
-            return RE::BSContainer::ForEachResult::kContinue;
-        }
-        auto f = FootprintOf(a_ref);
-        if (!f) return RE::BSContainer::ForEachResult::kContinue;
-        if (a_rt.IsRoadPiece(base->GetFormID())) {
-            // Road kit pieces run along their own x axis through their origin.
-            const auto& bd = base->boundData;
-            const double scale = a_ref->refScale ? static_cast<double>(a_ref->refScale) / 100.0 : 1.0;
-            const Vec2 o{static_cast<double>(a_ref->data.location.x), static_cast<double>(a_ref->data.location.y)};
-            const Vec2 right = headingRight(f->heading);
-            const double minX = static_cast<double>(bd.boundMin.x) * scale;
-            const double maxX = static_cast<double>(bd.boundMax.x) * scale;
-            const double halfW =
-                std::min({std::abs(static_cast<double>(bd.boundMin.y)), std::abs(static_cast<double>(bd.boundMax.y)),
-                          600.0}) *
-                scale;
-            roads.push_back({{o.x + right.x * minX, o.y + right.y * minX},
-                             {o.x + right.x * maxX, o.y + right.y * maxX},
-                             halfW, f->zMin, f->zMax});
-        } else if (std::max(f->halfX, f->halfY) >= 20.0 && f->zMax - f->zMin >= 40.0) {
-            if (base->Is(RE::ENUM_FORM_ID::kTREE)) {
-                f->halfX = f->halfY = std::min({f->halfX, f->halfY, 48.0});  // the trunk
-            }
-            obstacles.push_back(*f);  // flat things (decals, curbs) and small clutter are walked over
-        }
-        return RE::BSContainer::ForEachResult::kContinue;
-    });
+    const int scanned = ScanLoaded(a_rt, node.pos, node.z, 3000.0f, roads, obstacles);
 
     RoadSpot spot = roadSpotNear(node.pos, node.z, roads, hint, 1500.0);
     const bool onRoad = spot.found;
@@ -240,19 +267,7 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
 
     std::vector<PieceShape> shapes;
     shapes.reserve(layout.size());
-    for (const auto& p : layout) {
-        PieceShape shape;
-        auto* form = RE::TESForm::GetFormByID(p.form);
-        if (auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr) {
-            const auto& bd = obj->boundData;
-            shape.halfX = std::max(8.0, static_cast<double>(bd.boundMax.x - bd.boundMin.x) * 0.5);
-            shape.halfY = std::max(8.0, static_cast<double>(bd.boundMax.y - bd.boundMin.y) * 0.5);
-            shape.offX = static_cast<double>(bd.boundMin.x + bd.boundMax.x) * 0.5;
-            shape.offY = static_cast<double>(bd.boundMin.y + bd.boundMax.y) * 0.5;
-            shape.height = std::max(16.0, static_cast<double>(bd.boundMax.z - bd.boundMin.z));
-        }
-        shapes.push_back(shape);
-    }
+    for (const auto& p : layout) shapes.push_back(ShapeOfForm(p.form));
 
     std::vector<Vec2> spots = (kit && !kit->guardSpots.empty()) ? kit->guardSpots : b.checkpointGuardSpots;
     spots.push_back(kit ? kit->brahminSpot : b.checkpointBrahminSpot);
@@ -780,6 +795,96 @@ std::vector<std::int32_t> PlanCheckpointSetForms(std::monostate, RE::BSFixedStri
         out.push_back(static_cast<std::int32_t>(res->forms[i]));
     }
     return out;
+}
+
+// The last camp planned (PlanHeldCamp), read piece by piece: a Papyrus array holds at most 128.
+std::optional<CampPlan> g_camp;
+
+// Main thread (reads loaded references): lays out a held sector's camp on the spot
+// (camp.hpp) from world.bin and what is loaded round it, its men and captives from the sim.
+// a_x, a_y, a_z: the sector's point on the ground. [1 ok / 0 no ground, core x, y, z,
+// facing, pieces, watch posts]; empty when the mod's data is not loaded.
+std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, float a_y, float a_z,
+                                std::int32_t a_maxMen) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    g_camp.reset();
+    const auto& zones = rt.Sim().threat().zones();
+    if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto& b = rt.BalanceData();
+    CampOrder order = rt.Sim().campOrderFor(a_zone, a_maxMen);
+    order.center = {static_cast<double>(a_x), static_cast<double>(a_y)};
+    order.z = a_z;
+    const double radius = order.reach * 1.8 + 1600.0;
+    std::vector<RoadSegment> roads;
+    std::vector<Footprint> obstacles;
+    const auto& ground = rt.Ground();
+    if (ground.world) {
+        for (const auto* o : ground.world->obstaclesNear(order.center, radius)) obstacles.push_back(o->shape);
+        roads = ground.world->roadsNear(order.center, radius);
+    }
+    const std::size_t fromEsm = obstacles.size();
+    const int scanned = ScanLoaded(rt, order.center, order.z, static_cast<float>(std::min(radius, 6000.0)), roads, obstacles);
+    std::vector<CampItem> items;
+    if (const auto* kit = b.campKit("minutemen")) items = campItemsOf(*kit, [](std::uint32_t f) { return ShapeOfForm(f); });
+    CampPlan plan = planCamp(ground, obstacles, roads, items, order);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    Log("Camp plan " + zones[static_cast<std::size_t>(a_zone)].id + ": " +
+        (plan.ok ? "core " + std::to_string(static_cast<int>(plan.core.x)) + ", " +
+                       std::to_string(static_cast<int>(plan.core.y)) + " z " + std::to_string(static_cast<int>(plan.coreZ)) +
+                       " facing " + std::to_string(static_cast<int>(plan.facing)) + ", " +
+                       std::to_string(plan.pieces.size()) + " pieces, " + std::to_string(plan.missing) + " of " +
+                       std::to_string(plan.wanted) + " left out"
+                 : plan.why) +
+        "; " + std::to_string(fromEsm) + " + " + std::to_string(obstacles.size() - fromEsm) + " obstacles (esm + " +
+        std::to_string(scanned) + " loaded refs), " + std::to_string(static_cast<int>(ms)) + " ms");
+    std::vector<float> out{plan.ok ? 1.0f : 0.0f,
+                           static_cast<float>(plan.core.x),
+                           static_cast<float>(plan.core.y),
+                           static_cast<float>(plan.coreZ),
+                           static_cast<float>(plan.facing),
+                           static_cast<float>(plan.pieces.size()),
+                           static_cast<float>(plan.watches.size())};
+    g_camp = std::move(plan);
+    return out;
+}
+
+// One piece of the last camp: [role (CampRole), x, y, z, heading, game angle X, game angle
+// Y] (the lean with the ground); empty past the end.
+std::vector<float> HeldCampPiece(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!g_camp || a_index < 0 || static_cast<std::size_t>(a_index) >= g_camp->pieces.size()) return {};
+    const auto& b = rt.BalanceData();
+    const auto& p = g_camp->pieces[static_cast<std::size_t>(a_index)];
+    return {static_cast<float>(p.role),
+            static_cast<float>(p.at.pos.x),
+            static_cast<float>(p.at.pos.y),
+            static_cast<float>(p.at.z),
+            static_cast<float>(p.at.heading),
+            static_cast<float>(b.pieceTiltSignX * p.at.pitch),
+            static_cast<float>(b.pieceTiltSignY * p.at.roll)};
+}
+
+// The last camp's pieces' forms (Fallout4.esm ids, lossless), in piece order.
+std::vector<std::int32_t> HeldCampForms(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (g_camp)
+        for (const auto& p : g_camp->pieces) out.push_back(static_cast<std::int32_t>(p.form));
+    return out;
+}
+
+// A watch post of the last camp: [x, y, z, heading facing out]; empty past the end.
+std::vector<float> HeldCampWatch(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!g_camp || a_index < 0 || static_cast<std::size_t>(a_index) >= g_camp->watches.size()) return {};
+    const auto& w = g_camp->watches[static_cast<std::size_t>(a_index)];
+    return {static_cast<float>(w.pos.x), static_cast<float>(w.pos.y), static_cast<float>(w.z),
+            static_cast<float>(w.heading)};
 }
 
 // 0 if a construction convoy from origin to site would go, else the DispatchError.
@@ -1408,6 +1513,10 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(CheckpointSoldier);
     BIND_MAIN(PlanCheckpointSet);
     BIND_MAIN(PlanCheckpointSetForms);
+    BIND_MAIN(PlanHeldCamp);
+    BIND_TASK(HeldCampPiece);
+    BIND_TASK(HeldCampForms);
+    BIND_TASK(HeldCampWatch);
     BIND_TASK(GroundAt);
     BIND_TASK(ParseFormId);
     BIND_MAIN(RefSpot);

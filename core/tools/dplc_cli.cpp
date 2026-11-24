@@ -3,6 +3,8 @@
 //   dplc_cli <data-dir>                         validate + print terminal reports
 //   dplc_cli <data-dir> <from> <to> [hours]     also send a test convoy and simulate
 //   dplc_cli <data-dir> --set <node> <tier> [building] > set.svg   draw a checkpoint set
+//   dplc_cli <data-dir> --camp <zone> [men] [captives] > camp.svg  draw a held sector's camp
+//   dplc_cli <data-dir> --world                                    check world.bin
 
 #include <chrono>
 #include <cstdio>
@@ -12,6 +14,7 @@
 
 #include <unordered_map>
 
+#include "dplc/camp.hpp"
 #include "dplc/config.hpp"
 #include "dplc/placement.hpp"
 #include "dplc/report.hpp"
@@ -145,6 +148,144 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
     return 0;
 }
 
+// bounds.json (tools/esm/bounds.py): the pieces' bounds, for pictures.
+static std::unordered_map<std::uint32_t, PieceShape> readBounds(const std::string& dir) {
+    std::unordered_map<std::uint32_t, PieceShape> out;
+    std::ifstream f(dir + "/bounds.json");
+    std::string line;
+    while (std::getline(f, line)) {
+        unsigned form = 0;
+        int x0, y0, z0, x1, y1, z1;
+        if (std::sscanf(line.c_str(), " \"%x\": [%d, %d, %d, %d, %d, %d", &form, &x0, &y0, &z0, &x1, &y1, &z1) == 7)
+            out[form] = {(x1 - x0) / 2.0, (y1 - y0) / 2.0, (x0 + x1) / 2.0, (y0 + y1) / 2.0, static_cast<double>(z1 - z0)};
+    }
+    return out;
+}
+
+// dplc_cli <data-dir> --camp <zone> [men] [captives] > camp.svg: the camp our men would pitch
+// in that sector, from world.bin (the land, the water, what stands there).
+static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& balance,
+                    const std::vector<InfluenceZone>& zones, const std::string& zoneId, int men, int captives) {
+    std::string text;
+    auto world = std::make_shared<WorldMap>();
+    ConfigReport rep;
+    if (!readFile(dir + "/world.bin", text) || !loadWorld(text, *world, rep)) {
+        std::fprintf(stderr, "no world.bin (xmake dplc-world)\n");
+        return 1;
+    }
+    int zi = -1;
+    for (std::size_t i = 0; i < zones.size(); ++i)
+        if (zones[i].id == zoneId) zi = static_cast<int>(i);
+    if (zi < 0) {
+        std::fprintf(stderr, "no zone %s\n", zoneId.c_str());
+        return 1;
+    }
+    LogisticsSim sim(graph, balance, 1);
+    sim.threat().zones() = zones;
+    sim.threat().zones()[static_cast<std::size_t>(zi)].playerHeld = true;
+    sim.threat().zones()[static_cast<std::size_t>(zi)].garrison = men;
+    sim.threat().rebuild();
+    sim.updateZoneActivity();
+    CampOrder order = sim.campOrderFor(zi, men);
+    order.workers = std::min(captives, 4);
+    const Vec2 c = order.center;
+    order.z = world->landAt(c).value_or(0.0);
+    GroundMap ground;
+    ground.world = world;
+    std::vector<Footprint> obstacles;
+    for (const auto* o : world->obstaclesNear(c, order.reach + 1600.0)) obstacles.push_back(o->shape);
+    const auto roads = world->roadsNear(c, order.reach + 1600.0);
+    const auto bounds = readBounds(dir);
+    const auto* kit = balance.campKit("minutemen");
+    const auto items = kit ? campItemsOf(*kit, [&](std::uint32_t f) {
+        const auto it = bounds.find(f);
+        return it == bounds.end() ? PieceShape{} : it->second;
+    }) : std::vector<CampItem>{};
+    const auto t0 = std::chrono::steady_clock::now();
+    const CampPlan plan = planCamp(ground, obstacles, roads, items, order);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+    const double r = order.reach + 700.0;
+    std::printf("<svg xmlns='http://www.w3.org/2000/svg' viewBox='%.0f %.0f %.0f %.0f' width='900' height='900'>\n", -r, -r,
+                2 * r, 2 * r);
+    // the land: lighter higher, blue under water, grey off the data
+    const double base = plan.ok ? plan.coreZ : order.z;
+    for (double y = -r; y < r; y += 128.0) {
+        for (double x = -r; x < r; x += 128.0) {
+            const Vec2 p{c.x + x + 64, c.y + y + 64};
+            const auto h = world->landAt(p);
+            const auto w = world->waterAt(p);
+            int R = 150, G = 150, B = 150;
+            if (h && w && *h < *w) {
+                R = 120, G = 160, B = 220;
+            } else if (h) {
+                const int s = std::clamp(static_cast<int>(200 + (*h - base) / 6.0), 90, 250);
+                R = s, G = s - 10, B = s - 40;
+            }
+            std::printf("<rect x='%.0f' y='%.0f' width='129' height='129' fill='rgb(%d,%d,%d)'/>\n", x, -y - 128, R, G, B);
+        }
+    }
+    for (const auto& s : roads)
+        std::printf("<line x1='%.0f' y1='%.0f' x2='%.0f' y2='%.0f' stroke='#777' stroke-opacity='0.7' stroke-width='%.0f'/>\n",
+                    s.a.x - c.x, c.y - s.a.y, s.b.x - c.x, c.y - s.b.y, 2 * s.halfWidth);
+    // what stands at the camp's level filled (tall dark), what is overhead (a deck, an
+    // overpass) only outlined
+    for (const auto& o : obstacles) {
+        if (o.zMax < base - 150.0 || o.zMin > base + 900.0) continue;
+        const bool overhead = o.zMin > base + 220.0;
+        box(o, overhead                     ? "fill:none;stroke:#346;stroke-dasharray:20 20;stroke-width:4"
+               : o.zMax - o.zMin >= 150.0 ? "fill:#353;fill-opacity:0.6;stroke:#121"
+                                          : "fill:#8a6;fill-opacity:0.5;stroke:#575",
+            c.x, c.y);
+    }
+    std::printf("<circle cx='0' cy='0' r='%.0f' fill='none' stroke='#000' stroke-dasharray='40 40' stroke-width='6'/>\n",
+                order.reach);
+    auto colour = [](CampRole role) {
+        switch (role) {
+            case CampRole::Flag: return "fill:#fd0;stroke:#000";
+            case CampRole::Fire: return "fill:#f60;stroke:#000";
+            case CampRole::Tent: return "fill:#c8b088;stroke:#000";
+            case CampRole::Bed: return "fill:#69c;stroke:#000";
+            case CampRole::Crate: return "fill:#a63;stroke:#000";
+            case CampRole::Watch: return "fill:#c00;stroke:#000";
+            case CampRole::Barrier: return "fill:#ddd;stroke:#000";
+            case CampRole::Work: return "fill:#909;stroke:#000";
+        }
+        return "fill:#fff";
+    };
+    for (const auto& p : plan.pieces) {
+        const auto it = std::find_if(items.begin(), items.end(), [&](const CampItem& k) { return k.form == p.form; });
+        if (it == items.end()) continue;
+        Footprint f;
+        const PieceShape& s = it->shape;
+        f.center = {p.at.pos.x + headingRight(p.at.heading).x * s.offX + headingForward(p.at.heading).x * s.offY,
+                    p.at.pos.y + headingRight(p.at.heading).y * s.offX + headingForward(p.at.heading).y * s.offY};
+        f.halfX = s.halfX;
+        f.halfY = s.halfY;
+        f.heading = p.at.heading;
+        box(f, colour(p.role), c.x, c.y);
+    }
+    for (const auto& w : plan.watches) {
+        const Vec2 a = headingForward(w.heading);
+        std::printf("<line x1='%.0f' y1='%.0f' x2='%.0f' y2='%.0f' stroke='#c00' stroke-width='10'/>\n", w.pos.x - c.x,
+                    c.y - w.pos.y, w.pos.x - c.x + a.x * 400, c.y - w.pos.y - a.y * 400);
+    }
+    if (plan.ok) {
+        const Vec2 a = headingForward(plan.facing);
+        std::printf("<line x1='%.0f' y1='%.0f' x2='%.0f' y2='%.0f' stroke='#000' stroke-width='14'/>\n", plan.core.x - c.x,
+                    c.y - plan.core.y, plan.core.x - c.x + a.x * 500, c.y - plan.core.y - a.y * 500);
+    }
+    std::printf("<circle cx='0' cy='0' r='30' fill='#000'/>\n");
+    std::printf("<text x='%.0f' y='%.0f' font-size='70'>%s: %d men, %zu pieces, %d left out, %zu obstacles, %.0f ms%s</text>\n",
+                -r + 30, -r + 90, zoneId.c_str(), men, plan.pieces.size(), plan.missing, obstacles.size(), ms,
+                plan.ok ? "" : (" - " + plan.why).c_str());
+    std::printf("</svg>\n");
+    std::fprintf(stderr, "%s: %s, core %.0f %.0f z %.0f facing %.0f, %zu pieces, %d of %d left out, %.0f ms\n", zoneId.c_str(),
+                 plan.ok ? "ok" : plan.why.c_str(), plan.core.x, plan.core.y, plan.coreZ, plan.facing, plan.pieces.size(),
+                 plan.missing, plan.wanted, ms);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: dplc_cli <data-dir> [from to [hours]]\n");
@@ -177,7 +318,7 @@ int main(int argc, char** argv) {
         ConfigReport sr;
         loadSites(text, sites, sr);
         errors += printReport("sites.json", sr);
-        if (argc < 3 || std::string(argv[2]) != "--provinces") std::printf("%zu sites\n", sites.size());
+        if (argc < 3 || std::string(argv[2]).rfind("--", 0) != 0) std::printf("%zu sites\n", sites.size());
     }
     std::vector<WildPoint> wild;
     if (readFile(dir + "/wild.json", text)) {
@@ -185,6 +326,9 @@ int main(int argc, char** argv) {
         loadWild(text, wild, wr);
         errors += printReport("wild.json", wr);
     }
+    if (argc >= 4 && std::string(argv[2]) == "--camp")
+        return drawCamp(dir, graph, balance, zones, argv[3], argc >= 5 ? std::atoi(argv[4]) : 10,
+                        argc >= 6 ? std::atoi(argv[5]) : 2);
     // dplc_cli <data-dir> --world: reads world.bin and checks its landscape against
     // ground.json's grids (the same land from the same Fallout4.esm, two tools).
     if (argc >= 3 && std::string(argv[2]) == "--world") {

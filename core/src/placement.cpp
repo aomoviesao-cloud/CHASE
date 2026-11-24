@@ -309,6 +309,65 @@ const GroundGrid* GroundMap::nodeGrid(const std::string& id) const {
     return nullptr;
 }
 
+GroundFit fitToGround(const GroundMap& ground, Vec2 pos, double heading, double zRef, const PieceShape& shape,
+                      double maxTilt, double maxBump, double flatTolerance) {
+    GroundFit fit;
+    const Vec2 r = headingRight(heading), u = headingForward(heading);
+    auto world = [&](double lx, double ly) { return add(pos, add(scale(r, lx), scale(u, ly))); };
+    // corners: back left, back right, front left, front right; then the middle
+    const double lx[5] = {shape.offX - shape.halfX, shape.offX + shape.halfX, shape.offX - shape.halfX,
+                          shape.offX + shape.halfX, shape.offX};
+    const double ly[5] = {shape.offY - shape.halfY, shape.offY - shape.halfY, shape.offY + shape.halfY,
+                          shape.offY + shape.halfY, shape.offY};
+    double h[5] = {};
+    for (int i = 0; i < 5; ++i) {
+        const Vec2 p = world(lx[i], ly[i]);
+        const auto g = ground.at(p, zRef);
+        if (!g) {
+            fit.why = "off the known ground";
+            return fit;
+        }
+        h[i] = *g;
+        if (const auto w = ground.waterAt(p); w && h[i] < *w + 10.0) fit.wet = true;
+    }
+    const double lo = *std::min_element(h, h + 4), hi = *std::max_element(h, h + 4);
+    fit.spread = hi - lo;
+    const double slopeF = ((h[2] + h[3]) - (h[0] + h[1])) / (4.0 * std::max(1.0, shape.halfY));
+    const double slopeR = ((h[1] + h[3]) - (h[0] + h[2])) / (4.0 * std::max(1.0, shape.halfX));
+    const double mean = (h[0] + h[1] + h[2] + h[3]) / 4.0;
+    if (fit.wet) {
+        fit.why = "water";
+        return fit;
+    }
+    if (maxTilt <= 0.0) {
+        // it stands level: the ground under it flat enough, half the difference buried
+        fit.bump = fit.spread / 2.0;
+        fit.z = (hi + lo) / 2.0 - 2.0;
+        if (fit.spread > flatTolerance) {
+            fit.why = "not flat";
+            return fit;
+        }
+        fit.ok = true;
+        return fit;
+    }
+    fit.pitch = std::atan(slopeF) * 180.0 / kPi;
+    fit.roll = std::atan(slopeR) * 180.0 / kPi;
+    auto plane = [&](double x, double y) { return mean + slopeR * (x - shape.offX) + slopeF * (y - shape.offY); };
+    for (int i = 0; i < 5; ++i) fit.bump = std::max(fit.bump, std::abs(h[i] - plane(lx[i], ly[i])));
+    fit.z = plane(0.0, 0.0) - 2.0;  // sunk a little: no light under its edge
+    // bumps first: a kerb under one corner also reads as a steep slope
+    if (fit.bump > maxBump) {
+        fit.why = "bumpy";
+        return fit;
+    }
+    if (std::abs(fit.pitch) > maxTilt || std::abs(fit.roll) > maxTilt) {
+        fit.why = "too steep";
+        return fit;
+    }
+    fit.ok = true;
+    return fit;
+}
+
 RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<RoadSegment>& roads, double hintHeading,
                       double maxDistance) {
     RoadSpot best;

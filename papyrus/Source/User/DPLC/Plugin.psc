@@ -468,6 +468,14 @@ int[] Function SitePieceForms(string asId) global native
 int[] Function SetPieceFormsFor(string asBiome, int aiTier, bool abBuilding) global native
 float[] Function SetPieceOffsetsFor(string asBiome, int aiTier, bool abBuilding) global native
 int[] Function PlanCheckpointSetForms(string asNode, int aiTier, bool abBuilding) global native
+; A held sector's camp laid out on the spot: [1 ok / 0 no ground, core x, y, z, facing,
+; pieces, watch posts]; then each piece [role, x, y, z, heading, angle X, angle Y] (roles:
+; 0 flag, 1 fire, 2 tent, 3 bed, 4 crate, 5 watch, 6 barrier, 7 work), forms in piece order,
+; each watch post [x, y, z, heading].
+float[] Function PlanHeldCamp(int aiZone, float afX, float afY, float afZ, int aiMaxMen) global native
+float[] Function HeldCampPiece(int aiIndex) global native
+int[] Function HeldCampForms() global native
+float[] Function HeldCampWatch(int aiIndex) global native
 Function RevealSite(string asId) global native
 Function RevealDisguisedSite(string asId) global native
 string Function LairWithLootInLocation(Location akLoc) global native

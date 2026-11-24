@@ -13,6 +13,7 @@
 
 #include "dplc/balance.hpp"
 #include "dplc/battle.hpp"
+#include "dplc/camp.hpp"
 #include "dplc/cargo.hpp"
 #include "dplc/rng.hpp"
 #include "dplc/road_graph.hpp"
@@ -812,6 +813,12 @@ public:
     // Their attack on it set out: the gathered men go in (x the attack's power), the
     // gathering ends.
     double useRegroup(int zone);
+    // A held sector's camp in 3D (camp.hpp): its men (the garrison, at most maxMen) in
+    // tents, on bedrolls and at watch posts, sandbags by the watch posts, crates, captives at
+    // work, facing the front; the same sector gives the same seed.
+    CampOrder campOrderFor(int zone, int maxMen) const;
+    // Toward the nearest sector of a side at war with us (game degrees); none when there is none.
+    std::optional<double> frontHeadingOf(Vec2 from) const;
     // The battery that fires on a target (the nearest ready one in range: the Castle or a
     // settlement's), node id; "" none.
     std::string firingBattery(Vec2 target) const;

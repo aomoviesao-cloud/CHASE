@@ -133,6 +133,13 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     ctl.PHeldShown = aiZone
     ObjectReference[] camp = new ObjectReference[0]
     ctl.PHeldCamp = camp  ; the same array: added to below
+    Actor[] heldMen = new Actor[0]
+    ctl.PHeldMen = heldMen  ; the same array: added to below
+    ; The camp laid out from the place itself (2026-11-24); the simple camp below only when
+    ; there is no plan (no flat clear ground, or no world data).
+    if ShowHeldCamp(ctl, aiZone, at, anchor, camp, heldMen)
+        return
+    endif
     ; Seen in game 2026-11-12 (Mass Bay): the whole garrison stood in one spot. Now the
     ; main camp holds the flag and the men are shared among outposts spread across
     ; the sector (one more post for every HELD_PER_POST men, up to HELD_POSTS).
@@ -150,8 +157,6 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     if men > maxMen
         men = maxMen
     endif
-    Actor[] heldMen = new Actor[0]
-    ctl.PHeldMen = heldMen  ; the same array: added to below
     int m = 0
     while soldier && m < men
         Actor man = anchor.PlaceActorAtMe(soldier)
@@ -294,6 +299,80 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
         k += 1
     endwhile
     DPLC:Plugin.NoteDiagnostic("Held sector shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + heldMen.Length + " men, " + working + " captives at work")
+EndFunction
+
+; The camp the DLL lays out from the place (camp.hpp): its middle on flat clear ground with
+; cover toward the enemy, tents and bedrolls behind the fire, watch posts out on the high
+; ground with sandbags, the flag where it is seen; each piece on the real ground, leaning
+; with it, touching nothing. Men round the fire, then to their posts and beds (Watch).
+bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectReference anchor, ObjectReference[] camp, Actor[] heldMen) global
+    float[] plan = DPLC:Plugin.PlanHeldCamp(aiZone, at[0], at[1], at[2], ctl.HELD_MAX)
+    if plan.Length < 7 || plan[0] < 0.5
+        return false
+    endif
+    int[] forms = DPLC:Plugin.HeldCampForms()
+    int pieces = plan[5] as int
+    anchor.SetPosition(plan[1], plan[2], plan[3])
+    ctl.PHeldX = plan[1]
+    ctl.PHeldY = plan[2]
+    ObjectReference[] watchPosts = new ObjectReference[0]
+    ObjectReference[] workSpots = new ObjectReference[0]
+    int i = 0
+    while i < pieces && i < forms.Length
+        float[] p = DPLC:Plugin.HeldCampPiece(i)
+        Form base = Game.GetFormFromFile(forms[i], "Fallout4.esm")
+        if p.Length >= 7 && base
+            ; placed out of sight, then set where planned and shown
+            ObjectReference piece = anchor.PlaceAtMe(base, 1, false, true, true)
+            if piece
+                piece.SetPosition(p[1], p[2], p[3])
+                piece.SetAngle(p[5], p[6], p[4])
+                piece.Enable()
+                camp.Add(piece)
+                int role = p[0] as int
+                if role == 5
+                    watchPosts.Add(piece)
+                elseif role == 7
+                    workSpots.Add(piece)
+                endif
+            endif
+        endif
+        i += 1
+    endwhile
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    int men = Math.Ceiling(DPLC:Plugin.ZoneGarrison(aiZone))
+    if men > ctl.HELD_MAX
+        men = ctl.HELD_MAX
+    endif
+    int m = 0
+    while soldier && m < men
+        Actor man = anchor.PlaceActorAtMe(soldier)
+        if man
+            man.MoveTo(anchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
+            DPLC:Ground.Settle(man)
+            heldMen.Add(man)
+        endif
+        m += 1
+    endwhile
+    DPLC:Watch.Settle(ctl, anchor, heldMen, watchPosts)
+    ; captives at work, one at each work spot the camp has
+    ActorBase prisoner = DPLC:MoraleAndCrowd.EnemyBase(ctl, DPLC:Plugin.ZoneFaction(aiZone))
+    int k = 0
+    while prisoner && k < workSpots.Length
+        Actor worker = anchor.PlaceActorAtMe(prisoner)
+        if worker
+            worker.RemoveFromAllFactions()
+            worker.SetValue(Game.GetAggressionAV(), 0.0)
+            worker.SetValue(Game.GetConfidenceAV(), 0.0)
+            worker.StopCombat()
+            worker.MoveTo(workSpots[k])
+            worker.SnapIntoInteraction(workSpots[k])
+            heldMen.Add(worker)
+        endif
+        k += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Held camp shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + camp.Length + " pieces, " + men + " men, " + workSpots.Length + " captives, " + watchPosts.Length + " watch posts")
+    return true
 EndFunction
 
 Function PlaceCampPiece(DPLC:Controller ctl, ObjectReference akAt, int aiForm, float afX, float afY, float afRot) global

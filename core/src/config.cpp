@@ -919,6 +919,40 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         }
         out.checkpointFactions = std::move(sets);
     }
+    // "campKits": {"minutemen": [{"role": "tent", "form": "0x64130", "tilt": 0}, ...]}: the
+    // kits given replace the built-in ones as a whole.
+    if (j.contains("campKits") && j["campKits"].is_object()) {
+        std::vector<Balance::CampKit> kits;
+        for (const auto& [faction, list] : j["campKits"].items()) {
+            if (!list.is_array()) {
+                report.warnings.push_back("balance: campKits['" + faction + "'] must be a list; skipped");
+                continue;
+            }
+            Balance::CampKit kit{factionId(faction), {}};
+            for (const auto& e : list) {
+                if (!e.is_object() || !e.contains("role") || !e["role"].is_string() || !e.contains("form")) {
+                    report.warnings.push_back("balance: campKits['" + faction + "'] entry needs role and form; skipped");
+                    continue;
+                }
+                Balance::CampKitEntry entry{e["role"].get<std::string>(), readFormId(e["form"]),
+                                            e.contains("tilt") && e["tilt"].is_number() ? e["tilt"].get<double>() : 0.0};
+                if (entry.form == 0) continue;
+                kit.items.push_back(std::move(entry));
+            }
+            kits.push_back(std::move(kit));
+        }
+        out.campKits = std::move(kits);
+    }
+    for (auto [key, ref] : std::initializer_list<std::pair<const char*, double*>>{
+             {"campReach", &out.campReach}, {"campMenPerTent", &out.campMenPerTent}, {"campMenPerWatch", &out.campMenPerWatch},
+             {"pieceTiltSignX", &out.pieceTiltSignX}, {"pieceTiltSignY", &out.pieceTiltSignY}})
+        readNumber(j, key, *ref, report);
+    for (auto [key, ref] : std::initializer_list<std::pair<const char*, int*>>{{"campMaxWatches", &out.campMaxWatches},
+                                                                              {"campMaxTents", &out.campMaxTents},
+                                                                              {"campMaxBeds", &out.campMaxBeds},
+                                                                              {"campMaxCrates", &out.campMaxCrates}}) {
+        if (j.contains(key) && j[key].is_number_integer()) *ref = j[key].get<int>();
+    }
     // Tiers replace the built-in ones as a whole; form ids are Fallout4.esm hex strings.
     if (j.contains("checkpointTiers")) readTiers(j["checkpointTiers"], out.checkpointTiers);
     if (j.contains("checkpointBiomes") && j["checkpointBiomes"].is_object()) {

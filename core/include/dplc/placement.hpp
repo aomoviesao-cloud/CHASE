@@ -111,7 +111,29 @@ struct PlannedPiece {
     Vec2 pos;
     double heading = 0.0;
     double z = 0.0;
+    // Leaning with the ground (degrees): pitch raises the piece's front (its +y side),
+    // roll its right (+x) side. The DLL turns these into the game's angles.
+    double pitch = 0.0, roll = 0.0;
 };
+
+// How a piece sits on the real ground at pos, turned to heading: the ground under its four
+// corners and its middle (as a thing dropped from just above zRef finds it), the slope
+// through them and how far the ground strays from that slope.
+struct GroundFit {
+    bool ok = false;
+    double z = 0.0;            // the height for the piece's origin
+    double pitch = 0.0, roll = 0.0;
+    double spread = 0.0;       // highest minus lowest corner
+    double bump = 0.0;         // the most a corner strays from the slope (floating or buried)
+    bool wet = false;          // a corner under water
+    std::string why;           // why not ok
+};
+
+// One rule for every piece the mod sets down. maxTilt: how far the piece may lean with the
+// ground (0: it stands level, a tent, a bed; then the ground under it must be flat within
+// flatTolerance); maxBump: how far the ground may stray from a straight slope under it.
+GroundFit fitToGround(const GroundMap& ground, Vec2 pos, double heading, double zRef, const PieceShape& shape,
+                      double maxTilt, double maxBump, double flatTolerance = 24.0);
 
 struct SetPlan {
     bool mirrored = false;    // the nest stands on the left shoulder

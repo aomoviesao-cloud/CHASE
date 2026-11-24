@@ -187,6 +187,10 @@ def add(base, x, y, z, heading, scale):
     # nor a floor, as its box top is its highest point, not where one stands
     elif wide >= 200 and tall <= 300 and tall <= 0.5 * wide and kind == 0:
         pass
+    # bigger than any building (seen at Lexington: boxes 25000 across and 10000 high round
+    # the town, the game's own invisible pieces): not something that stands in the way
+    elif max(f[2], f[3]) > 2500 or tall > 4000:
+        pass
     elif (max(f[2], f[3]) >= 20 and tall >= 40) or kind:
         if typ == b'TREE' or TREE.search(edid):  # the trunk, at the reference
             f[0], f[1] = x, y

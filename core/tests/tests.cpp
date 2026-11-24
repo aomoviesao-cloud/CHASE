@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <set>
 
+#include "dplc/camp.hpp"
 #include "dplc/config.hpp"
 #include "dplc/placement.hpp"
 #include "dplc/report.hpp"
@@ -4256,6 +4257,173 @@ TEST(world_map_reads_the_whole_land) {
     CHECK(!g.empty());
     CHECK_NEAR(*g.at({5000, 500}, 1600.0), 1540.0, 1e-3);
     CHECK(!g.at({100, 100}, 0.0));
+}
+
+// One rule for every piece set down: the ground under its four corners and middle; it
+// leans with a gentle slope (pitch for its front, roll for its right side, by its own
+// heading), a level piece (a tent) needs flat ground, too steep, bumpy (a kerb under one
+// corner) or wet ground turns it down.
+TEST(pieces_sit_on_the_real_ground) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> rising{}, sea{};
+    for (int j = 0; j < 33; ++j)
+        for (int i = 0; i < 33; ++i) {
+            rising[static_cast<std::size_t>(j * 33 + i)] = 1000.0f + 10.0f * i;  // up 10 every 128 along x
+            sea[static_cast<std::size_t>(j * 33 + i)] = 100.0f;
+        }
+    world->addCell(0, 0, 0.0, rising);
+    world->addCell(1, 0, 400.0, sea);  // under water
+    Footprint kerb;
+    kerb.center = {3000, 3000};
+    kerb.halfX = kerb.halfY = 40;
+    kerb.zMin = 1200;
+    kerb.zMax = 1400;  // a block whose top stands 160 over the land
+    world->addFloor(kerb);
+    GroundMap g;
+    g.world = world;
+    const double slope = std::atan(10.0 / 128.0) * 180.0 / 3.14159265358979323846;
+    PieceShape bag{100.0, 30.0, 0.0, 0.0, 60.0};
+
+    auto f = fitToGround(g, {1000, 1000}, 0.0, 2000.0, bag, 15.0, 20.0);
+    CHECK(f.ok && std::abs(f.roll - slope) < 0.01 && std::abs(f.pitch) < 0.01);
+    CHECK_NEAR(f.z, 1000.0 + 1000.0 * 10.0 / 128.0 - 2.0, 0.01);
+    f = fitToGround(g, {1000, 1000}, 90.0, 2000.0, bag, 15.0, 20.0);  // turned: the slope is ahead
+    CHECK(f.ok && std::abs(f.pitch - slope) < 0.01 && std::abs(f.roll) < 0.01);
+    f = fitToGround(g, {1000, 1000}, 0.0, 2000.0, bag, 3.0, 20.0);
+    CHECK(!f.ok && f.why == "too steep");
+    // a level piece: 200 across the slope is 15.6 of rise, flat enough; 600 is not
+    f = fitToGround(g, {1000, 1000}, 0.0, 2000.0, bag, 0.0, 20.0);
+    CHECK(f.ok && f.pitch == 0.0 && f.roll == 0.0 && f.spread < 24.0);
+    f = fitToGround(g, {1000, 1000}, 0.0, 2000.0, PieceShape{300.0, 30.0, 0.0, 0.0, 60.0}, 0.0, 20.0);
+    CHECK(!f.ok && f.why == "not flat");
+    // a kerb under one corner
+    f = fitToGround(g, {3000 + 100, 3000 + 30}, 0.0, 1500.0, bag, 15.0, 20.0);
+    CHECK(!f.ok && f.why == "bumpy");
+    f = fitToGround(g, {4096 + 1000, 1000}, 0.0, 2000.0, bag, 15.0, 20.0);
+    CHECK(!f.ok && f.why == "water" && f.wet);
+    f = fitToGround(g, {-1000, 1000}, 0.0, 2000.0, bag, 15.0, 20.0);
+    CHECK(!f.ok && f.why == "off the known ground");
+}
+
+// A camp pitched from the place itself: the enemy to the north, a long building north of
+// the sector's point, a road to the south. The fire stands south of the building (cover
+// toward the enemy), off the road; tents behind the fire, watch posts out to the north;
+// nothing touches the building, the road or another piece; the same order gives the same
+// camp.
+TEST(camp_is_pitched_from_the_place) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+    const Vec2 center{6144, 6144};
+    Footprint building;
+    building.center = {6144, 6144 + 700};
+    building.halfX = 400;
+    building.halfY = 150;
+    building.zMin = 990;
+    building.zMax = 1400;
+    const std::vector<Footprint> obstacles{building};
+    const std::vector<RoadSegment> roads{{{0, 6144 - 1500}, {12288, 6144 - 1500}, 300.0, 990.0, 1010.0}};
+    std::vector<CampItem> kit{
+        {CampRole::Flag, 1, 0.0, {24, 22, 0, 0, 217}},     {CampRole::Fire, 2, 0.0, {60, 60, 0, 0, 40}},
+        {CampRole::Tent, 3, 0.0, {210, 138, 0, 0, 258}},   {CampRole::Bed, 4, 8.0, {40, 100, 0, 0, 20}},
+        {CampRole::Crate, 5, 5.0, {40, 30, 0, 0, 60}},     {CampRole::Watch, 6, 6.0, {150, 75, 0, 0, 115}},
+        {CampRole::Barrier, 7, 12.0, {72, 27, 0, 0, 67}}, {CampRole::Work, 8, 5.0, {40, 40, 0, 0, 100}}};
+    CampOrder order;
+    order.center = center;
+    order.z = 1000;
+    order.reach = 1200;
+    order.enemyHeading = 0.0;
+    order.tents = 2;
+    order.beds = 4;
+    order.crates = 2;
+    order.watches = 2;
+    order.barriers = 6;
+    order.workers = 2;
+    order.seed = 42;
+    const CampPlan plan = planCamp(g, obstacles, roads, kit, order);
+    CHECK(plan.ok);
+    CHECK(plan.core.y < building.center.y - building.halfY);  // the building stands between it and the enemy
+    CHECK(distance(plan.core, center) <= 1200.0);
+    CHECK(plan.facing == 0.0);
+    // the building is the wall in front: only the watch posts' sandbags (2 each)
+    CHECK(plan.missing == 0 && plan.wanted == 1 + 1 + 2 + 4 + 2 + 2 + 4 + 2);
+    CHECK(plan.watches.size() == 2);
+    auto bearingOf = [](Vec2 a, Vec2 b) {
+        double d = std::atan2(b.x - a.x, b.y - a.y) * 180.0 / 3.14159265358979323846;
+        return d < 0 ? d + 360.0 : d;
+    };
+    auto off = [](double a, double b) {
+        const double d = std::fmod(std::abs(a - b), 360.0);
+        return d > 180.0 ? 360.0 - d : d;
+    };
+    std::vector<Footprint> feet;
+    for (const auto& p : plan.pieces) {
+        const auto& item = *std::find_if(kit.begin(), kit.end(), [&](const CampItem& k) { return k.role == p.role; });
+        CHECK(p.at.placed && p.at.pitch == 0.0 && p.at.roll == 0.0);
+        Footprint f;
+        f.center = p.at.pos;
+        f.halfX = item.shape.halfX;
+        f.halfY = item.shape.halfY;
+        f.heading = p.at.heading;
+        f.zMin = p.at.z + 8;
+        f.zMax = p.at.z + item.shape.height;
+        CHECK(!overlaps(f, building, 0.0));
+        CHECK(std::abs(f.center.y - (6144 - 1500)) > 300.0 + std::max(f.halfX, f.halfY));  // off the road
+        for (const auto& o : feet) CHECK(!overlaps(f, o, 0.0));
+        feet.push_back(f);
+        if (p.role == CampRole::Tent) CHECK(off(bearingOf(plan.core, p.at.pos), 180.0) <= 115.0);
+        if (p.role == CampRole::Watch) CHECK(off(bearingOf(plan.core, p.at.pos), 0.0) <= 80.0);
+    }
+    const CampPlan again = planCamp(g, obstacles, roads, kit, order);
+    CHECK(again.core.x == plan.core.x && again.core.y == plan.core.y && again.pieces.size() == plan.pieces.size());
+    // nowhere to pitch it (all under water): no camp, and why
+    auto sea = std::make_shared<WorldMap>();
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) sea->addCell(cx, cy, 2000.0, flat);
+    GroundMap wet;
+    wet.world = sea;
+    const CampPlan none = planCamp(wet, {}, {}, kit, order);
+    CHECK(!none.ok && !none.why.empty());
+}
+
+// What a held sector's camp has: 9 men are 2 on watch (one post a 5), a tent of 4 and 3
+// bedrolls, crates, sandbags at the posts and a short line, facing the nearest enemy
+// sector (east); captives at work; capped by the men shown; kits from balance.json.
+TEST(camp_order_from_the_garrison) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b, 1);
+    InfluenceZone ours = raiderZone();
+    ours.id = "ours";
+    ours.center = {0, 0};
+    ours.playerHeld = true;
+    ours.garrison = 9.0;
+    InfluenceZone enemy = raiderZone();
+    enemy.id = "enemy";
+    enemy.center = {20000, 0};
+    sim.threat().zones() = {ours, enemy};
+    sim.threat().rebuild();
+    sim.updateZoneActivity();
+    CampOrder o = sim.campOrderFor(0, 12);
+    CHECK(o.watches == 2 && o.tents == 1 && o.beds == 3 && o.crates == 2);
+    CHECK(o.barriers == 2 * 2 + 3 && o.fire && o.flag && o.workers == 0);
+    CHECK(o.enemyHeading && std::abs(*o.enemyHeading - 90.0) < 1e-6);
+    CHECK(o.seed == sim.campOrderFor(0, 12).seed && o.seed != sim.campOrderFor(1, 12).seed);
+    o = sim.campOrderFor(0, 3);  // only 3 shown
+    CHECK(o.watches == 1 && o.tents == 0 && o.beds == 2);
+
+    Balance kb;
+    ConfigReport rep;
+    CHECK(loadBalance(R"({"campKits": {"gunners": [{"role": "tent", "form": "0x2039EC", "tilt": 0},
+        {"role": "bunk", "form": "0x1"}, {"role": "barrier", "form": "0x72A0C", "tilt": 12}]}, "campMaxTents": 5})", kb, rep));
+    CHECK(kb.campKits.size() == 1 && kb.campKits[0].faction == "gunners" && kb.campKits[0].items.size() == 3);
+    CHECK(kb.campMaxTents == 5 && kb.campKit("minutemen") == &kb.campKits[0]);  // none of its own: the first
+    const auto items = campItemsOf(kb.campKits[0], [](std::uint32_t) { return PieceShape{50, 50, 0, 0, 100}; });
+    CHECK(items.size() == 2 && items[0].role == CampRole::Tent && items[1].maxTilt == 12.0);  // "bunk" is no role
 }
 
 // The player inside the place: the game's own people there stand for those inside (one a

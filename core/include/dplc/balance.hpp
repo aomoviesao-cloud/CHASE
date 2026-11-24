@@ -229,6 +229,49 @@ struct Balance {
                 return &f;
         return nullptr;
     }
+    // Camps laid out on the spot (camp.hpp): what each side pitches, by role ("flag",
+    // "fire", "tent", "bed", "crate", "watch", "barrier", "work"), the form and how far it
+    // may lean with the ground (0: stands level). The first kit is used for a side with none.
+    struct CampKitEntry {
+        std::string role;
+        std::uint32_t form = 0;
+        double maxTilt = 0.0;
+    };
+    struct CampKit {
+        std::string faction;
+        std::vector<CampKitEntry> items;
+    };
+    std::vector<CampKit> campKits{
+        {"minutemen",
+         {{"flag", 0x16BD74, 0.0},    // FlagpoleMinutemen01
+          {"fire", 0x10C3B6, 0.0},    // WorkbenchCookingFire
+          {"tent", 0x64130, 0.0},     // Tent_Forest01
+          {"bed", 0xD75BC, 8.0},      // NpcBedSleepingBagSleep01
+          {"crate", 0x211F5, 5.0},    // WoodCrate01
+          {"crate", 0x211F6, 5.0},    // WoodCrate02
+          {"watch", 0x1A90C4, 5.0},   // WorkshopGuardPostFurniture
+          {"barrier", 0x72A0C, 12.0}, // SandbagWallNoSkirt01
+          {"work", 0xD96C7, 5.0},     // NPCStandHammerHorizontal
+          {"work", 0x366B6, 5.0},     // NPCPushBroomSweep
+          {"work", 0xD96C1, 5.0},     // NPCKneelHammerVertical
+          {"work", 0xD96C9, 5.0}}},   // NPCStandHammerVertical
+    };
+    const CampKit* campKit(const std::string& faction) const {
+        for (const auto& k : campKits)
+            if (k.faction == faction) return &k;
+        return campKits.empty() ? nullptr : &campKits.front();
+    }
+    double campReach = 1500.0;     // how far from the sector's point a camp may stand
+    double campMenPerTent = 4.0;   // the rest sleep on bedrolls
+    double campMenPerWatch = 5.0;  // one watch post for this many men (at least one)
+    int campMaxWatches = 3;
+    int campMaxTents = 3;
+    int campMaxBeds = 8;
+    int campMaxCrates = 3;
+    // A piece leaning with the ground: game angle X = this x its pitch (front up), Y = this x
+    // its roll (right side up).
+    double pieceTiltSignX = -1.0;
+    double pieceTiltSignY = 1.0;
     double checkpointLayoutHalfWidth = 376.0;  // a rural road
     std::vector<Vec2> checkpointGuardSpots{{520.0, -80.0}, {520.0, 80.0}, {-520.0, 0.0}, {300.0, 540.0}};
     Vec2 checkpointBrahminSpot{720.0, 420.0};
