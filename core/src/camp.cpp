@@ -9,6 +9,8 @@ namespace dplc {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kMaxBump = 8.0;    // a piece across a kerb or a step's edge is seen at once
+constexpr double kYardGap = 150.0;  // kept from what other people use
 
 double wrap(double deg) {
     deg = std::fmod(deg, 360.0);
@@ -22,6 +24,10 @@ double bearing(Vec2 from, Vec2 to) { return wrap(std::atan2(to.x - from.x, to.y 
 Vec2 along(Vec2 from, double heading, double dist) {
     const Vec2 f = headingForward(heading);
     return {from.x + f.x * dist, from.y + f.y * dist};
+}
+Vec2 offset(Vec2 from, double heading, double right, double ahead) {
+    const Vec2 r = headingRight(heading), f = headingForward(heading);
+    return {from.x + r.x * right + f.x * ahead, from.y + r.y * right + f.y * ahead};
 }
 double reachOf(const Footprint& f) { return std::sqrt(f.halfX * f.halfX + f.halfY * f.halfY); }
 
@@ -97,37 +103,145 @@ struct Candidate {
     double score = 0.0;
 };
 
+void byScore(std::vector<Candidate>& spots) {
+    std::stable_sort(spots.begin(), spots.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+}
+
 class Planner {
 public:
+    // post: the kit is a checkpoint's own pieces, each placed once (by role, in order).
     Planner(const GroundMap& g, const std::vector<Footprint>& obstacles, const std::vector<RoadSegment>& roads,
-            const std::vector<CampItem>& kit, const CampOrder& o)
-        : g_(g), roads_(roads), kit_(kit), o_(o) {
+            const std::vector<CampItem>& kit, const CampOrder& o, const std::vector<Footprint>& yards, bool post)
+        : g_(g), roads_(roads), kit_(kit), o_(o), post_(post), used_(kit.size(), false) {
         // only what stands near the camp's ground
+        const double reach = o.reach * 1.8 + 1600.0;
         for (const auto& f : obstacles)
-            if (distance(f.center, o.center) <= o.reach + 1600.0 + reachOf(f)) obstacles_.push_back(f);
+            if (distance(f.center, o.center) <= reach + reachOf(f)) obstacles_.push_back(f);
+        for (const auto& f : yards)
+            if (distance(f.center, o.center) <= reach + reachOf(f)) yards_.push_back(f);
     }
 
-    CampPlan run() {
+    CampPlan runCamp() {
         if (!pickCore()) return plan_;
-        if (o_.fire) place(CampRole::Fire, ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0}, 8, 0.0, 360.0, true));
-        if (o_.flag) placeFlag();
-        for (int i = 0; i < o_.watches; ++i) placeWatch(i);
+        layCamp(o_.fire ? 1 : 0, o_.tents, o_.beds, o_.crates, o_.workers, 0, 0, 0);
+        if (o_.flag) placeFlag(plan_.core, plan_.facing);
+        for (int i = 0; i < o_.watches; ++i) placeWatchOut(i);
         frontLine();
-        for (int i = 0; i < o_.tents; ++i)
-            place(CampRole::Tent, ringAround(plan_.core, {420.0, 520.0, 620.0, 720.0}, 14, wrap(plan_.facing + 180.0), 110.0, true));
-        for (int i = 0; i < o_.beds; ++i)
-            place(CampRole::Bed, ringAround(plan_.core, {200.0, 260.0, 320.0, 380.0}, 16, wrap(plan_.facing + 180.0), 150.0, true));
-        for (int i = 0; i < o_.crates; ++i) placeCrate(i);
-        for (int i = 0; i < o_.workers; ++i) {
-            const double side = (i % 2 == 0) ? 90.0 : 270.0;
-            place(CampRole::Work, ringAround(plan_.core, {320.0, 400.0, 480.0, 560.0}, 8, wrap(plan_.facing + side), 60.0, true));
-        }
         plan_.ok = true;
         return plan_;
     }
 
+    PostPlan runPost(const PostOrder& po) {
+        PostPlan out;
+        out.pieces.resize(kit_.size());
+        const RoadSpot& road = po.road;
+        // 1. the gate: the narrowest clear way across near the asked point
+        double bestCost = 1e18;
+        for (double slide : road.slides.empty() ? std::vector<double>{0.0} : road.slides) {
+            const Vec2 at = along(road.pos, road.heading, slide);
+            const double passage = passageWidth(at, road.heading, road.halfWidth, po.z, obstacles_);
+            const auto land = g_.landAt(at);
+            const auto water = g_.waterAt(at);
+            const bool wet = land && water && *land < *water && !g_.onSurface(at, po.z, 60.0).value_or(false);
+            const double cost = passage / 500.0 + std::abs(slide) / 400.0 + (wet ? 0.5 : 0.0);
+            if (cost < bestCost - 1e-9) {
+                bestCost = cost;
+                out.gatePos = at;
+                out.slide = slide;
+                out.passage = passage;
+            }
+        }
+        const Vec2 gate = out.gatePos;
+        gateZ_ = po.z;
+        if (const auto gz = g_.at(gate, std::max(po.z, g_.landAt(gate).value_or(po.z) + 100.0))) gateZ_ = *gz;
+        out.gateZ = gateZ_;
+        // 2. it faces down the road toward the enemy
+        double dir = road.heading;
+        if (po.enemyHeading && turnBetween(road.heading, *po.enemyHeading) > 90.0) dir = wrap(road.heading + 180.0);
+        out.facing = dir;
+        plan_.facing = dir;
+        plan_.coreZ = gateZ_;
+        const double half = road.halfWidth;
+        const double openR = openSide(gate, dir, half, 1.0), openL = openSide(gate, dir, half, -1.0);
+        const double wR = half + std::min(openR, 60.0), wL = half + std::min(openL, 60.0);
+        // 3. the block across the road
+        layBlock(gate, dir, half, wL, wR, po.gate);
+        // 4. the watch posts at the road's edge, walls round them
+        const int watches = count(CampRole::Watch);
+        const int walls = count(CampRole::Barrier);
+        const int wallsEach = watches > 0 ? std::min(4, (walls + watches - 1) / watches) : 0;
+        int side = 0;
+        for (int i = 0; i < watches; ++i) {
+            CampPiece post;
+            if (!placeWatchByRoad(gate, dir, half, side, post)) continue;
+            out.watches.push_back({post.at.pos, post.at.z, post.at.heading});
+            const Vec2 rr = headingRight(dir);
+            side = (post.at.pos.x - gate.x) * rr.x + (post.at.pos.y - gate.y) * rr.y >= 0.0 ? 1 : -1;
+            wallsRound(post, wallsEach);
+        }
+        // 5. the men's camp on clear ground near the road, off other people's yards: looked
+        // for round a point behind the gate (our side), off the road on the watch posts' side
+        if (!pickCoreNear(offset(gate, dir, (side >= 0 ? 1.0 : -1.0) * (half + 400.0), -500.0))) {
+            // nowhere clear: by the road on the watch posts' side
+            plan_.core = offset(gate, dir, (side >= 0 ? 1.0 : -1.0) * (half + 350.0), -250.0);
+            plan_.coreZ = gateZ_;
+        }
+        out.core = plan_.core;
+        // 6. the flag by the gate on the watch posts' side, else by the camp
+        {
+            std::vector<Candidate> spots;
+            for (double s : {side >= 0 ? 1.0 : -1.0, side >= 0 ? -1.0 : 1.0})
+                for (double extra : {80.0, 140.0, 200.0, 280.0})
+                    for (double ahead : {-60.0, 60.0, -160.0, 160.0, -300.0, -420.0})
+                        spots.push_back({offset(gate, dir, s * ((s > 0 ? wR : wL) + extra), ahead), dir, 0.0});
+            for (const auto& c : ringAround(plan_.core, {180.0, 260.0, 340.0}, 12, dir, 180.0, false))
+                spots.push_back({c.pos, dir, 0.0});
+            place(CampRole::Flag, spots);
+        }
+        layCamp(count(CampRole::Fire), count(CampRole::Tent), count(CampRole::Bed), count(CampRole::Crate),
+                count(CampRole::Work), count(CampRole::Seat), count(CampRole::Light), count(CampRole::Decor));
+        for (int i = count(CampRole::Flag); i > 0; --i) placeFlag(plan_.core, dir);  // wall flags, a second pole
+        wings(gate, dir, wL, wR);
+        frontLine();
+        // still walls left: round the men's camp, facing out
+        for (int k = 0; k < 16 && count(CampRole::Barrier) > 0; ++k)
+            place(CampRole::Barrier, ringAround(plan_.core, {520.0, 600.0, 680.0, 760.0}, 16, dir, 180.0, false));
+        // what is left of the block: a line further out toward the enemy, a gap in the middle
+        if (count(CampRole::Block) > 0) layBlock(along(gate, dir, 420.0), dir, half, wL, wR, po.gate);
+        wings(gate, dir, wL, wR, CampRole::Block);
+        // 7. men: the watch posts, both sides of the gate, the fire; the Brahmin by the camp
+        for (const auto& w : out.watches) out.guards.push_back(w.pos);
+        out.guards.push_back(offset(gate, dir, wR + 90.0, -60.0));
+        out.guards.push_back(offset(gate, dir, -(wL + 90.0), -60.0));
+        out.guards.push_back(along(plan_.core, wrap(dir + 90.0), 220.0));
+        out.guards.push_back(along(plan_.core, wrap(dir + 180.0), 420.0));
+        for (const auto& p : plan_.pieces)
+            if (p.index >= 0) out.pieces[static_cast<std::size_t>(p.index)] = p.at;
+        out.missing = static_cast<int>(std::count_if(out.pieces.begin(), out.pieces.end(), [](const PlannedPiece& p) { return !p.placed; }));
+        out.ok = true;
+        return out;
+    }
+
 private:
-    const CampItem* item(CampRole role, std::uint64_t n) const {
+    int count(CampRole role) const {
+        int n = 0;
+        for (std::size_t i = 0; i < kit_.size(); ++i) n += (!used_[i] && kit_[i].role == role) ? 1 : 0;
+        return n;
+    }
+
+    // A camp: the next item of the role (any of the kit's, the same each time); a post: its
+    // next unused piece of that role, used up whether it finds ground or not.
+    const CampItem* item(CampRole role, std::uint64_t n, int* index) {
+        *index = -1;
+        if (post_) {
+            for (std::size_t i = 0; i < kit_.size(); ++i)
+                if (!used_[i] && kit_[i].role == role) {
+                    used_[i] = true;
+                    *index = static_cast<int>(i);
+                    return &kit_[i];
+                }
+            return nullptr;
+        }
         std::vector<const CampItem*> all;
         for (const auto& k : kit_)
             if (k.role == role && k.form != 0) all.push_back(&k);
@@ -135,13 +249,22 @@ private:
         return all[static_cast<std::size_t>(hash01(o_.seed, static_cast<std::uint64_t>(role) + 77, n) * all.size()) % all.size()];
     }
 
-    bool clear(const Footprint& f, bool roadOk) const {
+    bool clear(const Footprint& f, bool roadOk, bool yardOk) const {
+        const double margin = roadOk ? 4.0 : 12.0;  // a block may stand close by a kerb or a hydrant
         for (const auto& o : obstacles_) {
             if (distance(o.center, f.center) > reachOf(o) + reachOf(f) + 16.0) continue;
-            if (overlaps(f, o, 12.0)) return false;
+            if (overlaps(f, o, margin)) return false;
         }
         for (const auto& p : planned_)
             if (overlaps(f, p, 6.0)) return false;
+        if (!yardOk)
+            for (const auto& y : yards_) {
+                Footprint flat = f;
+                flat.zMin = -1e9;
+                flat.zMax = 1e9;
+                if (distance(y.center, f.center) <= reachOf(y) + reachOf(f) + kYardGap && overlaps(flat, y, kYardGap))
+                    return false;
+            }
         if (!roadOk && !onRoads_ && roadGap(f.center, roads_, f.zMin) < reachOf(f) + 30.0) return false;
         return true;
     }
@@ -170,26 +293,40 @@ private:
         return out;
     }
 
-    bool place(CampRole role, const std::vector<Candidate>& spots, bool roadOk = false, CampPiece* placed = nullptr) {
+    bool place(CampRole role, const std::vector<Candidate>& spots, bool roadOk = false, CampPiece* placed = nullptr,
+               bool yardOk = false) {
         ++plan_.wanted;
-        const CampItem* it = item(role, static_cast<std::uint64_t>(plan_.wanted));
+        int index = -1;
+        const CampItem* it = item(role, static_cast<std::uint64_t>(plan_.wanted), &index);
         if (!it) {
             --plan_.wanted;
             return false;
         }
         for (const auto& c : spots) {
-            const GroundFit fit = fitToGround(g_, c.pos, c.heading, zRefAt(c.pos, plan_.coreZ + 100.0), it->shape,
-                                              it->maxTilt, 16.0, levelTolerance(it->shape));
+            const double zRef = roadOk ? std::max(gateZ_, zRefAt(c.pos, gateZ_ + 100.0)) : zRefAt(c.pos, plan_.coreZ + 100.0);
+            // a big piece (a tower on its legs, a tent) spans more uneven ground than a sandbag
+            const double bump = std::max(kMaxBump, 0.04 * std::max(it->shape.halfX, it->shape.halfY) * 2.0);
+            GroundFit fit = fitToGround(g_, c.pos, c.heading, zRef, it->shape, it->maxTilt, bump, levelTolerance(it->shape));
+            if (!fit.ok && roadOk && (role == CampRole::Block || role == CampRole::Watch) && gateZ_ > -1e8) {
+                // on the asphalt where the data cannot tell (a bridge deck, a sloped road
+                // piece): the road's own height, level
+                fit = GroundFit{};
+                fit.ok = true;
+                fit.z = gateZ_;
+            }
             if (!fit.ok) continue;
             const Footprint f = footAt(c.pos, c.heading, fit.z, it->shape);
-            if (!clear(f, roadOk)) continue;
-            CampPiece piece{role, it->form, {true, c.pos, c.heading, fit.z, fit.pitch, fit.roll}};
+            if (!clear(f, roadOk, yardOk)) continue;
+            CampPiece piece{role, it->form, {true, c.pos, c.heading, fit.z + it->raise, fit.pitch, fit.roll}, index};
             plan_.pieces.push_back(piece);
             planned_.push_back(f);
             if (placed) *placed = piece;
             return true;
         }
         ++plan_.missing;
+        // a post's piece that found no ground here is tried again by the next rule (a wall not
+        // round the watch post goes by the road or round the camp)
+        if (post_ && index >= 0) used_[static_cast<std::size_t>(index)] = false;
         return false;
     }
 
@@ -200,6 +337,133 @@ private:
         return fallback;
     }
 
+    // How far the open ground runs from the road's edge on one side (+1 right) before a
+    // wall or a building (up to 600).
+    double openSide(Vec2 at, double heading, double half, double side) const {
+        for (double d = 0.0; d <= 600.0; d += 20.0) {
+            const Vec2 p = offset(at, heading, side * (half + d), 0.0);
+            for (const auto& o : obstacles_)
+                if (o.zMax - o.zMin >= 150.0 && o.zMin < gateZ_ + 150.0 && o.zMax > gateZ_ + 150.0 && contains(o, p))
+                    return std::max(0.0, d - 30.0);
+        }
+        return 600.0;
+    }
+
+    // Pieces side by side from u0 to u1 across the road (u: to the right of dir), at ahead.
+    void lineAcross(Vec2 at, double dir, double u0, double u1, double ahead) {
+        double u = u0;
+        while (u < u1 - 20.0) {
+            int next = -1;
+            for (std::size_t i = 0; i < kit_.size(); ++i)
+                if (!used_[i] && kit_[i].role == CampRole::Block) {
+                    next = static_cast<int>(i);
+                    break;
+                }
+            if (next < 0) return;
+            const double w = std::max(40.0, 2.0 * kit_[static_cast<std::size_t>(next)].shape.halfX);
+            if (u + w > u1 + 40.0) return;  // the gap stays open
+            const double mid = u + w / 2.0;
+            // round a hydrant or a barrel on the asphalt: along the road first, then a little across
+            std::vector<Candidate> spots;
+            for (double across : {0.0, 24.0, -24.0})
+                for (double nudge : {0.0, 40.0, -40.0, 80.0, -80.0, 120.0, -120.0, 180.0, -180.0})
+                    spots.push_back({offset(at, dir, mid + across, ahead + nudge), dir, 0.0});
+            place(CampRole::Block, spots, true, nullptr, true);
+            u += w + 6.0;
+        }
+    }
+
+    // Two staggered lines with the gap at opposite ends (a chicane): the lane is gap wide on
+    // the asphalt (half: the road's half width; wL, wR: out to the walls on each side); a
+    // single line with the gap in the middle when there are few pieces.
+    void layBlock(Vec2 at, double dir, double half, double wL, double wR, double gap) {
+        const int n = count(CampRole::Block);
+        if (n == 0) return;
+        if (n < 4) {
+            lineAcross(at, dir, -wL, -gap / 2.0, 0.0);
+            lineAcross(at, dir, gap / 2.0, wR, 0.0);
+            return;
+        }
+        lineAcross(at, dir, -wL, half - gap, 140.0);   // toward the enemy, open at the right
+        lineAcross(at, dir, -half + gap, wR, -140.0);  // behind it, open at the left
+    }
+
+    // A watch post at the road's edge: both sides tried, the higher and covered side first
+    // (and not the side of the post before), behind the block or level with it, looking
+    // down the road toward the enemy.
+    bool placeWatchByRoad(Vec2 gate, double dir, double half, int notSide, CampPiece& post) {
+        int index = -1;
+        const CampItem* peek = nullptr;
+        for (std::size_t i = 0; i < kit_.size(); ++i)
+            if (!used_[i] && kit_[i].role == CampRole::Watch) {
+                peek = &kit_[i];
+                index = static_cast<int>(i);
+                break;
+            }
+        if (!peek) return false;
+        std::vector<Candidate> spots;
+        for (double s : {1.0, -1.0}) {
+            const auto h = g_.at(offset(gate, dir, s * (half + 300.0), 0.0), zRefAt(offset(gate, dir, s * (half + 300.0), 0.0), gateZ_ + 100.0));
+            double cover = 0.0;
+            for (const auto& o : obstacles_)
+                if (tall(o, gateZ_) && distance(o.center, offset(gate, dir, s * (half + 300.0), 0.0)) < 500.0 + reachOf(o)) cover = 0.5;
+            const double sideScore = (h ? (*h - gateZ_) * 0.01 : -1.0) + cover - (notSide != 0 && s == notSide ? 0.6 : 0.0) +
+                                     0.1 * hash01(o_.seed, static_cast<std::uint64_t>(index), s > 0 ? 1 : 2);
+            for (int k = 0; k <= 9; ++k)
+                for (double ahead : {-150.0, 0.0, -300.0, 120.0, -450.0, -600.0, 250.0, -750.0}) {
+                    const double lateral = half + peek->shape.halfX + 60.0 + k * 60.0;
+                    spots.push_back({offset(gate, dir, s * lateral, ahead), dir, sideScore - k * 0.08 - std::abs(ahead + 150.0) / 1500.0});
+                }
+        }
+        byScore(spots);
+        if (place(CampRole::Watch, spots, false, &post)) return true;
+        // no room on the verge (a bank, a kerb, a yard): on the asphalt's edge behind the block
+        std::vector<Candidate> edge;
+        for (double s : {1.0, -1.0})
+            for (double ahead : {-320.0, -420.0, -520.0, -640.0})
+                edge.push_back({offset(gate, dir, s * std::max(0.0, half - peek->shape.halfX - 10.0), ahead), dir, 0.0});
+        if (place(CampRole::Watch, edge, true, &post)) return true;
+        // nor there: out from the gate, on whatever ground there is
+        std::vector<Candidate> out;
+        for (double d : {400.0, 600.0, 800.0})
+            for (const auto& c : ringAround(gate, {d}, 16, dir, 180.0, false)) out.push_back({c.pos, dir, 0.0});
+        return place(CampRole::Watch, out, false, &post);
+    }
+
+    // The walls left: along both road edges from the block back toward our side (a funnel
+    // to the gate), turned to run with the road, alternating sides.
+    // (role Block: the blocks no line took, on the edges out toward the enemy instead)
+    void wings(Vec2 gate, double dir, double wL, double wR, CampRole role = CampRole::Barrier) {
+        int k = 0;
+        const bool block = role == CampRole::Block;
+        while (count(role) > 0 && k < 16) {
+            const double side = (k % 2 == 0) ? 1.0 : -1.0;
+            const double back = block ? 600.0 + (k / 2) * 170.0 : -260.0 - (k / 2) * 160.0;
+            ++k;
+            std::vector<Candidate> spots;
+            for (double out : {50.0, 110.0, 170.0, 240.0, 320.0})
+                for (double nudge : {0.0, 50.0, -50.0})
+                    spots.push_back({offset(gate, dir, side * ((side > 0 ? wR : wL) + out), back + nudge), wrap(dir + 90.0), 0.0});
+            place(role, spots, true, nullptr, block);
+        }
+    }
+
+    // Walls round a watch post: in front first, then its sides, turned to face out.
+    void wallsRound(const CampPiece& post, int n) {
+        const auto it = std::find_if(kit_.begin(), kit_.end(), [&](const CampItem& k) { return k.form == post.form; });
+        const double hx = it != kit_.end() ? it->shape.halfX : 120.0, hy = it != kit_.end() ? it->shape.halfY : 80.0;
+        const double h = post.at.heading;
+        const Candidate slots[] = {{offset(post.at.pos, h, -60.0, hy + 70.0), h, 0.0},
+                                   {offset(post.at.pos, h, 60.0, hy + 70.0), h, 0.0},
+                                   {offset(post.at.pos, h, hx + 60.0, 0.0), wrap(h + 90.0), 0.0},
+                                   {offset(post.at.pos, h, -(hx + 60.0), 0.0), wrap(h - 90.0), 0.0}};
+        // each wall tries the slots in turn (a slot already taken or blocked is passed over)
+        std::vector<Candidate> spots;
+        for (const auto& s : slots)
+            for (double nudge : {0.0, 40.0, -40.0}) spots.push_back({along(s.pos, s.heading, nudge), s.heading, 0.0});
+        for (int i = 0; i < n && count(CampRole::Barrier) > 0; ++i) place(CampRole::Barrier, spots);
+    }
+
     // The camp's middle: flat clear ground off the roads, near the sector's point, with
     // something solid toward the enemy and shelter round it. Nothing within reach (a
     // sector's point among big buildings): farther out.
@@ -207,25 +471,42 @@ private:
         // then rougher ground (a hillside, a broken lot) before giving up
         for (auto [reach, tilt, bump] : {std::tuple{o_.reach, 9.0, 48.0}, std::tuple{o_.reach * 1.8, 9.0, 48.0},
                                          std::tuple{o_.reach * 1.8, 15.0, 90.0}})
-            if (pickCoreWithin(reach, tilt, bump)) return true;
+            if (pickCoreWithin(o_.center, reach, tilt, bump, 150.0)) return true;
         // a town whose only open ground is its streets (Concord): the camp stands in the street
         onRoads_ = true;
-        return pickCoreWithin(o_.reach * 1.8, 9.0, 48.0);
+        return pickCoreWithin(o_.center, o_.reach * 1.8, 9.0, 48.0, 150.0);
+    }
+
+    // A post's camp: near the gate, a smaller middle.
+    bool pickCoreNear(Vec2 at) {
+        const double facing = plan_.facing;
+        for (double reach : {900.0, 1500.0})
+            if (pickCoreWithin(at, reach, 9.0, 48.0, 120.0)) {
+                plan_.facing = facing;  // the post's own front
+                return true;
+            }
+        return false;
     }
 
     // Only something big keeps the camp's middle away (a car, a crate or a fallen sign
-    // does not: each piece still keeps clear of it).
+    // does not: each piece still keeps clear of it); nor in other people's yards.
     bool clearOfBig(const Footprint& f) const {
         for (const auto& o : obstacles_) {
             if (std::max(o.halfX, o.halfY) < 100.0 && o.zMax - o.zMin < 150.0) continue;
             if (distance(o.center, f.center) > reachOf(o) + reachOf(f) + 16.0) continue;
             if (overlaps(f, o, 12.0)) return false;
         }
+        for (const auto& y : yards_) {
+            Footprint flat = f;
+            flat.zMin = -1e9;
+            flat.zMax = 1e9;
+            if (distance(y.center, f.center) <= reachOf(y) + reachOf(f) + kYardGap && overlaps(flat, y, kYardGap)) return false;
+        }
         return true;
     }
 
-    bool pickCoreWithin(double reach, double maxTilt, double maxBump) {
-        const PieceShape core{150.0, 150.0, 0.0, 0.0, 200.0};
+    bool pickCoreWithin(Vec2 center, double reach, double maxTilt, double maxBump, double coreHalf) {
+        const PieceShape core{coreHalf, coreHalf, 0.0, 0.0, 200.0};
         Candidate best;
         bool found = false;
         int n = 0, steep = 0, wet = 0, unknown = 0, blocked = 0, onRoad = 0;
@@ -233,8 +514,8 @@ private:
         const int k = static_cast<int>(reach / step);
         for (int i = -k; i <= k; ++i) {
             for (int j = -k; j <= k; ++j) {
-                const Vec2 p{o_.center.x + i * step, o_.center.y + j * step};
-                const double d = distance(p, o_.center);
+                const Vec2 p{center.x + i * step, center.y + j * step};
+                const double d = distance(p, center);
                 if (d > reach) continue;
                 ++n;
                 const GroundFit fit = fitToGround(g_, p, 0.0, zRefAt(p, o_.z + 100.0), core, maxTilt, maxBump);
@@ -247,7 +528,7 @@ private:
                     ++blocked;
                     continue;
                 }
-                if (!onRoads_ && roadGap(p, roads_, fit.z) < 300.0) {
+                if (!onRoads_ && roadGap(p, roads_, fit.z) < coreHalf * 2.0) {
                     ++onRoad;
                     continue;
                 }
@@ -285,9 +566,9 @@ private:
             // with no front, the camp looks down the nearest road
             double gap = 1e18;
             for (const auto& r : roads_) {
-                const double d = std::min(distance(r.a, best.pos), distance(r.b, best.pos));
-                if (d < gap && d < 2500.0) {
-                    gap = d;
+                const double dd = std::min(distance(r.a, best.pos), distance(r.b, best.pos));
+                if (dd < gap && dd < 2500.0) {
+                    gap = dd;
                     plan_.facing = bearing(best.pos, distance(r.a, best.pos) < distance(r.b, best.pos) ? r.a : r.b);
                 }
             }
@@ -295,21 +576,44 @@ private:
         return true;
     }
 
-    // Where it is seen: the higher ground near the fire, on the front side.
-    void placeFlag() {
-        auto spots = ringAround(plan_.core, {180.0, 260.0, 340.0, 440.0}, 12, plan_.facing, 180.0, false);
-        for (auto& c : spots) {
-            const auto h = g_.at(c.pos, zRefAt(c.pos, plan_.coreZ + 100.0));
-            c.score = (h ? *h - plan_.coreZ : -1000.0) * 0.02 - turnBetween(bearing(plan_.core, c.pos), plan_.facing) / 180.0;
-            c.heading = plan_.facing;
+    // Round the fire: tents and bedrolls behind it (away from the front) facing it, crates
+    // by the tents, seats and lights close round it, decor further out, work at the sides.
+    void layCamp(int fires, int tents, int beds, int crates, int workers, int seats, int lights, int decor) {
+        const double back = wrap(plan_.facing + 180.0);
+        for (int i = 0; i < fires; ++i)
+            place(CampRole::Fire, ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0, 260.0}, 8, 0.0, 360.0, true));
+        for (int i = 0; i < tents; ++i)
+            place(CampRole::Tent, ringAround(plan_.core, {420.0, 520.0, 620.0, 720.0}, 14, back, 110.0, true));
+        for (int i = 0; i < beds; ++i)
+            place(CampRole::Bed, ringAround(plan_.core, {200.0, 260.0, 320.0, 380.0}, 16, back, 150.0, true));
+        for (int i = 0; i < crates; ++i) placeCrate(i);
+        for (int i = 0; i < seats; ++i)
+            place(CampRole::Seat, ringAround(plan_.core, {150.0, 200.0, 250.0}, 12, plan_.facing, 180.0, true));
+        for (int i = 0; i < lights; ++i)
+            place(CampRole::Light, ringAround(plan_.core, {180.0, 240.0, 300.0}, 10, wrap(plan_.facing + 90.0 * (i % 2 == 0 ? 1 : -1)), 120.0, false));
+        for (int i = 0; i < decor; ++i)
+            place(CampRole::Decor, ringAround(plan_.core, {450.0, 550.0, 650.0}, 12, back, 180.0, false));
+        for (int i = 0; i < workers; ++i) {
+            const double side = (i % 2 == 0) ? 90.0 : 270.0;
+            place(CampRole::Work, ringAround(plan_.core, {320.0, 400.0, 480.0, 560.0}, 8, wrap(plan_.facing + side), 60.0, true));
         }
-        std::stable_sort(spots.begin(), spots.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+    }
+
+    // Where it is seen: the higher ground near c, on the front side.
+    void placeFlag(Vec2 c, double facing) {
+        auto spots = ringAround(c, {180.0, 260.0, 340.0, 440.0}, 12, facing, 180.0, false);
+        for (auto& s : spots) {
+            const auto h = g_.at(s.pos, zRefAt(s.pos, plan_.coreZ + 100.0));
+            s.score = (h ? *h - plan_.coreZ : -1000.0) * 0.02 - turnBetween(bearing(c, s.pos), facing) / 180.0;
+            s.heading = facing;
+        }
+        byScore(spots);
         place(CampRole::Flag, spots);
     }
 
-    // A watch post: high ground out toward the enemy (or spread round the camp with no
-    // front), a clear view ahead, apart from the other posts; sandbags in front of it.
-    void placeWatch(int index) {
+    // A camp's watch post: high ground out toward the enemy (or spread round the camp with
+    // no front), a clear view ahead, apart from the other posts; sandbags in front of it.
+    void placeWatchOut(int index) {
         std::vector<Candidate> spots;
         const int count = std::max(1, o_.watches);
         const double mid = o_.enemyHeading ? plan_.facing : wrap(plan_.facing + index * 360.0 / count);
@@ -335,7 +639,7 @@ private:
                 spots.push_back({p, a, score});
             }
         }
-        std::stable_sort(spots.begin(), spots.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+        byScore(spots);
         CampPiece post;
         if (!place(CampRole::Watch, spots, false, &post)) return;
         plan_.watches.push_back({post.at.pos, post.at.z, post.at.heading});
@@ -343,8 +647,8 @@ private:
         const Vec2 front = along(post.at.pos, post.at.heading, 150.0);
         const Vec2 r = headingRight(post.at.heading);
         for (double side : {-80.0, 80.0}) {
-            if (used_ >= o_.barriers) return;
-            ++used_;
+            if (barriersUsed_ >= o_.barriers) return;
+            ++barriersUsed_;
             const Vec2 p{front.x + r.x * side, front.y + r.y * side};
             place(CampRole::Barrier, {{p, post.at.heading, 0.0}, {along(p, post.at.heading, 40.0), post.at.heading, 0.0},
                                       {along(p, post.at.heading, -40.0), post.at.heading, 0.0}});
@@ -355,14 +659,15 @@ private:
     // a building already stands there.
     void frontLine() {
         const Vec2 ahead = along(plan_.core, plan_.facing, 600.0);
-        for (const auto& o : obstacles_)
-            if (tall(o, plan_.coreZ) && crosses(plan_.core, ahead, o)) return;
+        if (!post_)  // a post's walls are its own: they go up all the same
+            for (const auto& o : obstacles_)
+                if (tall(o, plan_.coreZ) && crosses(plan_.core, ahead, o)) return;
         const Vec2 r = headingRight(plan_.facing);
         int k = 0;
-        while (used_ < o_.barriers && k < 12) {
+        while ((post_ ? count(CampRole::Barrier) > 0 : barriersUsed_ < o_.barriers) && k < 12) {
             const double side = ((k % 2 == 0) ? 1.0 : -1.0) * ((k + 1) / 2) * 150.0;
             ++k;
-            ++used_;
+            ++barriersUsed_;
             std::vector<Candidate> spots;
             for (double d : {300.0, 360.0, 420.0, 240.0}) {
                 const Vec2 c = along(plan_.core, plan_.facing, d);
@@ -379,17 +684,21 @@ private:
             if (p.role == CampRole::Tent) homes.push_back(p.at.pos);
         if (homes.empty()) homes.push_back(plan_.core);
         const Vec2 home = homes[static_cast<std::size_t>(index) % homes.size()];
-        place(CampRole::Crate, ringAround(home, {260.0, 320.0, 380.0}, 10, bearing(home, plan_.core), 180.0, true));
+        place(CampRole::Crate, ringAround(home, {260.0, 320.0, 380.0, 200.0}, 10, bearing(home, plan_.core), 180.0, true));
     }
 
     const GroundMap& g_;
     const std::vector<RoadSegment>& roads_;
     const std::vector<CampItem>& kit_;
     const CampOrder& o_;
+    bool post_ = false;
+    std::vector<bool> used_;
     std::vector<Footprint> obstacles_;
+    std::vector<Footprint> yards_;
     std::vector<Footprint> planned_;
-    int used_ = 0;  // barriers placed so far
+    int barriersUsed_ = 0;
     bool onRoads_ = false;  // the camp stands in the street
+    double gateZ_ = -1e9;   // a post's road height at its gate
     CampPlan plan_;
 };
 
@@ -405,20 +714,57 @@ const char* campRoleName(CampRole r) {
         case CampRole::Watch: return "watch";
         case CampRole::Barrier: return "barrier";
         case CampRole::Work: return "work";
+        case CampRole::Block: return "block";
+        case CampRole::Light: return "light";
+        case CampRole::Seat: return "seat";
+        case CampRole::Decor: return "decor";
     }
-    return "crate";
+    return "decor";
 }
 
 std::optional<CampRole> parseCampRole(std::string_view s) {
     for (auto r : {CampRole::Flag, CampRole::Fire, CampRole::Tent, CampRole::Bed, CampRole::Crate, CampRole::Watch,
-                   CampRole::Barrier, CampRole::Work})
+                   CampRole::Barrier, CampRole::Work, CampRole::Block, CampRole::Light, CampRole::Seat, CampRole::Decor})
         if (s == campRoleName(r)) return r;
     return std::nullopt;
 }
 
+double roleTilt(CampRole r) {
+    switch (r) {
+        case CampRole::Flag:
+        case CampRole::Fire:
+        case CampRole::Tent: return 0.0;
+        case CampRole::Watch: return 5.0;
+        case CampRole::Bed: return 8.0;
+        case CampRole::Block: return 10.0;
+        case CampRole::Barrier: return 12.0;
+        case CampRole::Decor: return 10.0;
+        default: return 5.0;
+    }
+}
+
+CampRole postRoleOf(const Balance& b, std::uint32_t form, const PieceShape& shape) {
+    for (const auto& [id, role] : b.postRoles)
+        if (id == form)
+            if (const auto r = parseCampRole(role)) return *r;
+    if (shape.halfX <= 1.0 && shape.halfY <= 1.0) return CampRole::Seat;  // a furniture marker
+    return CampRole::Decor;
+}
+
 CampPlan planCamp(const GroundMap& ground, const std::vector<Footprint>& obstacles, const std::vector<RoadSegment>& roads,
-                  const std::vector<CampItem>& kit, const CampOrder& order) {
-    return Planner(ground, obstacles, roads, kit, order).run();
+                  const std::vector<CampItem>& kit, const CampOrder& order, const std::vector<Footprint>& yards) {
+    return Planner(ground, obstacles, roads, kit, order, yards, false).runCamp();
+}
+
+PostPlan planPost(const GroundMap& ground, const std::vector<Footprint>& obstacles, const std::vector<RoadSegment>& roads,
+                  const PostOrder& order, const std::vector<Footprint>& yards) {
+    CampOrder camp;
+    camp.center = order.road.pos;
+    camp.z = order.z;
+    camp.reach = 900.0;
+    camp.enemyHeading = order.enemyHeading;
+    camp.seed = order.seed;
+    return Planner(ground, obstacles, roads, order.pieces, camp, yards, true).runPost(order);
 }
 
 }  // namespace dplc

@@ -4436,6 +4436,94 @@ TEST(checkpoint_set_takes_the_choke_on_the_real_ground) {
     CHECK(setPieceTilt(shapes[1]) == 0.0 && setPieceTilt(shapes[0]) == 10.0);
 }
 
+// A checkpoint from its tier's own pieces, each by its role: the block at the choke (two
+// buildings 400 up the road) in two staggered lines with a lane through, the watch post at
+// the road's edge looking down the road toward the enemy (north), walls by it, the camp off
+// the road and out of the diner's yard (its tables), every piece once, the same each time.
+TEST(checkpoint_laid_out_by_roles) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = -1; cx <= 0; ++cx)
+        for (int cy = -1; cy <= 0; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+    Balance b;
+    PostOrder o;
+    o.road.found = true;
+    o.road.pos = {0, -2400};
+    o.road.heading = 180.0;  // the map's road runs south; the enemy is north
+    o.road.halfWidth = 300.0;
+    o.road.slides = {0.0, 200.0, -200.0, 400.0, -400.0};
+    o.z = 1000.0;
+    o.enemyHeading = 0.0;
+    o.seed = 7;
+    auto add = [&](std::uint32_t form, PieceShape s, int n) {
+        for (int i = 0; i < n; ++i) {
+            const CampRole r = postRoleOf(b, form, s);
+            o.pieces.push_back({r, form, roleTilt(r), s});
+        }
+    };
+    add(0x1E02, {64, 24, 0, 0, 64}, 8);      // jersey barriers: block
+    add(0x1A90C4, {153, 73, 0, 0, 115}, 1);  // guard post: watch
+    add(0x72A0C, {72, 27, 0, 0, 67}, 2);     // sandbags: walls by it
+    add(0x16BD74, {24, 22, 0, 0, 217}, 1);   // flag
+    add(0x10C3B6, {23, 91, 0, 0, 157}, 1);   // fire
+    add(0xD75BC, {35, 68, 0, 0, 14}, 2);     // bedrolls
+    add(0x211F5, {25, 28, 0, 0, 51}, 1);     // crate
+    add(0x8E7C5, {14, 9, 0, 0, 50}, 1);      // oil lamp: light
+    add(0x32575, {0, 0, 0, 0, 0}, 1);        // a sitting marker: seat
+    CHECK(o.pieces[0].role == CampRole::Block && o.pieces[8].role == CampRole::Watch && o.pieces[9].role == CampRole::Barrier);
+    CHECK(o.pieces.back().role == CampRole::Seat && o.pieces[o.pieces.size() - 2].role == CampRole::Light);
+    auto building = [](double x) {
+        Footprint f;
+        f.center = {x, -2000};
+        f.halfX = 200;
+        f.halfY = 150;
+        f.zMin = 900;
+        f.zMax = 1600;
+        return f;
+    };
+    const std::vector<Footprint> obstacles{building(-600), building(600)};
+    Footprint tables;  // the diner's yard, east of the road behind the post
+    tables.center = {900, -2600};
+    tables.halfX = 250;
+    tables.halfY = 250;
+    tables.zMin = 1000;
+    tables.zMax = 1060;
+    const std::vector<RoadSegment> roads{{{0, 0}, {0, -4096}, 300.0, 990.0, 1010.0}};
+    const PostPlan p = planPost(g, obstacles, roads, o, {tables});
+    CHECK(p.ok && p.slide == -400.0 && std::abs(p.gatePos.y - (-2000.0)) < 1.0);  // up the road to the choke
+    CHECK(p.facing == 0.0 && p.pieces.size() == o.pieces.size());
+    int ahead = 0, behind = 0;
+    for (std::size_t i = 0; i < 8; ++i) {
+        const auto& q = p.pieces[i];
+        CHECK(q.placed && std::abs(q.pos.x) <= 300.0 + 120.0 && q.heading == 0.0);
+        (q.pos.y > p.gatePos.y ? ahead : behind)++;
+    }
+    CHECK(ahead >= 2 && behind >= 2);  // two lines
+    // a lane 280 wide on the asphalt through each line at the gate: the front open at the
+    // right (east), the back at the left
+    for (std::size_t i = 0; i < 8; ++i) {
+        const auto& q = p.pieces[i];
+        if (std::abs(q.pos.y - p.gatePos.y) > 300.0) continue;  // the line further out
+        if (q.pos.y > p.gatePos.y) CHECK(q.pos.x + 64.0 <= 300.0 - 280.0 + 40.0);
+        else CHECK(q.pos.x - 64.0 >= -300.0 + 280.0 - 40.0);
+    }
+    const auto& watch = p.pieces[8];
+    CHECK(watch.placed && std::abs(watch.pos.x) > 300.0 && std::abs(watch.pos.x) < 900.0 && watch.heading == 0.0);
+    CHECK(p.watches.size() == 1 && p.pieces[9].placed && distance(p.pieces[9].pos, watch.pos) < 300.0);
+    for (std::size_t i = 11; i < p.pieces.size(); ++i) {
+        const auto& q = p.pieces[i];
+        if (!q.placed) continue;
+        CHECK(std::abs(q.pos.x) > 300.0);  // off the road
+        CHECK(!(std::abs(q.pos.x - tables.center.x) < 250.0 + 150.0 && std::abs(q.pos.y - tables.center.y) < 250.0 + 150.0));
+    }
+    CHECK(p.missing <= 1 && p.guards.size() == 1 + 3 + 1);
+    const PostPlan again = planPost(g, obstacles, roads, o, {tables});
+    CHECK(again.pieces[12].pos.x == p.pieces[12].pos.x && again.core.y == p.core.y);
+}
+
 // What a held sector's camp has: 9 men are 2 on watch (one post a 5), a tent of 4 and 3
 // bedrolls, crates, sandbags at the posts and a short line, facing the nearest enemy
 // sector (east); captives at work; capped by the men shown; kits from balance.json.

@@ -943,6 +943,18 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         }
         out.campKits = std::move(kits);
     }
+    // "postRoles": {"0x1E02": "block", ...}: adds or replaces entries
+    if (j.contains("postRoles") && j["postRoles"].is_object()) {
+        for (const auto& [form, role] : j["postRoles"].items()) {
+            std::uint32_t id = 0;
+            if (!parseHexForm(form, id) || !id || !role.is_string()) continue;
+            auto it = std::find_if(out.postRoles.begin(), out.postRoles.end(), [&](const auto& e) { return e.first == id; });
+            if (it != out.postRoles.end())
+                it->second = role.get<std::string>();
+            else
+                out.postRoles.emplace_back(id, role.get<std::string>());
+        }
+    }
     for (auto [key, ref] : std::initializer_list<std::pair<const char*, double*>>{
              {"campReach", &out.campReach}, {"campMenPerTent", &out.campMenPerTent}, {"campMenPerWatch", &out.campMenPerWatch},
              {"pieceTiltSignX", &out.pieceTiltSignX}, {"pieceTiltSignY", &out.pieceTiltSignY}})

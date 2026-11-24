@@ -74,8 +74,27 @@ static void box(const Footprint& f, const char* style, double cx, double cy) {
 
 static std::unordered_map<std::uint32_t, PieceShape> readBounds(const std::string& dir);
 
+static const char* roleStyle(CampRole role) {
+    switch (role) {
+        case CampRole::Flag: return "fill:#fd0;stroke:#000";
+        case CampRole::Fire: return "fill:#f60;stroke:#000";
+        case CampRole::Tent: return "fill:#c8b088;stroke:#000";
+        case CampRole::Bed: return "fill:#69c;stroke:#000";
+        case CampRole::Crate: return "fill:#a63;stroke:#000";
+        case CampRole::Watch: return "fill:#c00;stroke:#000";
+        case CampRole::Barrier: return "fill:#ddd;stroke:#000";
+        case CampRole::Work: return "fill:#909;stroke:#000";
+        case CampRole::Block: return "fill:#555;stroke:#000";
+        case CampRole::Light: return "fill:#ff8;stroke:#000";
+        case CampRole::Seat: return "fill:#0aa;stroke:#000";
+        case CampRole::Decor: return "fill:#c3c;stroke:#000";
+    }
+    return "fill:#fff";
+}
+
 static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& balance,
-                   const std::vector<InfluenceZone>& zones, const std::string& nodeId, int tier, bool building) {
+                   const std::vector<InfluenceZone>& zones, const std::vector<Site>& siteList, const std::string& nodeId,
+                   int tier, bool building) {
     std::string text;
     std::unordered_map<std::string, SiteRefs> sites;
     ConfigReport rep;
@@ -133,9 +152,38 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
     }
     std::vector<Vec2> spots = balance.checkpointGuardSpots;
     spots.push_back(balance.checkpointBrahminSpot);
-    const bool flat = std::getenv("DPLC_FLAT") != nullptr;  // compare: without the ground
-    const SetPlan plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, balance.checkpointLayoutHalfWidth,
-                                           ground.empty() || flat ? nullptr : &ground);
+    // as the DLL: by roles with the whole map (DPLC_OLD=1: the stretched layout, to compare)
+    std::vector<Footprint> yards;
+    std::vector<CampRole> roles(layout.size(), CampRole::Decor);
+    SetPlan plan;
+    double facing = spot.heading;
+    if (!ground.empty() && ground.world && !std::getenv("DPLC_OLD")) {
+        for (const auto* o : ground.world->obstaclesNear(node.pos, 3000.0))
+            if (o->kind == ObstacleKind::Furniture || o->kind == ObstacleKind::Container) yards.push_back(o->shape);
+        sim.sites() = siteList;
+        const auto friendly = sim.yardsNear(spot.pos, 3000.0);
+        yards.insert(yards.end(), friendly.begin(), friendly.end());
+        PostOrder po;
+        po.road = spot;
+        po.z = planZ;
+        po.enemyHeading = sim.frontHeadingOf(spot.pos);
+        po.pieces = postItemsOf(balance, layout, [&](std::uint32_t f) {
+            const auto it = bounds.find(f);
+            return it != bounds.end() ? it->second : shapeOf(f);
+        });
+        for (std::size_t i = 0; i < roles.size(); ++i) roles[i] = po.pieces[i].role;
+        const PostPlan pp = planPost(ground, obstacles, site.roads, po, yards);
+        plan.grounded = true;
+        plan.slide = pp.slide;
+        plan.passage = pp.passage;
+        plan.pieces = pp.pieces;
+        plan.guards = pp.guards;
+        facing = pp.facing;
+    } else {
+        const bool flat = std::getenv("DPLC_FLAT") != nullptr;  // compare: without the ground
+        plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, balance.checkpointLayoutHalfWidth,
+                                 ground.empty() || flat ? nullptr : &ground);
+    }
 
     const double cx = spot.pos.x, cy = spot.pos.y, r = 1600.0;
     std::printf("<svg xmlns='http://www.w3.org/2000/svg' viewBox='%.0f %.0f %.0f %.0f' width='800' height='800'>\n", -r, -r,
@@ -151,6 +199,7 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         if (o.zMin > planZ + 400.0 || o.zMax < planZ - 100.0) continue;
         box(o, "fill:#8a6;fill-opacity:0.35;stroke:#575", cx, cy);
     }
+    for (const auto& y : yards) box(y, "fill:#f9c;fill-opacity:0.25;stroke:#c36;stroke-dasharray:15 10", cx, cy);
     int left = 0;
     std::string leftOut;
     for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
@@ -169,21 +218,24 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         f.halfX = s.halfX;
         f.halfY = s.halfY;
         f.heading = p.heading;
-        box(f, "fill:#c33;stroke:#600", cx, cy);
+        box(f, plan.grounded && !std::getenv("DPLC_OLD") ? roleStyle(roles[i]) : "fill:#c33;stroke:#600", cx, cy);
     }
     for (std::size_t i = 0; i < plan.guards.size(); ++i)
         std::printf("<circle cx='%.0f' cy='%.0f' r='30' fill='%s'/>\n", plan.guards[i].x - cx, cy - plan.guards[i].y,
                     i + 1 == plan.guards.size() ? "#a70" : "#24c");
     std::printf("<circle cx='%.0f' cy='%.0f' r='25' fill='none' stroke='#000' stroke-width='8'/>\n", node.pos.x - cx,
                 cy - node.pos.y);
-    const Vec2 f = headingForward(spot.heading);
+    const Vec2 f = headingForward(facing);  // toward the enemy
     std::printf("<line x1='0' y1='0' x2='%.0f' y2='%.0f' stroke='#000' stroke-width='10'/>\n", f.x * 300, -f.y * 300);
     std::printf("<text x='%.0f' y='%.0f' font-size='60'>%s tier %d: heading %.0f, half width %.0f, %s side, slid %.0f, "
                 "way across %.0f, %d left out%s</text>\n",
                 -r + 30, -r + 80, nodeId.c_str(), tier, spot.heading, spot.halfWidth, plan.mirrored ? "left" : "right",
                 plan.slide, plan.passage, left, plan.grounded ? ", on the ground" : "");
-    std::fprintf(stderr, "%s tier %d: slid %.0f, way across %.0f, %d of %zu left out%s\n", nodeId.c_str(), tier, plan.slide,
-                 plan.passage, left, plan.pieces.size(), plan.grounded ? ", on the ground" : "");
+    std::string byRole;
+    for (std::size_t i = 0; i < plan.pieces.size(); ++i)
+        if (!plan.pieces[i].placed) byRole += std::string(" ") + campRoleName(roles[i]);
+    std::fprintf(stderr, "%s tier %d: slid %.0f, way across %.0f, %d of %zu left out%s:%s\n", nodeId.c_str(), tier, plan.slide,
+                 plan.passage, left, plan.pieces.size(), plan.grounded ? ", on the ground" : "", byRole.c_str());
     std::printf("<text x='%.0f' y='%.0f' font-size='50'>left out:%s</text>\n", -r + 30, r - 40, leftOut.c_str());
     std::printf("</svg>\n");
     return 0;
@@ -482,7 +534,7 @@ int main(int argc, char** argv) {
     }
     // dplc_cli <data-dir> --set <node> <tier> [building] > set.svg: the 3D checkpoint
     // set planned from Fallout4.esm alone (site_refs.json), drawn from above.
-    if (argc >= 5 && std::string(argv[2]) == "--set") return drawSet(dir, graph, balance, zones, argv[3], std::atoi(argv[4]), argc >= 6);
+    if (argc >= 5 && std::string(argv[2]) == "--set") return drawSet(dir, graph, balance, zones, sites, argv[3], std::atoi(argv[4]), argc >= 6);
     std::printf("%zu nodes, %zu roads, %zu zones, %d errors\n\n", graph.nodeCount(), graph.edgeCount(),
                 zones.size(), errors);
 

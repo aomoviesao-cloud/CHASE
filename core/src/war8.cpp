@@ -22,6 +22,39 @@ std::optional<double> LogisticsSim::frontHeadingOf(Vec2 from) const {
     return heading;
 }
 
+std::optional<double> LogisticsSim::ourHeadingOf(Vec2 from) const {
+    std::optional<Vec2> best;
+    auto consider = [&](Vec2 p) {
+        if (distance(p, from) >= 1.0 && (!best || distance(p, from) < distance(*best, from))) best = p;
+    };
+    for (const auto& z : threat_.zones())
+        if (z.playerHeld && !z.skipped) consider(z.center);
+    for (NodeIndex n : ownedSettlements()) consider(graph_.node(n).pos);
+    if (!best) return std::nullopt;
+    const double h = std::atan2(best->x - from.x, best->y - from.y) * 180.0 / 3.14159265358979323846;
+    return h < 0.0 ? h + 360.0 : h;
+}
+
+std::vector<Footprint> LogisticsSim::yardsNear(Vec2 p, double r) const {
+    std::vector<Footprint> out;
+    auto square = [&](Vec2 c, double half) {
+        Footprint f;
+        f.center = c;
+        f.halfX = f.halfY = half;
+        f.zMin = -1e9;
+        f.zMax = 1e9;
+        out.push_back(f);
+    };
+    for (const auto& s : sites_) {
+        if (s.skipped || s.native.empty() || s.cleared() || s.off() || !isFriendlyNative(s.native)) continue;
+        if (distance(s.pos, p) > r + 4000.0) continue;
+        square(s.pos, 350.0);
+        for (const Vec2& q : s.people)
+            if (distance(q, p) <= r + 300.0) square(q, 220.0);
+    }
+    return out;
+}
+
 CampOrder LogisticsSim::campOrderFor(int zone, int maxMen) const {
     CampOrder o;
     const auto& zones = threat_.zones();

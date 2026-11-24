@@ -261,6 +261,31 @@ struct Balance {
             if (k.faction == faction) return &k;
         return campKits.empty() ? nullptr : &campKits.front();
     }
+    // A checkpoint tier's pieces by role (camp.hpp: "block" across the road, "barrier"
+    // walls round a watch post, "watch", "flag", "fire", "tent", "bed", "crate", "light",
+    // "seat", "decor", "work"); balance.json "postRoles" adds or replaces entries.
+    std::vector<std::pair<std::uint32_t, std::string>> postRoles{
+        {0x1E02, "block"},   {0x1E03, "block"},   {0x1E07, "block"},   {0x1E08, "block"},    // JerseyBarricade
+        {0x21C948, "block"}, {0x21C962, "block"}, {0xE0F8C, "block"},                       // BOSBarricadeBase
+        {0x1A4CD7, "block"}, {0x226CB, "block"},  {0x726CF, "block"},  {0x726D0, "block"},  // police, construction, barricades
+        {0x5BA45, "block"},                                                                 // bollard
+        {0x72A0C, "barrier"}, {0x2FC43, "barrier"}, {0x32B2D, "barrier"}, {0x117D37, "barrier"},
+        {0x5E0D9, "barrier"}, {0x1DFB, "barrier"},  {0x1DFC, "barrier"},                    // sandbags, shack walls, fences, blocks
+        {0x192E0, "watch"},  {0x1A90C4, "watch"},                                           // guard tower, guard post
+        {0x16BD74, "flag"},  {0x17FE26, "flag"},  {0x1824DE, "flag"},
+        {0x16BD71, "flag"},  {0x17FE2C, "flag"},  {0x1824E1, "flag"},                       // flagpoles, wall flags
+        {0x10C3B6, "fire"},  {0xC79B4, "fire"},
+        {0xD75BC, "bed"},
+        {0x64130, "tent"},   {0x2039EC, "tent"},
+        {0x211F5, "crate"},  {0x211F6, "crate"},  {0x4424D, "crate"},  {0x38C1E, "crate"},
+        {0x60CB4, "crate"},  {0x1939CA, "crate"}, {0x1E7820, "crate"}, {0xC3884, "crate"},
+        {0x1D8F6, "crate"},  {0x6907B, "crate"},  {0x731A3, "crate"},  {0x731A4, "crate"},
+        {0xAEC5F, "crate"},  {0x106D99, "crate"},                                           // supplies, building materials
+        {0x211ED, "light"},  {0x8E7C5, "light"},  {0xB3919, "light"},  {0xC5371, "light"},
+        {0x1820C, "seat"},   {0xBD53C, "seat"},   {0x32575, "seat"},                        // tables, desk, sitting marker
+        {0x366B6, "work"},   {0xD96C1, "work"},   {0xD96C7, "work"},   {0xD96C9, "work"},
+        {0x1EDEF8, "decor"}, {0x1EDF02, "decor"}, {0x2039E4, "decor"},                      // raider cage, pole, spikes
+    };
     double campReach = 1500.0;     // how far from the sector's point a camp may stand
     double campMenPerTent = 4.0;   // the rest sleep on bedrolls
     double campMenPerWatch = 5.0;  // one watch post for this many men (at least one)

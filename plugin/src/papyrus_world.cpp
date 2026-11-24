@@ -210,10 +210,14 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
     std::vector<RoadSegment> roads;
     std::vector<Footprint> obstacles;
     std::size_t fromEsm = 0;
+    std::vector<Footprint> yards;  // what other people use (furniture, containers): kept clear of
     const auto& world = a_rt.Ground().world;
     if (world) {
         // the whole map: posts added in play (roadside nodes) too
-        for (const auto* o : world->obstaclesNear(node.pos, 3000.0)) obstacles.push_back(o->shape);
+        for (const auto* o : world->obstaclesNear(node.pos, 3000.0)) {
+            obstacles.push_back(o->shape);
+            if (o->kind == ObstacleKind::Furniture || o->kind == ObstacleKind::Container) yards.push_back(o->shape);
+        }
         roads = world->roadsNear(node.pos, 3000.0);
         fromEsm = obstacles.size();
     } else if (const auto* site = a_rt.SiteRefsOf(node.id)) {
@@ -285,8 +289,33 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
     res.y = spot.pos.y;
     res.z = planZ;
     res.heading = spot.heading;
-    res.plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, layoutHalfWidth,
-                                 world ? &a_rt.Ground() : nullptr);
+    if (world) {
+        // Laid out by roles from the tier's own pieces (camp.hpp): the block at the choke, the
+        // watch posts at the road's edge, the men's camp off other people's yards.
+        PostOrder po;
+        po.road = spot;
+        po.z = planZ;
+        po.enemyHeading = owner && !owner->faction.empty() ? a_rt.Sim().ourHeadingOf(spot.pos)
+                                                           : a_rt.Sim().frontHeadingOf(spot.pos);
+        po.pieces = postItemsOf(b, layout, [](std::uint32_t f) { return ShapeOfForm(f); });
+        std::uint64_t seed = 1469598103934665603ull;
+        for (char c : node.id) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+        po.seed = seed ^ (static_cast<std::uint64_t>(a_tier) << 8) ^ (a_building ? 1ull : 0ull);
+        const auto friendly = a_rt.Sim().yardsNear(spot.pos, 3000.0);
+        yards.insert(yards.end(), friendly.begin(), friendly.end());
+        const PostPlan pp = planPost(a_rt.Ground(), obstacles, roads, po, yards);
+        res.x = pp.gatePos.x;
+        res.y = pp.gatePos.y;
+        res.z = pp.gateZ;
+        res.heading = pp.facing;
+        res.plan.grounded = true;
+        res.plan.slide = pp.slide;
+        res.plan.passage = pp.passage;
+        res.plan.pieces = pp.pieces;
+        res.plan.guards = pp.guards;
+    } else {
+        res.plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, layoutHalfWidth, nullptr);
+    }
     res.forms.reserve(layout.size());
     for (const auto& p : layout) res.forms.push_back(p.form);
 
@@ -837,16 +866,20 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
     const double radius = order.reach * 1.8 + 1600.0;
     std::vector<RoadSegment> roads;
     std::vector<Footprint> obstacles;
+    std::vector<Footprint> yards = rt.Sim().yardsNear(order.center, radius);  // other people's ground
     const auto& ground = rt.Ground();
     if (ground.world) {
-        for (const auto* o : ground.world->obstaclesNear(order.center, radius)) obstacles.push_back(o->shape);
+        for (const auto* o : ground.world->obstaclesNear(order.center, radius)) {
+            obstacles.push_back(o->shape);
+            if (o->kind == ObstacleKind::Furniture || o->kind == ObstacleKind::Container) yards.push_back(o->shape);
+        }
         roads = ground.world->roadsNear(order.center, radius);
     }
     const std::size_t fromEsm = obstacles.size();
     const int scanned = ScanLoaded(rt, order.center, order.z, static_cast<float>(std::min(radius, 6000.0)), roads, obstacles);
     std::vector<CampItem> items;
     if (const auto* kit = b.campKit("minutemen")) items = campItemsOf(*kit, [](std::uint32_t f) { return ShapeOfForm(f); });
-    CampPlan plan = planCamp(ground, obstacles, roads, items, order);
+    CampPlan plan = planCamp(ground, obstacles, roads, items, order, yards);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     Log("Camp plan " + zones[static_cast<std::size_t>(a_zone)].id + ": " +
         (plan.ok ? "core " + std::to_string(static_cast<int>(plan.core.x)) + ", " +

@@ -18,9 +18,16 @@
 
 namespace dplc {
 
-enum class CampRole : std::uint8_t { Flag, Fire, Tent, Bed, Crate, Watch, Barrier, Work };
+// Barrier: sandbags and walls round a watch post or across a camp's front. Block: across a
+// road (a checkpoint's block). Light, Seat (furniture markers, tables), Decor: round the fire.
+enum class CampRole : std::uint8_t { Flag, Fire, Tent, Bed, Crate, Watch, Barrier, Work, Block, Light, Seat, Decor };
 const char* campRoleName(CampRole r);
 std::optional<CampRole> parseCampRole(std::string_view s);
+// How far a piece of this role may lean with the ground (0: stands level).
+double roleTilt(CampRole r);
+// A checkpoint tier's piece by its role (Balance::postRoles; else by its shape: a furniture
+// marker with no bounds is a seat, anything else decor).
+CampRole postRoleOf(const Balance& b, std::uint32_t form, const PieceShape& shape);
 
 // One thing a kit offers for a role (balance.json campKits). The shape comes from the
 // form's bounds (the DLL reads the game's; dplc_cli reads bounds.json).
@@ -29,6 +36,7 @@ struct CampItem {
     std::uint32_t form = 0;
     double maxTilt = 0.0;  // 0: stands level (a tent, the fire)
     PieceShape shape;
+    double raise = 0.0;    // set this far above the ground (a tower on its legs: its tier's z)
 };
 
 // What this camp has (from the sim: men, days held, supplies) and where.
@@ -46,6 +54,7 @@ struct CampPiece {
     CampRole role = CampRole::Crate;
     std::uint32_t form = 0;
     PlannedPiece at;
+    int index = -1;  // a checkpoint's: which piece of its tier
 };
 
 // Where a man stands watch, facing out.
@@ -67,6 +76,18 @@ struct CampPlan {
 
 // A balance.json kit as items, each with its form's shape (the game's bounds in the DLL,
 // bounds.json in dplc_cli); unknown roles are left out.
+// A checkpoint tier's pieces as items with their roles and shapes.
+template <class ShapeOf>
+std::vector<CampItem> postItemsOf(const Balance& b, const std::vector<SetPiece>& layout, ShapeOf&& shapeOf) {
+    std::vector<CampItem> out;
+    for (const auto& p : layout) {
+        const PieceShape s = shapeOf(p.form);
+        const CampRole role = postRoleOf(b, p.form, s);
+        out.push_back({role, p.form, roleTilt(role), s, std::max(0.0, p.z)});
+    }
+    return out;
+}
+
 template <class ShapeOf>
 std::vector<CampItem> campItemsOf(const Balance::CampKit& kit, ShapeOf&& shapeOf) {
     std::vector<CampItem> out;
@@ -75,7 +96,40 @@ std::vector<CampItem> campItemsOf(const Balance::CampKit& kit, ShapeOf&& shapeOf
     return out;
 }
 
+// yards: other people's ground (the furniture and containers they use, round a friendly
+// place's people): no camp piece within 150 of it.
 CampPlan planCamp(const GroundMap& ground, const std::vector<Footprint>& obstacles, const std::vector<RoadSegment>& roads,
-                  const std::vector<CampItem>& kit, const CampOrder& order);
+                  const std::vector<CampItem>& kit, const CampOrder& order, const std::vector<Footprint>& yards = {});
+
+// A checkpoint laid out on the spot from its tier's own pieces (their look: biome, side),
+// each by its role: the block across the road at the narrowest way near the asked point,
+// in two staggered lines with a gap for our convoys (one line when few); the watch posts
+// at the road's edge on the higher, covered side, looking down the road toward the enemy,
+// walls round them; the flag by the gate; the men's camp (fire, tents, bedrolls, crates,
+// seats, lights) on clear ground near the road, off other people's yards.
+struct PostOrder {
+    RoadSpot road;                       // the asphalt at the asked point, with its slides
+    double z = 0.0;                      // the road's height there
+    std::optional<double> enemyHeading;
+    std::vector<CampItem> pieces;        // the tier's pieces in order, each with its role
+    double gate = 280.0;                 // the gap left in the block
+    std::uint64_t seed = 0;
+};
+
+struct PostPlan {
+    bool ok = false;
+    Vec2 gatePos;
+    double gateZ = 0.0, slide = 0.0, passage = 0.0, facing = 0.0;
+    Vec2 core;
+    std::vector<PlannedPiece> pieces;  // one per order piece, in order
+    std::vector<CampPost> watches;
+    std::vector<Vec2> guards;          // men's spots: the watch posts, both sides of the gate,
+                                       // the fire; then the Brahmin's (by the camp)
+    int missing = 0;
+    std::string why;
+};
+
+PostPlan planPost(const GroundMap& ground, const std::vector<Footprint>& obstacles, const std::vector<RoadSegment>& roads,
+                  const PostOrder& order, const std::vector<Footprint>& yards = {});
 
 }  // namespace dplc

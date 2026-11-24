@@ -819,6 +819,12 @@ public:
     CampOrder campOrderFor(int zone, int maxMen) const;
     // Toward the nearest sector of a side at war with us (game degrees); none when there is none.
     std::optional<double> frontHeadingOf(Vec2 from) const;
+    // Toward our nearest held sector or settlement (an enemy post faces us); none when none.
+    std::optional<double> ourHeadingOf(Vec2 from) const;
+    // Other people's ground near p (within r): round each friendly place still lived in and
+    // round each of its people standing outdoors (Drumlin Diner's patio): camps and posts keep
+    // out of it.
+    std::vector<Footprint> yardsNear(Vec2 p, double r) const;
     // The battery that fires on a target (the nearest ready one in range: the Castle or a
     // settlement's), node id; "" none.
     std::string firingBattery(Vec2 target) const;
