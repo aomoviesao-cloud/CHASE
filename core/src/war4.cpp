@@ -406,7 +406,9 @@ LogisticsSim::RoadsidePreview LogisticsSim::previewRoadside(Vec2 p) const {
         const Vec2 b = graph_.node(ed.b).pos;
         double heading = std::atan2(b.x - a.x, b.y - a.y) * 180.0 / 3.14159265358979323846;
         if (heading < 0.0) heading += 360.0;
-        out.pos = bestAt;
+        // where the player stands (2026-11-24): the map's road is a straight line between
+        // its nodes, the real one bends; the 3D set finds the asphalt from here
+        out.pos = p;
         out.heading = heading;
         out.valid = true;
     }

@@ -72,33 +72,70 @@ static void box(const Footprint& f, const char* style, double cx, double cy) {
     std::printf("'/>\n");
 }
 
+static std::unordered_map<std::uint32_t, PieceShape> readBounds(const std::string& dir);
+
 static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& balance,
                    const std::vector<InfluenceZone>& zones, const std::string& nodeId, int tier, bool building) {
     std::string text;
     std::unordered_map<std::string, SiteRefs> sites;
     ConfigReport rep;
     const NodeIndex n = graph.find(nodeId);
-    if (n == kInvalidNode || tier < 0 || tier >= static_cast<int>(balance.checkpointTiers.size()) ||
-        !readFile(dir + "/site_refs.json", text) || !loadSiteRefs(text, sites, rep) || !sites.contains(nodeId)) {
-        std::fprintf(stderr, "unknown node or tier, or no site_refs.json entry\n");
+    if (n == kInvalidNode || tier < 0 || tier >= static_cast<int>(balance.checkpointTiers.size())) {
+        std::fprintf(stderr, "unknown node or tier\n");
         return 1;
     }
     const auto& node = graph.node(n);
     LogisticsSim sim(graph, balance, 1);  // the same road heading as in game
     sim.threat().zones() = zones;
     sim.threat().rebuild();
-    const SiteRefs& site = sites[nodeId];
+    // the whole map (world.bin) as the DLL uses it; else site_refs.json round the node
+    SiteRefs site;
+    GroundMap ground;
+    auto world = std::make_shared<WorldMap>();
+    if (!std::getenv("DPLC_NOWORLD") && readFile(dir + "/world.bin", text) && loadWorld(text, *world, rep)) {
+        for (const auto* o : world->obstaclesNear(node.pos, 3000.0)) site.obstacles.push_back(o->shape);
+        site.roads = world->roadsNear(node.pos, 3000.0);
+        ground.world = world;
+    } else if (readFile(dir + "/site_refs.json", text) && loadSiteRefs(text, sites, rep) && sites.contains(nodeId)) {
+        site = sites[nodeId];
+    } else {
+        std::fprintf(stderr, "no world.bin or site_refs.json entry\n");
+        return 1;
+    }
+    if (readFile(dir + "/ground.json", text)) {
+        ConfigReport gr;
+        const auto keep = ground.world;
+        loadGround(text, ground, gr);  // the pads; the land from world.bin first
+        ground.world = keep;
+    }
     RoadSpot spot = roadSpotNear(node.pos, node.z, site.roads, sim.siteHeading(n), 1500.0);
-    if (!spot.found) spot = {true, node.pos, sim.siteHeading(n), balance.checkpointLayoutHalfWidth};
+    double planZ = node.z;
+    if (spot.found) {
+        if (const auto g = ground.at(spot.pos, node.z)) planZ = *g;
+    } else if (const auto* grid = ground.nodeGrid(nodeId); grid && grid->hasPad) {
+        // as the DLL: no road piece near, the flat clear pad
+        spot = {true, grid->pad, grid->padHeading, balance.checkpointLayoutHalfWidth};
+        planZ = grid->padZ;
+    } else {
+        spot = {true, node.pos, sim.siteHeading(n), balance.checkpointLayoutHalfWidth};
+        // from just above the land: a marker often floats over a roof
+        if (const auto g = ground.at(node.pos, ground.landAt(node.pos).value_or(node.z - 100.0) + 100.0)) planZ = *g;
+    }
     std::vector<Footprint> obstacles = site.obstacles;
     std::erase_if(obstacles, [&](const Footprint& f) { return contains(f, spot.pos) || contains(f, node.pos); });
     std::vector<SetPiece> layout = building ? balance.checkpointTiers[tier].building : balance.checkpointTiers[tier].built;
     for (std::size_t i = 0; i < layout.size(); ++i) layout[i].form = layout[i].formAt(nodeId, i);
+    const auto bounds = readBounds(dir);
     std::vector<PieceShape> shapes;
-    for (const auto& p : layout) shapes.push_back(shapeOf(p.form));
+    for (const auto& p : layout) {
+        const auto it = bounds.find(p.form);
+        shapes.push_back(it != bounds.end() ? it->second : shapeOf(p.form));
+    }
     std::vector<Vec2> spots = balance.checkpointGuardSpots;
     spots.push_back(balance.checkpointBrahminSpot);
-    const SetPlan plan = planCheckpointSet(spot, node.z, layout, shapes, obstacles, spots, balance.checkpointLayoutHalfWidth);
+    const bool flat = std::getenv("DPLC_FLAT") != nullptr;  // compare: without the ground
+    const SetPlan plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, balance.checkpointLayoutHalfWidth,
+                                           ground.empty() || flat ? nullptr : &ground);
 
     const double cx = spot.pos.x, cy = spot.pos.y, r = 1600.0;
     std::printf("<svg xmlns='http://www.w3.org/2000/svg' viewBox='%.0f %.0f %.0f %.0f' width='800' height='800'>\n", -r, -r,
@@ -111,7 +148,7 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
                     s.a.x - cx, cy - s.a.y, s.b.x - cx, cy - s.b.y);
     }
     for (const auto& o : obstacles) {
-        if (o.zMin > node.z + 400.0 || o.zMax < node.z - 100.0) continue;
+        if (o.zMin > planZ + 400.0 || o.zMax < planZ - 100.0) continue;
         box(o, "fill:#8a6;fill-opacity:0.35;stroke:#575", cx, cy);
     }
     int left = 0;
@@ -141,8 +178,12 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
                 cy - node.pos.y);
     const Vec2 f = headingForward(spot.heading);
     std::printf("<line x1='0' y1='0' x2='%.0f' y2='%.0f' stroke='#000' stroke-width='10'/>\n", f.x * 300, -f.y * 300);
-    std::printf("<text x='%.0f' y='%.0f' font-size='60'>%s tier %d: heading %.0f, half width %.0f, %s side, %d left out</text>\n",
-                -r + 30, -r + 80, nodeId.c_str(), tier, spot.heading, spot.halfWidth, plan.mirrored ? "left" : "right", left);
+    std::printf("<text x='%.0f' y='%.0f' font-size='60'>%s tier %d: heading %.0f, half width %.0f, %s side, slid %.0f, "
+                "way across %.0f, %d left out%s</text>\n",
+                -r + 30, -r + 80, nodeId.c_str(), tier, spot.heading, spot.halfWidth, plan.mirrored ? "left" : "right",
+                plan.slide, plan.passage, left, plan.grounded ? ", on the ground" : "");
+    std::fprintf(stderr, "%s tier %d: slid %.0f, way across %.0f, %d of %zu left out%s\n", nodeId.c_str(), tier, plan.slide,
+                 plan.passage, left, plan.pieces.size(), plan.grounded ? ", on the ground" : "");
     std::printf("<text x='%.0f' y='%.0f' font-size='50'>left out:%s</text>\n", -r + 30, r - 40, leftOut.c_str());
     std::printf("</svg>\n");
     return 0;

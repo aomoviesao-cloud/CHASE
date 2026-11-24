@@ -179,7 +179,7 @@ private:
         }
         for (const auto& c : spots) {
             const GroundFit fit = fitToGround(g_, c.pos, c.heading, zRefAt(c.pos, plan_.coreZ + 100.0), it->shape,
-                                              it->maxTilt, 16.0, it->maxTilt <= 0.0 ? 28.0 : 24.0);
+                                              it->maxTilt, 16.0, levelTolerance(it->shape));
             if (!fit.ok) continue;
             const Footprint f = footAt(c.pos, c.heading, fit.z, it->shape);
             if (!clear(f, roadOk)) continue;

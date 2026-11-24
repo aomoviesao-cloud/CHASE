@@ -98,9 +98,11 @@ struct SideResult {
 
 SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>& layout,
                     const std::vector<PieceShape>& shapes, const std::vector<Footprint>& obstacles,
-                    const std::vector<Vec2>& guardSpots, double layoutHalfWidth, bool mirrored) {
+                    const std::vector<Vec2>& guardSpots, double layoutHalfWidth, bool mirrored,
+                    const GroundMap* ground) {
     SideResult r;
     r.plan.mirrored = mirrored;
+    r.plan.grounded = ground != nullptr;
     std::vector<Footprint> planned;
     const double sign = mirrored ? -1.0 : 1.0;
     // Nudges: along the road for pieces on it; on the shoulders also away from the
@@ -128,16 +130,34 @@ SideResult planSide(const RoadSpot& road, double z, const std::vector<SetPiece>&
         PlannedPiece best;
         best.z = p.z;
         double bestMove = 0.0;
+        const PieceShape own = i < shapes.size() ? shapes[i] : PieceShape{};  // without the raise
         for (double out : kOut) {
             if (onRoad && out != 0.0) break;
             for (double along : kAlong) {
                 const double nx = x + (x < 0.0 ? -out : out);
                 const Vec2 pos = at(road, nx, p.y + along);
-                const Footprint f = pieceFootprint(pos, heading, z + std::min(0.0, p.z), shape);
+                double baseZ = z, pitch = 0.0, roll = 0.0;
+                if (ground) {
+                    // from the road's height or just above the land (a deck is found from the
+                    // road on it; a hillside above the road from its own land)
+                    const double zRef = std::max(z, ground->landAt(pos).value_or(z) + 100.0);
+                    const GroundFit fit =
+                        fitToGround(*ground, pos, heading, zRef, own, setPieceTilt(own), 20.0, levelTolerance(own));
+                    if (fit.ok) {
+                        baseZ = fit.z;
+                        pitch = fit.pitch;
+                        roll = fit.roll;
+                    } else if (!onRoad) {
+                        continue;
+                    }
+                    // on the asphalt where the data cannot tell (a bridge deck over water, a
+                    // sloped road piece): the road's own height, level
+                }
+                const Footprint f = pieceFootprint(pos, heading, baseZ + std::min(0.0, p.z), shape);
                 if (blocked(f, obstacles, planned, !onRoad)) continue;  // the nest keeps doors clear
                 if (!onRoad && walledOff(at(road, x < 0.0 ? -road.halfWidth : road.halfWidth, p.y + along), pos, z, obstacles))
                     continue;
-                best = {true, pos, heading, p.z};
+                best = {true, pos, heading, ground ? baseZ + p.z : p.z, pitch, roll};
                 bestMove = std::abs(out) + std::abs(along);
                 planned.push_back(f);
                 break;
@@ -411,21 +431,54 @@ RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<RoadSegment>& roads, d
     return best;
 }
 
+double setPieceTilt(const PieceShape& s) {
+    if (s.height >= 200.0 || s.halfX * s.halfY >= 120.0 * 120.0) return 0.0;
+    return 10.0;
+}
+
+double levelTolerance(const PieceShape& s) { return std::max(28.0, 0.2 * std::max(s.halfX, s.halfY)); }
+
+double passageWidth(Vec2 spot, double heading, double halfWidth, double z, const std::vector<Footprint>& obstacles) {
+    const Vec2 r = headingRight(heading);
+    double width = 2.0 * halfWidth;
+    for (double side : {1.0, -1.0}) {
+        double open = 1500.0;
+        for (double d = 0.0; d <= 1500.0; d += 50.0) {
+            const Vec2 p = add(spot, scale(r, side * (halfWidth + d)));
+            const bool wall = std::ranges::any_of(obstacles, [&](const Footprint& o) {
+                return o.zMax - o.zMin >= 150.0 && o.zMin < z + 150.0 && o.zMax > z + 150.0 && contains(o, p);
+            });
+            if (wall) {
+                open = d;
+                break;
+            }
+        }
+        width += open;
+    }
+    return width;
+}
+
 SetPlan planCheckpointSet(const RoadSpot& road, double z, const std::vector<SetPiece>& layout,
                           const std::vector<PieceShape>& shapes, const std::vector<Footprint>& obstacles,
-                          const std::vector<Vec2>& guardSpots, double layoutHalfWidth) {
+                          const std::vector<Vec2>& guardSpots, double layoutHalfWidth, const GroundMap* ground) {
     if (layoutHalfWidth <= 0.0) layoutHalfWidth = 300.0;
-    // The whole set may slide along the road to where it fits best.
+    // The whole set may slide along the road to where it fits best: fewest pieces left
+    // out, then a choke (the narrowest clear way across), then the least moving.
     SideResult best;
+    double bestCost = 0.0;
     bool have = false;
     for (double slide : road.slides.empty() ? std::vector<double>{0.0} : road.slides) {
         RoadSpot moved = road;
         moved.pos = at(road, 0.0, slide);
+        const double passage = passageWidth(moved.pos, road.heading, road.halfWidth, z, obstacles);
         for (bool mirrored : {false, true}) {
-            SideResult r = planSide(moved, z, layout, shapes, obstacles, guardSpots, layoutHalfWidth, mirrored);
-            r.moved += std::abs(slide) * static_cast<double>(layout.size()) * 0.25;
-            if (!have || r.missing < best.missing || (r.missing == best.missing && r.moved < best.moved)) {
+            SideResult r = planSide(moved, z, layout, shapes, obstacles, guardSpots, layoutHalfWidth, mirrored, ground);
+            r.plan.slide = slide;
+            r.plan.passage = passage;
+            const double cost = r.missing * 3.0 + passage / 500.0 + r.moved * 0.002 + std::abs(slide) / 400.0;
+            if (!have || cost < bestCost - 1e-9) {
                 best = std::move(r);
+                bestCost = cost;
                 have = true;
             }
         }

@@ -497,7 +497,7 @@ struct Balance {
     // roadsideGap of another node (then that node is used). Enemies put a post on a
     // road (not a crossroads) with chance enemyRoadside when they build one.
     double roadsideReach = 900.0;
-    double roadsideGap = 1500.0;
+    double roadsideGap = 300.0;
     double enemyRoadside = 0.35;
     // Sites (war4.cpp): a held site grows siteGrowthPerDay stages a day at best (x
     // safety x supply), up to siteMaxStage; each stage needs one of our soldiers (taken

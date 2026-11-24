@@ -249,7 +249,7 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     string owner = DPLC:Plugin.CheckpointFaction(asNode)  ; "" ours
     ; The DLL finds the asphalt and the clear ground from what is loaded around the node.
     float[] plan = DPLC:Plugin.PlanCheckpointSet(asNode, tier, stage == 1)
-    if plan.Length < 7
+    if plan.Length < 8
         return
     endif
     int[] formIds = DPLC:Plugin.PlanCheckpointSetForms(asNode, tier, stage == 1)
@@ -257,24 +257,39 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     ctl.PSetAnchor.SetPosition(plan[0], plan[1], z)
     int pieces = plan[5] as int
     int spots = plan[6] as int
-    int first = 7 + pieces * 6  ; where the spots start
+    ; 2026-11-24: with the whole map's ground (world.bin) each piece comes with its own
+    ; height and lean on the real ground; without it, settled one by one as before
+    bool grounded = plan[7] > 0.5
+    int first = 8 + pieces * 8  ; where the spots start
     ctl.PSetRefs = new ObjectReference[0]
     ctl.PSetSoldiers = new Actor[0]
     ObjectReference[] watchPosts = new ObjectReference[0]  ; the guard post and tower: someone stands watch there
     int i = 0
     while i < pieces
-        int p = 7 + i * 6
+        int p = 8 + i * 8
         int formId = 0
         if i < formIds.Length
             formId = formIds[i]
         endif
         Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
         if base && plan[p] > 0.5
-            MoveCursor(ctl, plan[p + 1], plan[p + 2], z, false)
-            ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + plan[p + 5])
-            ObjectReference piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
+            ObjectReference piece = None
+            if grounded
+                piece = ctl.PSetAnchor.PlaceAtMe(base, 1, false, true, true)  ; out of sight until set
+                if piece
+                    piece.SetPosition(plan[p + 1], plan[p + 2], plan[p + 5])
+                    piece.SetAngle(plan[p + 6], plan[p + 7], plan[p + 3])
+                    piece.Enable()
+                endif
+            else
+                MoveCursor(ctl, plan[p + 1], plan[p + 2], z, false)
+                ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + plan[p + 5])
+                piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
+                if piece
+                    piece.SetAngle(0.0, 0.0, plan[p + 3])
+                endif
+            endif
             if piece
-                piece.SetAngle(0.0, 0.0, plan[p + 3])
                 ctl.PSetRefs.Add(piece)
                 if formId == 0x001A90C4 || formId == 0x000192E0  ; WorkshopGuardPostFurniture, WorkshopGuardTowerFurniture
                     watchPosts.Add(piece)

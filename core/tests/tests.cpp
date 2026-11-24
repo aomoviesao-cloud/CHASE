@@ -3593,7 +3593,7 @@ TEST(chosen_tier_and_posts_anywhere_on_a_road) {
     const std::string id = sim.roadsideSite({10000, 400});
     CHECK(id == "road_1");
     CHECK(g.nodeCount() == nodes + 1 && g.edgeCount() == edges + 2);
-    CHECK(g.node(g.find(id)).roadside && std::abs(g.node(g.find(id)).pos.y) < 1.0);
+    CHECK(g.node(g.find(id)).roadside && std::abs(g.node(g.find(id)).pos.y - 400.0) < 1.0);  // where asked
     CHECK(sim.roadsideSite({10100, 300}) == id);     // the same place: the same node
     CHECK(sim.roadsideSite({10000, 9000}).empty());  // no road there
     CHECK(sim.addCheckpoint(id).has_value());
@@ -4388,6 +4388,52 @@ TEST(camp_is_pitched_from_the_place) {
     wet.world = sea;
     const CampPlan none = planCamp(wet, {}, {}, kit, order);
     CHECK(!none.ok && !none.why.empty());
+}
+
+// A checkpoint set slides along the road to the choke (two buildings 100 off the asphalt,
+// 400 up the road) and, with the ground known, each piece sits on it: a barrier leans with
+// the road's rise, its z on the land; a tall tower stands level.
+TEST(checkpoint_set_takes_the_choke_on_the_real_ground) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> rising{};
+    for (int j = 0; j < 33; ++j)
+        for (int i = 0; i < 33; ++i) rising[static_cast<std::size_t>(j * 33 + i)] = 1000.0f + 10.0f * j;  // up 10 per 128 north
+    for (int cx = -1; cx <= 0; ++cx)
+        for (int cy = -1; cy <= 0; ++cy) world->addCell(cx, cy, 0.0, rising);
+    GroundMap g;
+    g.world = world;
+    RoadSpot road;
+    road.found = true;
+    road.pos = {0, -2000};
+    road.heading = 0.0;  // runs north
+    road.halfWidth = 300.0;
+    road.slides = {0.0, 200.0, -200.0, 400.0, -400.0};
+    auto building = [](double x) {
+        Footprint f;
+        f.center = {x, -1600};
+        f.halfX = 200;
+        f.halfY = 150;
+        f.zMin = 900;
+        f.zMax = 1600;
+        return f;
+    };
+    const std::vector<Footprint> obstacles{building(-600), building(600)};
+    std::vector<SetPiece> layout(2);
+    layout[0].form = 1;  // a barrier on the road
+    layout[1].form = 2;  // a tower on the shoulder, clear of the buildings' line
+    layout[1].x = 450;
+    layout[1].y = -500;
+    const std::vector<PieceShape> shapes{{64, 24, 0, 0, 64}, {150, 200, 0, 0, 240}};
+    const SetPlan flat = planCheckpointSet(road, 1000.0, layout, shapes, obstacles, {}, 376.0);
+    CHECK(!flat.grounded && flat.slide == 400.0 && flat.passage < 900.0);
+    const SetPlan plan = planCheckpointSet(road, 1000.0, layout, shapes, obstacles, {}, 376.0, &g);
+    CHECK(plan.grounded && plan.slide == 400.0);
+    CHECK(plan.pieces[0].placed && std::abs(plan.pieces[0].pos.y - (-1600.0)) < 1.0);
+    const double rise = std::atan(10.0 / 128.0) * 180.0 / 3.14159265358979323846;
+    CHECK(std::abs(plan.pieces[0].pitch - rise) < 0.01 && std::abs(plan.pieces[0].roll) < 0.01);
+    CHECK_NEAR(plan.pieces[0].z, *world->landAt({0, -1600}) - 2.0, 0.5);
+    CHECK(plan.pieces[1].placed && plan.pieces[1].pitch == 0.0 && plan.pieces[1].roll == 0.0);  // level, 240 tall
+    CHECK(setPieceTilt(shapes[1]) == 0.0 && setPieceTilt(shapes[0]) == 10.0);
 }
 
 // What a held sector's camp has: 9 men are 2 on watch (one post a 5), a tent of 4 and 3

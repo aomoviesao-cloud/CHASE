@@ -210,7 +210,13 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
     std::vector<RoadSegment> roads;
     std::vector<Footprint> obstacles;
     std::size_t fromEsm = 0;
-    if (const auto* site = a_rt.SiteRefsOf(node.id)) {
+    const auto& world = a_rt.Ground().world;
+    if (world) {
+        // the whole map: posts added in play (roadside nodes) too
+        for (const auto* o : world->obstaclesNear(node.pos, 3000.0)) obstacles.push_back(o->shape);
+        roads = world->roadsNear(node.pos, 3000.0);
+        fromEsm = obstacles.size();
+    } else if (const auto* site = a_rt.SiteRefsOf(node.id)) {
         roads = site->roads;
         obstacles = site->obstacles;
         fromEsm = obstacles.size();
@@ -244,7 +250,9 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
         planZ = grid->padZ;
     } else {
         spot = {true, node.pos, hint, layoutHalfWidth};
-        if (const auto ground = a_rt.Ground().at(node.pos, node.z)) planZ = *ground;
+        // from just above the land (a marker often floats over a roof)
+        const auto& g = a_rt.Ground();
+        if (const auto ground = g.at(node.pos, g.landAt(node.pos).value_or(node.z - 100.0) + 100.0)) planZ = *ground;
     }
 
     // Whatever covers the spot itself is ground the road runs on (a bridge deck, a lot).
@@ -277,7 +285,8 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
     res.y = spot.pos.y;
     res.z = planZ;
     res.heading = spot.heading;
-    res.plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, layoutHalfWidth);
+    res.plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, layoutHalfWidth,
+                                 world ? &a_rt.Ground() : nullptr);
     res.forms.reserve(layout.size());
     for (const auto& p : layout) res.forms.push_back(p.form);
 
@@ -301,7 +310,10 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
                           " at " + std::to_string(static_cast<int>(spot.pos.x)) + ", " +
                           std::to_string(static_cast<int>(spot.pos.y)) + " z " + std::to_string(static_cast<int>(planZ)) +
                           " (marker z " + std::to_string(static_cast<int>(node.z)) + ")") +
-            "; " + (res.plan.mirrored ? "left" : "right") + " side, " + std::to_string(left) + " pieces left out");
+            "; " + (res.plan.mirrored ? "left" : "right") + " side, slid " +
+            std::to_string(static_cast<int>(res.plan.slide)) + ", way across " +
+            std::to_string(static_cast<int>(res.plan.passage)) + (res.plan.grounded ? ", on the ground" : "") + ", " +
+            std::to_string(left) + " pieces left out");
     }
     return res;
 }
@@ -694,6 +706,10 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
     if (!res) return {};
     g_lastPlan = CachedPlan{a_node.c_str(), a_tier, a_building, *res};
 
+    // [x, y, z, heading, mirrored, pieces, spots, 1 when the pieces' z and lean are on the
+    // real ground]; each piece [placed, x, y, heading, form, z (on the ground, else a raise
+    // over the road), game angle X, game angle Y]; then each spot [x, y].
+    const auto& b = rt.BalanceData();
     const std::size_t pieceCount = std::min(res->plan.pieces.size(), res->forms.size());
     std::vector<float> out{static_cast<float>(res->x),
                            static_cast<float>(res->y),
@@ -701,13 +717,15 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
                            static_cast<float>(res->heading),
                            res->plan.mirrored ? 1.0f : 0.0f,
                            static_cast<float>(pieceCount),
-                           static_cast<float>(res->plan.guards.size())};
-    out.reserve(7 + pieceCount * 6 + res->plan.guards.size() * 2);
+                           static_cast<float>(res->plan.guards.size()),
+                           res->plan.grounded ? 1.0f : 0.0f};
+    out.reserve(8 + pieceCount * 8 + res->plan.guards.size() * 2);
     for (std::size_t i = 0; i < pieceCount; ++i) {
         const auto& p = res->plan.pieces[i];
         out.insert(out.end(), {p.placed ? 1.0f : 0.0f, static_cast<float>(p.pos.x), static_cast<float>(p.pos.y),
                                static_cast<float>(p.heading), static_cast<float>(res->forms[i]),
-                               static_cast<float>(p.z)});
+                               static_cast<float>(p.z), static_cast<float>(b.pieceTiltSignX * p.pitch),
+                               static_cast<float>(b.pieceTiltSignY * p.roll)});
     }
     for (const auto& g : res->plan.guards) {
         out.insert(out.end(), {static_cast<float>(g.x), static_cast<float>(g.y)});

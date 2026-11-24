@@ -173,7 +173,10 @@ def add(base, x, y, z, heading, scale):
             half = min(half, 376 * scale)
             seg(0, y0, 0, y1, half)
         seg(x0, 0, x1, 0, half)
-        floors.append(f)  # one stands on the asphalt
+        # one stands on the asphalt; a sloped piece's box top is its high end, not where
+        # one stands along it (the land under it is near enough)
+        if f[6] - f[5] < 64:
+            floors.append(f)
         return
     if typ != b'SCOL' and GROUND.search(edid):
         return

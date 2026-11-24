@@ -233,7 +233,9 @@ NodeIndex RoadGraph::addRoadside(Vec2 p, const std::string& id, const std::strin
     n.id = id;
     n.name = name;
     n.kind = NodeKind::Junction;
-    n.pos = q;
+    // where it was asked for (the player stands on the real road; the map's road is a
+    // straight line between its nodes, the real one bends)
+    n.pos = p;
     n.z = a.z + (b.z - a.z) * (along / total);
     double heading = std::atan2(b.pos.x - a.pos.x, b.pos.y - a.pos.y) * 180.0 / 3.14159265358979;
     if (heading < 0.0) heading += 360.0;

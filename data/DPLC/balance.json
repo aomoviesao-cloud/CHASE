@@ -101,11 +101,11 @@
   "supplyRunKeep": 0.5,
   // Difficulty: x enemy troops and x the upkeep of our sites.
   "difficulty": 1.0,
-  // Posts anywhere on a road: within roadsideReach of a road; an existing crossroads
-  // within roadsideGap is used instead. enemyRoadside: chance an enemy post goes on a
-  // road rather than a crossroads.
+  // Posts anywhere on a road: within roadsideReach of a road, where the player stands; an
+  // existing crossroads within roadsideGap (right there) is used instead. enemyRoadside:
+  // chance an enemy post goes on a road rather than a crossroads.
   "roadsideReach": 900,
-  "roadsideGap": 1500,
+  "roadsideGap": 300,
   "enemyRoadside": 0.35,
   // Sites (data/DPLC/sites.json): held ground develops a place by its role, up to
   // siteMaxStage, siteGrowthPerDay stages a day at best (x safety x supply); a stage

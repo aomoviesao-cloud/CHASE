@@ -137,20 +137,38 @@ GroundFit fitToGround(const GroundMap& ground, Vec2 pos, double heading, double 
 
 struct SetPlan {
     bool mirrored = false;    // the nest stands on the left shoulder
+    bool grounded = false;    // pieces' z and lean are on the real ground (a GroundMap was given)
+    double slide = 0.0;       // how far along the road from the spot the set stands
+    double passage = 0.0;     // the clear way across the road there (asphalt and open shoulders)
     std::vector<PlannedPiece> pieces;  // one per layout piece, in order
     std::vector<Vec2> guards;          // soldiers' and the Brahmin's spots
 };
+
+// How far a piece of this shape may lean with the ground: a tall thing (a tower) or a
+// broad one (a tent, a platform) stands level; barriers and sandbags follow the slope.
+double setPieceTilt(const PieceShape& s);
+// How uneven the ground under a level piece may be: more under a big one (a tower's
+// downhill legs sink a little), at least 28.
+double levelTolerance(const PieceShape& s);
+
+// The clear way across the road at a point: the asphalt plus, on each side, the open
+// ground out to the first wall or building (up to 1500 each side).
+double passageWidth(Vec2 at, double heading, double halfWidth, double z, const std::vector<Footprint>& obstacles);
 
 // Layout x is drawn for a road layoutHalfWidth wide on each side: inside it, x is
 // stretched to the real road; beyond it (the shoulders), x keeps its distance from
 // the road's edge. Each piece that would touch an obstacle (or a piece already
 // planned) is nudged away from the road or along it; if no nudge is clear it is left
 // out, and so is a spot walled off from the road (inside or behind a building).
+// With the ground (world.bin), each piece also sits on it (fitToGround: leaning with a
+// gentle slope, refused on steep, bumpy or wet ground, then nudged like a blocked one).
 // Both sides and slides of the whole set along the road (up to 600) are tried; the
-// one leaving fewer pieces out (then moving them and the set less) wins, the right
-// side at the node on a tie.
+// one leaving fewer pieces out wins, then the narrowest way across (a choke: between
+// buildings, a bridge), then the one moving pieces and the set less; the right side at
+// the node on a tie.
 SetPlan planCheckpointSet(const RoadSpot& road, double z, const std::vector<SetPiece>& layout,
                           const std::vector<PieceShape>& shapes, const std::vector<Footprint>& obstacles,
-                          const std::vector<Vec2>& guardSpots, double layoutHalfWidth);
+                          const std::vector<Vec2>& guardSpots, double layoutHalfWidth,
+                          const GroundMap* ground = nullptr);
 
 }  // namespace dplc
