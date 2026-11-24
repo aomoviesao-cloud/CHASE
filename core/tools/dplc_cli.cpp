@@ -88,6 +88,7 @@ static const char* roleStyle(CampRole role) {
         case CampRole::Light: return "fill:#ff8;stroke:#000";
         case CampRole::Seat: return "fill:#0aa;stroke:#000";
         case CampRole::Decor: return "fill:#c3c;stroke:#000";
+        case CampRole::WallFlag: return "fill:#36f;stroke:#000";
     }
     return "fill:#fff";
 }
@@ -144,6 +145,8 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
     std::erase_if(obstacles, [&](const Footprint& f) { return contains(f, spot.pos) || contains(f, node.pos); });
     std::vector<SetPiece> layout = building ? balance.checkpointTiers[tier].building : balance.checkpointTiers[tier].built;
     for (std::size_t i = 0; i < layout.size(); ++i) layout[i].form = layout[i].formAt(nodeId, i);
+    if (!building)  // as the DLL: its sleeping by its men (the tier's number here)
+        layout = postLayoutForMen(balance, layout, static_cast<int>(balance.checkpointTiers[tier].troops), 0xD75BC, 0x64130);
     const auto bounds = readBounds(dir);
     std::vector<PieceShape> shapes;
     for (const auto& p : layout) {

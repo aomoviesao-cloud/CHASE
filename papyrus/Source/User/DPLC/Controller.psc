@@ -124,6 +124,8 @@ int Property EVENT_ENCIRCLEMENT = 46 AutoReadOnly
 int Property EVENT_LEADER_FOUND = 47 AutoReadOnly  ; agents, relief we send (2026-11-22)
 int Property EVENT_OUR_RELIEF = 48 AutoReadOnly
 int Property EVENT_ENEMY_REGROUP = 49 AutoReadOnly  ; survivors gather to plan a counterattack (2026-11-22)
+int Property EVENT_POST_MANNED = 50 AutoReadOnly  ; our men reached a post we took empty (2026-11-24)
+int Property EVENT_POST_RETAKEN = 51 AutoReadOnly  ; nobody of ours there in time: they took it back
 
 int Property WAR_SECTOR_ALIAS = 11 AutoReadOnly  ; location alias the attack menu prints
 int Property OCCUPIED_ALIAS = 12 AutoReadOnly  ; ref collection: workshops of occupied settlements

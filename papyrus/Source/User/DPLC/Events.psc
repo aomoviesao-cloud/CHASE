@@ -87,6 +87,10 @@ Function ProcessEvents(DPLC:Controller ctl) global
             DPLC:Agents.OnOurRelief(ctl, i)
         elseif type == ctl.EVENT_ENEMY_REGROUP  ; survivors of a sector they lost gather to plan (2026-11-22)
             Debug.Notification(DPLC:Plugin.EventNote(i))
+        elseif type == ctl.EVENT_POST_MANNED  ; a post we took empty (2026-11-24)
+            Debug.Notification("Our men reached " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + ". The post is held.")
+        elseif type == ctl.EVENT_POST_RETAKEN
+            Debug.Notification("Nobody of ours reached " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " in time: the " + DPLC:Plugin.EventFaction(i) + " took it back.")
         elseif type >= ctl.EVENT_SOLDIER_PROMOTED && type <= ctl.EVENT_SITE_LOST
             DPLC:SettlementWar.OnWar2Event(ctl, i, type)
         elseif type == ctl.EVENT_MARCH_ARRIVED

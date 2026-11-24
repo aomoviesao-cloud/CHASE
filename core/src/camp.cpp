@@ -200,7 +200,8 @@ public:
         }
         layCamp(count(CampRole::Fire), count(CampRole::Tent), count(CampRole::Bed), count(CampRole::Crate),
                 count(CampRole::Work), count(CampRole::Seat), count(CampRole::Light), count(CampRole::Decor));
-        for (int i = count(CampRole::Flag); i > 0; --i) placeFlag(plan_.core, dir);  // wall flags, a second pole
+        for (int i = count(CampRole::Flag); i > 0; --i) placeFlag(plan_.core, dir);  // a second pole
+        placeWallFlags(gate, plan_.core);
         wings(gate, dir, wL, wR);
         frontLine();
         // still walls left: round the men's camp, facing out
@@ -255,8 +256,8 @@ private:
             if (distance(o.center, f.center) > reachOf(o) + reachOf(f) + 16.0) continue;
             if (overlaps(f, o, margin)) return false;
         }
-        for (const auto& p : planned_)
-            if (overlaps(f, p, 6.0)) return false;
+        for (std::size_t i = 0; i < planned_.size(); ++i)
+            if (static_cast<int>(i) != ignore_ && overlaps(f, planned_[i], 6.0)) return false;
         if (!yardOk)
             for (const auto& y : yards_) {
                 Footprint flat = f;
@@ -320,6 +321,7 @@ private:
             CampPiece piece{role, it->form, {true, c.pos, c.heading, fit.z + it->raise, fit.pitch, fit.roll}, index};
             plan_.pieces.push_back(piece);
             planned_.push_back(f);
+            if (role == CampRole::Tent) tents_.push_back({planned_.size() - 1, c.pos, c.heading, it->shape, 0});
             if (placed) *placed = piece;
             return true;
         }
@@ -428,6 +430,64 @@ private:
         for (double d : {400.0, 600.0, 800.0})
             for (const auto& c : ringAround(gate, {d}, 16, dir, 180.0, false)) out.push_back({c.pos, dir, 0.0});
         return place(CampRole::Watch, out, false, &post);
+    }
+
+    // Flags made to hang on a wall: on the face of a building or a wall near the gate or the
+    // camp (or of our own tower or barricade wall), at a man's height, facing out; with no
+    // wall near, left out (a banner standing alone in the grass is wrong).
+    void placeWallFlags(Vec2 nearA, Vec2 nearB) {
+        while (count(CampRole::WallFlag) > 0) {
+            int index = -1;
+            const CampItem* it = item(CampRole::WallFlag, 0, &index);
+            if (!it) return;
+            struct Spot {
+                double dist;
+                Vec2 pos;
+                double heading;
+                const Footprint* host;
+            };
+            std::vector<Spot> spots;
+            auto faces = [&](const Footprint& h) {
+                if (h.zMax - h.zMin < 150.0) return;
+                const double dA = std::min(distance(h.center, nearA), distance(h.center, nearB)) - reachOf(h);
+                if (dA > 900.0) return;
+                const Vec2 r = headingRight(h.heading), u = headingForward(h.heading);
+                const struct {
+                    Vec2 n;
+                    double depth, length;
+                } sides[] = {{u, h.halfY, h.halfX}, {{-u.x, -u.y}, h.halfY, h.halfX}, {r, h.halfX, h.halfY}, {{-r.x, -r.y}, h.halfX, h.halfY}};
+                for (const auto& s : sides) {
+                    if (s.length < it->shape.halfX + 10.0) continue;
+                    const double out = s.depth + it->shape.halfY + 3.0;
+                    const Vec2 p{h.center.x + s.n.x * out, h.center.y + s.n.y * out};
+                    spots.push_back({std::min(distance(p, nearA), distance(p, nearB)), p, bearing({0, 0}, s.n), &h});
+                }
+            };
+            for (const auto& o : obstacles_) faces(o);
+            for (const auto& p : planned_) faces(p);
+            std::stable_sort(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.dist < b.dist; });
+            bool done = false;
+            for (const auto& s : spots) {
+                const auto ground = g_.at(s.pos, zRefAt(s.pos, plan_.coreZ + 100.0));
+                if (!ground) continue;
+                const double z = *ground + 60.0;  // hung, its foot off the ground
+                const Footprint f = footAt(s.pos, s.heading, z, it->shape);
+                bool ok = true;
+                for (const auto& o : obstacles_)
+                    if (&o != s.host && distance(o.center, f.center) <= reachOf(o) + reachOf(f) + 8.0 && overlaps(f, o, 4.0)) {
+                        ok = false;
+                        break;
+                    }
+                for (const auto& p : planned_)
+                    if (ok && &p != s.host && overlaps(f, p, 4.0)) ok = false;
+                if (!ok) continue;
+                plan_.pieces.push_back({CampRole::WallFlag, it->form, {true, s.pos, s.heading, z, 0.0, 0.0}, index});
+                planned_.push_back(f);
+                done = true;
+                break;
+            }
+            if (!done) return;  // no wall for it, nor for the rest: left out (used up)
+        }
     }
 
     // The walls left: along both road edges from the block back toward our side (a funnel
@@ -582,10 +642,40 @@ private:
         const double back = wrap(plan_.facing + 180.0);
         for (int i = 0; i < fires; ++i)
             place(CampRole::Fire, ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0, 260.0}, 8, 0.0, 360.0, true));
-        for (int i = 0; i < tents; ++i)
-            place(CampRole::Tent, ringAround(plan_.core, {420.0, 520.0, 620.0, 720.0}, 14, back, 110.0, true));
-        for (int i = 0; i < beds; ++i)
-            place(CampRole::Bed, ringAround(plan_.core, {200.0, 260.0, 320.0, 380.0}, 16, back, 150.0, true));
+        // a tent shelters bedrolls: none without them, two under each
+        const int wantTents = beds >= 1 ? std::min(tents, (beds + 1) / 2) : 0;
+        for (int i = 0; i < wantTents; ++i) {
+            // behind the fire first, then anywhere round it, further out
+            auto spots = ringAround(plan_.core, {420.0, 520.0, 620.0, 720.0}, 14, back, 110.0, true);
+            for (const auto& c : ringAround(plan_.core, {500.0, 650.0, 800.0, 950.0}, 20, back, 180.0, true)) spots.push_back(c);
+            const int wanted = plan_.wanted, missing = plan_.missing;
+            if (!place(CampRole::Tent, spots) && post_) {
+                plan_.wanted = wanted;  // no room for it: the tent is not pitched
+                plan_.missing = missing;
+            }
+        }
+        for (int i = 0; i < beds; ++i) {
+            bool under = false;
+            for (auto& t : tents_) {
+                if (t.beds >= 2) continue;
+                std::vector<Candidate> spots;
+                for (double side : {-0.45, 0.45, 0.0})
+                    spots.push_back({offset(t.pos, t.heading, t.shape.offX + side * t.shape.halfX, t.shape.offY), t.heading, 0.0});
+                ignore_ = static_cast<int>(t.planned);  // under its own tent
+                const int wanted = plan_.wanted, missing = plan_.missing;
+                under = place(CampRole::Bed, spots);
+                if (!under) {  // only a try: the bed is counted where it finally goes
+                    plan_.wanted = wanted;
+                    plan_.missing = missing;
+                }
+                ignore_ = -1;
+                if (under) {
+                    ++t.beds;
+                    break;
+                }
+            }
+            if (!under) place(CampRole::Bed, ringAround(plan_.core, {200.0, 260.0, 320.0, 380.0}, 16, back, 150.0, true));
+        }
         for (int i = 0; i < crates; ++i) placeCrate(i);
         for (int i = 0; i < seats; ++i)
             place(CampRole::Seat, ringAround(plan_.core, {150.0, 200.0, 250.0}, 12, plan_.facing, 180.0, true));
@@ -697,6 +787,15 @@ private:
     std::vector<Footprint> yards_;
     std::vector<Footprint> planned_;
     int barriersUsed_ = 0;
+    struct TentSpot {
+        std::size_t planned = 0;  // its footprint in planned_
+        Vec2 pos;
+        double heading = 0.0;
+        PieceShape shape;
+        int beds = 0;
+    };
+    std::vector<TentSpot> tents_;
+    int ignore_ = -1;       // a planned footprint a piece may overlap (a bed under its tent)
     bool onRoads_ = false;  // the camp stands in the street
     double gateZ_ = -1e9;   // a post's road height at its gate
     CampPlan plan_;
@@ -718,13 +817,15 @@ const char* campRoleName(CampRole r) {
         case CampRole::Light: return "light";
         case CampRole::Seat: return "seat";
         case CampRole::Decor: return "decor";
+        case CampRole::WallFlag: return "wallflag";
     }
     return "decor";
 }
 
 std::optional<CampRole> parseCampRole(std::string_view s) {
     for (auto r : {CampRole::Flag, CampRole::Fire, CampRole::Tent, CampRole::Bed, CampRole::Crate, CampRole::Watch,
-                   CampRole::Barrier, CampRole::Work, CampRole::Block, CampRole::Light, CampRole::Seat, CampRole::Decor})
+                   CampRole::Barrier, CampRole::Work, CampRole::Block, CampRole::Light, CampRole::Seat, CampRole::Decor,
+                   CampRole::WallFlag})
         if (s == campRoleName(r)) return r;
     return std::nullopt;
 }
@@ -733,6 +834,7 @@ double roleTilt(CampRole r) {
     switch (r) {
         case CampRole::Flag:
         case CampRole::Fire:
+        case CampRole::WallFlag:
         case CampRole::Tent: return 0.0;
         case CampRole::Watch: return 5.0;
         case CampRole::Bed: return 8.0;
@@ -749,6 +851,35 @@ CampRole postRoleOf(const Balance& b, std::uint32_t form, const PieceShape& shap
             if (const auto r = parseCampRole(role)) return *r;
     if (shape.halfX <= 1.0 && shape.halfY <= 1.0) return CampRole::Seat;  // a furniture marker
     return CampRole::Decor;
+}
+
+std::vector<SetPiece> postLayoutForMen(const Balance& b, const std::vector<SetPiece>& layout, int men,
+                                       std::uint32_t bedForm, std::uint32_t tentForm) {
+    std::vector<SetPiece> out;
+    for (const auto& p : layout) {
+        const CampRole r = postRoleOf(b, p.form, PieceShape{});
+        if (r == CampRole::Bed) {
+            bedForm = p.form;
+            continue;
+        }
+        if (r == CampRole::Tent) {
+            tentForm = p.form;
+            continue;
+        }
+        out.push_back(p);
+    }
+    const int beds = std::clamp(men, 0, 8);
+    const int tents = beds >= 2 ? std::min(3, beds / 2) : 0;
+    SetPiece piece;
+    for (int i = 0; i < beds && bedForm; ++i) {
+        piece.form = bedForm;
+        out.push_back(piece);
+    }
+    for (int i = 0; i < tents && tentForm; ++i) {
+        piece.form = tentForm;
+        out.push_back(piece);
+    }
+    return out;
 }
 
 CampPlan planCamp(const GroundMap& ground, const std::vector<Footprint>& obstacles, const std::vector<RoadSegment>& roads,

@@ -918,23 +918,23 @@ bool LogisticsSim::postClearedByPlayer(const std::string& nodeId) {
     Checkpoint cp = *it;
     posts.erase(it);
     markTight(cp.faction);
-    const auto& tiers = balance_.checkpointTiers;
-    const double want = tiers.empty() ? 2.0 : tiers[balance_.tierOfStrength(cp.strength)].troops;
-    const double men = takeTroops(want);
-    if (men < 1.0) {  // nobody to man it: it is wrecked
-        returnTroops(men);
-        rebuildThreat();
-        emitPost(EventType::EnemyPostGone, n, cp.faction, true);
-        return true;
-    }
+    // Taken by the player himself: ours, but empty until our men walk in (sendMenToPost);
+    // they come back for it if nobody of ours is there in time (stepClaims).
     cp.id = nextCheckpointId_++;
     const std::string faction = cp.faction;
     cp.faction.clear();
     cp.zone = -1;
-    cp.troops = men;
+    cp.troops = 0.0;
+    cp.unclaimed = true;
+    cp.lostTo = faction;
+    cp.retakeAt = now_ + balance_.postRetakeHours;
+    cp.menAt = 0.0;
+    cp.menComing = 0.0;
+    cp.mothballed = false;
+    cp.building = false;
     threat_.checkpoints().push_back(cp);
     rebuildThreat();
-    emitPost(EventType::CheckpointCaptured, n, faction, false, men);
+    emitPost(EventType::CheckpointCaptured, n, faction, false, 0.0);
     return true;
 }
 
@@ -4467,6 +4467,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV33(w);
     saveV34(w);
     saveV35(w);
+    saveV36(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -4912,6 +4913,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 33 && !loadV33(r)) return fail();
     if (version >= 34 && !loadV34(r)) return fail();
     if (version >= 35 && !loadV35(r)) return fail();
+    if (version >= 36 && !loadV36(r)) return fail();
     refreshAway();  // war7.cpp: places whose leader is at another of his places
     if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp

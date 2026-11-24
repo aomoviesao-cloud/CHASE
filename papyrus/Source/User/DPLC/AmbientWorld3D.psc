@@ -317,28 +317,7 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
     ctl.PHeldY = plan[2]
     ObjectReference[] watchPosts = new ObjectReference[0]
     ObjectReference[] workSpots = new ObjectReference[0]
-    int i = 0
-    while i < pieces && i < forms.Length
-        float[] p = DPLC:Plugin.HeldCampPiece(i)
-        Form base = Game.GetFormFromFile(forms[i], "Fallout4.esm")
-        if p.Length >= 7 && base
-            ; placed out of sight, then set where planned and shown
-            ObjectReference piece = anchor.PlaceAtMe(base, 1, false, true, true)
-            if piece
-                piece.SetPosition(p[1], p[2], p[3])
-                piece.SetAngle(p[5], p[6], p[4])
-                piece.Enable()
-                camp.Add(piece)
-                int role = p[0] as int
-                if role == 5
-                    watchPosts.Add(piece)
-                elseif role == 7
-                    workSpots.Add(piece)
-                endif
-            endif
-        endif
-        i += 1
-    endwhile
+    PlacePlanned(anchor, forms, pieces, camp, watchPosts, workSpots)
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     int men = Math.Ceiling(DPLC:Plugin.ZoneGarrison(aiZone))
     if men > ctl.HELD_MAX
@@ -373,6 +352,33 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
     endwhile
     DPLC:Plugin.NoteDiagnostic("Held camp shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + camp.Length + " pieces, " + men + " men, " + workSpots.Length + " captives, " + watchPosts.Length + " watch posts")
     return true
+EndFunction
+
+; The last camp the DLL planned (PlanHeldCamp / PlanRearCamp): each piece at its spot, height
+; and lean; watch posts (role 5) and work spots (role 7) handed back.
+Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, ObjectReference[] akCamp, ObjectReference[] akWatch, ObjectReference[] akWork) global
+    int i = 0
+    while i < aiPieces && i < aiForms.Length
+        float[] p = DPLC:Plugin.HeldCampPiece(i)
+        Form base = Game.GetFormFromFile(aiForms[i], "Fallout4.esm")
+        if p.Length >= 7 && base
+            ; placed out of sight, then set where planned and shown
+            ObjectReference piece = akAnchor.PlaceAtMe(base, 1, false, true, true)
+            if piece
+                piece.SetPosition(p[1], p[2], p[3])
+                piece.SetAngle(p[5], p[6], p[4])
+                piece.Enable()
+                akCamp.Add(piece)
+                int role = p[0] as int
+                if role == 5
+                    akWatch.Add(piece)
+                elseif role == 7
+                    akWork.Add(piece)
+                endif
+            endif
+        endif
+        i += 1
+    endwhile
 EndFunction
 
 Function PlaceCampPiece(DPLC:Controller ctl, ObjectReference akAt, int aiForm, float afX, float afY, float afRot) global
@@ -463,14 +469,46 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
     if !ctl.PCampAnchor
         return
     endif
+    ctl.PCampNode = asNode
+    ctl.PCampPieces = new ObjectReference[0]
+    ctl.PCampMen = new Actor[0]
+    ; laid out from the place by the DLL (2026-11-24): a tent over the bedrolls, a watch post,
+    ; sandbags, a crate, the fire, our flag only on ours; the old fixed layout without a plan
+    float[] plan = DPLC:Plugin.PlanRearCamp(asNode, abEnemy)
+    if plan.Length >= 7 && plan[0] > 0.5
+        ctl.PCampX = plan[1]
+        ctl.PCampY = plan[2]
+        ctl.PCampAnchor.SetPosition(plan[1], plan[2], plan[3])
+        ObjectReference[] posts = new ObjectReference[0]
+        ObjectReference[] work = new ObjectReference[0]
+        ObjectReference[] laid = ctl.PCampPieces
+        PlacePlanned(ctl.PCampAnchor, DPLC:Plugin.HeldCampForms(), plan[5] as int, laid, posts, work)
+        Actor[] men = ctl.PCampMen
+        if abEnemy
+            Actor[] guards = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PCampAnchor, "gunners", 2, 300.0, 150.0, 500.0, None, 2)
+            DPLC:Battle3D.AddAll(ctl, men, guards)
+        else
+            ActorBase ours = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+            int m = 0
+            while ours && m < 2
+                Actor man = ctl.PCampAnchor.PlaceActorAtMe(ours)
+                if man
+                    man.MoveTo(ctl.PCampAnchor, Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
+                    DPLC:Ground.Settle(man)
+                    men.Add(man)
+                endif
+                m += 1
+            endwhile
+        endif
+        DPLC:Watch.Settle(ctl, ctl.PCampAnchor, men, posts)
+        DPLC:Plugin.NoteDiagnostic("Rear camp shown at " + asNode + ", enemy " + abEnemy + ", " + laid.Length + " pieces (planned)")
+        return
+    endif
     ; a little off the crossroads, to the side of the road
     ctl.PCampX = afAt[0] + 700.0
     ctl.PCampY = afAt[1] + 300.0
     ctl.PCampAnchor.SetPosition(ctl.PCampX, ctl.PCampY, afAt[2])
     DPLC:Ground.Settle(ctl.PCampAnchor)
-    ctl.PCampNode = asNode
-    ctl.PCampPieces = new ObjectReference[0]
-    ctl.PCampMen = new Actor[0]
     PlaceCampAt(ctl, 0x00064130, 0.0, 0.0, 90.0)       ; tent (checkpoint "Bunker")
     PlaceCampAt(ctl, 0x00064130, 450.0, 0.0, 90.0)
     PlaceCampAt(ctl, 0x00072A0C, 0.0, -350.0, 0.0)     ; sandbags

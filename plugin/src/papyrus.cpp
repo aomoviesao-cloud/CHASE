@@ -662,6 +662,13 @@ void LogWarEvent(const LogisticsSim& sim, const SimEvent& e) {
         case EventType::EnemyRegroup:
             line = "Regroup: " + e.faction + note;
             break;
+        case EventType::PostManned:
+            line = "Post manned: " + nodeName(e.node) + ", " + std::to_string(static_cast<int>(std::lround(e.ours))) + " men";
+            break;
+        case EventType::PostRetaken:
+            line = "Post retaken: " + nodeName(e.node) + " by " + e.faction +
+                   (e.ours > 0.0 ? ", our " + std::to_string(static_cast<int>(std::lround(e.ours))) + " men turn back" : "");
+            break;
         default:
             return;
     }

@@ -66,8 +66,16 @@ struct Checkpoint {
     // (ThreatMap::enemyPosts), fed by its sector `zone` (index into zones, -1 none).
     std::string faction;
     int zone = -1;
+    // Taken from them by the player (v36): ours but empty until our men walk in (menAt);
+    // lostTo had it; at retakeAt, if nobody of ours is there yet, they (or the nearest other
+    // side) take it back.
+    bool unclaimed = false;
+    std::string lostTo;
+    GameHours retakeAt = 0.0;
+    GameHours menAt = 0.0;   // our men sent there arrive then (0: none sent)
+    double menComing = 0.0;
     // Only a finished, manned post covers roads, warns, relays, spots and gets raided.
-    bool manned() const { return !mothballed && !building; }
+    bool manned() const { return !mothballed && !building && !unclaimed; }
 };
 
 // Dynamic outdoor native hazard point (from active sites.json outdoor people).

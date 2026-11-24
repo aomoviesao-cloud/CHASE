@@ -306,7 +306,18 @@ Function OnPostEvent(DPLC:Controller ctl, int i, int aiType) global
             Debug.Notification("The " + enemy + " left their post at " + place + ".")
         endif
     elseif aiType == ctl.EVENT_CHECKPOINT_CAPTURED
-        Debug.Notification("The post at " + place + " is ours. " + (DPLC:Plugin.EventBattleNumbers(i)[0] as int) + " men hold it.")
+        int holding = DPLC:Plugin.EventBattleNumbers(i)[0] as int
+        if holding > 0
+            Debug.Notification("The post at " + place + " is ours. " + holding + " men hold it.")
+        else
+            ; taken by the player alone (2026-11-24): empty until our men come
+            float[] claim = DPLC:Plugin.PostClaim(DPLC:Plugin.EventNodeId(i))
+            int back = 12
+            if claim.Length >= 2
+                back = claim[1] as int
+            endif
+            Debug.Notification("The post at " + place + " is ours but empty. Send men from the Posts tab before they come back (about " + back + " h).")
+        endif
     elseif aiType == ctl.EVENT_CHECKPOINT_SCUTTLED
         Debug.Notification("Our post at " + place + " is blown up. The men fall back.")
     elseif aiType == ctl.EVENT_DIVERSION_DRAWN

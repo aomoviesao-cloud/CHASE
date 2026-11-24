@@ -276,6 +276,12 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
         }
     }
     std::erase_if(layout, [](const SetPiece& p) { return p.form == 0; });
+    // Its sleeping follows its men (a bedroll each, a tent over two), not its tier; an
+    // empty post (mothballed, or taken and not yet manned) has none.
+    if (owner && !a_building) {
+        const int men = (owner->unclaimed || owner->mothballed) ? 0 : static_cast<int>(std::lround(owner->troops));
+        layout = postLayoutForMen(b, layout, men, 0xD75BC, 0x64130);
+    }
 
     std::vector<PieceShape> shapes;
     shapes.reserve(layout.size());
@@ -628,7 +634,37 @@ RE::BSFixedString NearestCheckpoint(std::monostate, float a_x, float a_y, float 
 std::int32_t CheckpointStage(std::monostate, RE::BSFixedString a_node) {
     std::scoped_lock lock(Runtime::Get().Mutex());
     const Checkpoint* cp = Runtime::Get().Loaded() ? CheckpointAtNode(a_node) : nullptr;
-    return !cp ? 0 : cp->building ? 1 : cp->mothballed ? 3 : 2;
+    return !cp ? 0 : cp->building ? 1 : (cp->mothballed || cp->unclaimed) ? 3 : 2;  // taken empty: stands empty
+}
+
+// A post we took empty: [1 empty / 0 not, hours until they come back for it, men on the way,
+// hours until they arrive (0 none sent), men it needs]; empty when it is not ours.
+std::vector<float> PostClaim(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Checkpoint* cp = rt.Loaded() ? rt.Sim().ourPostAt(a_node.c_str()) : nullptr;
+    if (!cp) return {};
+    const auto& b = rt.BalanceData();
+    const double now = rt.Sim().now();
+    const double need = b.checkpointTiers.empty() ? 2.0 : b.checkpointTiers[b.tierOfStrength(cp->strength)].troops;
+    return {cp->unclaimed ? 1.0f : 0.0f, static_cast<float>(std::max(0.0, cp->retakeAt - now)),
+            static_cast<float>(cp->menComing), static_cast<float>(cp->menAt > 0.0 ? std::max(0.0, cp->menAt - now) : 0.0),
+            static_cast<float>(need)};
+}
+
+RE::BSFixedString PostLostTo(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Checkpoint* cp = rt.Loaded() ? rt.Sim().ourPostAt(a_node.c_str()) : nullptr;
+    return cp ? cp->lostTo.c_str() : "";
+}
+
+// Sends men to a post we took empty: hours until they arrive; -1 not empty / already sent,
+// -2 nobody in the reserve.
+float SendMenToPost(std::monostate, RE::BSFixedString a_node) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().sendMenToPost(a_node.c_str())) : -1.0f;
 }
 
 std::int32_t CheckpointTroopsAt(std::monostate, RE::BSFixedString a_node) {
@@ -851,6 +887,8 @@ std::optional<CampPlan> g_camp;
 // (camp.hpp) from world.bin and what is loaded round it, its men and captives from the sim.
 // a_x, a_y, a_z: the sector's point on the ground. [1 ok / 0 no ground, core x, y, z,
 // facing, pieces, watch posts]; empty when the mod's data is not loaded.
+std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::CampKit* kit, const std::string& label);
+
 std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, float a_y, float a_z,
                                 std::int32_t a_maxMen) {
     auto& rt = Runtime::Get();
@@ -858,11 +896,59 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
     g_camp.reset();
     const auto& zones = rt.Sim().threat().zones();
     if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
-    const auto t0 = std::chrono::steady_clock::now();
-    const auto& b = rt.BalanceData();
     CampOrder order = rt.Sim().campOrderFor(a_zone, a_maxMen);
     order.center = {static_cast<double>(a_x), static_cast<double>(a_y)};
     order.z = a_z;
+    return PlanCampFor(rt, order, rt.BalanceData().campKit("minutemen"), zones[static_cast<std::size_t>(a_zone)].id);
+}
+
+// A rear camp behind a front (ours or theirs) at a crossroads: two men, one on watch, the
+// other's bedroll under a tent, sandbags, a crate, the fire; our flag only on ours. The
+// enemy's in its side's kit (the Gunners' when it has none). Read like PlanHeldCamp.
+std::vector<float> PlanRearCamp(std::monostate, RE::BSFixedString a_node, bool a_enemy) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    g_camp.reset();
+    if (!rt.Loaded()) return {};
+    const NodeIndex n = rt.Graph().find(a_node.c_str());
+    if (n == kInvalidNode) return {};
+    const auto& node = rt.Graph().node(n);
+    const auto& b = rt.BalanceData();
+    CampOrder order;
+    order.center = node.pos;
+    order.z = rt.Ground().at(node.pos, rt.Ground().landAt(node.pos).value_or(node.z - 100.0) + 100.0).value_or(node.z);
+    order.reach = 1200.0;
+    order.watches = 1;
+    order.beds = 2;
+    order.tents = 1;
+    order.crates = 1;
+    order.barriers = 2;
+    order.flag = !a_enemy;
+    order.fire = true;
+    std::string faction = "gunners";
+    if (a_enemy) {
+        double best = 1e18;
+        for (const auto& z : rt.Sim().threat().zones())
+            if (!z.playerHeld && z.activity > 0.0 && distance(z.center, node.pos) < best) {
+                best = distance(z.center, node.pos);
+                faction = z.faction;
+            }
+        order.enemyHeading = rt.Sim().ourHeadingOf(node.pos);
+    } else {
+        order.enemyHeading = rt.Sim().frontHeadingOf(node.pos);
+    }
+    std::uint64_t seed = 1469598103934665603ull;
+    for (char c : node.id) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    order.seed = seed ^ (a_enemy ? 7ull : 3ull);
+    return PlanCampFor(rt, order, a_enemy ? b.enemyCampKit(faction) : b.campKit("minutemen"),
+                       std::string("rear camp ") + node.id);
+}
+
+// Plans a camp from the order with world.bin and the loaded references round it (requires
+// Runtime::Mutex), keeps it for HeldCampPiece / Forms / Watch; [1 ok / 0, core x, y, z,
+// facing, pieces, watch posts].
+std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::CampKit* kit, const std::string& label) {
+    const auto t0 = std::chrono::steady_clock::now();
     const double radius = order.reach * 1.8 + 1600.0;
     std::vector<RoadSegment> roads;
     std::vector<Footprint> obstacles;
@@ -878,10 +964,10 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
     const std::size_t fromEsm = obstacles.size();
     const int scanned = ScanLoaded(rt, order.center, order.z, static_cast<float>(std::min(radius, 6000.0)), roads, obstacles);
     std::vector<CampItem> items;
-    if (const auto* kit = b.campKit("minutemen")) items = campItemsOf(*kit, [](std::uint32_t f) { return ShapeOfForm(f); });
+    if (kit) items = campItemsOf(*kit, [](std::uint32_t f) { return ShapeOfForm(f); });
     CampPlan plan = planCamp(ground, obstacles, roads, items, order, yards);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    Log("Camp plan " + zones[static_cast<std::size_t>(a_zone)].id + ": " +
+    Log("Camp plan " + label + ": " +
         (plan.ok ? "core " + std::to_string(static_cast<int>(plan.core.x)) + ", " +
                        std::to_string(static_cast<int>(plan.core.y)) + " z " + std::to_string(static_cast<int>(plan.coreZ)) +
                        " facing " + std::to_string(static_cast<int>(plan.facing)) + ", " +
@@ -1553,6 +1639,9 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(CheckpointBuildHours);
     BIND_TASK(NearestCheckpoint);
     BIND_TASK(CheckpointStage);
+    BIND_TASK(PostClaim);
+    BIND_TASK(PostLostTo);
+    BIND_TASK(SendMenToPost);
     BIND_TASK(CheckpointTroopsAt);
     BIND_TASK(CheckpointTierAt);
     BIND_TASK(NodeHeading);
@@ -1565,6 +1654,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(PlanCheckpointSet);
     BIND_MAIN(PlanCheckpointSetForms);
     BIND_MAIN(PlanHeldCamp);
+    BIND_MAIN(PlanRearCamp);
     BIND_TASK(HeldCampPiece);
     BIND_TASK(HeldCampForms);
     BIND_TASK(HeldCampWatch);

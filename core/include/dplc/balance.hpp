@@ -255,11 +255,29 @@ struct Balance {
           {"work", 0x366B6, 5.0},     // NPCPushBroomSweep
           {"work", 0xD96C1, 5.0},     // NPCKneelHammerVertical
           {"work", 0xD96C9, 5.0}}},   // NPCStandHammerVertical
+        {"gunners",                   // and any side with no kit of its own: no Minutemen flag
+         {{"fire", 0xC79B4, 0.0},     // WorkbenchCookingGroundPot
+          {"tent", 0x64130, 0.0},     // Tent_Forest01
+          {"bed", 0xD75BC, 8.0},
+          {"crate", 0x211F5, 5.0},
+          {"crate", 0x4424D, 5.0},    // WoodCrate_Empty
+          {"watch", 0x1A90C4, 5.0},
+          {"barrier", 0x72A0C, 12.0},
+          {"barrier", 0x2FC43, 12.0}, // SandbagPileSmall01
+          {"light", 0x8E7C5, 3.0}}},  // OilLampOn
     };
     const CampKit* campKit(const std::string& faction) const {
         for (const auto& k : campKits)
             if (k.faction == faction) return &k;
         return campKits.empty() ? nullptr : &campKits.front();
+    }
+    // An enemy side's kit: its own, else the Gunners' (never the Minutemen's flag).
+    const CampKit* enemyCampKit(const std::string& faction) const {
+        for (const auto& k : campKits)
+            if (k.faction == faction) return &k;
+        for (const auto& k : campKits)
+            if (k.faction == "gunners") return &k;
+        return nullptr;
     }
     // A checkpoint tier's pieces by role (camp.hpp: "block" across the road, "barrier"
     // walls round a watch post, "watch", "flag", "fire", "tent", "bed", "crate", "light",
@@ -272,8 +290,8 @@ struct Balance {
         {0x72A0C, "barrier"}, {0x2FC43, "barrier"}, {0x32B2D, "barrier"}, {0x117D37, "barrier"},
         {0x5E0D9, "barrier"}, {0x1DFB, "barrier"},  {0x1DFC, "barrier"},                    // sandbags, shack walls, fences, blocks
         {0x192E0, "watch"},  {0x1A90C4, "watch"},                                           // guard tower, guard post
-        {0x16BD74, "flag"},  {0x17FE26, "flag"},  {0x1824DE, "flag"},
-        {0x16BD71, "flag"},  {0x17FE2C, "flag"},  {0x1824E1, "flag"},                       // flagpoles, wall flags
+        {0x16BD74, "flag"},  {0x17FE26, "flag"},  {0x1824DE, "flag"},                       // flagpoles
+        {0x16BD71, "wallflag"}, {0x17FE2C, "wallflag"}, {0x1824E1, "wallflag"},             // flags hung on a wall
         {0x10C3B6, "fire"},  {0xC79B4, "fire"},
         {0xD75BC, "bed"},
         {0x64130, "tent"},   {0x2039EC, "tent"},
@@ -287,7 +305,7 @@ struct Balance {
         {0x1EDEF8, "decor"}, {0x1EDF02, "decor"}, {0x2039E4, "decor"},                      // raider cage, pole, spikes
     };
     double campReach = 1500.0;     // how far from the sector's point a camp may stand
-    double campMenPerTent = 4.0;   // the rest sleep on bedrolls
+    double campMenPerTent = 2.0;   // bedrolls under a tent; the rest in the open
     double campMenPerWatch = 5.0;  // one watch post for this many men (at least one)
     int campMaxWatches = 3;
     int campMaxTents = 3;
@@ -712,6 +730,11 @@ struct Balance {
     double corridorCutRun = 2500.0;  // the line is cut only where they hold this much of it in a row
     double cutSupply = 0.75;
     double retreatSpeed = 9000.0;
+    // A post the player takes by himself stands empty: our men must walk in (sent from the
+    // Posts tab, at retreatSpeed); if none of ours is there after postRetakeHours, the side
+    // it was taken from (or the nearest other within postRetakeReach) takes it back.
+    double postRetakeHours = 12.0;
+    double postRetakeReach = 25000.0;
     // An agent walks from the Castle to his sector at agentSpeed units an hour (alone, by
     // back ways: slower than an army on the road), then works there spyHours.
     double agentSpeed = 6000.0;

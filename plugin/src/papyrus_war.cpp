@@ -1799,6 +1799,9 @@ std::vector<RE::BSFixedString> RearCampSites(std::monostate) {
             for (NodeIndex n = 0; n < rt.Graph().nodeCount(); ++n) {
                 const auto& node = rt.Graph().node(n);
                 if (node.kind != NodeKind::Junction) continue;
+                // not where a post stands (ours or theirs: seen 2026-11-24, a Gunner camp at the
+                // post we had just taken at Boston Common, its men back after each fast travel)
+                if (sim.postAt(node.id)) continue;
                 const double d = distance(node.pos, z.center);
                 if (d <= z.radius && (best == kInvalidNode || d < bestDist)) {
                     best = n;

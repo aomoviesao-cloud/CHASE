@@ -472,7 +472,13 @@ int[] Function PlanCheckpointSetForms(string asNode, int aiTier, bool abBuilding
 ; pieces, watch posts]; then each piece [role, x, y, z, heading, angle X, angle Y] (roles:
 ; 0 flag, 1 fire, 2 tent, 3 bed, 4 crate, 5 watch, 6 barrier, 7 work), forms in piece order,
 ; each watch post [x, y, z, heading].
+; A post we took empty: [1 empty / 0 not, hours until they come back for it, men on the way,
+; hours until they arrive (0 none sent), men it needs]; empty when it is not ours.
+float[] Function PostClaim(string asNode) global native
+string Function PostLostTo(string asNode) global native
+float Function SendMenToPost(string asNode) global native  ; hours; -1 not empty / sent, -2 no men
 float[] Function PlanHeldCamp(int aiZone, float afX, float afY, float afZ, int aiMaxMen) global native
+float[] Function PlanRearCamp(string asNode, bool abEnemy) global native  ; as PlanHeldCamp
 float[] Function HeldCampPiece(int aiIndex) global native
 int[] Function HeldCampForms() global native
 float[] Function HeldCampWatch(int aiIndex) global native

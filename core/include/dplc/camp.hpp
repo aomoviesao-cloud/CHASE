@@ -20,7 +20,8 @@ namespace dplc {
 
 // Barrier: sandbags and walls round a watch post or across a camp's front. Block: across a
 // road (a checkpoint's block). Light, Seat (furniture markers, tables), Decor: round the fire.
-enum class CampRole : std::uint8_t { Flag, Fire, Tent, Bed, Crate, Watch, Barrier, Work, Block, Light, Seat, Decor };
+// WallFlag: a banner hung on a wall (a building's side, a tower), never standing alone.
+enum class CampRole : std::uint8_t { Flag, Fire, Tent, Bed, Crate, Watch, Barrier, Work, Block, Light, Seat, Decor, WallFlag };
 const char* campRoleName(CampRole r);
 std::optional<CampRole> parseCampRole(std::string_view s);
 // How far a piece of this role may lean with the ground (0: stands level).
@@ -76,6 +77,12 @@ struct CampPlan {
 
 // A balance.json kit as items, each with its form's shape (the game's bounds in the DLL,
 // bounds.json in dplc_cli); unknown roles are left out.
+// A post's sleeping by its men, not its tier: a bedroll each (at most 8), a tent over
+// every two (at most 3; none without beds), in the tier's own bed and tent forms (else
+// bedForm / tentForm). An empty post (men 0) keeps no bed or tent.
+std::vector<SetPiece> postLayoutForMen(const Balance& b, const std::vector<SetPiece>& layout, int men,
+                                       std::uint32_t bedForm, std::uint32_t tentForm);
+
 // A checkpoint tier's pieces as items with their roles and shapes.
 template <class ShapeOf>
 std::vector<CampItem> postItemsOf(const Balance& b, const std::vector<SetPiece>& layout, ShapeOf&& shapeOf) {

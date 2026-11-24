@@ -957,7 +957,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     }
     for (auto [key, ref] : std::initializer_list<std::pair<const char*, double*>>{
              {"campReach", &out.campReach}, {"campMenPerTent", &out.campMenPerTent}, {"campMenPerWatch", &out.campMenPerWatch},
-             {"pieceTiltSignX", &out.pieceTiltSignX}, {"pieceTiltSignY", &out.pieceTiltSignY}})
+             {"pieceTiltSignX", &out.pieceTiltSignX}, {"pieceTiltSignY", &out.pieceTiltSignY},
+             {"postRetakeHours", &out.postRetakeHours}, {"postRetakeReach", &out.postRetakeReach}})
         readNumber(j, key, *ref, report);
     for (auto [key, ref] : std::initializer_list<std::pair<const char*, int*>>{{"campMaxWatches", &out.campMaxWatches},
                                                                               {"campMaxTents", &out.campMaxTents},

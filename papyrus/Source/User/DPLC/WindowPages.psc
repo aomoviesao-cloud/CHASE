@@ -171,7 +171,11 @@ Function RenderPosts(DPLC:Controller ctl) global
         info += "\n\n" + ctl.PWindowNote
     endif
     string[] b = new string[0]
-    b.Add("Enter|X|Build")
+    if EmptyPostPicked(ctl) != ""
+        b.Add("Enter|X|Send men")
+    else
+        b.Add("Enter|X|Build")
+    endif
     b.Add("D|Y|Blow up our post")
     b.Add("A|Select|Automatic posts")
     b.Add("Tab|B|Close")
@@ -182,9 +186,22 @@ string Function PostsInfo(DPLC:Controller ctl) global
     string text = ""
     if ctl.PPostsPick == 1
         string post = ctl.POwnPostIds[ctl.POwnPostIndex]
-        text = "OUR POST\n" + DPLC:Plugin.NodeName(post) + "\n"
-        text += "Soldiers: " + DPLC:Plugin.CheckpointTroopsAt(post) + "\n"
-        text += "\nBlow it up: nothing is left for the enemy; the men come home.\n"
+        float[] claim = DPLC:Plugin.PostClaim(post)
+        if claim.Length >= 5 && claim[0] > 0.5
+            ; taken by the player alone (2026-11-24): empty until our men come
+            text = "EMPTY POST\n" + DPLC:Plugin.NodeName(post) + "\n"
+            text += "Taken from the " + DPLC:Plugin.PostLostTo(post) + ". Nobody holds it yet.\n"
+            if claim[2] > 0.0
+                text += (claim[2] as int) + " men on the way: there in about " + Math.Ceiling(claim[3]) + " h.\n"
+            else
+                text += "Send men: it needs " + (claim[4] as int) + " (reserve " + (DPLC:Plugin.Manpower() as int) + ").\n"
+            endif
+            text += "They come back for it in about " + Math.Ceiling(claim[1]) + " h if ours are not there.\n"
+        else
+            text = "OUR POST\n" + DPLC:Plugin.NodeName(post) + "\n"
+            text += "Soldiers: " + DPLC:Plugin.CheckpointTroopsAt(post) + "\n"
+            text += "\nBlow it up: nothing is left for the enemy; the men come home.\n"
+        endif
     elseif ctl.PPostsPick == 2
         text = "A POST WHERE YOU STAND\n"
         if !ctl.PTickOutdoors
@@ -236,7 +253,34 @@ string Function SizeText(DPLC:Controller ctl) global
     return DPLC:Plugin.TierName(ctl.PChosenTier)
 EndFunction
 
+; The picked one of our posts when it stands empty (taken by the player alone), else "".
+string Function EmptyPostPicked(DPLC:Controller ctl) global
+    if ctl.PPostsPick != 1 || !ctl.POwnPostIds || ctl.POwnPostIndex >= ctl.POwnPostIds.Length
+        return ""
+    endif
+    string post = ctl.POwnPostIds[ctl.POwnPostIndex]
+    float[] claim = DPLC:Plugin.PostClaim(post)
+    if claim.Length >= 1 && claim[0] > 0.5
+        return post
+    endif
+    return ""
+EndFunction
+
+string Function SendMen(DPLC:Controller ctl, string asPost) global
+    float hours = DPLC:Plugin.SendMenToPost(asPost)
+    if hours == -2.0
+        return "Nobody in the reserve to send to " + DPLC:Plugin.NodeName(asPost) + "."
+    elseif hours < 0.0
+        return "Men are already on the way to " + DPLC:Plugin.NodeName(asPost) + "."
+    endif
+    return "Men set off for " + DPLC:Plugin.NodeName(asPost) + ": there in about " + Math.Ceiling(hours) + " h."
+EndFunction
+
 string Function BuildPost(DPLC:Controller ctl) global
+    string empty = EmptyPostPicked(ctl)
+    if empty != ""
+        return SendMen(ctl, empty)
+    endif
     if ctl.PPostsPick == 1
         return "Pick a site to build at, or Where I stand."
     elseif ctl.PPostsPick == 2

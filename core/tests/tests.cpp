@@ -2484,13 +2484,13 @@ TEST(gunner_checkpoints_detours_capture_scuttle_and_feints) {
     CHECK(drained(sim, EventType::CheckpointScuttled) == 1);
     CHECK(!sim.scuttleCheckpoint("bridge"));
 
-    // The player clears one in 3D: ours, from the pool; with nobody to man it, wrecked.
+    // The player clears one in 3D by himself: ours but empty (nobody mans it yet: no cover).
     CHECK(sim.addEnemyPost("n1", "gunners", 1));
     CHECK(sim.postClearedByPlayer("n1") && sim.postAt("n1")->faction.empty());
-    CHECK_NEAR(sim.postAt("n1")->troops, b.checkpointTiers[1].troops, 1e-9);
+    CHECK(sim.postAt("n1")->troops == 0.0 && sim.postAt("n1")->unclaimed && !sim.postAt("n1")->manned());
     LogisticsSim empty(g, b, 6);
     CHECK(empty.addEnemyPost("n1", "gunners", 0));
-    CHECK(empty.postClearedByPlayer("n1") && !empty.postAt("n1"));
+    CHECK(empty.postClearedByPlayer("n1") && empty.postAt("n1") && empty.postAt("n1")->unclaimed);
     // Its soldiers killed by others (mirelurks of the place), none by us: a wreck, not ours.
     LogisticsSim overrun(g, b, 8);
     overrun.returnTroops(20.0);
@@ -4360,7 +4360,8 @@ TEST(camp_is_pitched_from_the_place) {
         const double d = std::fmod(std::abs(a - b), 360.0);
         return d > 180.0 ? 360.0 - d : d;
     };
-    std::vector<Footprint> feet;
+    std::vector<std::pair<Footprint, CampRole>> feet;
+    int bedsUnderTents = 0;
     for (const auto& p : plan.pieces) {
         const auto& item = *std::find_if(kit.begin(), kit.end(), [&](const CampItem& k) { return k.role == p.role; });
         CHECK(p.at.placed && p.at.pitch == 0.0 && p.at.roll == 0.0);
@@ -4373,11 +4374,18 @@ TEST(camp_is_pitched_from_the_place) {
         f.zMax = p.at.z + item.shape.height;
         CHECK(!overlaps(f, building, 0.0));
         CHECK(std::abs(f.center.y - (6144 - 1500)) > 300.0 + std::max(f.halfX, f.halfY));  // off the road
-        for (const auto& o : feet) CHECK(!overlaps(f, o, 0.0));
-        feet.push_back(f);
+        for (const auto& [o, role] : feet) {
+            if (p.role == CampRole::Bed && role == CampRole::Tent && overlaps(f, o, 0.0)) {
+                ++bedsUnderTents;  // a bedroll under its tent
+                continue;
+            }
+            CHECK(!overlaps(f, o, 0.0));
+        }
+        feet.push_back({f, p.role});
         if (p.role == CampRole::Tent) CHECK(off(bearingOf(plan.core, p.at.pos), 180.0) <= 115.0);
         if (p.role == CampRole::Watch) CHECK(off(bearingOf(plan.core, p.at.pos), 0.0) <= 80.0);
     }
+    CHECK(bedsUnderTents == 4);  // 2 tents, 2 bedrolls under each
     const CampPlan again = planCamp(g, obstacles, roads, kit, order);
     CHECK(again.core.x == plan.core.x && again.core.y == plan.core.y && again.pieces.size() == plan.pieces.size());
     // nowhere to pitch it (all under water): no camp, and why
@@ -4524,8 +4532,127 @@ TEST(checkpoint_laid_out_by_roles) {
     CHECK(again.pieces[12].pos.x == p.pieces[12].pos.x && again.core.y == p.core.y);
 }
 
-// What a held sector's camp has: 9 men are 2 on watch (one post a 5), a tent of 4 and 3
-// bedrolls, crates, sandbags at the posts and a short line, facing the nearest enemy
+// A post's sleeping follows its men, not its tier (a bedroll each, a tent over two, none for
+// an empty post); a wall flag hangs on a building's face by the gate, and with no wall near
+// it is left out rather than standing alone.
+TEST(post_beds_by_men_and_flags_on_walls) {
+    Balance b;
+    std::vector<SetPiece> layout(6);
+    layout[0].form = 0x1E02;
+    layout[1].form = 0x1E02;
+    layout[2].form = 0x64130;  // a tent
+    layout[3].form = 0xD75BC;  // three bedrolls
+    layout[4].form = 0xD75BC;
+    layout[5].form = 0xD75BC;
+    auto countOf = [&](const std::vector<SetPiece>& l, std::uint32_t f) {
+        return static_cast<int>(std::count_if(l.begin(), l.end(), [&](const SetPiece& p) { return p.form == f; }));
+    };
+    const auto five = postLayoutForMen(b, layout, 5, 1, 2);
+    CHECK(countOf(five, 0xD75BC) == 5 && countOf(five, 0x64130) == 2 && countOf(five, 0x1E02) == 2);
+    const auto none = postLayoutForMen(b, layout, 0, 1, 2);
+    CHECK(countOf(none, 0xD75BC) == 0 && countOf(none, 0x64130) == 0 && none.size() == 2);
+
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = -1; cx <= 0; ++cx)
+        for (int cy = -1; cy <= 0; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+    PostOrder o;
+    o.road.found = true;
+    o.road.pos = {0, -2000};
+    o.road.heading = 0.0;
+    o.road.halfWidth = 300.0;
+    o.z = 1000.0;
+    const PieceShape banner{95, 7, 0, 0, 104};
+    o.pieces.push_back({CampRole::WallFlag, 0x16BD71, 0.0, banner});
+    Footprint house;
+    house.center = {800, -2000};
+    house.halfX = 200;
+    house.halfY = 300;
+    house.zMin = 990;
+    house.zMax = 1500;
+    const PostPlan hung = planPost(g, {house}, {}, o);
+    CHECK(hung.pieces[0].placed);
+    // against one of its faces: just outside the house, z off the ground
+    const auto& f = hung.pieces[0];
+    const double dx = std::abs(f.pos.x - house.center.x), dy = std::abs(f.pos.y - house.center.y);
+    CHECK((std::abs(dx - (200 + 7 + 3)) < 1.0 && dy <= 300) || (std::abs(dy - (300 + 7 + 3)) < 1.0 && dx <= 200));
+    CHECK(std::abs(f.z - 1060.0) < 1.0);
+    const PostPlan alone = planPost(g, {}, {}, o);
+    CHECK(!alone.pieces[0].placed && alone.missing == 1);
+}
+
+// A post the player takes by himself stands empty: men sent from the reserve walk there and
+// hold it on arrival; with nobody sent (or sent too late) the side it was taken from takes
+// it back after postRetakeHours, the late men coming home; the state survives a save.
+TEST(post_taken_empty_is_manned_or_retaken) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.postRetakeHours = 12.0;
+    auto drained = [](LogisticsSim& sim, EventType t) {
+        int n = 0;
+        for (const auto& e : sim.drainEvents()) n += e.type == t ? 1 : 0;
+        return n;
+    };
+    auto setup = [&](LogisticsSim& sim) {
+        InfluenceZone gunners = raiderZone();
+        gunners.faction = "gunners";
+        gunners.center = {30000, 10000};  // within postRetakeReach of n1
+        sim.threat().zones() = {gunners};
+        sim.threat().rebuild();
+        sim.updateZoneActivity();
+        sim.setOwnedSettlements({"sanctuary"});
+        sim.returnTroops(20.0);
+        CHECK(sim.addEnemyPost("n1", "gunners", 1));
+        CHECK(sim.postClearedByPlayer("n1"));
+    };
+    // men sent in time
+    LogisticsSim sim(g, b, 31);
+    setup(sim);
+    const double pool = sim.manpower();
+    const double hours = sim.sendMenToPost("n1");
+    CHECK(hours > 0.0 && hours < 12.0);
+    CHECK(sim.sendMenToPost("n1") == -1.0);  // already on the way
+    CHECK_NEAR(sim.manpower(), pool - b.checkpointTiers[1].troops, 1e-9);
+    ByteWriter w;
+    sim.save(w);
+    RoadGraph g2 = makeGraph();
+    LogisticsSim back(g2, b, 32);
+    InfluenceZone gunners = raiderZone();
+    gunners.faction = "gunners";
+    back.threat().zones() = {gunners};
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.postAt("n1") && back.postAt("n1")->unclaimed && back.postAt("n1")->menComing > 0.0);
+    sim.advance(hours + 0.5);
+    CHECK(sim.postAt("n1") && !sim.postAt("n1")->unclaimed && sim.postAt("n1")->manned());
+    CHECK_NEAR(sim.postAt("n1")->troops, b.checkpointTiers[1].troops, 1e-9);
+    CHECK(drained(sim, EventType::PostManned) == 1);
+    // nobody sent: theirs again after 12 h
+    LogisticsSim left(g, b, 33);
+    setup(left);
+    left.advance(11.0);
+    CHECK(left.postAt("n1") && left.postAt("n1")->faction.empty());
+    left.advance(2.0);
+    CHECK(left.postAt("n1") && left.postAt("n1")->faction == "gunners");
+    CHECK(drained(left, EventType::PostRetaken) == 1);
+    // sent too late (more than 12 h away): they take it first, our men come home
+    b.postRetakeHours = 0.1;  // (set at the capture)
+    LogisticsSim late(g, b, 34);
+    setup(late);
+    const double before = late.manpower();
+    CHECK(late.sendMenToPost("n1") > 0.1);
+    late.advance(0.2);
+    CHECK(late.postAt("n1") && late.postAt("n1")->faction == "gunners");
+    CHECK_NEAR(late.manpower(), before, 1e-9);
+}
+
+// What a held sector's camp has: 9 men are 2 on watch (one post a 5), a bedroll each for
+// the other 7 and a tent over every two (3 at most), crates, sandbags at the posts and a
+// short line, facing the nearest enemy
 // sector (east); captives at work; capped by the men shown; kits from balance.json.
 TEST(camp_order_from_the_garrison) {
     RoadGraph g = makeGraph();
@@ -4543,12 +4670,12 @@ TEST(camp_order_from_the_garrison) {
     sim.threat().rebuild();
     sim.updateZoneActivity();
     CampOrder o = sim.campOrderFor(0, 12);
-    CHECK(o.watches == 2 && o.tents == 1 && o.beds == 3 && o.crates == 2);
+    CHECK(o.watches == 2 && o.tents == 3 && o.beds == 7 && o.crates == 3);
     CHECK(o.barriers == 2 * 2 + 3 && o.fire && o.flag && o.workers == 0);
     CHECK(o.enemyHeading && std::abs(*o.enemyHeading - 90.0) < 1e-6);
     CHECK(o.seed == sim.campOrderFor(0, 12).seed && o.seed != sim.campOrderFor(1, 12).seed);
     o = sim.campOrderFor(0, 3);  // only 3 shown
-    CHECK(o.watches == 1 && o.tents == 0 && o.beds == 2);
+    CHECK(o.watches == 1 && o.tents == 1 && o.beds == 2);
 
     Balance kb;
     ConfigReport rep;

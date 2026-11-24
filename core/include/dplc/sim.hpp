@@ -196,6 +196,10 @@ enum class EventType : std::uint8_t {
     // 2026-11-22 (save v35)
     EnemyRegroup,         // survivors of a sector they lost gather in another to plan: zone = where
                           // they gather, faction, note; flag = they took the lost sector back
+    // 2026-11-24 (save v36)
+    PostManned,           // our men reached a post we took empty: ours = men
+    PostRetaken,          // a post we took empty, nobody of ours there in time: faction took it
+                          // back; ours = our men on the way who turn back
 };
 
 // Ranks: notable soldiers rise by surviving and winning.
@@ -819,6 +823,13 @@ public:
     CampOrder campOrderFor(int zone, int maxMen) const;
     // Toward the nearest sector of a side at war with us (game degrees); none when there is none.
     std::optional<double> frontHeadingOf(Vec2 from) const;
+    // A post we took empty (postClearedByPlayer): send men from the reserve (its tier's
+    // number) from our nearest settlement; they walk there (Balance::retreatSpeed). The
+    // hours until they arrive; -1 not an empty post of ours or men already sent, -2 nobody
+    // in the reserve.
+    double sendMenToPost(const std::string& nodeId);
+    const Checkpoint* ourPostAt(const std::string& nodeId) const;
+    void stepClaims();  // men arriving at empty posts; empty posts retaken
     // Toward our nearest held sector or settlement (an enemy post faces us); none when none.
     std::optional<double> ourHeadingOf(Vec2 from) const;
     // Other people's ground near p (within r): round each friendly place still lived in and
@@ -1118,7 +1129,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 35;  // 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 36;  // 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1418,6 +1429,8 @@ private:
     bool loadV34(ByteReader& r);
     void saveV35(ByteWriter& w) const;
     bool loadV35(ByteReader& r);
+    void saveV36(ByteWriter& w) const;
+    bool loadV36(ByteReader& r);
     void stepRegroups();
     // war7.cpp: survivors of our beaten attack walk home (from `at`); theirs too (owner).
     void retreatOurs(Vec2 at, double men, double synths);

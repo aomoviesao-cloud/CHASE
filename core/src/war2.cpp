@@ -1767,6 +1767,7 @@ void LogisticsSim::stepV18(double dt) {
     stepDuties();    // war6.cpp
     stepRetreats();  // war7.cpp
     stepRegroups();  // war7.cpp
+    stepClaims();    // war8.cpp: posts taken empty
     stepFronts(dt);
     stepProvinces(dt);
     if (nextDailyReport_ <= 0.0) {

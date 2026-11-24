@@ -22,6 +22,142 @@ std::optional<double> LogisticsSim::frontHeadingOf(Vec2 from) const {
     return heading;
 }
 
+// ---------------------------------------------------------------- posts taken empty
+
+const Checkpoint* LogisticsSim::ourPostAt(const std::string& nodeId) const {
+    const NodeIndex n = graph_.find(nodeId);
+    for (const auto& c : threat_.checkpoints())
+        if (c.node == n) return &c;
+    return nullptr;
+}
+
+double LogisticsSim::sendMenToPost(const std::string& nodeId) {
+    const NodeIndex n = graph_.find(nodeId);
+    auto& cps = threat_.checkpoints();
+    auto it = std::find_if(cps.begin(), cps.end(), [&](const Checkpoint& c) { return c.node == n; });
+    if (n == kInvalidNode || it == cps.end() || !it->unclaimed || it->menAt > 0.0) return -1.0;
+    const auto& tiers = balance_.checkpointTiers;
+    const double want = tiers.empty() ? 2.0 : tiers[balance_.tierOfStrength(it->strength)].troops;
+    const double men = takeTroops(want);
+    if (men < 1.0) {
+        returnTroops(men);
+        return -2.0;
+    }
+    // from our nearest settlement (the Castle's men when we hold no settlement)
+    const Vec2 at = graph_.node(n).pos;
+    double dist = 30000.0;
+    bool any = false;
+    for (NodeIndex s : ownedSettlements()) {
+        const double d = distance(graph_.node(s).pos, at);
+        if (!any || d < dist) dist = d;
+        any = true;
+    }
+    const double hours = std::max(0.25, dist / std::max(1.0, balance_.retreatSpeed));
+    it->menAt = now_ + hours;
+    it->menComing = men;
+    return hours;
+}
+
+void LogisticsSim::stepClaims() {
+    auto& cps = threat_.checkpoints();
+    for (std::size_t i = 0; i < cps.size();) {
+        Checkpoint& c = cps[i];
+        if (!c.unclaimed) {
+            ++i;
+            continue;
+        }
+        const bool arrived = c.menAt > 0.0 && now_ >= c.menAt;
+        const bool late = now_ >= c.retakeAt && (c.menAt <= 0.0 || c.menAt > c.retakeAt);
+        if (arrived && !late) {
+            c.unclaimed = false;
+            c.troops = c.menComing;
+            c.menComing = 0.0;
+            c.menAt = 0.0;
+            rebuildThreat();
+            emitPost(EventType::PostManned, c.node, {}, false, c.troops);
+            ++i;
+            continue;
+        }
+        if (!late) {
+            ++i;
+            continue;
+        }
+        // nobody of ours there in time: the side it was taken from, else the nearest other
+        // side at war with us, takes it back
+        const Vec2 at = graph_.node(c.node).pos;
+        const auto& zones = threat_.zones();
+        int who = -1;
+        double best = balance_.postRetakeReach;
+        for (int pass = 0; pass < 2 && who < 0; ++pass) {
+            for (std::size_t z = 0; z < zones.size(); ++z) {
+                const auto& zone = zones[z];
+                if (zone.playerHeld || zone.vacant || zone.skipped || zone.activity <= 0.0 || friendHoldsZone(zone)) continue;
+                if (pass == 0 && !sameId(zone.faction, c.lostTo)) continue;
+                const double d = distance(zone.center, at);
+                if (d <= best) {
+                    best = d;
+                    who = static_cast<int>(z);
+                }
+            }
+            best = balance_.postRetakeReach;
+        }
+        if (who < 0) {  // nobody near to take it: it waits another day
+            c.retakeAt = now_ + 24.0;
+            ++i;
+            continue;
+        }
+        const double turnBack = c.menComing;
+        returnTroops(turnBack);
+        Checkpoint theirs = c;
+        theirs.faction = zones[static_cast<std::size_t>(who)].faction;
+        theirs.zone = who;
+        theirs.unclaimed = false;
+        theirs.lostTo.clear();
+        theirs.menAt = 0.0;
+        theirs.menComing = 0.0;
+        theirs.troops = 0.0;
+        const NodeIndex node = c.node;
+        cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(i));
+        threat_.enemyPosts().push_back(theirs);
+        rebuildThreat();
+        emitPost(EventType::PostRetaken, node, theirs.faction, false, turnBack);
+    }
+}
+
+void LogisticsSim::saveV36(ByteWriter& w) const {
+    std::uint32_t n = 0;
+    for (const auto& c : threat_.checkpoints()) n += c.unclaimed ? 1 : 0;
+    w.u32(n);
+    for (const auto& c : threat_.checkpoints()) {
+        if (!c.unclaimed) continue;
+        w.str(graph_.node(c.node).id);
+        w.str(c.lostTo);
+        w.f64(c.retakeAt);
+        w.f64(c.menAt);
+        w.f64(c.menComing);
+    }
+}
+
+bool LogisticsSim::loadV36(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id, lostTo;
+        double retakeAt = 0.0, menAt = 0.0, menComing = 0.0;
+        if (!r.str(id, 128) || !r.str(lostTo, 64) || !r.f64(retakeAt) || !r.f64(menAt) || !r.f64(menComing)) return false;
+        const NodeIndex node = graph_.find(id);
+        for (auto& c : threat_.checkpoints())
+            if (c.node == node && node != kInvalidNode) {
+                c.unclaimed = true;
+                c.lostTo = lostTo;
+                c.retakeAt = retakeAt;
+                c.menAt = menAt;
+                c.menComing = menComing;
+            }
+    }
+    return true;
+}
+
 std::optional<double> LogisticsSim::ourHeadingOf(Vec2 from) const {
     std::optional<Vec2> best;
     auto consider = [&](Vec2 p) {
@@ -66,9 +202,11 @@ CampOrder LogisticsSim::campOrderFor(int zone, int maxMen) const {
     o.enemyHeading = frontHeadingOf(z.center);
     const int men = std::clamp(static_cast<int>(std::ceil(z.garrison)), 0, std::max(0, maxMen));
     o.watches = men <= 0 ? 0 : std::clamp(static_cast<int>(std::ceil(men / std::max(1.0, b.campMenPerWatch))), 1, b.campMaxWatches);
+    // a bedroll for each man off watch, a tent over every campMenPerTent of them (beds go
+    // under the tents first: no tent stands empty)
     const int sleepers = std::max(0, men - o.watches);
-    o.tents = std::clamp(static_cast<int>(sleepers / std::max(1.0, b.campMenPerTent)), 0, b.campMaxTents);
-    o.beds = std::clamp(sleepers - static_cast<int>(o.tents * b.campMenPerTent), 0, b.campMaxBeds);
+    o.beds = std::clamp(sleepers, 0, b.campMaxBeds);
+    o.tents = o.beds >= 2 ? std::clamp(static_cast<int>(o.beds / std::max(1.0, b.campMenPerTent)), 0, b.campMaxTents) : 0;
     o.crates = std::clamp(1 + o.tents, 0, b.campMaxCrates);
     o.barriers = o.watches * 2 + (o.enemyHeading ? 3 : 0);
     o.workers = std::clamp(static_cast<int>(captivesIn(zone)), 0, 4);
