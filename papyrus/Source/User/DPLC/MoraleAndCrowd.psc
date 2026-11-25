@@ -621,6 +621,7 @@ EndFunction
 Actor[] Function SpawnGroup(DPLC:Controller ctl, ObjectReference akCenter, string asFaction, int aiCount, float afSide, float afMin, float afMax, Actor akTarget, int aiFirstIndex = 0) global
     Actor[] squad = new Actor[0]
     ActorBase base = EnemyBase(ctl, asFaction)
+    float[] spots = DPLC:Plugin.SpawnSpots(akCenter, aiCount, afSide, afMin, afMax)
     int k = 0
     while k < aiCount
         ActorBase who = base
@@ -629,13 +630,22 @@ Actor[] Function SpawnGroup(DPLC:Controller ctl, ObjectReference akCenter, strin
         endif
         Actor a = akCenter.PlaceActorAtMe(who)
         if a
-            float angle = Utility.RandomFloat(0.0, 360.0)
-            if afSide < 360.0
-                angle = afSide + Utility.RandomFloat(-40.0, 40.0)
+            float dx = 0.0
+            float dy = 0.0
+            if k * 2 + 1 < spots.Length
+                dx = spots[k * 2]
+                dy = spots[k * 2 + 1]
+            else
+                float angle = Utility.RandomFloat(0.0, 360.0)
+                if afSide < 360.0
+                    angle = afSide + Utility.RandomFloat(-40.0, 40.0)
+                endif
+                float dist = Utility.RandomFloat(afMin, afMax)
+                ; Heading: 0 north (+y), clockwise; MoveTo offsets are x, y.
+                dx = dist * Math.Sin(angle)
+                dy = dist * Math.Cos(angle)
             endif
-            float dist = Utility.RandomFloat(afMin, afMax)
-            ; Heading: 0 north (+y), clockwise; MoveTo offsets are x, y.
-            a.MoveTo(akCenter, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+            a.MoveTo(akCenter, dx, dy, 0.0)
             DPLC:Ground.Settle(a)
             if akTarget
                 a.StartCombat(akTarget)

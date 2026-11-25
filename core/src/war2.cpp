@@ -182,13 +182,13 @@ void LogisticsSim::battleStartedV18(Battle& b) {
         b.enemyPlan = plan & static_cast<std::uint8_t>(~kKnownBit);
         b.enemyKnown = (plan & kKnownBit) != 0;
     }
-    if (ourAttackKind(b.kind) && factionHasSpies(b.faction, balance_)) {
+    if (ourAttackKind(b.kind) && factionHasSpies(b.faction, balance_) && !factionDestroyed(b.faction)) {
         // Their spies among our settlers: sometimes they knew we were coming.
         if (rng_.chance(enemySpies_ * 0.5)) {
             b.planFactor *= 0.85;
             b.note = "They knew we were coming.";
         }
-    } else if (ourAttackKind(b.kind) && balance_.doctrine(b.faction).aerialRecon) {
+    } else if (ourAttackKind(b.kind) && balance_.doctrine(b.faction).aerialRecon && !factionDestroyed(b.faction)) {
         // No spies among us: their vertibirds and recon squads may see us on the way.
         if (rng_.chance(balance_.aerialReconChance)) {
             b.planFactor *= 0.85;

@@ -117,13 +117,14 @@ EndFunction
 ; The settlements near each site pay together. Seen 2026-11-21: a try over 9 sites took
 ; up to 8 s, each site reading the same workbenches' stores again: each workbench's count
 ; of a component is read once per try (benches, parts, counts kept side by side).
-bool Function PayableCached(DPLC:Controller ctl, string asSite, string[] akBenches, int[] akParts, int[] akCounts) global
+; Returns the paying settlement (first supplier) when payable, else "".
+string Function PayableCached(DPLC:Controller ctl, string asSite, string[] akBenches, int[] akParts, int[] akCounts) global
     int tier = DPLC:Plugin.SiteTier(asSite)
     int[] parts = DPLC:Plugin.TierComponents(tier)
     int[] need = DPLC:Plugin.TierCounts(tier)
     string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
-    if suppliers.Length == 0
-        return false
+    if suppliers.Length == 0 || !DPLC:WorldData.NodeRef(ctl, suppliers[0])
+        return ""
     endif
     int k = 0
     while k < parts.Length
@@ -157,11 +158,11 @@ bool Function PayableCached(DPLC:Controller ctl, string asSite, string[] akBench
             s += 1
         endwhile
         if total < need[k]
-            return false
+            return ""
         endif
         k += 1
     endwhile
-    return true
+    return suppliers[0]
 EndFunction
 
 Function CheckAutoCheckpoint(DPLC:Controller ctl) global
@@ -171,10 +172,7 @@ Function CheckAutoCheckpoint(DPLC:Controller ctl) global
     int[] counts = new int[0]
     int i = 0
     while i < sites.Length
-        string payer = ""
-        if PayableCached(ctl, sites[i], benches, parts, counts)
-            payer = CheckpointPayer(ctl, sites[i])  ; the first supplier, checked once more as it pays
-        endif
+        string payer = PayableCached(ctl, sites[i], benches, parts, counts)
         if payer != ""
             int id = SendBuildConvoy(ctl, sites[i], payer, true)
             if id > 0
@@ -260,45 +258,43 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     ; 2026-11-24: with the whole map's ground (world.bin) each piece comes with its own
     ; height and lean on the real ground; without it, settled one by one as before
     bool grounded = plan[7] > 0.5
-    int first = 8 + pieces * 8  ; where the spots start
+    int first = 8  ; where the guard/Brahmin spots start (pieces are read via CheckpointSetPiece)
     ctl.PSetRefs = new ObjectReference[0]
     ctl.PSetSoldiers = new Actor[0]
     ObjectReference[] watchPosts = new ObjectReference[0]  ; the guard post and tower: someone stands watch there
+    int skipped = 0
     int i = 0
     while i < pieces
-        int p = 8 + i * 8
+        float[] pc = DPLC:Plugin.CheckpointSetPiece(i)
         int formId = 0
         if i < formIds.Length
             formId = formIds[i]
         endif
         Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
-        if base && plan[p] > 0.5
+        if base && pc.Length >= 8 && pc[0] > 0.5
             ObjectReference piece = None
             if grounded
                 piece = ctl.PSetAnchor.PlaceAtMe(base, 1, false, true, true)  ; out of sight until set
                 if piece
-                    piece.SetPosition(plan[p + 1], plan[p + 2], plan[p + 5])
-                    piece.SetAngle(plan[p + 6], plan[p + 7], plan[p + 3])
-                    piece.Enable()
+                    DPLC:Plugin.PlaceRefTransform(piece, pc[1], pc[2], pc[5], pc[6], pc[7], pc[3])
+                    piece.EnableNoWait()
                 endif
             else
-                MoveCursor(ctl, plan[p + 1], plan[p + 2], z, false)
-                ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + plan[p + 5])
+                MoveCursor(ctl, pc[1], pc[2], z, false)
+                ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + pc[5])
                 piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
                 if piece
-                    piece.SetAngle(0.0, 0.0, plan[p + 3])
+                    piece.SetAngle(0.0, 0.0, pc[3])
                 endif
             endif
             if piece
                 ctl.PSetRefs.Add(piece)
-                if formId == 0x001A90C4 || formId == 0x000192E0  ; WorkshopGuardPostFurniture, WorkshopGuardTowerFurniture
+                if formId == 0x001A90C4 || formId == 0x000192E0 || formId == 0x0005DD9B  ; WorkshopGuardPostFurniture, WorkshopGuardTowerFurniture, NPCStandingInvGuardPost
                     watchPosts.Add(piece)
                 endif
-                ; the planned spot (asking the piece costs three waits for a frame each)
-                DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " at " + (plan[p + 1] as int) + ", " + (plan[p + 2] as int))
             endif
         elseif base
-            DPLC:Plugin.NoteDiagnostic("  piece " + i + " " + formId + " left out (no clear ground)")
+            skipped += 1
         endif
         i += 1
     endwhile
@@ -352,7 +348,7 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     if others.Length > 0
         DPLC:SettlementWar.KillAll(ctl, others)
     endif
-    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + " (" + owner + "): stage " + stage + ", tier " + tier + ", " + ctl.PSetRefs.Length + " refs, heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
+    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + " (" + owner + "): stage " + stage + ", tier " + tier + ", " + ctl.PSetRefs.Length + " refs (" + skipped + " left out), heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
 EndFunction
 
 Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global
@@ -370,7 +366,7 @@ Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global
                 if body
                     DPLC:MoraleAndCrowd.Sandbox(ctl, body, false)  ; out of the collection, or it stays in the save
                 endif
-                ctl.PSetRefs[i].Disable()
+                ctl.PSetRefs[i].DisableNoWait()
                 ctl.PSetRefs[i].Delete()
             endif
             i += 1

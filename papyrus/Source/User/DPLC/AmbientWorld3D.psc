@@ -94,21 +94,69 @@ Function HideMarchers(DPLC:Controller ctl) global
     ctl.PVisibleMarch = 0
 EndFunction
 
+; Toggles precombine-safe vanilla enemy camp clutter (gore bags, cages, trophies) around
+; a site or inside the current interior cell. Uses DisableNoWait / EnableNoWait only.
+Function CleanOrRestoreClutter(DPLC:Controller ctl, float afX, float afY, float afRadius, bool abClean, bool abInterior) global
+    int[] ids = DPLC:Plugin.SiteClutterRefs(afX, afY, afRadius, abClean, abInterior)
+    if !ids || ids.Length == 0
+        return
+    endif
+    int changed = 0
+    int k = 0
+    while k < ids.Length
+        ObjectReference r = Game.GetFormFromFile(ids[k], "Fallout4.esm") as ObjectReference
+        if r
+            if abClean
+                r.DisableNoWait()
+            else
+                r.EnableNoWait()
+            endif
+            changed += 1
+        endif
+        k += 1
+    endwhile
+    if changed > 0
+        if abClean
+            DPLC:Plugin.NoteDiagnostic("Site clutter: disabled " + changed + " refs (interior " + abInterior + ")")
+        else
+            DPLC:Plugin.NoteDiagnostic("Site clutter: restored " + changed + " refs (interior " + abInterior + ")")
+        endif
+    endif
+EndFunction
+
 Function CheckHeldSectors(DPLC:Controller ctl) global
     Actor player = DPLC:WorldData.Me(ctl)
     bool outdoors = ctl.PTickOutdoors
     if ctl.PHeldShown >= 0
         if !outdoors || DPLC:Plugin.ZoneGarrison(ctl.PHeldShown) < 1.0 || !ctl.PHeldAnchor || DPLC:WorldData.PlayerDist(ctl, ctl.PHeldX, ctl.PHeldY) > ctl.HELD_HIDE
             HideHeld(ctl)
+        else
+            return
+        endif
+    endif
+    if !outdoors
+        int st = DPLC:Plugin.InteriorSectorState()
+        if st == 1
+            CleanOrRestoreClutter(ctl, 0.0, 0.0, 0.0, true, true)
+        elseif st == -1
+            CleanOrRestoreClutter(ctl, 0.0, 0.0, 0.0, false, true)
         endif
         return
     endif
-    if !outdoors || ctl.PBattle3DId != 0
+    if ctl.PBattle3DId != 0
         return
     endif
     int zone = DPLC:Plugin.HeldZoneNear(ctl.PTickX, ctl.PTickY, ctl.HELD_SHOW)
     if zone >= 0
         ShowHeld(ctl, zone)
+        return
+    endif
+    int enemyZone = DPLC:Plugin.NearestZone(ctl.PTickX, ctl.PTickY, true)
+    if enemyZone >= 0 && !DPLC:Plugin.ZoneVacant(enemyZone)
+        float[] ez = DPLC:Plugin.ZonePosition(enemyZone)
+        if ez.Length >= 2 && DPLC:WorldData.PlayerDist(ctl, ez[0], ez[1]) <= 3200.0
+            CleanOrRestoreClutter(ctl, ez[0], ez[1], 3200.0, false, false)
+        endif
     endif
 EndFunction
 
@@ -121,6 +169,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     if at.Length < 3 || !anchor
         return
     endif
+    CleanOrRestoreClutter(ctl, at[0], at[1], 3200.0, true, false)
     int perPost = ctl.HELD_PER_POST
     int maxPosts = ctl.HELD_POSTS
     int maxMen = ctl.HELD_MAX
@@ -365,9 +414,8 @@ Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, Obj
             ; placed out of sight, then set where planned and shown
             ObjectReference piece = akAnchor.PlaceAtMe(base, 1, false, true, true)
             if piece
-                piece.SetPosition(p[1], p[2], p[3])
-                piece.SetAngle(p[5], p[6], p[4])
-                piece.Enable()
+                DPLC:Plugin.PlaceRefTransform(piece, p[1], p[2], p[3], p[5], p[6], p[4])
+                piece.EnableNoWait()
                 akCamp.Add(piece)
                 int role = p[0] as int
                 if role == 5
@@ -415,7 +463,7 @@ Function HideHeld(DPLC:Controller ctl) global
     while ctl.PHeldMen && k < ctl.PHeldMen.Length
         if ctl.PHeldMen[k]
             DPLC:MoraleAndCrowd.Sandbox(ctl, ctl.PHeldMen[k], false)  ; out of the collection, or it stays in the save
-            ctl.PHeldMen[k].Disable()
+            ctl.PHeldMen[k].DisableNoWait()
             ctl.PHeldMen[k].Delete()
         endif
         k += 1
@@ -423,7 +471,7 @@ Function HideHeld(DPLC:Controller ctl) global
     k = 0
     while ctl.PHeldCamp && k < ctl.PHeldCamp.Length
         if ctl.PHeldCamp[k]
-            ctl.PHeldCamp[k].Disable()
+            ctl.PHeldCamp[k].DisableNoWait()
             ctl.PHeldCamp[k].Delete()
         endif
         k += 1
@@ -563,7 +611,7 @@ Function HideCamp(DPLC:Controller ctl) global
     int k = 0
     while ctl.PCampPieces && k < ctl.PCampPieces.Length
         if ctl.PCampPieces[k]
-            ctl.PCampPieces[k].Disable()
+            ctl.PCampPieces[k].DisableNoWait()
             ctl.PCampPieces[k].Delete()
         endif
         k += 1
@@ -807,7 +855,7 @@ Actor Function StashedBody(DPLC:Controller ctl, string asName) global
         return None
     endif
     Actor body = ctl.PAgentBodies[at]
-    if !body || body.IsDead()
+    if !body || body.IsDeleted() || body.IsDead()
         return None
     endif
     return body
@@ -830,18 +878,41 @@ Function StashBody(DPLC:Controller ctl, Actor akBody, string asName) global
     endif
 EndFunction
 
-; Gone for good (dead, or his work there over): deleted, out of the list.
-Function DropBody(DPLC:Controller ctl, Actor akBody) global
-    if ctl.PAgentBodies
-        int at = ctl.PAgentBodies.Find(akBody)
-        if at >= 0
-            ctl.PAgentBodies.Remove(at)
-            if ctl.PAgentBodyNames && at < ctl.PAgentBodyNames.Length
-                ctl.PAgentBodyNames.Remove(at)
-            endif
+; Detach from the stash without deleting (used when the agent joins a 3D battle on our side).
+Function DetachBody(DPLC:Controller ctl, Actor akBody) global
+    if !akBody || !ctl.PAgentBodies
+        return
+    endif
+    int at = ctl.PAgentBodies.Find(akBody)
+    if at >= 0
+        ctl.PAgentBodies.Remove(at)
+        if ctl.PAgentBodyNames && at < ctl.PAgentBodyNames.Length
+            ctl.PAgentBodyNames.Remove(at)
         endif
     endif
-    if akBody
+EndFunction
+
+Function ApplyAgentName(Actor akAgent, string asAgentName) global
+    if !akAgent || asAgentName == ""
+        return
+    endif
+    ActorBase own = akAgent.GetLeveledActorBase()
+    int ownId = 0
+    if own
+        ownId = own.GetFormID()
+    endif
+    if own && ownId >= -16777216 && ownId < 0
+        string full = DPLC:Plugin.FormatAgentName(asAgentName, akAgent.GetDisplayName())
+        if full != ""
+            own.SetName(full)
+        endif
+    endif
+EndFunction
+
+; Gone for good (dead, or his work there over): deleted, out of the list.
+Function DropBody(DPLC:Controller ctl, Actor akBody) global
+    DetachBody(ctl, akBody)
+    if akBody && !akBody.IsDeleted()
         DPLC:Battle3D.KeepOrDelete(ctl, akBody, true)
     endif
 EndFunction
@@ -859,14 +930,14 @@ Function PruneBodies(DPLC:Controller ctl, string[] asZones) global
     endwhile
     int k = ctl.PAgentBodyNames.Length - 1
     while k >= 0
-        if out.Find(ctl.PAgentBodyNames[k]) < 0 || !ctl.PAgentBodies || k >= ctl.PAgentBodies.Length || !ctl.PAgentBodies[k] || ctl.PAgentBodies[k].IsDead()
+        if out.Find(ctl.PAgentBodyNames[k]) < 0 || !ctl.PAgentBodies || k >= ctl.PAgentBodies.Length || !ctl.PAgentBodies[k] || ctl.PAgentBodies[k].IsDeleted() || ctl.PAgentBodies[k].IsDead()
             Actor body = None
             if ctl.PAgentBodies && k < ctl.PAgentBodies.Length
                 body = ctl.PAgentBodies[k]
                 ctl.PAgentBodies.Remove(k)
             endif
             ctl.PAgentBodyNames.Remove(k)
-            if body
+            if body && !body.IsDeleted()
                 DPLC:Battle3D.KeepOrDelete(ctl, body, true)
             endif
         endif
@@ -878,6 +949,13 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
     Actor player = DPLC:WorldData.Me(ctl)
     if ctl.PAgentActor
         Actor agent = ctl.PAgentActor
+        if agent.IsDeleted()
+            DropBody(ctl, agent)
+            ctl.PAgentActor = None
+            ctl.PAgentZone = ""
+            ctl.PAgentTold = false
+            return
+        endif
         float dist = player.GetDistance(agent)
         if agent.IsDead()
             ; killed while in disguise (not for show): the named soldier is dead
@@ -911,13 +989,14 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
     PruneBodies(ctl, zones)
     int i = 0
     while i < zones.Length
+        bool revealedHere = ctl.PBattle3DId > 0 && ctl.PAgentRevealed != None && DPLC:Plugin.BattleZoneId(ctl.PBattle3DId) == zones[i]
         int zone = DPLC:Plugin.FindZone(zones[i])
         float[] at = DPLC:HolotapeUI.ZoneTargetPoint(ctl, zone)
         float near = 0.0
         if at.Length >= 3
             near = DPLC:WorldData.PlayerDist(ctl, at[0], at[1])
         endif
-        if at.Length >= 3 && near <= ctl.AGENT_SHOW && (StashedBody(ctl, DPLC:Agents.AgentNameIn(ctl, zones[i])) || Utility.GetCurrentRealTime() >= ctl.PAgentSpawnAfter)
+        if !revealedHere && at.Length >= 3 && near <= ctl.AGENT_SHOW && (StashedBody(ctl, DPLC:Agents.AgentNameIn(ctl, zones[i])) || Utility.GetCurrentRealTime() >= ctl.PAgentSpawnAfter)
             ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
             if ctl.PDistantCursor
                 ; Outside their place, on the player's side of it, clear of the ground their
@@ -943,11 +1022,21 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                 ; Agents only go among people (no super mutants or synths).
                 string agentFor = DPLC:Agents.AgentNameIn(ctl, zones[i])
                 Actor kept = StashedBody(ctl, agentFor)
+                if kept && kept == ctl.PAgentRevealed
+                    return
+                endif
+                if kept && DPLC:Plugin.IsLegendaryName(kept.GetDisplayName())
+                    DropBody(ctl, kept)
+                    kept = None
+                endif
                 if kept
                     kept.MoveTo(ctl.PDistantCursor)
                     kept.Enable()
+                    ApplyAgentName(kept, agentFor)
                     kept.StopCombat()
-                    kept.StartSneaking()
+                    if !kept.IsSneaking()
+                        kept.StartSneaking()
+                    endif
                     ctl.PAgentActor = kept
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
@@ -965,7 +1054,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     int c = 0
                     while c < some.Length
                         ActorBase lb = some[c].GetLeveledActorBase()
-                        if !picked && lb && lb.GetSex() == wantSex
+                        if !picked && lb && lb.GetSex() == wantSex && !DPLC:Plugin.IsLegendaryName(some[c].GetDisplayName())
                             picked = some[c]
                         else
                             some[c].Delete()
@@ -989,17 +1078,10 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     ; His name shows who he is and what he passes for: "Agent Walter
                     ; Nash (Gunner Private)". A levelled actor's base is his own
                     ; (a temporary form, FF......), so renaming it names him alone.
-                    string disguise = newAgent.GetDisplayName()
-                    string agentName = agentFor
-                    ActorBase own = newAgent.GetLeveledActorBase()
-                    int ownId = 0
-                    if own
-                        ownId = own.GetFormID()
+                    ApplyAgentName(newAgent, agentFor)
+                    if !newAgent.IsSneaking()
+                        newAgent.StartSneaking()
                     endif
-                    if own && agentName != "" && ownId >= -16777216 && ownId < 0
-                        own.SetName("Agent " + agentName + " (" + disguise + ")")
-                    endif
-                    newAgent.StartSneaking()
                     ; No sign on him (it would give him away to them): he stays in their
                     ; faction, and is our ally too, so neither side shoots him; the
                     ; player's crosshair shows him friendly.

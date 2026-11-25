@@ -43,17 +43,56 @@ void OnLoad(const F4SE::SerializationInterface* a_intfc) {
 }
 
 void OnRevert(const F4SE::SerializationInterface*) {
+    dplc::plugin::PerfReset();
     auto& rt = dplc::plugin::Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     rt.Revert();
 }
 
+class MenuPauseSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
+public:
+    RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent&,
+                                          RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
+        const auto* ui = RE::UI::GetSingleton();
+        dplc::plugin::PerfSetMenuPaused(ui && ui->menuMode > 0);
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+void RegisterMenuPauseSink() {
+    static bool s_registered = false;
+    static MenuPauseSink s_sink;
+    if (s_registered) return;
+    if (auto* ui = RE::UI::GetSingleton()) {
+        ui->RegisterSink<RE::MenuOpenCloseEvent>(&s_sink);
+        dplc::plugin::PerfSetMenuPaused(ui->menuMode > 0);
+        s_registered = true;
+    }
+}
+
 void OnMessage(F4SE::MessagingInterface::Message* a_msg) {
-    if (a_msg && a_msg->type == F4SE::MessagingInterface::kGameDataReady) {
-        auto& rt = dplc::plugin::Runtime::Get();
-        std::scoped_lock lock(rt.Mutex());
-        rt.LoadData();
-        dplc::plugin::InstallCrashNote();  // late, after the game set its own filter
+    if (!a_msg) return;
+    switch (a_msg->type) {
+        case F4SE::MessagingInterface::kGameDataReady: {
+            auto& rt = dplc::plugin::Runtime::Get();
+            std::scoped_lock lock(rt.Mutex());
+            rt.LoadData();
+            dplc::plugin::InstallCrashNote();  // late, after the game set its own filter
+            RegisterMenuPauseSink();
+            break;
+        }
+        case F4SE::MessagingInterface::kPreSaveGame:
+            dplc::plugin::PerfPause();
+            break;
+        case F4SE::MessagingInterface::kPostSaveGame:
+            dplc::plugin::PerfResume();
+            break;
+        case F4SE::MessagingInterface::kPreLoadGame:
+        case F4SE::MessagingInterface::kPostLoadGame:
+            dplc::plugin::PerfReset();
+            break;
+        default:
+            break;
     }
 }
 

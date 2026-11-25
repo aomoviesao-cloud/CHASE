@@ -1,6 +1,7 @@
 #include "runtime.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include <ctime>
 #include <exception>
 #include <filesystem>
@@ -36,6 +37,31 @@ void LogReport(const char* file, const ConfigReport& rep) {
     for (const auto& e : rep.errors) Log(std::string("[config error] ") + e);
     for (const auto& w : rep.warnings) Log(std::string("[config warning] ") + w);
     if (rep.ok() && rep.warnings.empty()) Log(std::string(file) + " loaded cleanly");
+}
+
+void ParseClutterRefs(const std::string& text, std::unordered_set<std::uint32_t>& out) {
+    const auto key = text.find("\"refs\"");
+    if (key == std::string::npos) return;
+    const auto open = text.find('[', key + 6);
+    if (open == std::string::npos) return;
+    const auto close = text.find(']', open + 1);
+    if (close == std::string::npos) return;
+    std::size_t i = open + 1;
+    while (i < close) {
+        const auto q1 = text.find('"', i);
+        if (q1 == std::string::npos || q1 >= close) break;
+        const auto q2 = text.find('"', q1 + 1);
+        if (q2 == std::string::npos || q2 >= close) break;
+        std::string tok = text.substr(q1 + 1, q2 - q1 - 1);
+        const char* s = tok.c_str();
+        if (tok.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+        char* end = nullptr;
+        const unsigned long val = std::strtoul(s, &end, 16);
+        if (end && end != s && *end == '\0' && val != 0) {
+            out.insert(static_cast<std::uint32_t>(val));
+        }
+        i = q2 + 1;
+    }
 }
 
 }  // namespace
@@ -170,6 +196,14 @@ bool Runtime::LoadData() {
         }
         std::unordered_set<std::uint32_t> roadPieces(roadPiecesList.begin(), roadPiecesList.end());
 
+        std::unordered_set<std::uint32_t> safeClutter;
+        if (ReadFile(DataDir() / "clutter.json", text)) {
+            ParseClutterRefs(text, safeClutter);
+            Log("Clutter: " + std::to_string(safeClutter.size()) + " precombine-safe refs loaded");
+        } else {
+            Log("clutter.json missing: enemy camp clutter stays untouched");
+        }
+
         std::unordered_map<std::string, SiteRefs> siteRefs;
         if (ReadFile(DataDir() / "site_refs.json", text)) {
             ConfigReport refsRep;
@@ -217,6 +251,7 @@ bool Runtime::LoadData() {
         auto oldBalance = std::move(balance_);
         auto oldZones = std::move(zones_);
         auto oldRoadPieces = std::move(roadPieces_);
+        auto oldSafeClutter = std::move(safeClutter_);
         auto oldSiteRefs = std::move(siteRefs_);
         auto oldSim = std::move(sim_);
         auto oldPending = std::move(pending_);
@@ -226,6 +261,7 @@ bool Runtime::LoadData() {
             balance_ = std::move(balance);
             zones_ = std::move(zones);
             roadPieces_ = std::move(roadPieces);
+            safeClutter_ = std::move(safeClutter);
             siteRefs_ = std::move(siteRefs);
             const auto seed = static_cast<std::uint64_t>(
                 std::chrono::steady_clock::now().time_since_epoch().count());
@@ -250,6 +286,7 @@ bool Runtime::LoadData() {
             balance_ = std::move(oldBalance);
             zones_ = std::move(oldZones);
             roadPieces_ = std::move(oldRoadPieces);
+            safeClutter_ = std::move(oldSafeClutter);
             siteRefs_ = std::move(oldSiteRefs);
             sim_ = std::move(oldSim);
             pending_ = std::move(oldPending);

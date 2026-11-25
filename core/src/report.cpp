@@ -103,9 +103,12 @@ std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::s
         std::string line = "[" + std::to_string(r.level) + "] " + graph.node(edge.a).name + " - " +
                            graph.node(edge.b).name;
         out += fit(line, kTerminalWidth) + "\n";
-        const int zone = sim.threat().edgeSample(r.edge).zoneIndex;
-        if (zone >= 0 && static_cast<std::size_t>(zone) < sim.threat().zones().size())
-            out += fit("    " + niceFaction(sim.threat().zones()[zone].faction), kTerminalWidth) + "\n";
+        const ThreatSample& sample = sim.threat().edgeSample(r.edge);
+        std::string faction = sample.faction;
+        if (faction.empty() && sample.zoneIndex >= 0 &&
+            static_cast<std::size_t>(sample.zoneIndex) < sim.threat().zones().size())
+            faction = sim.threat().zones()[sample.zoneIndex].faction;
+        if (!faction.empty()) out += fit("    " + niceFaction(faction), kTerminalWidth) + "\n";
     }
     out += "\nWorst road:\n" + std::string(chaseQuip(rows.front().level)) + "\n";
     return out;

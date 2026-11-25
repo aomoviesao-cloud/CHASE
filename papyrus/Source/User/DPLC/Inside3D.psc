@@ -63,17 +63,28 @@ bool Function StartSession(DPLC:Controller ctl, int[] aiHere) global
     if ctl.PInsideLastBattle == battle
         extrasLeft = ctl.PInsideExtrasLeft
     endif
-    float[] entry = DPLC:Plugin.EnterInside(battle, aiHere[1], extrasLeft)
+    Location loc = Game.GetFormFromFile(aiHere[2], "Fallout4.esm") as Location
+    string side = DPLC:Plugin.BattleFactionOf(battle)
+    Faction fac = Game.GetFormFromFile(DPLC:SettlementWar.FactionFormOf(ctl, side), "Fallout4.esm") as Faction
+    int gameHeads = aiHere[1]
+    if loc && fac
+        int liveHere = DPLC:Plugin.SweepTargets(loc, fac).Length
+        if liveHere == 0
+            gameHeads = 0
+        elseif gameHeads <= 0
+            gameHeads = liveHere
+        endif
+    endif
+    float[] entry = DPLC:Plugin.EnterInside(battle, gameHeads, extrasLeft)
     if entry.Length < 4 || entry[0] < 0.5
         return false
     endif
     ctl.PInsideBattle = battle
     ctl.PInsideLastBattle = battle
     ctl.PInsideExtrasLeft = 0
-    ctl.PInsideLoc = Game.GetFormFromFile(aiHere[2], "Fallout4.esm") as Location
-    string side = DPLC:Plugin.BattleFactionOf(battle)
+    ctl.PInsideLoc = loc
     ctl.PInsideSide = side
-    ctl.PInsideFaction = Game.GetFormFromFile(DPLC:SettlementWar.FactionFormOf(ctl, side), "Fallout4.esm") as Faction
+    ctl.PInsideFaction = fac
     ctl.PInsideSweep = entry[1]
     ctl.PInsideExtrasPending = entry[2] as int
     ctl.PInsideCells = new Cell[0]
@@ -138,16 +149,29 @@ Function NewRoom(DPLC:Controller ctl, Cell akRoom, Actor akPlayer) global
         ctl.PInsideTargets.Add(fresh[k])
         k += 1
     endwhile
-    ; extras: next to one of theirs standing here (on their navmesh)
+    ; extras: next to one of theirs standing here (on their navmesh), or further into the
+    ; room when no generic defenders of the game's own stand here (e.g. unique NPCs only)
     int extras = ctl.PInsideExtrasPending
-    if extras > 0 && fresh.Length > dead
+    if extras > 0 && (fresh.Length > dead || ctl.PInsideTargets.Length == 0)
         ActorBase base = DPLC:MoraleAndCrowd.EnemyBase(ctl, ctl.PInsideSide)
         int e = 0
         while base && e < extras
-            Actor host = fresh[dead + (e % (fresh.Length - dead))]
-            Actor a = host.PlaceActorAtMe(base)
+            Actor a = None
+            if fresh.Length > dead
+                Actor host = fresh[dead + (e % (fresh.Length - dead))]
+                a = host.PlaceActorAtMe(base)
+                if a
+                    a.MoveTo(host, Utility.RandomFloat(-150.0, 150.0), Utility.RandomFloat(-150.0, 150.0), 0.0)
+                endif
+            else
+                a = akPlayer.PlaceActorAtMe(base)
+                if a
+                    float ahead = akPlayer.GetAngleZ() + Utility.RandomFloat(-55.0, 55.0)
+                    float dist = Utility.RandomFloat(450.0, 850.0)
+                    a.MoveTo(akPlayer, dist * Math.Sin(ahead), dist * Math.Cos(ahead), 0.0)
+                endif
+            endif
             if a
-                a.MoveTo(host, Utility.RandomFloat(-150.0, 150.0), Utility.RandomFloat(-150.0, 150.0), 0.0)
                 a.MoveToNearestNavmeshLocation()  ; indoors: no ground data, the navmesh
                 ctl.PInsideExtras.Add(a)
             endif

@@ -34,7 +34,7 @@ Function CheckLyingLow(DPLC:Controller ctl) global
         endif
         return
     endif
-    if !ctl.PTickOutdoors
+    if !ctl.PTickOutdoors || !DPLC:Plugin.HasLyingLowBattle()
         return
     endif
     int[] ids = DPLC:Plugin.BattleIds()
@@ -193,6 +193,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     ; Each group counted once a tick, in one DLL call each (seen 2026-11-21: asking every
     ; fighter in turn cost 0.4-0.55 s a tick, each call waiting for a frame).
     Actor[] enemy3D = ctl.PEnemy3D
+    Actor[] yardVanilla = ctl.PYardVanilla
     Actor[] our3D = ctl.POur3D
     Actor[] reserve3D = ctl.PReserve3D
     float fled = ctl.FLED_DISTANCE
@@ -205,6 +206,15 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     endif
     if os.Length >= 4
         ourDead = os[0] as int
+    endif
+    int vanillaDead = 0
+    int vanillaNear = 0
+    if yardVanilla && yardVanilla.Length > 0
+        float[] vs = DPLC:Plugin.GroupStatus(yardVanilla, marker, fled)
+        if vs.Length >= 4
+            vanillaDead = vs[0] as int
+            vanillaNear = vs[2] as int
+        endif
     endif
     ; Morale on both sides. Encircled, they cannot run (unless they saw it coming).
     bool trapped = plan == ctl.PLAN_ENCIRCLE && !ctl.PBattle3DReady
@@ -241,19 +251,37 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     if our3D.Length > 0
         oursLost = ctl.PBattle3DOurs * (ourDead as float / our3D.Length as float)
     endif
-    if enemy3D.Length > 0
-        enemyLost = ctl.PBattle3DEnemy * (enemyDead as float / enemy3D.Length as float)
+    int totalTrackedEnemy = enemy3D.Length
+    if yardVanilla
+        totalTrackedEnemy += yardVanilla.Length
+    endif
+    if totalTrackedEnemy > 0
+        enemyLost = ctl.PBattle3DEnemy * ((enemyDead + vanillaDead) as float / totalTrackedEnemy as float)
     endif
     ShowLosses3D(ctl, oursLost, enemyLost)
     oursLost -= ctl.PBattle3DOursShown  ; the result reports only what is not yet shown
+    if oursLost < 0.0
+        oursLost = 0.0
+    endif
     enemyLost -= ctl.PBattle3DEnemyShown
+    if enemyLost < 0.0
+        enemyLost = 0.0
+    endif
     ; Still fighting: alive and not taken off; a broken group goes one by one (who ran,
-    ; who gave up, who is still near), as before.
+    ; who gave up, who is still near), as before. Include surviving vanilla yard enemies
+    ; tracked at battle start so the yard is not declared won while they still hold rooftops/balconies.
     int theirs = 0
     if ctl.PEnemy3DBroken
         theirs = DPLC:MoraleAndCrowd.StillFighting(ctl, enemy3D, marker, true, ctl.FLEE_ENEMY3D)
     elseif es.Length >= 4
         theirs = es[1] as int
+    endif
+    if vanillaNear > 0
+        if theirs == 0 && !ourBroken && ctl.PCloseInTicks == 0
+            StartFighting(ctl, our3D, yardVanilla)
+            StartFighting(ctl, yardVanilla, our3D)
+        endif
+        theirs += vanillaNear
     endif
     int ours = 0
     if ourBroken
@@ -269,7 +297,11 @@ Function CheckBattle3D(DPLC:Controller ctl) global
         if ctl.PEnemy3DBroken
             DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PEnemy3D, marker, side3D)
         endif
-        DPLC:Plugin.ResolveBattle3D(battle, oursLost, ctl.PBattle3DEnemy, 1)
+        float remEnemy = ctl.PBattle3DEnemy - ctl.PBattle3DEnemyShown
+        if remEnemy < 0.0
+            remEnemy = 0.0
+        endif
+        DPLC:Plugin.ResolveBattle3D(battle, oursLost, remEnemy, 1)
         if DPLC:Plugin.BattleState(battle).Length > 0  ; still going: they hold out inside
             InsideCall(ctl, battle, true)
         endif
@@ -517,6 +549,15 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
         DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: " + gone + " of the game's own found dead (the war has " + theirCount + " in the yard)")
         already -= gone
     endif
+    ; Track surviving vanilla enemies in the yard separately (never Delete() vanilla refs).
+    ctl.PYardVanilla = new Actor[0]
+    int v = 0
+    while v < there.Length
+        if there[v] && !there[v].IsDead() && !there[v].IsDisabled()
+            ctl.PYardVanilla.Add(there[v])
+        endif
+        v += 1
+    endwhile
     theirCount -= already
     if theirCount > cap + 1
         theirCount = cap + 1
@@ -660,9 +701,15 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     endif
     if oursAttack
         StartFighting(ctl, ctl.POur3D, ctl.PEnemy3D)
+        if ctl.PYardVanilla && ctl.PYardVanilla.Length > 0
+            StartFighting(ctl, ctl.POur3D, ctl.PYardVanilla)
+        endif
     endif
     if enemyAware
         StartFighting(ctl, ctl.PEnemy3D, ctl.POur3D)
+        if ctl.PYardVanilla && ctl.PYardVanilla.Length > 0
+            StartFighting(ctl, ctl.PYardVanilla, ctl.POur3D)
+        endif
     endif
     Debug.Notification("Battle #" + aiBattle + ": " + PlanOpening(ctl, ctl.PBattle3DPlan, ctl.PBattle3DReady, flankSide))
     DPLC:Commander3D.BringIn(ctl, aiBattle)  ; the field commander in person, when it is safe
@@ -1190,24 +1237,27 @@ Function InsideCall(DPLC:Controller ctl, int aiBattle, bool abNow) global
 EndFunction
 
 Function EndBattle3D(DPLC:Controller ctl, bool abNow = false) global
+    ; Keep Minutemen fighting if live hostiles still shoot at them nearby.
+    bool stopOurs = abNow || !ctl.PBattle3DMarker || !DPLC:Plugin.HasHostilesNear(ctl.PBattle3DMarker, 3000.0)
     int k = 0
     while ctl.PReserve3D && k < ctl.PReserve3D.Length
-        KeepOrDelete(ctl, ctl.PReserve3D[k], abNow)
+        KeepOrDelete(ctl, ctl.PReserve3D[k], abNow, stopOurs)
         k += 1
     endwhile
     ctl.PReserve3D = new Actor[0]
     k = 0
     while k < ctl.POur3D.Length
-        KeepOrDelete(ctl, ctl.POur3D[k], abNow)
+        KeepOrDelete(ctl, ctl.POur3D[k], abNow, stopOurs)
         k += 1
     endwhile
     k = 0
     while k < ctl.PEnemy3D.Length
-        KeepOrDelete(ctl, ctl.PEnemy3D[k], abNow)
+        KeepOrDelete(ctl, ctl.PEnemy3D[k], abNow, true)
         k += 1
     endwhile
     ctl.POur3D = new Actor[0]
     ctl.PEnemy3D = new Actor[0]
+    ctl.PYardVanilla = new Actor[0]  ; vanilla refs: release reference without disabling or deleting
     ctl.PBattle3DId = 0
     ; Our agent who turned on them went with our men: the war brings him home now.
     if ctl.PAgentRevealed
@@ -1217,7 +1267,7 @@ Function EndBattle3D(DPLC:Controller ctl, bool abNow = false) global
     endif
 EndFunction
 
-Function KeepOrDelete(DPLC:Controller ctl, Actor akWho, bool abNow = false) global
+Function KeepOrDelete(DPLC:Controller ctl, Actor akWho, bool abNow = false, bool abStopCombat = true) global
     if !akWho
         return
     endif
@@ -1228,14 +1278,14 @@ Function KeepOrDelete(DPLC:Controller ctl, Actor akWho, bool abNow = false) glob
         endif
         ctl.PDead3D.Add(akWho)
     elseif abNow
-        akWho.Disable()
+        akWho.DisableNoWait()
         akWho.Delete()
     else
-        Linger(ctl, akWho)
+        Linger(ctl, akWho, abStopCombat)
     endif
 EndFunction
 
-Function Linger(DPLC:Controller ctl, Actor akWho) global
+Function Linger(DPLC:Controller ctl, Actor akWho, bool abStopCombat = true) global
     if !akWho
         return
     endif
@@ -1249,11 +1299,13 @@ Function Linger(DPLC:Controller ctl, Actor akWho) global
     endif
     DPLC:MoraleAndCrowd.Sandbox(ctl, akWho, false)  ; deleted later: out of the collection now
     if ctl.PLingering.Length >= 120  ; never grows without end
-        akWho.Disable()
+        akWho.DisableNoWait()
         akWho.Delete()
         return
     endif
-    akWho.StopCombat()  ; no EvaluatePackage: it would cancel a fall-back walk
+    if abStopCombat
+        akWho.StopCombat()  ; no EvaluatePackage: it would cancel a fall-back walk
+    endif
     ctl.PLingering.Add(akWho)
     ctl.PLingerSince.Add(Utility.GetCurrentRealTime())
 EndFunction

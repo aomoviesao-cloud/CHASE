@@ -64,10 +64,11 @@ float Function NodeHeading(string asNode) global native
 int[] Function SetPieceForms(int aiTier, bool abBuilding) global native
 float[] Function SetPieceOffsets(int aiTier, bool abBuilding) global native
 ; Where the set goes, found from the loaded references (the road piece under the node,
-; objects kept clear of): [x, y, z, heading, mirrored, pieces, spots], then per piece
-; [placed, x, y, heading, Fallout4.esm form id, z], then per spot [x, y] (guards,
-; then the Brahmin). Enemy posts get their faction's look.
+; objects kept clear of): [x, y, z, heading, mirrored, pieces, spots, grounded], then per
+; spot [x, y] (guards, then the Brahmin). Individual pieces are read with CheckpointSetPiece.
+; Enemy posts get their faction's look.
 float[] Function PlanCheckpointSet(string asNode, int aiTier, bool abBuilding) global native
+float[] Function CheckpointSetPiece(int aiIndex) global native  ; [placed, x, y, heading, form, z, angle X, angle Y]
 float[] Function CheckpointSetRanges() global native  ; [spawn, despawn]
 int Function CheckpointSoldier(string asFaction) global native  ; Fallout4.esm NPC form id ("" ours)
 ; Enemy checkpoints. CheckpointStage,
@@ -78,6 +79,8 @@ bool Function ScuttleCheckpoint(string asNode) global native    ; blow up our ow
 bool Function AddEnemyPost(string asNode, string asFaction, int aiTier = -1) global native  ; console tests
 bool Function WarTight(string asFaction) global native
 int Function FactionStandingOf(string asFaction) global native  ; 0 absent, 1 friendly, 2 neutral, 3 hostile, 4 destroyed
+bool Function FactionDestroyed(string asFaction) global native
+float[] Function ReliefOriginPos(int aiFromZone, string asFaction) global native  ; [x, y] of relief origin (-2 Airport, -3 CIT), empty if unknown
 ; 3D morale: men who broke and got away regroup in their faction's nearest sector.
 int Function EnemyFled(string asFaction, float afX, float afY, int aiMen) global native  ; the sector, -1 none
 float Function ConvoyMorale(int aiConvoy) global native  ; 0..100, -1 unknown
@@ -158,6 +161,8 @@ string[] Function SpyAgentRows() global native
 float Function EnemySpyLevel() global native
 string Function SpyAgentNameIn(string asZone) global native  ; our agent working there now, "" none
 bool Function NameIsFemale(string asName) global native  ; a woman's first name (names.json)
+bool Function IsLegendaryName(string asName) global native  ; display name carries Legendary prefix
+string Function FormatAgentName(string asAgent, string asDisguise) global native  ; "Agent <name> (<disguise>)" without double-wrapping
 bool Function AgentFell(string asName) global native  ; our agent killed in a fight the game showed
 ; Strike / Stay hidden (2026-11-22): row = a row of SpyAgentRows (one per agent out, in order).
 int Function ToggleSpyHidden(int aiRow) global native  ; 1 now hidden, 0 now strikes, -1 not in an enemy sector
@@ -240,6 +245,7 @@ float Function ConvoyTroops(int aiConvoy) global native
 ; Battles fought in 3D: state [x, y, kind, ours, enemy, morale] (empty = over), the
 ; enemy, taking it (rounds wait), the result (0 left, 1 won, 2 lost, 3 our men ran).
 float[] Function BattleState(int aiBattle) global native
+bool Function HasLyingLowBattle() global native
 string Function BattleFactionOf(int aiBattle) global native
 bool Function TakeBattle3D(int aiBattle) global native
 bool Function ResolveBattle3D(int aiBattle, float afOursLost, float afEnemyLost, int aiResult) global native
@@ -333,6 +339,7 @@ string[] Function ClearedScan() global native  ; the game's cleared flags of lai
 float[] Function GroupDistances(Actor[] akGroup, ObjectReference akFrom) global native  ; each one's distance, -1 None, -2 dead
 int[] Function GroupIdleFar(Actor[] akGroup, ObjectReference akCenter, float afFar) global native  ; indices: alive, not fighting, farther than afFar
 float[] Function RefSpot(ObjectReference akRef) global native  ; [x, y, z, real ground there or -1000000, 1 if on a known surface now]
+float[] Function SpawnSpots(ObjectReference akCenter, int aiCount, float afSide, float afMin, float afMax) global native  ; [dx0, dy0, ...] clear outdoor offsets
 int Function GroupAlive(Actor[] akGroup) global native  ; alive and not disabled  ; [x, y, z, 1 if in the Commonwealth outdoors]
 Function PerfStart() global native
 Function PerfMark(string asPart) global native
@@ -363,6 +370,7 @@ bool Function SettlementOccupied(string asNode) global native
 bool Function SettlementUnderAttack(string asNode) global native  ; attack coming, not yet fought
 int Function SettlementBattle(string asNode) global native  ; its defence fought in rounds now (battle id), 0 none
 int Function OccupiedCount() global native
+string Function OccupiedNodeNear(float afX, float afY, float afRadius) global native
 string Function SettlementEnemy(string asNode) global native  ; attacking or occupying faction
 float Function Occupiers(string asNode) global native
 Function SetSettlementDefense(string asNode, float afDefenseRating, float afSettlers) global native
@@ -405,6 +413,8 @@ int[] Function SweepZones() global native
 float[] Function ZoneArea(int aiZone) global native  ; [x, y, radius]
 string Function ZoneFaction(int aiZone) global native
 int[] Function SweepTargetsNear(float afX, float afY, float afRadius, Faction akFaction) global native  ; form ids
+int[] Function SweepTargetsZone(float afX, float afY, float afRadius, Location akLair, Faction akFaction) global native  ; single-pass area + location union
+bool Function HasHostilesNear(ObjectReference akCenter, float afRadius) global native
 bool Function ZoneSwept(int aiZone) global native
 int Function AlliesNear(Faction akFaction, ObjectReference akCenter, float afRadius) global native  ; living, not hostile, loaded
 bool Function LocationWithin(Location akLoc, Location akParent) global native  ; akLoc is akParent or inside it
@@ -482,12 +492,18 @@ float[] Function PlanRearCamp(string asNode, bool abEnemy) global native  ; as P
 float[] Function HeldCampPiece(int aiIndex) global native
 int[] Function HeldCampForms() global native
 float[] Function HeldCampWatch(int aiIndex) global native
+int[] Function SiteClutterRefs(float afX, float afY, float afRadius, bool abWantDisable, bool abInterior) global native
+int Function InteriorSectorState() global native  ; 1 player-held interior, -1 enemy-held interior, 0 other
 Function RevealSite(string asId) global native
 Function RevealDisguisedSite(string asId) global native
 string Function LairWithLootInLocation(Location akLoc) global native
 bool Function IsSupplyFood(Form akForm) global native
 Form[] Function FilterSupplyFoods(Form[] akForms) global native
+Form[] Function ScanSupplyFoods(ObjectReference akBench, float afKeep, int aiScanMax, int aiKindsMax) global native
+int[] Function LastSupplyCounts() global native
+Function PlaceRefTransform(ObjectReference akRef, float afX, float afY, float afZ, float afAngleX, float afAngleY, float afAngleZ) global native
 Function SetArtilleryBatteries(string[] asNodes) global native
+Function SetSettlementArtillery(string asNode, bool abHasGuns) global native
 bool Function DonateCastleShell(int aiCount) global native
 int Function TotalArtilleryShells() global native
 int Function ArsenalShells() global native

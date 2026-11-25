@@ -140,6 +140,7 @@ Function OpenWindow(DPLC:Controller ctl, int aiScreen) global
         if ctl.PMarkerPending
             DPLC:HolotapeUI.MarkOrderTarget(ctl)
         endif
+        DPLC:SettlementWar.FlushPendingPopups(ctl)
     endif
 EndFunction
 
@@ -185,6 +186,7 @@ Function CloseWindow(DPLC:Controller ctl) global
     if ctl.PMarkerPending
         DPLC:HolotapeUI.MarkOrderTarget(ctl)
     endif
+    DPLC:SettlementWar.FlushPendingPopups(ctl)
 EndFunction
 
 Function WindowTimer(DPLC:Controller ctl, int aiTimerID) global
@@ -388,6 +390,9 @@ string Function OrderInfo(DPLC:Controller ctl) global
             guns = "Guns: none until the Castle's guns are restored."
         endif
         text += guns + "\n"
+        if target != "" && DPLC:Plugin.EffectiveOrderPlan(ctl.POrderKind, target, ctl.POrderPlan) != ctl.POrderPlan
+            text += "(So it is fought as " + DPLC:Plugin.PlanName(DPLC:Plugin.EffectiveOrderPlan(ctl.POrderKind, target, ctl.POrderPlan)) + ")\n"
+        endif
     endif
     text += "\nTroops: " + (DPLC:HolotapeUI.OrderTroopCount(ctl) as int) + " Minutemen\nReserve: " + (DPLC:Plugin.Manpower() as int) + "\n"
     if DPLC:Plugin.Synths() >= 1.0

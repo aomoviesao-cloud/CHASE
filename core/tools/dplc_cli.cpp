@@ -57,7 +57,7 @@ static PieceShape shapeOf(std::uint32_t form) {
     for (const auto& k : known)
         if (k.form == form)
             return {(k.x1 - k.x0) / 2.0, (k.y1 - k.y0) / 2.0, (k.x0 + k.x1) / 2.0, (k.y0 + k.y1) / 2.0,
-                    static_cast<double>(k.z1 - k.z0)};
+                    static_cast<double>(k.z1 - k.z0), static_cast<double>(k.z0), static_cast<double>(k.z1)};
     return {};
 }
 
@@ -89,6 +89,8 @@ static const char* roleStyle(CampRole role) {
         case CampRole::Seat: return "fill:#0aa;stroke:#000";
         case CampRole::Decor: return "fill:#c3c;stroke:#000";
         case CampRole::WallFlag: return "fill:#36f;stroke:#000";
+        case CampRole::Table: return "fill:#852;stroke:#000";
+        case CampRole::Dressing: return "fill:#6a4;stroke:#000";
     }
     return "fill:#fff";
 }
@@ -253,7 +255,8 @@ static std::unordered_map<std::uint32_t, PieceShape> readBounds(const std::strin
         unsigned form = 0;
         int x0, y0, z0, x1, y1, z1;
         if (std::sscanf(line.c_str(), " \"%x\": [%d, %d, %d, %d, %d, %d", &form, &x0, &y0, &z0, &x1, &y1, &z1) == 7)
-            out[form] = {(x1 - x0) / 2.0, (y1 - y0) / 2.0, (x0 + x1) / 2.0, (y0 + y1) / 2.0, static_cast<double>(z1 - z0)};
+            out[form] = {(x1 - x0) / 2.0, (y1 - y0) / 2.0, (x0 + x1) / 2.0, (y0 + y1) / 2.0,
+                         static_cast<double>(z1 - z0), static_cast<double>(z0), static_cast<double>(z1)};
     }
     return out;
 }
@@ -336,19 +339,6 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
     }
     std::printf("<circle cx='0' cy='0' r='%.0f' fill='none' stroke='#000' stroke-dasharray='40 40' stroke-width='6'/>\n",
                 order.reach);
-    auto colour = [](CampRole role) {
-        switch (role) {
-            case CampRole::Flag: return "fill:#fd0;stroke:#000";
-            case CampRole::Fire: return "fill:#f60;stroke:#000";
-            case CampRole::Tent: return "fill:#c8b088;stroke:#000";
-            case CampRole::Bed: return "fill:#69c;stroke:#000";
-            case CampRole::Crate: return "fill:#a63;stroke:#000";
-            case CampRole::Watch: return "fill:#c00;stroke:#000";
-            case CampRole::Barrier: return "fill:#ddd;stroke:#000";
-            case CampRole::Work: return "fill:#909;stroke:#000";
-        }
-        return "fill:#fff";
-    };
     for (const auto& p : plan.pieces) {
         const auto it = std::find_if(items.begin(), items.end(), [&](const CampItem& k) { return k.form == p.form; });
         if (it == items.end()) continue;
@@ -359,7 +349,7 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
         f.halfX = s.halfX;
         f.halfY = s.halfY;
         f.heading = p.at.heading;
-        box(f, colour(p.role), c.x, c.y);
+        box(f, roleStyle(p.role), c.x, c.y);
     }
     for (const auto& w : plan.watches) {
         const Vec2 a = headingForward(w.heading);

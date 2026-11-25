@@ -12,6 +12,7 @@
 #include <mutex>
 #include <new>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -87,7 +88,7 @@ std::optional<Footprint> FootprintOf(RE::TESObjectREFR* a_ref) {
 // centre lines. Fallout4.esm's own references are skipped (the data has them, with their
 // names, so trees count by the trunk). Main thread. Returns how many references it saw.
 int ScanLoaded(Runtime& a_rt, Vec2 a_center, double a_z, float a_radius, std::vector<RoadSegment>& a_roads,
-               std::vector<Footprint>& a_obstacles) {
+               std::vector<Footprint>& a_obstacles, bool a_skipClutter = false) {
     auto* tes = RE::TES::GetSingleton();
     if (!tes) return 0;
     int scanned = 0;
@@ -95,7 +96,7 @@ int ScanLoaded(Runtime& a_rt, Vec2 a_center, double a_z, float a_radius, std::ve
     tes->ForEachReferenceInRange(origin, a_radius, [&](RE::TESObjectREFR* a_ref) {
         ++scanned;
         if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->Is(RE::ENUM_FORM_ID::kACHR) ||
-            (a_ref->GetFormID() >> 24) == 0) {
+            (a_ref->GetFormID() >> 24) == 0 || (a_skipClutter && a_rt.SafeClutter().contains(a_ref->GetFormID()))) {
             return RE::BSContainer::ForEachResult::kContinue;
         }
         auto* base = a_ref->GetObjectReference();
@@ -146,6 +147,8 @@ PieceShape ShapeOfForm(std::uint32_t a_form) {
         shape.offX = static_cast<double>(bd.boundMin.x + bd.boundMax.x) * 0.5;
         shape.offY = static_cast<double>(bd.boundMin.y + bd.boundMax.y) * 0.5;
         shape.height = std::max(16.0, static_cast<double>(bd.boundMax.z - bd.boundMin.z));
+        shape.minZ = static_cast<double>(bd.boundMin.z);
+        shape.maxZ = static_cast<double>(bd.boundMax.z);
     }
     return shape;
 }
@@ -772,9 +775,8 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
     g_lastPlan = CachedPlan{a_node.c_str(), a_tier, a_building, *res};
 
     // [x, y, z, heading, mirrored, pieces, spots, 1 when the pieces' z and lean are on the
-    // real ground]; each piece [placed, x, y, heading, form, z (on the ground, else a raise
-    // over the road), game angle X, game angle Y]; then each spot [x, y].
-    const auto& b = rt.BalanceData();
+    // real ground]; then each guard/Brahmin spot [x, y]. Individual pieces are read via
+    // CheckpointSetPiece(i) so this array stays well below the 128-element Papyrus cap.
     const std::size_t pieceCount = std::min(res->plan.pieces.size(), res->forms.size());
     std::vector<float> out{static_cast<float>(res->x),
                            static_cast<float>(res->y),
@@ -784,18 +786,34 @@ std::vector<float> PlanCheckpointSet(std::monostate, RE::BSFixedString a_node, s
                            static_cast<float>(pieceCount),
                            static_cast<float>(res->plan.guards.size()),
                            res->plan.grounded ? 1.0f : 0.0f};
-    out.reserve(8 + pieceCount * 8 + res->plan.guards.size() * 2);
-    for (std::size_t i = 0; i < pieceCount; ++i) {
-        const auto& p = res->plan.pieces[i];
-        out.insert(out.end(), {p.placed ? 1.0f : 0.0f, static_cast<float>(p.pos.x), static_cast<float>(p.pos.y),
-                               static_cast<float>(p.heading), static_cast<float>(res->forms[i]),
-                               static_cast<float>(p.z), static_cast<float>(b.pieceTiltSignX * p.pitch),
-                               static_cast<float>(b.pieceTiltSignY * p.roll)});
-    }
+    out.reserve(8 + res->plan.guards.size() * 2);
     for (const auto& g : res->plan.guards) {
         out.insert(out.end(), {static_cast<float>(g.x), static_cast<float>(g.y)});
     }
     return out;
+}
+
+// One piece of the last checkpoint set (PlanCheckpointSet): [placed, x, y, heading, form,
+// z (on the ground, else a raise over the road), game angle X, game angle Y]; empty past
+// the end.
+std::vector<float> CheckpointSetPiece(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!g_lastPlan || a_index < 0) return {};
+    const auto& res = g_lastPlan->res;
+    const std::size_t pieceCount = std::min(res.plan.pieces.size(), res.forms.size());
+    const auto idx = static_cast<std::size_t>(a_index);
+    if (idx >= pieceCount) return {};
+    const auto& b = rt.BalanceData();
+    const auto& p = res.plan.pieces[idx];
+    return {p.placed ? 1.0f : 0.0f,
+            static_cast<float>(p.pos.x),
+            static_cast<float>(p.pos.y),
+            static_cast<float>(p.heading),
+            static_cast<float>(res.forms[idx]),
+            static_cast<float>(p.z),
+            static_cast<float>(b.pieceTiltSignX * p.pitch),
+            static_cast<float>(b.pieceTiltSignY * p.roll)};
 }
 
 // Where a reference stands and the real ground there (ground.json, from just above it),
@@ -821,6 +839,77 @@ std::vector<float> RefSpot(std::monostate, RE::TESObjectREFR* a_ref) {
     if (!g) return out;
     if (const auto water = ground.waterAt(at); water && *g < *water + 10.0) return out;
     out[3] = static_cast<float>(*g);
+    return out;
+}
+
+// Clear outdoor ground offsets [dx0, dy0, dx1, dy1, ...] round a_center for a spawned group:
+// keeps fighters out of buildings and water before Ground.Settle snaps them to the navmesh.
+// Empty when outside the Commonwealth exterior or world.bin is not loaded.
+std::vector<float> SpawnSpots(std::monostate, RE::TESObjectREFR* a_center, std::int32_t a_count, float a_side,
+                              float a_min, float a_max) {
+    if (!a_center || a_count <= 0) return {};
+    const auto* cell = a_center->GetParentCell();
+    if (!cell || !cell->IsExterior() || !cell->worldSpace || cell->worldSpace->GetFormID() != 0x3C) return {};
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& ground = rt.Ground();
+    if (!ground.world || ground.world->empty()) return {};
+
+    const std::int32_t count = std::min<std::int32_t>(a_count, 64);  // 2 floats each <= 128 Papyrus array cap
+    const double cx = static_cast<double>(a_center->data.location.x);
+    const double cy = static_cast<double>(a_center->data.location.y);
+    const double cz = static_cast<double>(a_center->data.location.z);
+    const double minD = std::max(0.0, static_cast<double>(a_min));
+    const double maxD = std::max(minD, static_cast<double>(a_max));
+
+    const auto now = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    std::mt19937_64 rng(now ^ (static_cast<std::uint64_t>(a_center->GetFormID()) * 0x9E3779B97F4A7C15ull));
+    std::uniform_real_distribution<double> angleDist(a_side < 360.0f ? static_cast<double>(a_side) - 40.0 : 0.0,
+                                                     a_side < 360.0f ? static_cast<double>(a_side) + 40.0 : 360.0);
+    std::uniform_real_distribution<double> radiusDist(minD, maxD);
+
+    std::vector<float> out;
+    out.reserve(static_cast<std::size_t>(count) * 2);
+    for (std::int32_t k = 0; k < count; ++k) {
+        double bestDx = 0.0, bestDy = 0.0;
+        bool hasDry = false;
+        double dryDx = 0.0, dryDy = 0.0;
+        bool picked = false;
+        for (int tries = 0; tries < 24; ++tries) {
+            const double ang = angleDist(rng);
+            const double dist = radiusDist(rng);
+            const Vec2 dir = headingForward(ang);
+            const double dx = dir.x * dist;
+            const double dy = dir.y * dist;
+            const Vec2 cand{cx + dx, cy + dy};
+            if (tries == 0) {
+                bestDx = dx;
+                bestDy = dy;
+            }
+            if (ground.world->clearSpot(cand, cz).has_value()) {
+                bestDx = dx;
+                bestDy = dy;
+                picked = true;
+                break;
+            }
+            if (!hasDry) {
+                if (const auto g = ground.world->groundAt(cand, cz)) {
+                    const auto w = ground.world->waterAt(cand);
+                    if (!w || *g >= *w + 10.0) {
+                        hasDry = true;
+                        dryDx = dx;
+                        dryDy = dy;
+                    }
+                }
+            }
+        }
+        if (!picked && hasDry) {
+            bestDx = dryDx;
+            bestDy = dryDy;
+        }
+        out.push_back(static_cast<float>(bestDx));
+        out.push_back(static_cast<float>(bestDy));
+    }
     return out;
 }
 
@@ -887,7 +976,8 @@ std::optional<CampPlan> g_camp;
 // (camp.hpp) from world.bin and what is loaded round it, its men and captives from the sim.
 // a_x, a_y, a_z: the sector's point on the ground. [1 ok / 0 no ground, core x, y, z,
 // facing, pieces, watch posts]; empty when the mod's data is not loaded.
-std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::CampKit* kit, const std::string& label);
+std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::CampKit* kit, const std::string& label,
+                               bool a_skipClutter = false);
 
 std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, float a_y, float a_z,
                                 std::int32_t a_maxMen) {
@@ -899,7 +989,8 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
     CampOrder order = rt.Sim().campOrderFor(a_zone, a_maxMen);
     order.center = {static_cast<double>(a_x), static_cast<double>(a_y)};
     order.z = a_z;
-    return PlanCampFor(rt, order, rt.BalanceData().campKit("minutemen"), zones[static_cast<std::size_t>(a_zone)].id);
+    return PlanCampFor(rt, order, rt.BalanceData().campKit("minutemen"), zones[static_cast<std::size_t>(a_zone)].id,
+                       true);
 }
 
 // A rear camp behind a front (ours or theirs) at a crossroads: two men, one on watch, the
@@ -941,13 +1032,14 @@ std::vector<float> PlanRearCamp(std::monostate, RE::BSFixedString a_node, bool a
     for (char c : node.id) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
     order.seed = seed ^ (a_enemy ? 7ull : 3ull);
     return PlanCampFor(rt, order, a_enemy ? b.enemyCampKit(faction) : b.campKit("minutemen"),
-                       std::string("rear camp ") + node.id);
+                       std::string("rear camp ") + node.id, !a_enemy);
 }
 
 // Plans a camp from the order with world.bin and the loaded references round it (requires
 // Runtime::Mutex), keeps it for HeldCampPiece / Forms / Watch; [1 ok / 0, core x, y, z,
 // facing, pieces, watch posts].
-std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::CampKit* kit, const std::string& label) {
+std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::CampKit* kit, const std::string& label,
+                               bool a_skipClutter) {
     const auto t0 = std::chrono::steady_clock::now();
     const double radius = order.reach * 1.8 + 1600.0;
     std::vector<RoadSegment> roads;
@@ -962,7 +1054,8 @@ std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::Camp
         roads = ground.world->roadsNear(order.center, radius);
     }
     const std::size_t fromEsm = obstacles.size();
-    const int scanned = ScanLoaded(rt, order.center, order.z, static_cast<float>(std::min(radius, 6000.0)), roads, obstacles);
+    const int scanned = ScanLoaded(rt, order.center, order.z, static_cast<float>(std::min(radius, 6000.0)), roads,
+                                   obstacles, a_skipClutter);
     std::vector<CampItem> items;
     if (kit) items = campItemsOf(*kit, [](std::uint32_t f) { return ShapeOfForm(f); });
     CampPlan plan = planCamp(ground, obstacles, roads, items, order, yards);
@@ -1603,13 +1696,178 @@ std::vector<RE::TESForm*> FilterSupplyFoods(std::monostate, std::vector<RE::TESF
     return out;
 }
 
+std::vector<std::int32_t> g_lastSupplyCounts;
+
+// Main thread (bound non-threadsafe): reads workbench BGSInventoryList directly under its
+// read lock, filters supply foods, and computes take counts in one call.
+std::vector<RE::TESForm*> ScanSupplyFoods(std::monostate, RE::TESObjectREFR* a_bench, float a_keep,
+                                          std::int32_t a_scanMax, std::int32_t a_kindsMax) {
+    std::vector<RE::TESForm*> out;
+    std::vector<std::int32_t> counts;
+    if (a_bench && a_bench->inventoryList && a_scanMax > 0 && a_kindsMax > 0) {
+        auto* inv = a_bench->inventoryList;
+        RE::BSAutoReadLock lock{inv->rwLock};
+        std::int32_t scanned = 0;
+        const float keep = std::clamp(a_keep, 0.0f, 1.0f);
+        for (const auto& elem : inv->data) {
+            if (scanned >= a_scanMax || static_cast<std::int32_t>(out.size()) >= a_kindsMax) break;
+            RE::TESBoundObject* obj = elem.object;
+            if (!IsSupplyFoodForm(obj)) continue;
+            ++scanned;
+            std::int64_t have = 0;
+            for (const auto* stack = elem.stackData.get(); stack; stack = stack->nextStack.get()) {
+                have += static_cast<std::int64_t>(stack->count);
+            }
+            if (have <= 0) continue;
+            const std::int64_t keepCount = static_cast<std::int64_t>(std::ceil(static_cast<double>(have) * keep));
+            const std::int64_t take = have - keepCount;
+            if (take > 0) {
+                out.push_back(obj);
+                counts.push_back(static_cast<std::int32_t>(std::min<std::int64_t>(take, 0x7FFFFFFF)));
+            }
+        }
+    }
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    g_lastSupplyCounts = std::move(counts);
+    return out;
+}
+
+std::vector<std::int32_t> LastSupplyCounts(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return g_lastSupplyCounts;
+}
+
+// Main thread (bound non-threadsafe): moves and rotates a placed piece in one call before
+// EnableNoWait() loads its 3D. Angles are in degrees (matching Papyrus SetAngle).
+void PlaceRefTransform(std::monostate, RE::TESObjectREFR* a_ref, float a_x, float a_y, float a_z,
+                       float a_ax, float a_ay, float a_az) {
+    if (!a_ref || a_ref->IsDeleted()) return;
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const RE::NiPoint3 pos{a_x, a_y, a_z};
+    const RE::NiPoint3 ang{a_ax * kDegToRad, a_ay * kDegToRad, a_az * kDegToRad};
+    a_ref->SetLocationOnReference(pos);
+    a_ref->SetAngleOnReference(ang);
+    if (a_ref->Get3D()) a_ref->Update3DPosition(true);
+}
+
+// Main thread (bound non-threadsafe): collects up to 64 precombine-safe vanilla enemy
+// clutter FormIDs outdoors around (a_x, a_y) or in the current interior cell. Never
+// mutates references inside cell iteration (Papyrus toggles them via DisableNoWait /
+// EnableNoWait).
+std::vector<std::int32_t> SiteClutterRefs(std::monostate, float a_x, float a_y, float a_radius, bool a_wantDisable,
+                                          bool a_interior) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& safe = rt.SafeClutter();
+    if (safe.empty()) return {};
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes) return {};
+
+    constexpr std::size_t kMaxRefs = 64;
+    const float r2 = a_radius * a_radius;
+    std::vector<std::int32_t> out;
+    out.reserve(kMaxRefs);
+
+    auto collect = [&](RE::TESObjectREFR* a_ref) {
+        if (out.size() >= kMaxRefs) return RE::BSContainer::ForEachResult::kStop;
+        if (!a_ref || a_ref->IsDeleted() || a_ref->predestroyed) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        const std::uint32_t fid = a_ref->GetFormID();
+        if (!safe.contains(fid)) return RE::BSContainer::ForEachResult::kContinue;
+        if (!a_interior) {
+            const float dx = a_ref->data.location.x - a_x;
+            const float dy = a_ref->data.location.y - a_y;
+            if (dx * dx + dy * dy > r2) return RE::BSContainer::ForEachResult::kContinue;
+        }
+        if (a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        const bool disabled = a_ref->IsDisabled();
+        if (a_wantDisable ? !disabled : disabled) {
+            out.push_back(static_cast<std::int32_t>(fid));
+            if (out.size() >= kMaxRefs) return RE::BSContainer::ForEachResult::kStop;
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    };
+
+    if (a_interior) {
+        if (tes->interiorCell) {
+            tes->interiorCell->ForEachReference(collect);
+        }
+    } else if (!tes->interiorCell && a_radius > 0.0f && tes->gridCells) {
+        const auto dim = tes->gridCells->dimension;
+        const float xMin = a_x - a_radius;
+        const float xMax = a_x + a_radius;
+        const float yMin = a_y - a_radius;
+        const float yMax = a_y + a_radius;
+        for (std::uint32_t gx = 0; gx < dim && out.size() < kMaxRefs; ++gx) {
+            for (std::uint32_t gy = 0; gy < dim && out.size() < kMaxRefs; ++gy) {
+                if (auto* cell = tes->gridCells->GetCell(gx, gy); cell && cell->IsAttached()) {
+                    if (const auto* coords = cell->GetCoordinates()) {
+                        if (coords->worldX < xMax && (coords->worldX + 4096.0f) > xMin &&
+                            coords->worldY < yMax && (coords->worldY + 4096.0f) > yMin) {
+                            cell->ForEachReference(collect);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): checks if the player is inside a sector's interior
+// Location. Returns 1 if player-held (clean clutter), -1 if enemy-held (restore clutter),
+// 0 otherwise.
+std::int32_t InteriorSectorState(std::monostate) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return 0;
+    const auto* cell = player->GetParentCell();
+    const RE::BGSLocation* here = player->GetCurrentLocation();
+    if (!cell || cell->IsExterior() || !here) return 0;
+
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto& sim = rt.Sim();
+    const auto& g = rt.Graph();
+    const auto& zones = sim.threat().zones();
+
+    auto zoneResult = [](const InfluenceZone& z) -> std::int32_t {
+        if (z.playerHeld) return 1;
+        if (!z.vacant && z.activity > 0.0) return -1;
+        return 0;
+    };
+
+    for (const auto& z : zones) {
+        if (z.skipped) continue;
+        if (LocationMatches(z.location, here)) return zoneResult(z);
+    }
+    for (NodeIndex n = 0; n < g.nodeCount(); ++n) {
+        const auto& node = g.node(n);
+        if (node.kind != NodeKind::Lair || node.location.empty()) continue;
+        if (!LocationMatches(node.location, here)) continue;
+        const int zi = sim.zoneOfLair(n);
+        if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() && !zones[static_cast<std::size_t>(zi)].skipped) {
+            return zoneResult(zones[static_cast<std::size_t>(zi)]);
+        }
+    }
+    return 0;
+}
+
 void NoteDiagnostic(std::monostate, RE::BSFixedString a_line) {
     Log(std::string("Diag: ") + a_line.c_str());
 }
 
 }  // namespace
 
-void ClearFootholdsRead() { g_footholdsRead = false; }
+void ClearFootholdsRead() {
+    g_footholdsRead = false;
+    g_lastSupplyCounts.clear();
+}
 
 void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     if (!a_vm) return;
@@ -1652,15 +1910,19 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(CheckpointSetRanges);
     BIND_TASK(CheckpointSoldier);
     BIND_MAIN(PlanCheckpointSet);
+    BIND_TASK(CheckpointSetPiece);
     BIND_MAIN(PlanCheckpointSetForms);
     BIND_MAIN(PlanHeldCamp);
     BIND_MAIN(PlanRearCamp);
     BIND_TASK(HeldCampPiece);
     BIND_TASK(HeldCampForms);
     BIND_TASK(HeldCampWatch);
+    BIND_MAIN(SiteClutterRefs);
+    BIND_MAIN(InteriorSectorState);
     BIND_TASK(GroundAt);
     BIND_TASK(ParseFormId);
     BIND_MAIN(RefSpot);
+    BIND_MAIN(SpawnSpots);
     BIND_TASK(BuildRefusal);
     BIND_MAIN(DispatchBuild);
     BIND_TASK(CheckpointSites);
@@ -1713,6 +1975,9 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(LastLootCounts);
     BIND_MAIN(IsSupplyFood);
     BIND_MAIN(FilterSupplyFoods);
+    BIND_MAIN(ScanSupplyFoods);
+    BIND_TASK(LastSupplyCounts);
+    BIND_MAIN(PlaceRefTransform);
     BIND_TASK(NoteDiagnostic);
 #undef BIND_MAIN
 #undef BIND_TASK

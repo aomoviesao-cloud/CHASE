@@ -101,9 +101,10 @@ struct RoadSpot {
 RoadSpot roadSpotNear(Vec2 p, double z, const std::vector<RoadSegment>& roads, double hintHeading,
                       double maxDistance);
 
-// A piece's own footprint: half sizes and centre offset in its local axes, height.
+// A piece's own footprint: half sizes and centre offset in its local axes, height, and local Z bounds.
 struct PieceShape {
     double halfX = 32.0, halfY = 32.0, offX = 0.0, offY = 0.0, height = 64.0;
+    double minZ = 0.0, maxZ = 64.0;
 };
 
 struct PlannedPiece {

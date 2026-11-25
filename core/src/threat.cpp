@@ -38,13 +38,20 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
         if (v > raw) {
             raw = v;
             s.zoneIndex = static_cast<int>(i);
+            s.faction = z.faction;
         }
     }
     // Dynamic outdoor native hazards take max against zones so overlapping spawns do not stack past cap.
     for (const auto& h : hazards_) {
         if (h.strength <= 0.0 || h.radius <= 0.0) continue;
         const double v = h.strength * falloff(distance(p, h.pos), h.radius);
-        if (v > raw) raw = v;
+        if (v > raw) {
+            raw = v;
+            if (!h.faction.empty()) {
+                s.zoneIndex = -1;
+                s.faction = h.faction;
+            }
+        }
     }
     // Enemy posts add to it (a post where their sector is weak still guards its road).
     double posts = 0.0, strongest = 0.0;
@@ -53,9 +60,13 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
         const double v = balance_.enemyPostThreat * std::clamp(post.strength, 0.0, 2.0) *
                          falloff(distance(p, graph_.node(post.node).pos), balance_.checkpointRange * 0.5);
         posts += v;
-        if (v > strongest && v > raw && post.zone >= 0) {
+        if (v > strongest && v > raw && (post.zone >= 0 || !post.faction.empty())) {
             strongest = v;
             s.zoneIndex = post.zone;
+            if (!post.faction.empty())
+                s.faction = post.faction;
+            else if (post.zone >= 0 && static_cast<std::size_t>(post.zone) < zones_.size())
+                s.faction = zones_[static_cast<std::size_t>(post.zone)].faction;
         }
     }
     raw += posts;
@@ -79,6 +90,7 @@ void ThreatMap::rebuild() {
             const ThreatSample s = samplePoint(lerp(a, b, static_cast<double>(i) / samples));
             worstRaw = std::max(worstRaw, s.raw);
             if (s.value > worst.value ||
+                (s.value == worst.value && worst.faction.empty() && !s.faction.empty()) ||
                 (s.value == worst.value && worst.zoneIndex < 0 && s.zoneIndex >= 0))
                 worst = s;
         }

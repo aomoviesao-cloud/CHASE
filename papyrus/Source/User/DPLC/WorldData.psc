@@ -164,6 +164,7 @@ Function Boot(DPLC:Controller ctl) global
     endwhile
     ctl.PHandOver = new Actor[0]
     DPLC:Battle3D.ClearDead3D(ctl, Me(ctl))
+    ctl.PArtillerySeeded = false
     UpdateRecruitment(ctl)  ; owned settlements are not saved: known before any holotape order
     ctl.PTicksToRecruit = ctl.RECRUIT_EVERY_TICKS
     DPLC:HolotapeUI.GiveHolotape(ctl)
@@ -300,6 +301,9 @@ Function ReadPlayerSpot(DPLC:Controller ctl) global
         ctl.PTickY = spot[1]
         ctl.PTickZ = spot[2]
         ctl.PTickOutdoors = spot[3] > 0.5
+        if spot.Length >= 5
+            ctl.PTickLocSeq = spot[4] as int
+        endif
     endif
 EndFunction
 
@@ -331,11 +335,11 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
     ; Owned settlements also feed troops nearby (supply, round 5), and defend
     ; themselves with their Defense rating and settlers when attacked.
     string[] owned = new string[0]
-    string[] batteries = new string[0]
     ; Each rating read waits for a frame; seen 2026-11-19 at 5 x 24 settlements a minute
-    ; (minute ticks of 1.3 s, worst 8.5 s): defense, settlers and happiness change slowly,
-    ; so a third of the settlements each game minute; guns only once Old Guns is done.
+    ; (minute ticks of 1.3 s, worst 8.5 s): defense, settlers, happiness, and artillery
+    ; change slowly, so a third of the settlements are sampled each minute after initial boot.
     bool guns = QuestDone(ctl, ctl.MIN03_OLD_GUNS)
+    bool seedArtillery = guns && !ctl.PArtillerySeeded
     int turn = ((Utility.GetCurrentGameTime() * 1440.0) as int) % 3
     ; The rating actor values come from the game's WorkshopParent quest script, one of the
     ; busiest scripts in the game: every property read there is a call that may wait for
@@ -369,15 +373,20 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
                     DPLC:Plugin.SetSettlementDefense(node, ws.GetValue(avSafety), ws.GetValue(avSettlers))
                     DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(avHappy))
                 endif
-                if guns && ws.GetValue(avGuns) - ws.GetValue(avGunsDamaged) > 0.0
-                    batteries.Add(node)
+                if guns && (seedArtillery || i % 3 == turn)
+                    DPLC:Plugin.SetSettlementArtillery(node, ws.GetValue(avGuns) - ws.GetValue(avGunsDamaged) > 0.0)
                 endif
             endif
         endif
         i += 1
     endwhile
     DPLC:Plugin.SetOwnedSettlements(owned)
-    DPLC:Plugin.SetArtilleryBatteries(batteries)
+    if !guns
+        DPLC:Plugin.SetArtilleryBatteries(new string[0])
+        ctl.PArtillerySeeded = false
+    elseif seedArtillery
+        ctl.PArtillerySeeded = true
+    endif
 
     int settlements = 0
     float bonus = 0.0

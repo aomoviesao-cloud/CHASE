@@ -243,28 +243,96 @@ struct Balance {
     };
     std::vector<CampKit> campKits{
         {"minutemen",
-         {{"flag", 0x16BD74, 0.0},    // FlagpoleMinutemen01
-          {"fire", 0x10C3B6, 0.0},    // WorkbenchCookingFire
-          {"tent", 0x64130, 0.0},     // Tent_Forest01
-          {"bed", 0xD75BC, 8.0},      // NpcBedSleepingBagSleep01
-          {"crate", 0x211F5, 5.0},    // WoodCrate01
-          {"crate", 0x211F6, 5.0},    // WoodCrate02
-          {"watch", 0x1A90C4, 5.0},   // WorkshopGuardPostFurniture
-          {"barrier", 0x72A0C, 12.0}, // SandbagWallNoSkirt01
-          {"work", 0xD96C7, 5.0},     // NPCStandHammerHorizontal
-          {"work", 0x366B6, 5.0},     // NPCPushBroomSweep
-          {"work", 0xD96C1, 5.0},     // NPCKneelHammerVertical
-          {"work", 0xD96C9, 5.0}}},   // NPCStandHammerVertical
-        {"gunners",                   // and any side with no kit of its own: no Minutemen flag
-         {{"fire", 0xC79B4, 0.0},     // WorkbenchCookingGroundPot
-          {"tent", 0x64130, 0.0},     // Tent_Forest01
+         {{"flag", 0x16BD74, 0.0},     // FlagpoleMinutemen01
+          {"wallflag", 0x16BD71, 0.0}, // FlagMinutemenWall01
+          {"fire", 0x10C3B6, 0.0},     // WorkbenchCookingFire
+          {"tent", 0x64130, 0.0},      // Tent_Forest01
+          {"bed", 0xD75BC, 8.0},       // NpcBedSleepingBagSleep01
+          {"crate", 0x211F5, 5.0},     // WoodCrate01
+          {"crate", 0x211F6, 5.0},     // WoodCrate02
+          {"crate", 0x18C1D8, 5.0},    // FootLocker01_Static
+          {"table", 0x1820C, 3.0},     // MetalTable01
+          {"seat", 0x1F93B, 5.0},      // NpcStoolFederalistSit01
+          {"light", 0x8E7C5, 3.0},     // OilLampOn
+          {"dressing", 0x60CB4, 3.0},  // AmmoBox
+          {"dressing", 0x106F6D, 3.0}, // RadioMicrophoneTable01
+          {"dressing", 0x1D2C7, 3.0},  // Lantern01
+          {"watch", 0x1A90C4, 5.0},    // WorkshopGuardPostFurniture
+          {"barrier", 0x72A0C, 12.0},  // SandbagWallNoSkirt01
+          {"barrier", 0x2FC43, 12.0},  // SandbagPileSmall01
+          {"work", 0xD96C7, 5.0},      // NPCStandHammerHorizontal
+          {"work", 0x366B6, 5.0},      // NPCPushBroomSweep
+          {"work", 0xD96C1, 5.0},      // NPCKneelHammerVertical
+          {"work", 0xD96C9, 5.0}}},    // NPCStandHammerVertical
+        {"gunners",                    // and any side with no kit of its own: no Minutemen flag
+         {{"fire", 0xC79B4, 0.0},      // WorkbenchCookingGroundPot
+          {"tent", 0x64130, 0.0},      // Tent_Forest01
           {"bed", 0xD75BC, 8.0},
           {"crate", 0x211F5, 5.0},
-          {"crate", 0x4424D, 5.0},    // WoodCrate_Empty
+          {"crate", 0x4424D, 5.0},     // WoodCrate_Empty
+          {"crate", 0x18C1D8, 5.0},    // FootLocker01_Static
+          {"table", 0xBD53C, 3.0},     // OfficeDesk01
+          {"seat", 0x1F93B, 5.0},      // NpcStoolFederalistSit01
+          {"light", 0x8E7C5, 3.0},     // OilLampOn
+          {"dressing", 0x60CB4, 3.0},
+          {"dressing", 0x106F6D, 3.0},
           {"watch", 0x1A90C4, 5.0},
           {"barrier", 0x72A0C, 12.0},
-          {"barrier", 0x2FC43, 12.0}, // SandbagPileSmall01
-          {"light", 0x8E7C5, 3.0}}},  // OilLampOn
+          {"barrier", 0x2FC43, 12.0}}},
+        {"brotherhood",
+         {{"flag", 0x17FE26, 0.0},     // FlagpoleBOS01
+          {"wallflag", 0x17FE2C, 0.0}, // FlagBOSWall01
+          {"fire", 0xC79B4, 0.0},
+          {"tent", 0x64130, 0.0},
+          {"bed", 0xD75BC, 8.0},
+          {"crate", 0x1939CA, 5.0},
+          {"crate", 0x18C1D8, 5.0},
+          {"table", 0x1820C, 3.0},
+          {"seat", 0x1F93B, 5.0},
+          {"light", 0x8E7C5, 3.0},
+          {"dressing", 0x60CB4, 3.0},
+          {"dressing", 0x106F6D, 3.0},
+          {"watch", 0x1A90C4, 5.0},
+          {"barrier", 0x72A0C, 12.0}}},
+        {"raiders",
+         {{"flag", 0x1EDF02, 0.0},
+          {"wallflag", 0x1EDEF8, 0.0},
+          {"fire", 0xC79B4, 0.0},
+          {"tent", 0x2039EC, 0.0},
+          {"bed", 0xD75BC, 8.0},
+          {"crate", 0x4424D, 5.0},
+          {"seat", 0x1F93B, 5.0},
+          {"light", 0x8E7C5, 3.0},
+          {"dressing", 0x38C1E, 3.0},
+          {"watch", 0x1A90C4, 5.0},
+          {"barrier", 0x72A0C, 12.0},
+          {"barrier", 0x2FC43, 12.0},
+          {"decor", 0x1EDEF2, 10.0},
+          {"decor", 0x1EDF02, 10.0}}},
+        {"supermutants",
+         {{"flag", 0x2039E4, 0.0},
+          {"fire", 0xC79B4, 0.0},
+          {"bed", 0xD75BC, 8.0},
+          {"crate", 0x4424D, 5.0},
+          {"watch", 0x1A90C4, 5.0},
+          {"barrier", 0x72A0C, 12.0},
+          {"barrier", 0x2FC43, 12.0},
+          {"decor", 0x2039E4, 10.0}}},
+        {"institute",
+         {{"flag", 0x1824DE, 0.0},
+          {"wallflag", 0x1824E1, 0.0},
+          {"fire", 0xC79B4, 0.0},
+          {"tent", 0x64130, 0.0},
+          {"bed", 0xD75BC, 8.0},
+          {"crate", 0x1E7820, 5.0},
+          {"crate", 0x18C1D8, 5.0},
+          {"table", 0x1820C, 3.0},
+          {"seat", 0x1F93B, 5.0},
+          {"light", 0x8E7C5, 3.0},
+          {"dressing", 0x1E7820, 3.0},
+          {"dressing", 0x106F6D, 3.0},
+          {"watch", 0x1A90C4, 5.0},
+          {"barrier", 0x72A0C, 12.0}}},
     };
     const CampKit* campKit(const std::string& faction) const {
         for (const auto& k : campKits)
@@ -289,20 +357,22 @@ struct Balance {
         {0x5BA45, "block"},                                                                 // bollard
         {0x72A0C, "barrier"}, {0x2FC43, "barrier"}, {0x32B2D, "barrier"}, {0x117D37, "barrier"},
         {0x5E0D9, "barrier"}, {0x1DFB, "barrier"},  {0x1DFC, "barrier"},                    // sandbags, shack walls, fences, blocks
-        {0x192E0, "watch"},  {0x1A90C4, "watch"},                                           // guard tower, guard post
+        {0x192E0, "watch"},  {0x1A90C4, "watch"}, {0x5DD9B, "watch"},                       // guard tower, guard post, standing post
         {0x16BD74, "flag"},  {0x17FE26, "flag"},  {0x1824DE, "flag"},                       // flagpoles
         {0x16BD71, "wallflag"}, {0x17FE2C, "wallflag"}, {0x1824E1, "wallflag"},             // flags hung on a wall
         {0x10C3B6, "fire"},  {0xC79B4, "fire"},
         {0xD75BC, "bed"},
         {0x64130, "tent"},   {0x2039EC, "tent"},
-        {0x211F5, "crate"},  {0x211F6, "crate"},  {0x4424D, "crate"},  {0x38C1E, "crate"},
-        {0x60CB4, "crate"},  {0x1939CA, "crate"}, {0x1E7820, "crate"}, {0xC3884, "crate"},
+        {0x211F5, "crate"},  {0x211F6, "crate"},  {0x4424D, "crate"},
+        {0x1939CA, "crate"}, {0x1E7820, "crate"}, {0xC3884, "crate"},
         {0x1D8F6, "crate"},  {0x6907B, "crate"},  {0x731A3, "crate"},  {0x731A4, "crate"},
-        {0xAEC5F, "crate"},  {0x106D99, "crate"},                                           // supplies, building materials
+        {0xAEC5F, "crate"},  {0x106D99, "crate"}, {0x18C1D8, "crate"}, {0x175500, "crate"}, // supplies, footlockers
         {0x211ED, "light"},  {0x8E7C5, "light"},  {0xB3919, "light"},  {0xC5371, "light"},
-        {0x1820C, "seat"},   {0xBD53C, "seat"},   {0x32575, "seat"},                        // tables, desk, sitting marker
+        {0x1820C, "table"},  {0xBD53C, "table"},                                            // MetalTable01, OfficeDesk01
+        {0x1F93B, "seat"},   {0x32575, "seat"},                                             // NpcStoolFederalistSit01, sitting marker
+        {0x60CB4, "dressing"}, {0x38C1E, "dressing"}, {0x106F6D, "dressing"}, {0x1D2C7, "dressing"}, // ammo boxes, radio, lantern
         {0x366B6, "work"},   {0xD96C1, "work"},   {0xD96C7, "work"},   {0xD96C9, "work"},
-        {0x1EDEF8, "decor"}, {0x1EDF02, "decor"}, {0x2039E4, "decor"},                      // raider cage, pole, spikes
+        {0x1EDEF8, "decor"}, {0x1EDF02, "decor"}, {0x2039E4, "decor"}, {0x24843, "decor"},  // raider props, spikes, traffic cone
     };
     double campReach = 1500.0;     // how far from the sector's point a camp may stand
     double campMenPerTent = 2.0;   // bedrolls under a tent; the rest in the open

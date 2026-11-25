@@ -635,6 +635,22 @@ public:
     bool autoGarrison() const { return autoGarrison_; }
 
     // ----- relief armies, feints, quartermaster (war3.cpp, save v19) -----
+    struct EnemyReliefView {
+        std::uint32_t battle = 0;
+        int fromZone = -1;      // >= 0 sector index; -2 Brotherhood Prydwen/Airport; -3 Institute CIT
+        int targetZone = -1;
+        std::string faction;
+        std::string fromName;
+        double troops = 0.0;
+        Vec2 pos{};
+        Vec2 fromPos{};
+        Vec2 toPos{};
+        GameHours hoursLeft = 0.0;
+        bool seen = false;
+        bool airOrRelay = false;
+    };
+    std::vector<EnemyReliefView> activeEnemyReliefs() const;
+    bool factionDestroyed(const std::string& faction) const;
     // Enemy men on their way to a battle (relief not yet arrived).
     double reliefOnWay(std::uint32_t battle) const;
     // Share (0..1) of a sector's men away helping elsewhere.
@@ -898,12 +914,14 @@ public:
     const FactionState* faction(const std::string& faction) const;
     void setArtillery(bool on) { artillery_ = on; }
     void setArtilleryBatteries(const std::vector<std::string>& settlementNodes);
+    void setSettlementArtillery(const std::string& settlementNode, bool hasGuns);
     const std::vector<ArtilleryBattery>& artilleryBatteries() const { return batteries_; }
     bool donateCastleShell(int shells = 1);
     double arsenalShells() const { return arsenalShells_; }
     int totalArtilleryShells() const;
     bool enemyCastleCovers(Vec2 p) const;
     bool artilleryCovers(Vec2 p) const;
+    bool batteryReservedForBarrage(Vec2 pos) const;
     // The guns need shells (the game layer counts them at the artillery node's
     // workbench and removes one per ArtilleryFired) and reload after each shot.
     void setArtilleryShells(int shells) { artilleryShells_ = std::max(0, shells); }
@@ -1345,7 +1363,18 @@ private:
         GameHours arrive = 0.0;
         bool arrived = false;
         bool seen = false;       // announced on its way
+        GameHours departedAt = 0.0;
+        int targetZone = -1;
+        std::string faction;
+        Vec2 fromPos{};
+        Vec2 toPos{};
+        NodeIndex fromPost = kInvalidNode;
+        bool airOrRelay = false;
+        bool jammed = false;
     };
+    bool pickReliefSource(const std::string& faction, int excludeZone, Vec2 toPos, double enemySize,
+                          bool airOrRelay, ReliefArmy& out);
+    void dispatchRelief(ReliefArmy r, const Doctrine& d);
     std::vector<ReliefArmy> reliefs_;
     struct FeintPlan {
         std::string faction;

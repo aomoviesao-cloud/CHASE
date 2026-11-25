@@ -97,6 +97,19 @@ bool crosses(Vec2 a, Vec2 b, const Footprint& f) {
     return true;
 }
 
+// Extra sink applied on top of fitToGround's -2.0 so heavy props seat firmly into slopes.
+// Wall flags and stacked tabletop props do not use ground placement and receive no ground sink.
+double roleSink(CampRole r) {
+    switch (r) {
+        case CampRole::Barrier: return 3.0;
+        case CampRole::Block: return 2.0;
+        case CampRole::Crate:
+        case CampRole::Fire:
+        case CampRole::Table: return 1.0;
+        default: return 0.0;
+    }
+}
+
 struct Candidate {
     Vec2 pos;
     double heading = 0.0;
@@ -123,9 +136,17 @@ public:
 
     CampPlan runCamp() {
         if (!pickCore()) return plan_;
-        layCamp(o_.fire ? 1 : 0, o_.tents, o_.beds, o_.crates, o_.workers, 0, 0, 0);
+        watchDressing_ = (o_.watches > 0 && o_.dressing >= 2 && hasKitRole(CampRole::Dressing)) ? 1 : 0;
+        layCamp(o_.fire ? 1 : 0, o_.tents, o_.beds, o_.crates, o_.workers, o_.seats, o_.lights, 0, o_.tables,
+                std::max(0, o_.dressing - watchDressing_));
         if (o_.flag) placeFlag(plan_.core, plan_.facing);
+        if (hasKitRole(CampRole::WallFlag)) placeWallFlags(plan_.core, plan_.core, 2);
         for (int i = 0; i < o_.watches; ++i) placeWatchOut(i);
+        // Any reserved watch dressing not used behind sandbags is placed back in camp.
+        while (watchDressing_ > 0 && hasKitRole(CampRole::Dressing)) {
+            if (!placeRemainingDressing()) break;
+            --watchDressing_;
+        }
         frontLine();
         plan_.ok = true;
         return plan_;
@@ -166,10 +187,11 @@ public:
         const double wR = half + std::min(openR, 60.0), wL = half + std::min(openL, 60.0);
         // 3. the block across the road
         layBlock(gate, dir, half, wL, wR, po.gate);
-        // 4. the watch posts at the road's edge, walls round them
+        // 4. the watch posts at the road's edge, curved sandbag bunkers round them
         const int watches = count(CampRole::Watch);
         const int walls = count(CampRole::Barrier);
         const int wallsEach = watches > 0 ? std::min(4, (walls + watches - 1) / watches) : 0;
+        const bool postHasSurfaces = count(CampRole::Table) > 0 || count(CampRole::Crate) > 0;
         int side = 0;
         for (int i = 0; i < watches; ++i) {
             CampPiece post;
@@ -177,7 +199,8 @@ public:
             out.watches.push_back({post.at.pos, post.at.z, post.at.heading});
             const Vec2 rr = headingRight(dir);
             side = (post.at.pos.x - gate.x) * rr.x + (post.at.pos.y - gate.y) * rr.y >= 0.0 ? 1 : -1;
-            wallsRound(post, wallsEach);
+            const bool allowBunkerDressing = count(CampRole::Dressing) > (postHasSurfaces ? 1 : 0);
+            wallsRound(post, wallsEach, allowBunkerDressing);
         }
         // 5. the men's camp on clear ground near the road, off other people's yards: looked
         // for round a point behind the gate (our side), off the road on the watch posts' side
@@ -199,9 +222,10 @@ public:
             place(CampRole::Flag, spots);
         }
         layCamp(count(CampRole::Fire), count(CampRole::Tent), count(CampRole::Bed), count(CampRole::Crate),
-                count(CampRole::Work), count(CampRole::Seat), count(CampRole::Light), count(CampRole::Decor));
+                count(CampRole::Work), count(CampRole::Seat), count(CampRole::Light), count(CampRole::Decor),
+                count(CampRole::Table), count(CampRole::Dressing));
         for (int i = count(CampRole::Flag); i > 0; --i) placeFlag(plan_.core, dir);  // a second pole
-        placeWallFlags(gate, plan_.core);
+        placeWallFlags(gate, plan_.core, count(CampRole::WallFlag));
         wings(gate, dir, wL, wR);
         frontLine();
         // still walls left: round the men's camp, facing out
@@ -230,6 +254,19 @@ private:
         return n;
     }
 
+    bool hasKitRole(CampRole role) const {
+        if (post_) return count(role) > 0;
+        for (const auto& k : kit_)
+            if (k.role == role && k.form != 0) return true;
+        return false;
+    }
+
+    PieceShape peekShape(CampRole role) const {
+        for (std::size_t i = 0; i < kit_.size(); ++i)
+            if ((!post_ || !used_[i]) && kit_[i].role == role && kit_[i].form != 0) return kit_[i].shape;
+        return {};
+    }
+
     // A camp: the next item of the role (any of the kit's, the same each time); a post: its
     // next unused piece of that role, used up whether it finds ground or not.
     const CampItem* item(CampRole role, std::uint64_t n, int* index) {
@@ -250,14 +287,18 @@ private:
         return all[static_cast<std::size_t>(hash01(o_.seed, static_cast<std::uint64_t>(role) + 77, n) * all.size()) % all.size()];
     }
 
-    bool clear(const Footprint& f, bool roadOk, bool yardOk) const {
+    bool clear(const Footprint& f, bool roadOk, bool yardOk, double pieceMargin = 6.0, int siblingGroup = 0,
+               double siblingMargin = 6.0) const {
         const double margin = roadOk ? 4.0 : 12.0;  // a block may stand close by a kerb or a hydrant
         for (const auto& o : obstacles_) {
             if (distance(o.center, f.center) > reachOf(o) + reachOf(f) + 16.0) continue;
             if (overlaps(f, o, margin)) return false;
         }
-        for (std::size_t i = 0; i < planned_.size(); ++i)
-            if (static_cast<int>(i) != ignore_ && overlaps(f, planned_[i], 6.0)) return false;
+        for (std::size_t i = 0; i < planned_.size(); ++i) {
+            if (static_cast<int>(i) == ignore_) continue;
+            const double m = (siblingGroup > 0 && plannedGroup_[i] == siblingGroup) ? siblingMargin : pieceMargin;
+            if (overlaps(f, planned_[i], m)) return false;
+        }
         if (!yardOk)
             for (const auto& y : yards_) {
                 Footprint flat = f;
@@ -267,6 +308,106 @@ private:
                     return false;
             }
         if (!roadOk && !onRoads_ && roadGap(f.center, roads_, f.zMin) < reachOf(f) + 30.0) return false;
+        return true;
+    }
+
+    // Spots tucked flush against nearby tall walls, facing outward perpendicular to the wall.
+    std::vector<Candidate> wallBackedSpots(Vec2 near, double maxDist, const PieceShape& shape, double preferFacing) const {
+        std::vector<Candidate> spots;
+        for (const auto& o : obstacles_) {
+            if (o.zMax - o.zMin < 140.0 || 2.0 * std::max(o.halfX, o.halfY) < 110.0) continue;
+            if (o.zMin >= plan_.coreZ + 120.0 || o.zMax <= plan_.coreZ + 140.0) continue;
+            if (distance(o.center, near) - reachOf(o) > maxDist) continue;
+            const Vec2 r = headingRight(o.heading), u = headingForward(o.heading);
+            const struct {
+                Vec2 n;
+                Vec2 t;
+                double depth, length;
+            } sides[] = {
+                {u, r, o.halfY, o.halfX},
+                {{-u.x, -u.y}, {-r.x, -r.y}, o.halfY, o.halfX},
+                {r, {-u.x, -u.y}, o.halfX, o.halfY},
+                {{-r.x, -r.y}, u, o.halfX, o.halfY},
+            };
+            for (const auto& s : sides) {
+                if (s.length < shape.halfX + 12.0) continue;
+                const double faceHeading = bearing({0, 0}, s.n);
+                const double out = s.depth + shape.halfY - shape.offY + 18.0;
+                const double maxSlide = std::max(0.0, s.length - shape.halfX - 12.0);
+                const Vec2 dNear{near.x - o.center.x, near.y - o.center.y};
+                const double proj = std::clamp(dNear.x * s.t.x + dNear.y * s.t.y, -maxSlide, maxSlide);
+                std::vector<double> slides{proj};
+                if (std::abs(proj) > 24.0) slides.push_back(0.0);
+                const double step = std::max(90.0, shape.halfX * 2.0 + 36.0);
+                if (proj + step <= maxSlide) slides.push_back(proj + step);
+                if (proj - step >= -maxSlide) slides.push_back(proj - step);
+                for (double slide : slides) {
+                    const Vec2 p{o.center.x + s.n.x * out + s.t.x * slide, o.center.y + s.n.y * out + s.t.y * slide};
+                    const double d = distance(p, near);
+                    if (d > maxDist) continue;
+                    // Keep wall faces that open toward the camp courtyard rather than the far side of a building.
+                    if (d > 40.0 && turnBetween(faceHeading, bearing(p, near)) > 105.0) continue;
+                    const double score = -d / std::max(1.0, maxDist) +
+                                         0.6 * (1.0 - turnBetween(faceHeading, preferFacing) / 180.0);
+                    spots.push_back({p, faceHeading, score});
+                }
+            }
+        }
+        byScore(spots);
+        return spots;
+    }
+
+    // Place a small prop directly on top of a placed Table or Crate without fitToGround or ground sink.
+    bool placeOnTop(const CampPiece& parent, const PieceShape& parentShape, int parentPlannedIdx, CampRole childRole,
+                    double localX, double localY, double yawOffset) {
+        if (!hasKitRole(childRole)) return false;
+        ++plan_.wanted;
+        int index = -1;
+        const CampItem* it = item(childRole, static_cast<std::uint64_t>(plan_.wanted), &index);
+        if (!it) {
+            --plan_.wanted;
+            return false;
+        }
+        const double maxX = std::max(0.0, parentShape.halfX - 4.0);
+        const double maxY = std::max(0.0, parentShape.halfY - 4.0);
+        const double lx = std::clamp(localX, -maxX, maxX);
+        const double ly = std::clamp(localY, -maxY, maxY);
+        const Vec2 pos = offset(parent.at.pos, parent.at.heading, parentShape.offX + lx, parentShape.offY + ly);
+        const double heading = wrap(parent.at.heading + yawOffset);
+        // Tabletop props have their origin at the base; negative OBND minZ (e.g., light glow
+        // radii on OilLampOn) extends below the base and must not lift the prop off the surface.
+        const double baseMinZ = std::max(0.0, it->shape.minZ);
+        const double z = parent.at.z + parentShape.maxZ - baseMinZ;
+        Footprint f;
+        const Vec2 r = headingRight(heading), u = headingForward(heading);
+        f.center = {pos.x + r.x * it->shape.offX + u.x * it->shape.offY,
+                    pos.y + r.y * it->shape.offX + u.y * it->shape.offY};
+        f.halfX = it->shape.halfX;
+        f.halfY = it->shape.halfY;
+        f.heading = heading;
+        f.zMin = z + baseMinZ + 1.0;
+        f.zMax = z + baseMinZ + std::max(8.0, it->shape.height);
+        bool ok = true;
+        for (const auto& o : obstacles_) {
+            if (distance(o.center, f.center) > reachOf(o) + reachOf(f) + 8.0) continue;
+            if (overlaps(f, o, 2.0)) {
+                ok = false;
+                break;
+            }
+        }
+        for (std::size_t i = 0; ok && i < planned_.size(); ++i) {
+            if (static_cast<int>(i) == parentPlannedIdx) continue;
+            if (overlaps(f, planned_[i], 2.0)) ok = false;
+        }
+        if (!ok) {
+            --plan_.wanted;
+            if (post_ && index >= 0) used_[static_cast<std::size_t>(index)] = false;
+            return false;
+        }
+        CampPiece piece{childRole, it->form, {true, pos, heading, z, parent.at.pitch, parent.at.roll}, index};
+        plan_.pieces.push_back(piece);
+        planned_.push_back(f);
+        plannedGroup_.push_back(0);
         return true;
     }
 
@@ -295,7 +436,8 @@ private:
     }
 
     bool place(CampRole role, const std::vector<Candidate>& spots, bool roadOk = false, CampPiece* placed = nullptr,
-               bool yardOk = false) {
+               bool yardOk = false, double pieceMargin = 6.0, int siblingGroup = 0, double siblingMargin = 6.0,
+               PieceShape* placedShape = nullptr, int* placedIdx = nullptr) {
         ++plan_.wanted;
         int index = -1;
         const CampItem* it = item(role, static_cast<std::uint64_t>(plan_.wanted), &index);
@@ -303,6 +445,7 @@ private:
             --plan_.wanted;
             return false;
         }
+        const double sink = roleSink(role);
         for (const auto& c : spots) {
             const double zRef = roadOk ? std::max(gateZ_, zRefAt(c.pos, gateZ_ + 100.0)) : zRefAt(c.pos, plan_.coreZ + 100.0);
             // a big piece (a tower on its legs, a tent) spans more uneven ground than a sandbag
@@ -316,13 +459,18 @@ private:
                 fit.z = gateZ_;
             }
             if (!fit.ok) continue;
-            const Footprint f = footAt(c.pos, c.heading, fit.z, it->shape);
-            if (!clear(f, roadOk, yardOk)) continue;
-            CampPiece piece{role, it->form, {true, c.pos, c.heading, fit.z + it->raise, fit.pitch, fit.roll}, index};
+            const double zFinal = fit.z + it->raise - sink;
+            const Footprint f = footAt(c.pos, c.heading, zFinal, it->shape);
+            if (!clear(f, roadOk, yardOk, pieceMargin, siblingGroup, siblingMargin)) continue;
+            CampPiece piece{role, it->form, {true, c.pos, c.heading, zFinal, fit.pitch, fit.roll}, index};
             plan_.pieces.push_back(piece);
             planned_.push_back(f);
+            plannedGroup_.push_back(siblingGroup);
+            const int pid = static_cast<int>(planned_.size() - 1);
             if (role == CampRole::Tent) tents_.push_back({planned_.size() - 1, c.pos, c.heading, it->shape, 0});
             if (placed) *placed = piece;
+            if (placedShape) *placedShape = it->shape;
+            if (placedIdx) *placedIdx = pid;
             return true;
         }
         ++plan_.missing;
@@ -351,9 +499,12 @@ private:
         return 600.0;
     }
 
-    // Pieces side by side from u0 to u1 across the road (u: to the right of dir), at ahead.
+    // Pieces side by side from u0 to u1 across the road (u: to the right of dir), at ahead,
+    // with slight deterministic micro-jitter and tight sibling seams for a solid chicane.
     void lineAcross(Vec2 at, double dir, double u0, double u1, double ahead) {
+        const int lineGroup = ++nextGroup_;
         double u = u0;
+        int slot = 0;
         while (u < u1 - 20.0) {
             int next = -1;
             for (std::size_t i = 0; i < kit_.size(); ++i)
@@ -365,13 +516,19 @@ private:
             const double w = std::max(40.0, 2.0 * kit_[static_cast<std::size_t>(next)].shape.halfX);
             if (u + w > u1 + 40.0) return;  // the gap stays open
             const double mid = u + w / 2.0;
+            const std::uint64_t salt = static_cast<std::uint64_t>(next) * 37 + static_cast<std::uint64_t>(slot) * 13 +
+                                       static_cast<std::uint64_t>(lineGroup) * 97;
+            const double yawJitter = (hash01(o_.seed, 811, salt) * 2.0 - 1.0) * 4.5;
+            const double foreJitter = (hash01(o_.seed, 823, salt) * 2.0 - 1.0) * 6.0;
+            const double h = wrap(dir + yawJitter);
             // round a hydrant or a barrel on the asphalt: along the road first, then a little across
             std::vector<Candidate> spots;
             for (double across : {0.0, 24.0, -24.0})
                 for (double nudge : {0.0, 40.0, -40.0, 80.0, -80.0, 120.0, -120.0, 180.0, -180.0})
-                    spots.push_back({offset(at, dir, mid + across, ahead + nudge), dir, 0.0});
-            place(CampRole::Block, spots, true, nullptr, true);
-            u += w + 6.0;
+                    spots.push_back({offset(at, dir, mid + across, ahead + foreJitter + nudge), h, 0.0});
+            place(CampRole::Block, spots, true, nullptr, true, 6.0, lineGroup, -8.0);
+            u += std::max(32.0, w - 4.0);
+            ++slot;
         }
     }
 
@@ -435,10 +592,11 @@ private:
     // Flags made to hang on a wall: on the face of a building or a wall near the gate or the
     // camp (or of our own tower or barricade wall), at a man's height, facing out; with no
     // wall near, left out (a banner standing alone in the grass is wrong).
-    void placeWallFlags(Vec2 nearA, Vec2 nearB) {
-        while (count(CampRole::WallFlag) > 0) {
+    void placeWallFlags(Vec2 nearA, Vec2 nearB, int maxFlags) {
+        for (int placedCount = 0; placedCount < maxFlags; ++placedCount) {
+            if (post_ && count(CampRole::WallFlag) <= 0) return;
             int index = -1;
-            const CampItem* it = item(CampRole::WallFlag, 0, &index);
+            const CampItem* it = item(CampRole::WallFlag, static_cast<std::uint64_t>(placedCount), &index);
             if (!it) return;
             struct Spot {
                 double dist;
@@ -460,7 +618,8 @@ private:
                     if (s.length < it->shape.halfX + 10.0) continue;
                     const double out = s.depth + it->shape.halfY + 3.0;
                     const Vec2 p{h.center.x + s.n.x * out, h.center.y + s.n.y * out};
-                    spots.push_back({std::min(distance(p, nearA), distance(p, nearB)), p, bearing({0, 0}, s.n), &h});
+                    // Wall banners (FlagWallMinutemen01, FlagWallBOS, FlagWallInstitute) face -Y locally.
+                    spots.push_back({std::min(distance(p, nearA), distance(p, nearB)), p, wrap(bearing({0, 0}, s.n) + 180.0), &h});
                 }
             };
             for (const auto& o : obstacles_) faces(o);
@@ -470,7 +629,7 @@ private:
             for (const auto& s : spots) {
                 const auto ground = g_.at(s.pos, zRefAt(s.pos, plan_.coreZ + 100.0));
                 if (!ground) continue;
-                const double z = *ground + 60.0;  // hung, its foot off the ground
+                const double z = *ground + 60.0;  // hung, its foot off the ground (no ground sink)
                 const Footprint f = footAt(s.pos, s.heading, z, it->shape);
                 bool ok = true;
                 for (const auto& o : obstacles_)
@@ -483,10 +642,11 @@ private:
                 if (!ok) continue;
                 plan_.pieces.push_back({CampRole::WallFlag, it->form, {true, s.pos, s.heading, z, 0.0, 0.0}, index});
                 planned_.push_back(f);
+                plannedGroup_.push_back(0);
                 done = true;
                 break;
             }
-            if (!done) return;  // no wall for it, nor for the rest: left out (used up)
+            if (!done) return;  // no wall for it, nor for the rest: left out
         }
     }
 
@@ -508,33 +668,98 @@ private:
         }
     }
 
-    // Walls round a watch post: in front first, then its sides, turned to face out.
-    void wallsRound(const CampPiece& post, int n) {
+    // Curved horseshoe sandbag bunker round a watch post: 3 barriers angled -22, 0, +22 deg
+    // (or 2 angled -16, +16 deg when only 2 remain), allowing slight sibling overlap (-10.0)
+    // so corners meet seamlessly; optional ammo box tucked behind the sandbags.
+    void placeBunkerArc(const CampPiece& post, int wantBarriers, bool allowDressing) {
+        if (wantBarriers <= 0 || !hasKitRole(CampRole::Barrier)) return;
         const auto it = std::find_if(kit_.begin(), kit_.end(), [&](const CampItem& k) { return k.form == post.form; });
-        const double hx = it != kit_.end() ? it->shape.halfX : 120.0, hy = it != kit_.end() ? it->shape.halfY : 80.0;
+        const bool compactPost = (post.form == 0x0005DD9Bu);
+        const double hx = it != kit_.end() ? it->shape.halfX : (compactPost ? 32.0 : 120.0);
+        const double hy = it != kit_.end() ? it->shape.halfY : (compactPost ? 28.0 : 80.0);
+        const PieceShape bShape = peekShape(CampRole::Barrier);
+        const double bhx = std::max(36.0, bShape.halfX);
+        const double bhy = std::max(16.0, bShape.halfY);
         const double h = post.at.heading;
-        const Candidate slots[] = {{offset(post.at.pos, h, -60.0, hy + 70.0), h, 0.0},
-                                   {offset(post.at.pos, h, 60.0, hy + 70.0), h, 0.0},
-                                   {offset(post.at.pos, h, hx + 60.0, 0.0), wrap(h + 90.0), 0.0},
-                                   {offset(post.at.pos, h, -(hx + 60.0), 0.0), wrap(h - 90.0), 0.0}};
-        // each wall tries the slots in turn (a slot already taken or blocked is passed over)
-        std::vector<Candidate> spots;
-        for (const auto& s : slots)
-            for (double nudge : {0.0, 40.0, -40.0}) spots.push_back({along(s.pos, s.heading, nudge), s.heading, 0.0});
-        for (int i = 0; i < n && count(CampRole::Barrier) > 0; ++i) place(CampRole::Barrier, spots);
+        const double frontDist = hy + bhy + 36.0;
+        std::vector<Candidate> slots;
+        if (wantBarriers >= 3) {
+            const double rad22 = 22.0 * kPi / 180.0;
+            const double xWing = bhx * (1.0 + std::cos(rad22)) + bhy * std::sin(rad22) - 4.0;
+            const double yWing = bhx * std::sin(rad22);
+            slots.push_back({offset(post.at.pos, h, 0.0, frontDist), h, 0.0});
+            slots.push_back({offset(post.at.pos, h, -xWing, frontDist - yWing), wrap(h - 22.0), 0.0});
+            slots.push_back({offset(post.at.pos, h, xWing, frontDist - yWing), wrap(h + 22.0), 0.0});
+        } else if (wantBarriers == 2) {
+            const double rad16 = 16.0 * kPi / 180.0;
+            const double x2 = bhx * std::cos(rad16) + bhy * std::sin(rad16) - 2.0;
+            const double y2 = bhx * std::sin(rad16) * 0.5;
+            slots.push_back({offset(post.at.pos, h, -x2, frontDist - y2), wrap(h - 16.0), 0.0});
+            slots.push_back({offset(post.at.pos, h, x2, frontDist - y2), wrap(h + 16.0), 0.0});
+        } else {
+            slots.push_back({offset(post.at.pos, h, 0.0, frontDist), h, 0.0});
+        }
+        // Flank slots serve as the 4th+ horseshoe pieces or fallbacks when a wall sits just ahead.
+        slots.push_back({offset(post.at.pos, h, -(hx + bhy + 36.0), 0.0), wrap(h - 82.0), 0.0});
+        slots.push_back({offset(post.at.pos, h, hx + bhy + 36.0, 0.0), wrap(h + 82.0), 0.0});
+        const int bunkerGroup = ++nextGroup_;
+        int placedBarriers = 0;
+        for (const auto& s : slots) {
+            if (placedBarriers >= wantBarriers) break;
+            if (post_ ? count(CampRole::Barrier) <= 0 : barriersUsed_ >= o_.barriers) break;
+            std::vector<Candidate> tries;
+            for (double nudge : {0.0, -24.0, 24.0, -48.0, 48.0})
+                tries.push_back({along(s.pos, s.heading, nudge), s.heading, 0.0});
+            const int wanted = plan_.wanted, missing = plan_.missing;
+            if (place(CampRole::Barrier, tries, false, nullptr, false, 6.0, bunkerGroup, -10.0)) {
+                ++placedBarriers;
+                if (!post_) ++barriersUsed_;
+            } else {
+                // Only charge wanted/missing if a slot fails and we cannot fill wantBarriers from fallbacks.
+                plan_.wanted = wanted;
+                plan_.missing = missing;
+            }
+        }
+        if (placedBarriers > 0 && allowDressing && hasKitRole(CampRole::Dressing)) {
+            const double side = hash01(o_.seed, 733, static_cast<std::uint64_t>(bunkerGroup)) < 0.5 ? 1.0 : -1.0;
+            const double yaw = wrap(h + (hash01(o_.seed, 739, static_cast<std::uint64_t>(bunkerGroup)) * 2.0 - 1.0) * 25.0);
+            std::vector<Candidate> boxSpots{
+                {offset(post.at.pos, h, side * 38.0, hy + 24.0), yaw, 0.0},
+                {offset(post.at.pos, h, -side * 38.0, hy + 24.0), yaw, 0.0},
+                {offset(post.at.pos, h, side * (hx * 0.55), hy + 18.0), yaw, 0.0},
+            };
+            const int wanted = plan_.wanted, missing = plan_.missing;
+            if (place(CampRole::Dressing, boxSpots, false, nullptr, false, 2.0)) {
+                if (!post_ && watchDressing_ > 0) --watchDressing_;
+            } else {
+                plan_.wanted = wanted;
+                plan_.missing = missing;
+            }
+        }
     }
 
-    // The camp's middle: flat clear ground off the roads, near the sector's point, with
-    // something solid toward the enemy and shelter round it. Nothing within reach (a
-    // sector's point among big buildings): farther out.
+    // Walls round a watch post (checkpoint): curved sandbag horseshoe bunker.
+    void wallsRound(const CampPiece& post, int n, bool allowDressing) {
+        const int want = std::min(n, count(CampRole::Barrier));
+        placeBunkerArc(post, want, allowDressing);
+    }
+
+    // The camp's middle: flat clear ground off the roads near the sector's point, with
+    // something solid toward the enemy and shelter round it. In dense urban areas where no
+    // off-road clearing exists within reach, allow nearby streets/plazas before drifting far away.
     bool pickCore() {
-        // then rougher ground (a hillside, a broken lot) before giving up
-        for (auto [reach, tilt, bump] : {std::tuple{o_.reach, 9.0, 48.0}, std::tuple{o_.reach * 1.8, 9.0, 48.0},
+        if (pickCoreWithin(o_.center, o_.reach, 9.0, 48.0, 150.0)) return true;
+        // Dense city blocks (Boston, Concord): pitch on a nearby street or plaza rather than 2 blocks away.
+        onRoads_ = true;
+        if (pickCoreWithin(o_.center, o_.reach * 0.85, 9.0, 48.0, 120.0)) return true;
+        if (pickCoreWithin(o_.center, o_.reach, 12.0, 64.0, 120.0)) return true;
+        onRoads_ = false;
+        // Still nothing close: look farther out off-road (rougher hillside / broken lot), then roads.
+        for (auto [reach, tilt, bump] : {std::tuple{o_.reach * 1.8, 9.0, 48.0},
                                          std::tuple{o_.reach * 1.8, 15.0, 90.0}})
             if (pickCoreWithin(o_.center, reach, tilt, bump, 150.0)) return true;
-        // a town whose only open ground is its streets (Concord): the camp stands in the street
         onRoads_ = true;
-        return pickCoreWithin(o_.center, o_.reach * 1.8, 9.0, 48.0, 150.0);
+        return pickCoreWithin(o_.center, o_.reach * 1.8, 12.0, 64.0, 120.0);
     }
 
     // A post's camp: near the gate, a smaller middle.
@@ -601,7 +826,7 @@ private:
                     if (o_.enemyHeading && turnBetween(bearing(p, o.center), *o_.enemyHeading) <= 60.0)
                         front = std::max(front, 1.0 - std::max(0.0, gap) / 900.0);
                 }
-                const double score = -d / reach - 0.04 * std::max(std::abs(fit.pitch), std::abs(fit.roll)) +
+                const double score = -1.4 * d / reach - 0.04 * std::max(std::abs(fit.pitch), std::abs(fit.roll)) +
                                      0.8 * front + 0.3 * shelter + 0.15 * hash01(o_.seed, static_cast<std::uint64_t>(i + 1000),
                                                                                   static_cast<std::uint64_t>(j + 1000));
                 if (!found || score > best.score) {
@@ -636,17 +861,73 @@ private:
         return true;
     }
 
-    // Round the fire: tents and bedrolls behind it (away from the front) facing it, crates
-    // by the tents, seats and lights close round it, decor further out, work at the sides.
-    void layCamp(int fires, int tents, int beds, int crates, int workers, int seats, int lights, int decor) {
+    // Place a single dressing prop on any open surface first, else tucked beside crates/fire.
+    bool placeRemainingDressing() {
+        for (auto& tbl : tables_) {
+            if (tbl.itemsOnTop >= 2) continue;
+            const double lx = tbl.itemsOnTop == 0 ? -18.0 : 18.0;
+            const double yaw = (hash01(o_.seed, 563, static_cast<std::uint64_t>(plan_.pieces.size())) * 2.0 - 1.0) * 20.0;
+            if (placeOnTop(tbl.piece, tbl.shape, tbl.planned, CampRole::Dressing, lx, 0.0, yaw)) {
+                ++tbl.itemsOnTop;
+                return true;
+            }
+        }
+        for (auto& cr : crates_) {
+            if (cr.itemsOnTop >= 1) continue;
+            const double yaw = (hash01(o_.seed, 569, static_cast<std::uint64_t>(plan_.pieces.size())) * 2.0 - 1.0) * 20.0;
+            if (placeOnTop(cr.piece, cr.shape, cr.planned, CampRole::Dressing, 0.0, 0.0, yaw)) {
+                ++cr.itemsOnTop;
+                return true;
+            }
+        }
+        return place(CampRole::Dressing, ringAround(hub_, {130.0, 175.0, 220.0}, 12, plan_.facing, 180.0, true), false,
+                     nullptr, false, 2.0);
+    }
+
+    // Modular camp vignettes: Campfire Hub, Tent Quarter, Field Command Table, Supply Crate Clusters.
+    void layCamp(int fires, int tents, int beds, int crates, int workers, int seats, int lights, int decor, int tables,
+                 int dressing) {
         const double back = wrap(plan_.facing + 180.0);
-        for (int i = 0; i < fires; ++i)
-            place(CampRole::Fire, ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0, 260.0}, 8, 0.0, 360.0, true));
-        // a tent shelters bedrolls: none without them, two under each
+        int remCrates = crates;
+        int remLights = lights;
+        int remDressing = dressing;
+        int lightsPlaced = 0;
+
+        // 1. Campfire Hub: fire at core + cozy arc of seats (105..150 units away, +-12 deg jitter).
+        CampPiece firePiece;
+        bool hasFire = false;
+        for (int i = 0; i < fires; ++i) {
+            CampPiece p;
+            if (place(CampRole::Fire, ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0, 260.0}, 8, 0.0, 360.0, true), false, &p) &&
+                !hasFire) {
+                firePiece = p;
+                hasFire = true;
+            }
+        }
+        hub_ = hasFire ? firePiece.at.pos : plan_.core;
+
+        if (seats > 0 && hasKitRole(CampRole::Seat)) {
+            for (int i = 0; i < seats; ++i) {
+                auto spots = ringAround(hub_, {115.0, 130.0, 145.0, 105.0, 170.0, 210.0}, 12, back, 140.0, true);
+                for (const auto& c : ringAround(hub_, {125.0, 150.0, 195.0}, 14, plan_.facing, 180.0, true)) spots.push_back(c);
+                for (std::size_t k = 0; k < spots.size(); ++k) {
+                    const double jitter = (hash01(o_.seed, 311, static_cast<std::uint64_t>(i) * 31 + k) * 2.0 - 1.0) * 12.0;
+                    spots[k].heading = wrap(spots[k].heading + jitter);
+                }
+                place(CampRole::Seat, spots, false, nullptr, false, 4.0);
+            }
+        }
+
+        // 2. Tent Quarter: wall-snapped first (rear/flank hemisphere when front exists), then rear arc, then full ring.
         const int wantTents = beds >= 1 ? std::min(tents, (beds + 1) / 2) : 0;
+        const PieceShape tentShape = peekShape(CampRole::Tent);
         for (int i = 0; i < wantTents; ++i) {
-            // behind the fire first, then anywhere round it, further out
-            auto spots = ringAround(plan_.core, {420.0, 520.0, 620.0, 720.0}, 14, back, 110.0, true);
+            std::vector<Candidate> spots;
+            for (const auto& c : wallBackedSpots(plan_.core, 750.0, tentShape, plan_.facing)) {
+                if (o_.enemyHeading && turnBetween(bearing(plan_.core, c.pos), back) > 110.0) continue;
+                spots.push_back(c);
+            }
+            for (const auto& c : ringAround(plan_.core, {420.0, 520.0, 620.0, 720.0}, 14, back, 110.0, true)) spots.push_back(c);
             for (const auto& c : ringAround(plan_.core, {500.0, 650.0, 800.0, 950.0}, 20, back, 180.0, true)) spots.push_back(c);
             const int wanted = plan_.wanted, missing = plan_.missing;
             if (!place(CampRole::Tent, spots) && post_) {
@@ -654,6 +935,8 @@ private:
                 plan_.missing = missing;
             }
         }
+
+        // Tuck up to 2 bedrolls neatly inside each tent; remaining bedrolls in the rear arc.
         for (int i = 0; i < beds; ++i) {
             bool under = false;
             for (auto& t : tents_) {
@@ -676,11 +959,156 @@ private:
             }
             if (!under) place(CampRole::Bed, ringAround(plan_.core, {200.0, 260.0, 320.0, 380.0}, 16, back, 150.0, true));
         }
-        for (int i = 0; i < crates; ++i) placeCrate(i);
-        for (int i = 0; i < seats; ++i)
-            place(CampRole::Seat, ringAround(plan_.core, {150.0, 200.0, 250.0}, 12, plan_.facing, 180.0, true));
-        for (int i = 0; i < lights; ++i)
-            place(CampRole::Light, ringAround(plan_.core, {180.0, 240.0, 300.0}, 10, wrap(plan_.facing + 90.0 * (i % 2 == 0 ? 1 : -1)), 120.0, false));
+
+        // Entrance crate/footlocker tucked tight beside each tent entrance + Light or Dressing on top.
+        if (remCrates > 0 && hasKitRole(CampRole::Crate)) {
+            for (std::size_t ti = 0; ti < tents_.size() && remCrates > 0; ++ti) {
+                const auto& t = tents_[ti];
+                const double s0 = hash01(o_.seed, 401, ti) < 0.5 ? 1.0 : -1.0;
+                const double jitter = (hash01(o_.seed, 409, ti) * 2.0 - 1.0) * 8.0;
+                std::vector<Candidate> spots;
+                for (double side : {s0, -s0})
+                    for (double extraY : {38.0, 56.0, 26.0})
+                        spots.push_back({offset(t.pos, t.heading, t.shape.offX + side * t.shape.halfX * 0.65,
+                                                t.shape.offY + t.shape.halfY + extraY),
+                                         wrap(t.heading + jitter), 0.0});
+                CampPiece cr;
+                PieceShape crShape;
+                int crIdx = -1;
+                const int wanted = plan_.wanted, missing = plan_.missing;
+                if (place(CampRole::Crate, spots, false, &cr, false, 2.0, 0, 6.0, &crShape, &crIdx)) {
+                    --remCrates;
+                    crates_.push_back({crIdx, cr, crShape, 0});
+                    clusters_.push_back({cr.at.pos, cr.at.heading, 1, false});
+                    const double topYaw = (hash01(o_.seed, 419, ti) * 2.0 - 1.0) * 18.0;
+                    if (remLights > 0 && hasKitRole(CampRole::Light) &&
+                        placeOnTop(cr, crShape, crIdx, CampRole::Light, 0.0, 0.0, topYaw)) {
+                        --remLights;
+                        ++lightsPlaced;
+                        ++crates_.back().itemsOnTop;
+                        clusters_.back().dressed = true;
+                    } else if (remDressing > 0 && hasKitRole(CampRole::Dressing) &&
+                               placeOnTop(cr, crShape, crIdx, CampRole::Dressing, 0.0, 0.0, topYaw)) {
+                        --remDressing;
+                        ++crates_.back().itemsOnTop;
+                        clusters_.back().dressed = true;
+                    }
+                } else {
+                    plan_.wanted = wanted;
+                    plan_.missing = missing;
+                }
+            }
+        }
+
+        // 3. Field Command Table: wall-snapped first, else 190..340 from hub; stack 1..2 surface items on top.
+        if (tables > 0 && hasKitRole(CampRole::Table)) {
+            const PieceShape tableShape = peekShape(CampRole::Table);
+            for (int i = 0; i < tables; ++i) {
+                auto spots = wallBackedSpots(hub_, 650.0, tableShape, plan_.facing);
+                for (const auto& c : ringAround(hub_, {210.0, 250.0, 290.0, 340.0, 190.0}, 14, wrap(plan_.facing + 90.0), 180.0, true))
+                    spots.push_back(c);
+                CampPiece tbl;
+                PieceShape tblShape;
+                int tblIdx = -1;
+                if (place(CampRole::Table, spots, false, &tbl, false, 4.0, 0, 6.0, &tblShape, &tblIdx)) {
+                    tables_.push_back({tblIdx, tbl, tblShape, 0});
+                    if (remDressing > 0 && hasKitRole(CampRole::Dressing)) {
+                        const double yawD = (hash01(o_.seed, 503, static_cast<std::uint64_t>(i)) * 2.0 - 1.0) * 16.0;
+                        if (placeOnTop(tbl, tblShape, tblIdx, CampRole::Dressing, -18.0, 2.0, yawD)) {
+                            --remDressing;
+                            ++tables_.back().itemsOnTop;
+                        }
+                    }
+                    if (remLights > 0 && hasKitRole(CampRole::Light)) {
+                        const double yawL = (hash01(o_.seed, 509, static_cast<std::uint64_t>(i)) * 2.0 - 1.0) * 20.0;
+                        if (placeOnTop(tbl, tblShape, tblIdx, CampRole::Light, 20.0, -2.0, yawL)) {
+                            --remLights;
+                            ++lightsPlaced;
+                            ++tables_.back().itemsOnTop;
+                        }
+                    } else if (remDressing > 0 && hasKitRole(CampRole::Dressing)) {
+                        const double yawD2 = (hash01(o_.seed, 521, static_cast<std::uint64_t>(i)) * 2.0 - 1.0) * 22.0;
+                        if (placeOnTop(tbl, tblShape, tblIdx, CampRole::Dressing, 18.0, -4.0, yawD2)) {
+                            --remDressing;
+                            ++tables_.back().itemsOnTop;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Campfire side crate (135..175 units from fire) with a Light on top if none placed yet.
+        if (remCrates > 0 && lightsPlaced == 0 && remLights > 0 && hasKitRole(CampRole::Crate) && hasKitRole(CampRole::Light)) {
+            auto spots = ringAround(hub_, {145.0, 160.0, 175.0, 135.0}, 12, wrap(plan_.facing + 90.0), 150.0, true);
+            CampPiece cr;
+            PieceShape crShape;
+            int crIdx = -1;
+            const int wanted = plan_.wanted, missing = plan_.missing;
+            if (place(CampRole::Crate, spots, false, &cr, false, 2.0, 0, 6.0, &crShape, &crIdx)) {
+                --remCrates;
+                crates_.push_back({crIdx, cr, crShape, 0});
+                clusters_.push_back({cr.at.pos, cr.at.heading, 1, false});
+                const double topYaw = (hash01(o_.seed, 431, 0) * 2.0 - 1.0) * 18.0;
+                if (placeOnTop(cr, crShape, crIdx, CampRole::Light, 0.0, 0.0, topYaw)) {
+                    --remLights;
+                    ++lightsPlaced;
+                    ++crates_.back().itemsOnTop;
+                    clusters_.back().dressed = true;
+                }
+            } else {
+                plan_.wanted = wanted;
+                plan_.missing = missing;
+            }
+        }
+
+        // 4. Supply Crate Clusters: pack remaining crates tightly (45..95 units apart, 12..26 deg yaw, margin 2.0).
+        int crateSeq = 0;
+        while (remCrates > 0 && hasKitRole(CampRole::Crate)) {
+            placeCrateInCluster(crateSeq++, remLights, remDressing, lightsPlaced);
+            --remCrates;
+        }
+
+        // 5. Remaining Lights (prefer open surfaces first, else around the fire).
+        while (remLights > 0 && hasKitRole(CampRole::Light)) {
+            bool stacked = false;
+            for (auto& tbl : tables_) {
+                if (tbl.itemsOnTop >= 2) continue;
+                const double lx = tbl.itemsOnTop == 0 ? 18.0 : -18.0;
+                const double yaw = (hash01(o_.seed, 541, static_cast<std::uint64_t>(lightsPlaced)) * 2.0 - 1.0) * 18.0;
+                if (placeOnTop(tbl.piece, tbl.shape, tbl.planned, CampRole::Light, lx, 0.0, yaw)) {
+                    ++tbl.itemsOnTop;
+                    ++lightsPlaced;
+                    stacked = true;
+                    break;
+                }
+            }
+            if (!stacked) {
+                for (auto& cr : crates_) {
+                    if (cr.itemsOnTop >= 1) continue;
+                    const double yaw = (hash01(o_.seed, 547, static_cast<std::uint64_t>(lightsPlaced)) * 2.0 - 1.0) * 18.0;
+                    if (placeOnTop(cr.piece, cr.shape, cr.planned, CampRole::Light, 0.0, 0.0, yaw)) {
+                        ++cr.itemsOnTop;
+                        ++lightsPlaced;
+                        stacked = true;
+                        break;
+                    }
+                }
+            }
+            if (!stacked) {
+                place(CampRole::Light,
+                      ringAround(hub_, {145.0, 195.0, 250.0}, 10, wrap(plan_.facing + 90.0 * (lightsPlaced % 2 == 0 ? 1 : -1)),
+                                 120.0, false));
+                ++lightsPlaced;
+            }
+            --remLights;
+        }
+
+        // 6. Remaining Dressing props.
+        while (remDressing > 0 && hasKitRole(CampRole::Dressing)) {
+            placeRemainingDressing();
+            --remDressing;
+        }
+
         for (int i = 0; i < decor; ++i)
             place(CampRole::Decor, ringAround(plan_.core, {450.0, 550.0, 650.0}, 12, back, 180.0, false));
         for (int i = 0; i < workers; ++i) {
@@ -701,14 +1129,35 @@ private:
         place(CampRole::Flag, spots);
     }
 
+    // Compact standing guard post fallback (NPCStandingInvGuardPost, 0x0005DD9B) for tight
+    // urban sidewalks/courtyards where the full WorkshopGuardPostFurniture (306x147) cannot fit.
+    bool placeCompactWatch(const std::vector<Candidate>& spots, bool roadOk, CampPiece& placed) {
+        constexpr std::uint32_t kCompactWatchForm = 0x0005DD9Bu;
+        const PieceShape compact{24.0, 24.0, 0.0, 0.0, 72.0, 0.0, 72.0};
+        for (const auto& c : spots) {
+            const double zRef = zRefAt(c.pos, plan_.coreZ + 100.0);
+            const GroundFit fit = fitToGround(g_, c.pos, c.heading, zRef, compact, 5.0, kMaxBump, levelTolerance(compact));
+            if (!fit.ok) continue;
+            const Footprint f = footAt(c.pos, c.heading, fit.z, compact);
+            if (!clear(f, roadOk, false, 6.0)) continue;
+            placed = CampPiece{CampRole::Watch, kCompactWatchForm, {true, c.pos, c.heading, fit.z, fit.pitch, fit.roll}, -1};
+            plan_.pieces.push_back(placed);
+            planned_.push_back(f);
+            plannedGroup_.push_back(0);
+            return true;
+        }
+        return false;
+    }
+
     // A camp's watch post: high ground out toward the enemy (or spread round the camp with
-    // no front), a clear view ahead, apart from the other posts; sandbags in front of it.
+    // no front), a clear view ahead, apart from the other posts; curved horseshoe sandbags in front.
     void placeWatchOut(int index) {
+        if (!hasKitRole(CampRole::Watch)) return;
         std::vector<Candidate> spots;
-        const int count = std::max(1, o_.watches);
-        const double mid = o_.enemyHeading ? plan_.facing : wrap(plan_.facing + index * 360.0 / count);
-        const double span = o_.enemyHeading ? 75.0 : 180.0 / count;
-        for (double d : {550.0, 750.0, 950.0, 1150.0, 1350.0}) {
+        const int totalWatches = std::max(1, o_.watches);
+        const double mid = o_.enemyHeading ? plan_.facing : wrap(plan_.facing + index * 360.0 / totalWatches);
+        const double span = o_.enemyHeading ? 75.0 : 180.0 / totalWatches;
+        for (double d : {320.0, 440.0, 550.0, 750.0, 950.0, 1150.0, 1350.0}) {
             for (int k = -4; k <= 4; ++k) {
                 const double a = wrap(mid + k * span / 4.0);
                 const Vec2 p = along(plan_.core, a, d);
@@ -731,18 +1180,19 @@ private:
         }
         byScore(spots);
         CampPiece post;
-        if (!place(CampRole::Watch, spots, false, &post)) return;
-        plan_.watches.push_back({post.at.pos, post.at.z, post.at.heading});
-        // two sandbag walls side by side in front, long side across the view
-        const Vec2 front = along(post.at.pos, post.at.heading, 150.0);
-        const Vec2 r = headingRight(post.at.heading);
-        for (double side : {-80.0, 80.0}) {
-            if (barriersUsed_ >= o_.barriers) return;
-            ++barriersUsed_;
-            const Vec2 p{front.x + r.x * side, front.y + r.y * side};
-            place(CampRole::Barrier, {{p, post.at.heading, 0.0}, {along(p, post.at.heading, 40.0), post.at.heading, 0.0},
-                                      {along(p, post.at.heading, -40.0), post.at.heading, 0.0}});
+        bool ok = place(CampRole::Watch, spots, false, &post);
+        if (!ok) {
+            if (placeCompactWatch(spots, false, post) || placeCompactWatch(spots, true, post)) {
+                if (plan_.missing > 0) --plan_.missing;
+                ok = true;
+            }
         }
+        if (!ok) return;
+        plan_.watches.push_back({post.at.pos, post.at.z, post.at.heading});
+        const int remBarriers = std::max(0, o_.barriers - barriersUsed_);
+        const int remWatches = std::max(1, o_.watches - index);
+        const int want = remBarriers >= remWatches * 2 ? std::min(3, remBarriers / remWatches) : std::min(3, remBarriers);
+        placeBunkerArc(post, want, watchDressing_ > 0);
     }
 
     // The sandbags left over: a short line between the fire and the enemy, unless a wall or
@@ -767,14 +1217,79 @@ private:
         }
     }
 
-    // Supplies by the tents (or by the fire where there are none).
-    void placeCrate(int index) {
-        std::vector<Vec2> homes;
-        for (const auto& p : plan_.pieces)
-            if (p.role == CampRole::Tent) homes.push_back(p.at.pos);
-        if (homes.empty()) homes.push_back(plan_.core);
-        const Vec2 home = homes[static_cast<std::size_t>(index) % homes.size()];
-        place(CampRole::Crate, ringAround(home, {260.0, 320.0, 380.0, 200.0}, 10, bearing(home, plan_.core), 180.0, true));
+    // Tight 2-3 piece supply crate clusters adjacent to tables, tents, or existing crate clusters.
+    void placeCrateInCluster(int seq, int& remLights, int& remDressing, int& lightsPlaced) {
+        const double sign = hash01(o_.seed, 601, static_cast<std::uint64_t>(seq)) < 0.5 ? 1.0 : -1.0;
+        const double yawVar = sign * (12.0 + hash01(o_.seed, 607, static_cast<std::uint64_t>(seq)) * 14.0);
+        std::vector<Candidate> spots;
+        int targetCluster = -1;
+
+        // 1. Add tightly (45..95 units) to an existing crate cluster with fewer than 3 crates.
+        for (std::size_t ci = 0; ci < clusters_.size(); ++ci) {
+            if (clusters_[ci].count >= 3) continue;
+            targetCluster = static_cast<int>(ci);
+            const auto& cl = clusters_[ci];
+            for (double dist : {55.0, 70.0, 85.0, 48.0, 95.0}) {
+                for (int k = 0; k < 8; ++k) {
+                    const double ang = wrap(cl.heading + (k * 45.0) + sign * 20.0);
+                    spots.push_back({along(cl.anchor, ang, dist), wrap(cl.heading + yawVar), 0.0});
+                }
+            }
+            break;
+        }
+
+        // 2. Start a tight cluster beside a placed command table.
+        if (spots.empty() && !tables_.empty()) {
+            const auto& tbl = tables_[static_cast<std::size_t>(seq) % tables_.size()];
+            for (double side : {sign, -sign})
+                for (double gap : {42.0, 62.0, 82.0})
+                    for (double ahead : {0.0, -24.0, 24.0})
+                        spots.push_back({offset(tbl.piece.at.pos, tbl.piece.at.heading,
+                                                tbl.shape.offX + side * (tbl.shape.halfX + gap), tbl.shape.offY + ahead),
+                                         wrap(tbl.piece.at.heading + yawVar), 0.0});
+        }
+
+        // 3. Or beside a placed tent's flank/entrance.
+        if (spots.empty() && !tents_.empty()) {
+            const auto& t = tents_[static_cast<std::size_t>(seq) % tents_.size()];
+            for (double side : {sign, -sign})
+                for (double gap : {44.0, 68.0, 92.0})
+                    spots.push_back({offset(t.pos, t.heading, t.shape.offX + side * (t.shape.halfX + gap),
+                                            t.shape.offY + t.shape.halfY * 0.35),
+                                     wrap(t.heading + yawVar), 0.0});
+        }
+
+        // 4. Fallback near the hub (still tight, not 260+ isolated).
+        for (const auto& c : ringAround(hub_, {175.0, 215.0, 260.0, 320.0}, 12, wrap(plan_.facing + 180.0), 180.0, true))
+            spots.push_back({c.pos, wrap(c.heading + yawVar), 0.0});
+
+        CampPiece cr;
+        PieceShape crShape;
+        int crIdx = -1;
+        if (!place(CampRole::Crate, spots, false, &cr, false, 2.0, 0, 6.0, &crShape, &crIdx)) return;
+        crates_.push_back({crIdx, cr, crShape, 0});
+        if (targetCluster >= 0 && distance(cr.at.pos, clusters_[static_cast<std::size_t>(targetCluster)].anchor) <= 130.0) {
+            ++clusters_[static_cast<std::size_t>(targetCluster)].count;
+        } else {
+            clusters_.push_back({cr.at.pos, cr.at.heading, 1, false});
+            targetCluster = static_cast<int>(clusters_.size() - 1);
+        }
+        auto& cl = clusters_[static_cast<std::size_t>(targetCluster)];
+        if (!cl.dressed) {
+            const double topYaw = (hash01(o_.seed, 619, static_cast<std::uint64_t>(seq)) * 2.0 - 1.0) * 18.0;
+            if (remDressing > 0 && hasKitRole(CampRole::Dressing) &&
+                placeOnTop(cr, crShape, crIdx, CampRole::Dressing, 0.0, 0.0, topYaw)) {
+                --remDressing;
+                ++crates_.back().itemsOnTop;
+                cl.dressed = true;
+            } else if (remLights > 0 && hasKitRole(CampRole::Light) &&
+                       placeOnTop(cr, crShape, crIdx, CampRole::Light, 0.0, 0.0, topYaw)) {
+                --remLights;
+                ++lightsPlaced;
+                ++crates_.back().itemsOnTop;
+                cl.dressed = true;
+            }
+        }
     }
 
     const GroundMap& g_;
@@ -786,7 +1301,11 @@ private:
     std::vector<Footprint> obstacles_;
     std::vector<Footprint> yards_;
     std::vector<Footprint> planned_;
+    std::vector<int> plannedGroup_;
+    int nextGroup_ = 0;
     int barriersUsed_ = 0;
+    int watchDressing_ = 0;
+    Vec2 hub_;
     struct TentSpot {
         std::size_t planned = 0;  // its footprint in planned_
         Vec2 pos;
@@ -794,7 +1313,22 @@ private:
         PieceShape shape;
         int beds = 0;
     };
+    struct SurfaceSpot {
+        int planned = -1;
+        CampPiece piece;
+        PieceShape shape;
+        int itemsOnTop = 0;
+    };
+    struct CrateCluster {
+        Vec2 anchor;
+        double heading = 0.0;
+        int count = 0;
+        bool dressed = false;
+    };
     std::vector<TentSpot> tents_;
+    std::vector<SurfaceSpot> tables_;
+    std::vector<SurfaceSpot> crates_;
+    std::vector<CrateCluster> clusters_;
     int ignore_ = -1;       // a planned footprint a piece may overlap (a bed under its tent)
     bool onRoads_ = false;  // the camp stands in the street
     double gateZ_ = -1e9;   // a post's road height at its gate
@@ -818,6 +1352,8 @@ const char* campRoleName(CampRole r) {
         case CampRole::Seat: return "seat";
         case CampRole::Decor: return "decor";
         case CampRole::WallFlag: return "wallflag";
+        case CampRole::Table: return "table";
+        case CampRole::Dressing: return "dressing";
     }
     return "decor";
 }
@@ -825,7 +1361,7 @@ const char* campRoleName(CampRole r) {
 std::optional<CampRole> parseCampRole(std::string_view s) {
     for (auto r : {CampRole::Flag, CampRole::Fire, CampRole::Tent, CampRole::Bed, CampRole::Crate, CampRole::Watch,
                    CampRole::Barrier, CampRole::Work, CampRole::Block, CampRole::Light, CampRole::Seat, CampRole::Decor,
-                   CampRole::WallFlag})
+                   CampRole::WallFlag, CampRole::Table, CampRole::Dressing})
         if (s == campRoleName(r)) return r;
     return std::nullopt;
 }
@@ -836,6 +1372,9 @@ double roleTilt(CampRole r) {
         case CampRole::Fire:
         case CampRole::WallFlag:
         case CampRole::Tent: return 0.0;
+        case CampRole::Table:
+        case CampRole::Light:
+        case CampRole::Dressing: return 3.0;
         case CampRole::Watch: return 5.0;
         case CampRole::Bed: return 8.0;
         case CampRole::Block: return 10.0;

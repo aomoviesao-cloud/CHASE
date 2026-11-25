@@ -42,6 +42,8 @@ public:
     std::optional<double> groundAt(Vec2 p, double z, double stepUp = 150.0) const;
     // A known surface within tolerance of z at p (on the ground, not on a roof).
     std::optional<bool> onSurface(Vec2 p, double z, double tolerance) const;
+    // Dry outdoor ground at p clear of solid obstacles for a standing actor, else empty.
+    std::optional<double> clearSpot(Vec2 p, double z, double halfSize = 28.0) const;
 
     // Everything whose footprint comes within r of p (from above), each once.
     std::vector<const WorldObstacle*> obstaclesNear(Vec2 p, double r) const;

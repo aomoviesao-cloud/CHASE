@@ -621,12 +621,18 @@ Function AgentInBattle(DPLC:Controller ctl, int aiBattle, int aiKind) global
         Debug.Notification("Our agent stays hidden among them.")
         return
     endif
-    ; Revealed: out of their faction (still our ally), into the fight on our side.
+    ; Revealed: detach from the disguised stash, stand up, leave their faction, and join our side.
+    DPLC:AmbientWorld3D.DetachBody(ctl, agent)
+    DPLC:AmbientWorld3D.ApplyAgentName(agent, name)
+    if agent.IsSneaking()
+        agent.StartSneaking()
+    endif
     Faction theirs = Game.GetFormFromFile(DPLC:SettlementWar.FactionFormOf(ctl, ctl.PBattle3DFaction), "Fallout4.esm") as Faction
     if theirs
         agent.RemoveFromFaction(theirs)
     endif
     agent.SetValue(Game.GetAggressionAV(), 1.0)
+    agent.SetValue(Game.GetConfidenceAV(), 3.0)
     ctl.POur3D.Add(agent)
     Actor[] one = new Actor[1]
     one[0] = agent

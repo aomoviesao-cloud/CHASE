@@ -183,15 +183,50 @@ Function OnWar2Event(DPLC:Controller ctl, int i, int aiType) global
     elseif aiType == ctl.EVENT_ENEMY_SPY_CAUGHT
         Debug.Notification(note)
     elseif aiType == ctl.EVENT_DAILY_REPORT
-        if !DPLC:WorldData.Me(ctl).IsInCombat()
+        if UI.IsMenuOpen(ctl.WINDOW_MENU)
+            ctl.PPendingDailyReport = true
+            DPLC:CommandWindow.WindowToast(ctl, "Morning report ready.")
+        elseif !DPLC:WorldData.Me(ctl).IsInCombat()
             Debug.MessageBox(DPLC:Plugin.DailyReportText())
         endif
     elseif aiType == ctl.EVENT_FRONT_ORDER
         Debug.Notification(note)
     elseif aiType == ctl.EVENT_ENEMY_RELIEF
-        Debug.Notification(note)
-        if DPLC:Plugin.EventFlag(i) && DPLC:Plugin.EventBattle(i) == ctl.PBattle3DId && ctl.PBattle3DId > 0
+        if note != ""
+            Debug.Notification(note)
+        endif
+        int battle = DPLC:Plugin.EventBattle(i)
+        if !DPLC:Plugin.EventFlag(i)
+            if battle == ctl.PBattle3DId && ctl.PBattle3DId > 0
+                string fac = ctl.PBattle3DFaction
+                if fac == ""
+                    fac = DPLC:Plugin.EventFaction(i)
+                endif
+                if fac != "institute" && fac != "synths"
+                    ObjectReference shooter = None
+                    int k = 0
+                    while !shooter && ctl.PEnemy3D && k < ctl.PEnemy3D.Length
+                        if ctl.PEnemy3D[k] && !ctl.PEnemy3D[k].IsDead() && !ctl.PEnemy3D[k].IsDisabled()
+                            shooter = ctl.PEnemy3D[k]
+                        endif
+                        k += 1
+                    endwhile
+                    if !shooter
+                        shooter = ctl.PBattle3DMarker
+                    endif
+                    Form flare = Game.GetFormFromFile(0x00157CB6, "Fallout4.esm")  ; FlareGunExplosionNEW
+                    if !flare
+                        flare = ctl.RedFlareExplosion
+                    endif
+                    if shooter && flare
+                        shooter.PlaceAtMe(flare)
+                    endif
+                endif
+            endif
+        elseif battle == ctl.PBattle3DId && ctl.PBattle3DId > 0
             SpawnRelief3D(ctl, DPLC:Plugin.EventZone(i), DPLC:Plugin.EventOurs(i))
+        elseif battle == ctl.PInsideBattle && ctl.PInsideBattle > 0
+            Debug.Notification("Enemy reinforcements reached the yard outside!")
         endif
     elseif aiType == ctl.EVENT_FEINT_REVEALED
         Debug.Notification(note)
@@ -219,28 +254,92 @@ Function SpawnRelief3D(DPLC:Controller ctl, int aiFromZone, float afMen) global
     if count > cap
         count = cap
     endif
+    if count < 1
+        count = 1
+    endif
+    string side3D = ctl.PBattle3DFaction
     float side = Utility.RandomFloat(0.0, 360.0)
-    float[] from = DPLC:Plugin.ZonePosition(aiFromZone)
+    float[] from = DPLC:Plugin.ReliefOriginPos(aiFromZone, side3D)
     if from.Length >= 2
         side = DPLC:DistantFX.HeadingOf(ctl, from[0] - ctl.PBattle3DMarker.GetPositionX(), from[1] - ctl.PBattle3DMarker.GetPositionY())
     endif
-    ; How they come (2026-11-22, lore): the Institute's synths by relay, right by the fight;
-    ; the Brotherhood dropped from vertibirds near it; the rest march in from their side.
-    string side3D = ctl.PBattle3DFaction
-    float near = 2500.0
-    float far = 3200.0
+    ; How they come (lore): intact Institute synths teleport in by relay; intact
+    ; Brotherhood drops from vertibirds with smoke and a Knight; the rest march in on foot.
+    bool destroyed = DPLC:Plugin.FactionDestroyed(side3D)
+    bool synthRelay = (side3D == "synths" || side3D == "institute") && !destroyed
+    bool bosDrop = side3D == "brotherhood" && !destroyed
+    float near = 2200.0
+    float far = 3000.0
     string say = "Enemy reinforcements coming in!"
-    if side3D == "synths" || side3D == "institute"
-        near = 400.0
-        far = 900.0
+    if synthRelay
+        near = 450.0
+        far = 950.0
         say = "Synths teleport in!"
-    elseif side3D == "brotherhood"
+    elseif bosDrop
         near = 1200.0
         far = 1800.0
         say = "A vertibird drops Brotherhood soldiers!"
     endif
-    Actor[] relief = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PBattle3DMarker, side3D, count, side, near, far, DPLC:WorldData.Me(ctl), ctl.PEnemy3D.Length)
+    if bosDrop
+        float dropDist = (near + far) * 0.5
+        float dropX = ctl.PBattle3DMarker.GetPositionX() + dropDist * Math.Sin(side)
+        float dropY = ctl.PBattle3DMarker.GetPositionY() + dropDist * Math.Cos(side)
+        float dropZ = ctl.PBattle3DMarker.GetPositionZ()
+        ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
+        if ctl.PDistantCursor
+            ctl.PDistantCursor.SetPosition(dropX, dropY, dropZ)
+            DPLC:Ground.Settle(ctl.PDistantCursor)
+            Form smoke = Game.GetFormFromFile(0x000A133A, "Fallout4.esm")  ; ArtillerySmokeFlareExplosion
+            if smoke
+                ctl.PDistantCursor.PlaceAtMe(smoke)
+            endif
+        endif
+    endif
+    int spawnCount = count
+    bool addKnight = bosDrop && count >= 3
+    if addKnight
+        spawnCount = count - 1
+    endif
+    Actor[] relief = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PBattle3DMarker, side3D, spawnCount, side, near, far, DPLC:WorldData.Me(ctl), ctl.PEnemy3D.Length)
+    if addKnight
+        int knightId = 0x00077D21  ; LvlBoSSoldier_PowerArmor_Semi
+        if Utility.RandomInt(0, 1) == 1
+            knightId = 0x0016015F  ; LvlBoSSoldier_PowerArmor_Auto
+        endif
+        ActorBase knightBase = Game.GetFormFromFile(knightId, "Fallout4.esm") as ActorBase
+        ObjectReference dropAt = ctl.PDistantCursor
+        if !dropAt
+            dropAt = ctl.PBattle3DMarker
+        endif
+        if knightBase && dropAt
+            Actor knight = dropAt.PlaceActorAtMe(knightBase)
+            if knight
+                DPLC:Ground.Settle(knight)
+                knight.StartCombat(DPLC:WorldData.Me(ctl))
+                relief.Add(knight)
+            endif
+        endif
+    endif
+    if synthRelay
+        Form teleBoom = Game.GetFormFromFile(0x0015FF5E, "Fallout4.esm")  ; TeleportFXExplosion
+        EffectShader teleFx = Game.GetFormFromFile(0x000F62AE, "Fallout4.esm") as EffectShader  ; TeleportInFXS
+        int k = 0
+        while k < relief.Length
+            if relief[k] && !relief[k].IsDead()
+                if teleBoom
+                    relief[k].PlaceAtMe(teleBoom)
+                endif
+                if teleFx
+                    teleFx.Play(relief[k], 2.0)
+                endif
+            endif
+            k += 1
+        endwhile
+    endif
     DPLC:Battle3D.AddAll(ctl, ctl.PEnemy3D, relief)
+    if ctl.POur3D && ctl.POur3D.Length > 0
+        DPLC:Battle3D.StartFighting(ctl, relief, ctl.POur3D)
+    endif
     ctl.PBattle3DEnemy += afMen
     Debug.Notification(say)
 EndFunction
@@ -432,13 +531,35 @@ Function OnZoneAttacked(DPLC:Controller ctl, int i, int aiZone, string asName) g
         Debug.Notification("Counterattack on " + asName + " in " + (hours as int) + " h.")
         return
     endif
+    float chance = DPLC:Plugin.EventWinChance(i) * 100.0
+    if UI.IsMenuOpen(ctl.WINDOW_MENU)
+        if !ctl.PPendingZoneAttacks
+            ctl.PPendingZoneAttacks = new int[0]
+            ctl.PPendingZoneChances = new float[0]
+            ctl.PPendingZoneHours = new float[0]
+        endif
+        if ctl.PPendingZoneAttacks.Find(aiZone) < 0
+            ctl.PPendingZoneAttacks.Add(aiZone)
+            ctl.PPendingZoneChances.Add(chance)
+            ctl.PPendingZoneHours.Add(hours)
+        endif
+        DPLC:CommandWindow.WindowToast(ctl, "Counterattack on " + asName + "!")
+        return
+    endif
+    ShowZoneAttackPrompt(ctl, aiZone, chance, hours)
+EndFunction
+
+Function ShowZoneAttackPrompt(DPLC:Controller ctl, int aiZone, float afChance, float afHours) global
+    if !ctl.DPLC_ZoneAttackMenu || !DPLC:Plugin.ZoneUnderAttack(aiZone)
+        return
+    endif
     LocationAlias sector = ctl.GetAlias(ctl.WAR_SECTOR_ALIAS) as LocationAlias
     Location loc = DPLC:WorldData.NodeLocation(ctl, DPLC:Plugin.ZoneLair(aiZone))
     if sector && loc
         sector.ForceLocationTo(loc)
     endif
     DPLC:Plugin.SetAliasText(ctl, ctl.WAR_SECTOR_ALIAS, loc)
-    if ctl.DPLC_ZoneAttackMenu.Show(DPLC:Plugin.EventWinChance(i) * 100.0, hours) == 1
+    if ctl.DPLC_ZoneAttackMenu.Show(afChance, afHours) == 1
         DPLC:Plugin.WithdrawZone(aiZone)  ; ZoneLost (withdrawn) follows
     endif
 EndFunction
@@ -793,21 +914,115 @@ Function OnSettlementAttacked(DPLC:Controller ctl, int i, string asNode, string 
         Debug.Notification("Attack on " + asName + " in " + (hours as int) + " h.")
         return
     endif
+    float chance = DPLC:Plugin.EventWinChance(i) * 100.0
+    if UI.IsMenuOpen(ctl.WINDOW_MENU)
+        if !ctl.PPendingSettleAttacks
+            ctl.PPendingSettleAttacks = new string[0]
+            ctl.PPendingSettleChances = new float[0]
+            ctl.PPendingSettleHours = new float[0]
+        endif
+        if ctl.PPendingSettleAttacks.Find(asNode) < 0
+            ctl.PPendingSettleAttacks.Add(asNode)
+            ctl.PPendingSettleChances.Add(chance)
+            ctl.PPendingSettleHours.Add(hours)
+        endif
+        DPLC:CommandWindow.WindowToast(ctl, "Attack on " + asName + "!")
+        return
+    endif
+    ShowSettleAttackPrompt(ctl, asNode, chance, hours)
+EndFunction
+
+Function ShowSettleAttackPrompt(DPLC:Controller ctl, string asNode, float afChance, float afHours) global
+    if !ctl.DPLC_ZoneAttackMenu || !DPLC:Plugin.SettlementUnderAttack(asNode)
+        return
+    endif
     LocationAlias sector = ctl.GetAlias(ctl.WAR_SECTOR_ALIAS) as LocationAlias
     Location loc = DPLC:WorldData.NodeLocation(ctl, asNode)
     if sector && loc
         sector.ForceLocationTo(loc)
     endif
     DPLC:Plugin.SetAliasText(ctl, ctl.WAR_SECTOR_ALIAS, loc)
-    if ctl.DPLC_ZoneAttackMenu.Show(DPLC:Plugin.EventWinChance(i) * 100.0, hours) == 1
+    if ctl.DPLC_ZoneAttackMenu.Show(afChance, afHours) == 1
         DPLC:Plugin.WithdrawSettlement(asNode)  ; SettlementOccupied (withdrawn) follows
     else
         StartDefense(ctl, asNode, loc)
     endif
 EndFunction
 
+; Defer modal popups while DPLCMenu is up so MessageBoxMenu cannot open behind it and trap input.
+Function QueueBox(DPLC:Controller ctl, string asText) global
+    if asText == ""
+        return
+    endif
+    if !ctl.PPendingBoxes
+        ctl.PPendingBoxes = new string[0]
+    endif
+    ctl.PPendingBoxes.Add(asText)
+EndFunction
+
+Function FlushPendingPopups(DPLC:Controller ctl) global
+    if UI.IsMenuOpen(ctl.WINDOW_MENU) || Utility.IsInMenuMode()
+        return
+    endif
+    while ctl.PPendingBoxes && ctl.PPendingBoxes.Length > 0
+        if UI.IsMenuOpen(ctl.WINDOW_MENU)
+            return
+        endif
+        string msg = ctl.PPendingBoxes[0]
+        ctl.PPendingBoxes.Remove(0)
+        Debug.MessageBox(msg)
+    endwhile
+    while ctl.PPendingZoneAttacks && ctl.PPendingZoneAttacks.Length > 0
+        if UI.IsMenuOpen(ctl.WINDOW_MENU)
+            return
+        endif
+        int zone = ctl.PPendingZoneAttacks[0]
+        float chance = 50.0
+        float hours = 1.0
+        if ctl.PPendingZoneChances && ctl.PPendingZoneChances.Length > 0
+            chance = ctl.PPendingZoneChances[0]
+            ctl.PPendingZoneChances.Remove(0)
+        endif
+        if ctl.PPendingZoneHours && ctl.PPendingZoneHours.Length > 0
+            hours = ctl.PPendingZoneHours[0]
+            ctl.PPendingZoneHours.Remove(0)
+        endif
+        ctl.PPendingZoneAttacks.Remove(0)
+        ShowZoneAttackPrompt(ctl, zone, chance, hours)
+    endwhile
+    while ctl.PPendingSettleAttacks && ctl.PPendingSettleAttacks.Length > 0
+        if UI.IsMenuOpen(ctl.WINDOW_MENU)
+            return
+        endif
+        string node = ctl.PPendingSettleAttacks[0]
+        float chance = 50.0
+        float hours = 1.0
+        if ctl.PPendingSettleChances && ctl.PPendingSettleChances.Length > 0
+            chance = ctl.PPendingSettleChances[0]
+            ctl.PPendingSettleChances.Remove(0)
+        endif
+        if ctl.PPendingSettleHours && ctl.PPendingSettleHours.Length > 0
+            hours = ctl.PPendingSettleHours[0]
+            ctl.PPendingSettleHours.Remove(0)
+        endif
+        ctl.PPendingSettleAttacks.Remove(0)
+        ShowSettleAttackPrompt(ctl, node, chance, hours)
+    endwhile
+    if ctl.PPendingDailyReport && !UI.IsMenuOpen(ctl.WINDOW_MENU) && !DPLC:WorldData.Me(ctl).IsInCombat()
+        ctl.PPendingDailyReport = false
+        Debug.MessageBox(DPLC:Plugin.DailyReportText())
+    endif
+EndFunction
+
 Function CheckOccupied(DPLC:Controller ctl) global
-    if ctl.POccupiedNode == "" && DPLC:Plugin.OccupiedCount() <= 0
+    if ctl.POccupiedNode == ""
+        if DPLC:Plugin.OccupiedCount() <= 0
+            return
+        endif
+        string nearNode = DPLC:Plugin.OccupiedNodeNear(ctl.PTickX, ctl.PTickY, ctl.OCCUPIED_NEAR)
+        if nearNode != ""
+            StartOccupierFight(ctl, nearNode)
+        endif
         return
     endif
     Actor player = DPLC:WorldData.Me(ctl)
@@ -855,22 +1070,6 @@ Function CheckOccupied(DPLC:Controller ctl) global
         endif
         return
     endif
-    ; Seen 2026-11-13 (Finch Farm): the player was there and no fight started. The game's
-    ; Location may not be the settlement's at its edge; being near the workbench counts too.
-    int count = DPLC:Plugin.DestinationCount("")
-    int i = 0
-    while i < count
-        string node = DPLC:Plugin.DestinationAt("", i)
-        if DPLC:Plugin.SettlementOccupied(node)
-            float[] at = DPLC:Plugin.NodePosition(node)
-            bool near = at.Length >= 2 && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) <= ctl.OCCUPIED_NEAR
-            if near || (here && DPLC:Plugin.LocationWithin(here, DPLC:WorldData.NodeLocation(ctl, node)))
-                StartOccupierFight(ctl, node)
-                return
-            endif
-        endif
-        i += 1
-    endwhile
 EndFunction
 
 Function SpawnLiberators(DPLC:Controller ctl, string asNode) global
@@ -1162,21 +1361,25 @@ EndFunction
 int Function SweepNow(DPLC:Controller ctl, Location akLair, string asLair = "") global
     int zone = ZoneOfLairNode(ctl, asLair)
     Faction who = None
+    int[] ids = None
     if zone >= 0
         who = Game.GetFormFromFile(FactionFormOf(ctl, DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
-    endif
-    Actor[] targets = ActorsOf(ctl, DPLC:Plugin.SweepTargets(akLair, who))
-    if zone >= 0
         float[] area = DPLC:Plugin.ZoneArea(zone)
         if area.Length >= 3 && who
             float reach = area[2]
             if reach > ctl.LAIR_SWEEP_REACH
                 reach = ctl.LAIR_SWEEP_REACH
             endif
-            DPLC:Battle3D.AddAll(ctl, targets, ActorsOf(ctl, DPLC:Plugin.SweepTargetsNear(area[0], area[1], reach, who)))
+            ids = DPLC:Plugin.SweepTargetsZone(area[0], area[1], reach, akLair, who)
         endif
     endif
-    return KillAll(ctl, targets)
+    if !ids
+        ids = DPLC:Plugin.SweepTargets(akLair, who)
+    endif
+    if ids.Length == 0
+        return 0
+    endif
+    return KillAll(ctl, ActorsOf(ctl, ids))
 EndFunction
 
 int Function ZoneOfLairNode(DPLC:Controller ctl, string asLair) global
@@ -1195,6 +1398,10 @@ int Function ZoneOfLairNode(DPLC:Controller ctl, string asLair) global
 EndFunction
 
 Function CheckZoneSweeps(DPLC:Controller ctl) global
+    if ctl.PZoneSweepTicks > 0
+        ctl.PZoneSweepTicks -= 1
+        return
+    endif
     int[] zones = DPLC:Plugin.SweepZones()
     if zones.Length == 0
         return
@@ -1202,13 +1409,13 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
     if !ctl.PZoneSweepLastKill || ctl.PZoneSweepLastKill.Length < 128
         ctl.PZoneSweepLastKill = new float[128]
     endif
-    Actor player = DPLC:WorldData.Me(ctl)
     float today = Utility.GetCurrentGameTime()
     ; read once: each ctl.X is a call into the Controller
     float[] lastKill = ctl.PZoneSweepLastKill  ; the same array: written below
     float loaded = ctl.ZONE_SWEEP_LOADED
     float nearBy = ctl.ZONE_SWEEP_NEAR
     float doneDays = ctl.SWEEP_DONE_DAYS
+    int totalKilled = 0
     int i = 0
     while i < zones.Length
         int zone = zones[i]
@@ -1218,16 +1425,16 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
             away = DPLC:WorldData.PlayerDist(ctl, area[0], area[1]) - area[2]
         endif
         if area.Length >= 3 && zone < 128 && away <= loaded
-            ; Its faction around the centre (seen 2026-11-12 at Back Street Apparel: by the
-            ; Location alone the raiders outside it were never swept), plus whatever
-            ; hostile stands in its Location (turrets).
+            ; Single-pass union of faction around centre plus hostiles/turrets in Location.
             Location loc = DPLC:HolotapeUI.ZoneLocation(ctl, zone)
-            Faction who = Game.GetFormFromFile(FactionFormOf(ctl, DPLC:Plugin.ZoneFaction(zone)), "Fallout4.esm") as Faction
-            Actor[] targets = ActorsOf(ctl, DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2] * 1.5 + 1500.0, who))
-            if loc
-                DPLC:Battle3D.AddAll(ctl, targets, ActorsOf(ctl, DPLC:Plugin.SweepTargets(loc, who)))
+            string facName = DPLC:Plugin.ZoneFaction(zone)
+            Faction who = Game.GetFormFromFile(FactionFormOf(ctl, facName), "Fallout4.esm") as Faction
+            int[] ids = DPLC:Plugin.SweepTargetsZone(area[0], area[1], area[2] * 1.5 + 1500.0, loc, who)
+            int killed = 0
+            if ids.Length > 0
+                killed = KillAll(ctl, ActorsOf(ctl, ids), IsCreatureFaction(ctl, facName))
             endif
-            int killed = KillAll(ctl, targets, IsCreatureFaction(ctl, DPLC:Plugin.ZoneFaction(zone)))
+            totalKilled += killed
             if killed > 0
                 if lastKill[zone] <= 0.0
                     DPLC:Plugin.NoteDiagnostic("Sweep started: zone " + DPLC:Plugin.ZoneName(zone))
@@ -1245,6 +1452,10 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
         endif
         i += 1
     endwhile
+    ; When nothing was swept this pass, throttle to every 3rd tick (15 s).
+    if totalKilled == 0
+        ctl.PZoneSweepTicks = 2
+    endif
 EndFunction
 
 int Function FactionFormOf(DPLC:Controller ctl, string asFaction) global
@@ -1281,10 +1492,11 @@ int Function FactionFormOf(DPLC:Controller ctl, string asFaction) global
 EndFunction
 
 int Function KillAll(DPLC:Controller ctl, Actor[] targets, bool abTakeAway = false) global
-    Keyword feral = Game.GetFormFromFile(0x0006B4F2, "Fallout4.esm") as Keyword  ; ActorTypeFeralGhoul
-    if targets.Length > 0
-        DPLC:Plugin.NoteDiagnostic("Sweep got: " + targets.Length)  ; the list reached Papyrus
+    if !targets || targets.Length == 0
+        return 0
     endif
+    Keyword feral = Game.GetFormFromFile(0x0006B4F2, "Fallout4.esm") as Keyword  ; ActorTypeFeralGhoul
+    DPLC:Plugin.NoteDiagnostic("Sweep got: " + targets.Length)  ; the list reached Papyrus
     int killed = 0
     int k = 0
     ActorValue temper = Game.GetAggressionAV()

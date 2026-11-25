@@ -124,6 +124,7 @@ void ClearPapyrusCaches() {
     InvalidateMapCaches();
     ClearSupplyRunsWaiting();
     ClearFootholdsRead();
+    ClearWarTransientCaches();
 }
 
 namespace {
@@ -339,11 +340,29 @@ struct Stat {
 };
 std::mutex g_mutex;
 Clock::time_point g_last{};
+Clock::time_point g_pauseAt{};
+bool g_active = false;
+bool g_paused = false;
+bool g_savePaused = false;
+bool g_menuPaused = false;
 std::vector<std::pair<std::string, double>> g_parts;  // this tick
 std::unordered_map<std::string, Stat> g_window;
 double g_tickSum = 0.0, g_tickMax = 0.0;
 int g_ticks = 0;
 std::uint64_t g_lockNs = 0, g_holds = 0;
+
+void UpdatePausedLocked() {
+    const bool want = g_savePaused || g_menuPaused;
+    if (want == g_paused) return;
+    const auto now = Clock::now();
+    if (want) {
+        g_paused = true;
+        g_pauseAt = now;
+    } else {
+        if (g_active && now > g_pauseAt) g_last += now - g_pauseAt;
+        g_paused = false;
+    }
+}
 
 std::string Ms(double ms) {
     char buf[32];
@@ -354,14 +373,24 @@ std::string Ms(double ms) {
 
 void PerfStart(std::monostate) {
     std::scoped_lock lock(perf::g_mutex);
+    const auto* ui = RE::UI::GetSingleton();
+    perf::g_menuPaused = ui && ui->menuMode > 0;
     perf::g_parts.clear();
     perf::g_last = perf::Clock::now();
+    perf::g_active = true;
+    perf::g_paused = perf::g_savePaused || perf::g_menuPaused;
+    if (perf::g_paused) perf::g_pauseAt = perf::g_last;
 }
 
 void PerfMark(std::monostate, RE::BSFixedString a_part) {
     std::scoped_lock lock(perf::g_mutex);
+    if (!perf::g_active) return;
     const auto now = perf::Clock::now();
-    const double ms = std::chrono::duration<double, std::milli>(now - perf::g_last).count();
+    if (perf::g_paused && now > perf::g_pauseAt) {
+        perf::g_last += now - perf::g_pauseAt;
+        perf::g_pauseAt = now;
+    }
+    const double ms = std::max(0.0, std::chrono::duration<double, std::milli>(now - perf::g_last).count());
     perf::g_last = now;
     perf::g_parts.emplace_back(a_part.c_str(), ms);
 }
@@ -374,6 +403,9 @@ void PerfEnd(std::monostate) {
         rt.Mutex().takeStats(ns, holds);
     }
     std::scoped_lock lock(perf::g_mutex);
+    if (!perf::g_active) return;
+    perf::g_active = false;
+    perf::g_paused = perf::g_savePaused || perf::g_menuPaused;
     double total = 0.0;
     for (const auto& p : perf::g_parts) total += p.second;
     perf::g_lockNs += ns;
@@ -626,11 +658,37 @@ void LogWarEvent(const LogisticsSim& sim, const SimEvent& e) {
         case EventType::DiversionDrawn:
             line = "Feint drew " + e.faction + " to " + zoneName(e.zone) + " for " + Num(e.holdHours) + " h";
             break;
-        case EventType::EnemyRelief:
-            line = std::string(e.flag ? "Enemy relief arrived: " : "Enemy relief seen: ") + Num(e.ours) + " " + e.faction +
-                   " from " + zoneName(e.zone) + " to battle #" + std::to_string(e.battle) +
-                   (e.flag ? std::string() : " in " + Num(e.holdHours) + " h");
+        case EventType::EnemyRelief: {
+            const auto fromLabel = [&]() -> std::string {
+                if (e.zone >= 0) return sim.zoneName(e.zone);
+                if (e.zone == -2) return "The Prydwen";
+                if (e.zone == -3) return "The Institute";
+                if (e.node != kInvalidNode) return nodeName(e.node);
+                return "nearby forces";
+            };
+            if (e.battle == 0) {
+                if (e.holdHours > 0.0) {
+                    line = "Enemy relief seen: " + Num(e.ours) + " " + e.faction + " from " + fromLabel() +
+                           " in " + Num(e.holdHours) + " h" + note;
+                } else if (!e.note.empty()) {
+                    line = "Enemy relief: " + e.note;
+                } else {
+                    line = "Enemy relief: " + Num(e.ours) + " " + e.faction + " from " + fromLabel();
+                }
+            } else if (e.flag) {
+                line = "Enemy relief arrived: " + Num(e.ours) + " " + e.faction + " from " + fromLabel() +
+                       " to battle #" + std::to_string(e.battle) + note;
+            } else if (e.holdHours > 0.0) {
+                line = "Enemy relief seen: " + Num(e.ours) + " " + e.faction + " from " + fromLabel() +
+                       " to battle #" + std::to_string(e.battle) + " in " + Num(e.holdHours) + " h" + note;
+            } else if (!e.note.empty()) {
+                line = "Enemy relief (battle #" + std::to_string(e.battle) + "): " + e.note;
+            } else {
+                line = "Enemy relief: " + Num(e.ours) + " " + e.faction + " from " + fromLabel() +
+                       " to battle #" + std::to_string(e.battle);
+            }
             break;
+        }
         case EventType::FeintRevealed:
             line = "Enemy feint revealed" + note;
             break;
@@ -841,6 +899,34 @@ RE::BSFixedString ChokepointReport(std::monostate) {
 }
 
 }  // namespace
+
+void PerfPause() {
+    std::scoped_lock lock(perf::g_mutex);
+    perf::g_savePaused = true;
+    perf::UpdatePausedLocked();
+}
+
+void PerfResume() {
+    std::scoped_lock lock(perf::g_mutex);
+    perf::g_savePaused = false;
+    perf::UpdatePausedLocked();
+}
+
+void PerfSetMenuPaused(bool a_paused) {
+    std::scoped_lock lock(perf::g_mutex);
+    perf::g_menuPaused = a_paused;
+    perf::UpdatePausedLocked();
+}
+
+void PerfReset() {
+    std::scoped_lock lock(perf::g_mutex);
+    perf::g_parts.clear();
+    perf::g_active = false;
+    perf::g_paused = false;
+    perf::g_savePaused = false;
+    const auto* ui = RE::UI::GetSingleton();
+    perf::g_menuPaused = ui && ui->menuMode > 0;
+}
 
 bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     if (!a_vm) return false;

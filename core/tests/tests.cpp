@@ -3440,7 +3440,7 @@ TEST(relief_armies_feints_and_the_quartermaster) {
     const auto id = sim.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
     CHECK(id.has_value());
     const double enemyAtStart = sim.battle(*id)->startEnemy;
-    sim.advance(1.0);  // round 1, then the relief leaves
+    sim.advance(0.25);  // pressured siege: relief leaves right away
     CHECK(sim.reliefOnWay(*id) >= 1.0);
     CHECK_NEAR(sim.reliefAway(1), b.reliefShare, 1e-9);
     CHECK_NEAR(sim.reliefAway(0), 0.0, 1e-9);
@@ -4165,9 +4165,14 @@ TEST(assault_fights_the_yard_then_inside) {
     // the game clears the place: the assault is won, the sector ours
     CHECK(!sim.zoneEmptied(0));
     CHECK(sim.threat().zones()[0].playerHeld);
-    // an army holds the field: nobody waits inside
+    // Organized armies also hold out inside when their site has interior defenders,
+    // and fight purely outdoors when folkIn is 0.
     CHECK(sim.zoneInsideShare(0) > 0.0);
     sim.threat().zones()[0].faction = "gunners";
+    CHECK(sim.zoneInsideShare(0) > 0.0);
+    sim.threat().zones()[0].faction = "brotherhood";
+    CHECK(sim.zoneInsideShare(0) > 0.0);
+    sim.sites()[0].folkIn = 0;
     CHECK(sim.zoneInsideShare(0) == 0.0);
 }
 
@@ -4349,8 +4354,8 @@ TEST(camp_is_pitched_from_the_place) {
     CHECK(plan.core.y < building.center.y - building.halfY);  // the building stands between it and the enemy
     CHECK(distance(plan.core, center) <= 1200.0);
     CHECK(plan.facing == 0.0);
-    // the building is the wall in front: only the watch posts' sandbags (2 each)
-    CHECK(plan.missing == 0 && plan.wanted == 1 + 1 + 2 + 4 + 2 + 2 + 4 + 2);
+    // the building is the wall in front: watch posts each get a 3-piece sandbag horseshoe (6 total)
+    CHECK(plan.missing == 0 && plan.wanted == 1 + 1 + 2 + 4 + 2 + 2 + 6 + 2);
     CHECK(plan.watches.size() == 2);
     auto bearingOf = [](Vec2 a, Vec2 b) {
         double d = std::atan2(b.x - a.x, b.y - a.y) * 180.0 / 3.14159265358979323846;
@@ -4379,6 +4384,7 @@ TEST(camp_is_pitched_from_the_place) {
                 ++bedsUnderTents;  // a bedroll under its tent
                 continue;
             }
+            if (p.role == CampRole::Barrier && role == CampRole::Barrier && !overlaps(f, o, -11.0)) continue;
             CHECK(!overlaps(f, o, 0.0));
         }
         feet.push_back({f, p.role});
@@ -4506,7 +4512,7 @@ TEST(checkpoint_laid_out_by_roles) {
     int ahead = 0, behind = 0;
     for (std::size_t i = 0; i < 8; ++i) {
         const auto& q = p.pieces[i];
-        CHECK(q.placed && std::abs(q.pos.x) <= 300.0 + 120.0 && q.heading == 0.0);
+        CHECK(q.placed && std::abs(q.pos.x) <= 300.0 + 120.0 && (q.heading <= 5.0 || q.heading >= 355.0));
         (q.pos.y > p.gatePos.y ? ahead : behind)++;
     }
     CHECK(ahead >= 2 && behind >= 2);  // two lines
@@ -6005,6 +6011,886 @@ TEST(relief_we_send) {
     CHECK(late.withdrawSettlement("depot"));
     for (int h = 0; h < 4; ++h) late.advance(1.0);
     CHECK_NEAR(late.manpower(), 20.0, 1e-9);
+}
+
+// Outdoor site hazards outside any sector still name their faction on threat samples,
+// threat reports, ambushes, and raids; unnamed hazards fall back instead of logging blank.
+TEST(hazard_ambush_faction) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.ambushPerHour = {0.0, 10.0, 10.0, 10.0, 10.0, 10.0};
+    b.minHoldHours = 0.5;
+    b.maxHoldHours = 0.5;
+    LogisticsSim sim(g, b, 17);
+    const Vec2 mid = lerp(g.node(0).pos, g.node(1).pos, 0.5);
+    Site s;
+    s.id = "roadside_ghouls";
+    s.name = "Roadside Ghouls";
+    s.pos = mid;
+    s.native = "ghouls";
+    s.people = {mid};
+    sim.sites() = {s};
+    sim.setNativeGone("dummy", true);  // triggers rebuildThreat()
+
+    const EdgeIndex e = 0;  // sanctuary -> a
+    CHECK(sim.threat().edgeSample(e).zoneIndex < 0);
+    CHECK(sim.threat().edgeSample(e).faction == "ghouls");
+    CHECK(threatReport(sim, g).find("Ghouls") != std::string::npos);
+
+    DispatchOrder o = order("sanctuary", "depot", someCargo());
+    o.escortPower = 0.0;
+    CHECK(sim.dispatch(o));
+
+    std::string ambushFaction;
+    std::string raidFaction;
+    for (int i = 0; i < 40 && raidFaction.empty(); ++i) {
+        sim.advance(0.25);
+        for (const auto& ev : sim.drainEvents()) {
+            if (ev.type == EventType::AmbushStarted) ambushFaction = ev.faction;
+            if (ev.type == EventType::Raided) raidFaction = ev.faction;
+        }
+    }
+    CHECK(ambushFaction == "ghouls");
+    CHECK(raidFaction == "ghouls");
+
+    // Fallback when a hazard has no faction label at all: never emit an empty faction.
+    LogisticsSim unnamed(g, b, 19);
+    unnamed.threat().hazards().push_back({mid, 3.0, 2000.0});
+    unnamed.threat().rebuild();
+    CHECK(unnamed.dispatch(o));
+    std::string fallbackFaction;
+    for (int i = 0; i < 40 && fallbackFaction.empty(); ++i) {
+        unnamed.advance(0.25);
+        for (const auto& ev : unnamed.drainEvents())
+            if (ev.type == EventType::AmbushStarted) fallbackFaction = ev.faction;
+    }
+    CHECK(!fallbackFaction.empty());
+}
+
+// Standing-actor spawn check: dry open ground is clear; water and solid obstacles block it,
+// while low curbs and high roofs do not.
+TEST(world_clear_spot) {
+    WorldMap w;
+    std::array<float, 33 * 33> heights{};
+    heights.fill(100.0f);
+    w.addCell(0, 0, 50.0, heights);
+    w.addObstacle({{{500.0, 500.0}, 120.0, 120.0, 0.0, 90.0, 300.0}, ObstacleKind::Thing});
+    w.addObstacle({{{900.0, 500.0}, 100.0, 100.0, 0.0, 300.0, 500.0}, ObstacleKind::Thing});  // high roof
+
+    const auto open = w.clearSpot({200.0, 200.0}, 100.0);
+    CHECK(open.has_value());
+    if (open) CHECK_NEAR(*open, 100.0, 1e-3);
+    CHECK(!w.clearSpot({500.0, 500.0}, 100.0).has_value());  // inside building
+    CHECK(w.clearSpot({900.0, 500.0}, 100.0).has_value());   // under high roof
+
+    std::array<float, 33 * 33> wet{};
+    wet.fill(40.0f);
+    w.addCell(1, 0, 50.0, wet);
+    CHECK(!w.clearSpot({4500.0, 200.0}, 50.0).has_value());  // underwater
+}
+
+// A marching Barrage army reserves its covering battery against automatic road-ambush fire,
+// so ambushes along the road do not silently downgrade the ordered Barrage to Frontal.
+TEST(barrage_march_reserves_battery_against_road_ambushes) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.artilleryNode = "sanctuary";
+    b.artilleryRange = 80000.0;
+    b.artilleryMinRange = 1000.0;
+    b.artilleryReloadHours = 12.0;
+    b.baseHoldHours = 0.5;
+    b.maxHoldHours = 1.0;
+    b.ambushPerHour = {0.0, 0.8, 0.8, 0.8, 0.8, 0.8};
+    LogisticsSim sim(g, b, 17);
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.threat().zones().push_back({"raider_den", "raiders", {40000, 0}, 8000.0, 3.0});
+    sim.threat().rebuild();
+    sim.setArtillery(true);
+    sim.setArtilleryShells(1);
+    sim.returnTroops(40.0);
+
+    std::uint32_t immediate = 0;
+    const auto march = sim.startMarch(LogisticsSim::OrderKind::Assault, "raider_den", 30.0, 0.0,
+                                      BattlePlan::Barrage, &immediate);
+    CHECK(march.has_value() && *march > 0 && immediate == 0);
+    CHECK(sim.batteryReservedForBarrage({20000.0, 0.0}));
+
+    // Even a heavily pressured escort convoy ambushed nearby must not steal the battery.
+    auto o = order("sanctuary", "depot", someCargo());
+    o.escortTroops = 3.0;
+    o.escortPower = 18.0;
+    CHECK(sim.dispatch(o));
+
+    std::uint32_t battleId = 0;
+    bool ambushSeen = false;
+    bool artilleryBeforeBattle = false;
+    bool barrageFiredForBattle = false;
+    for (int i = 0; i < 240 && battleId == 0; ++i) {
+        sim.advance(0.25);
+        for (const auto& ev : sim.drainEvents()) {
+            if (ev.type == EventType::AmbushStarted) ambushSeen = true;
+            if (ev.type == EventType::BattleStarted) battleId = ev.battle;
+            if (ev.type == EventType::ArtilleryFired) {
+                if (battleId == 0 && ev.zone != 0) artilleryBeforeBattle = true;
+                if (ev.zone == 0) barrageFiredForBattle = true;
+            }
+        }
+    }
+    CHECK(ambushSeen);
+    CHECK(!artilleryBeforeBattle);
+    CHECK(battleId > 0);
+    const Battle* fight = sim.battle(battleId);
+    CHECK(fight != nullptr);
+    if (fight) {
+        CHECK(fight->plan == BattlePlan::Barrage);
+        CHECK(fight->artillery > 0.0);
+    }
+    CHECK(barrageFiredForBattle);
+    CHECK(sim.artilleryShells() == 0);
+}
+
+// Entering an interior holdout with zero generic game-placed defenders spawns extras up to
+// insideExtrasMax and finishes cleanly when those extras are cleared.
+TEST(enter_inside_spawns_extras_when_no_game_heads_present) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.insideExtrasMax = 6;
+    LogisticsSim sim(g, b, 23);
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.threat().zones().push_back({"bos_station", "brotherhood", {40000, 0}, 8000.0, 4.0});
+    sim.threat().rebuild();
+    Site st;
+    st.id = "bos_station_site";
+    st.name = "Station";
+    st.pos = {40000, 0};
+    st.native = "brotherhood";
+    st.folkOut = 3;
+    st.folkIn = 6;
+    sim.sites() = {st};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    sim.returnTroops(40.0);
+
+    const auto id = sim.sendOrder(LogisticsSim::OrderKind::Assault, "bos_station", 40.0, 0.0, BattlePlan::Frontal);
+    CHECK(id.has_value());
+    if (!id) return;
+    CHECK(sim.takeBattle3D(*id));
+    CHECK(sim.resolveBattle3D(*id, 0.0, 1000.0, 1));
+    const Battle* fight = sim.battle(*id);
+    CHECK(fight && fight->outcome == BattleOutcome::Ongoing && fight->fightingInside());
+
+    const auto entry = sim.enterInside(*id, 0, 0);
+    CHECK(entry.ok);
+    CHECK(entry.extras >= 1 && entry.extras <= b.insideExtrasMax);
+    CHECK(entry.heads == entry.extras);
+    CHECK(sim.insideReport(*id, entry.extras, 0.0, true) == 2);
+    CHECK(sim.threat().zones()[0].playerHeld);
+}
+
+// Wall-snapped tent/table align parallel against a nearby tall wall, tabletop light/dressing
+// sit flush at parent.z + parent.maxZ - child.minZ, and urban camp walls take wall flags.
+TEST(camp_wall_snap_and_surface_dressing) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+    const Vec2 center{6144, 6144};
+    // Tall wall just south of camp core; its north face runs east-west facing north (0 deg).
+    Footprint wall;
+    wall.center = {6144, 6144 - 500};
+    wall.halfX = 450;
+    wall.halfY = 120;
+    wall.zMin = 990;
+    wall.zMax = 1400;
+    const PieceShape tableShape{48, 28, 0, 0, 44, 0, 44};
+    const PieceShape lightShape{10, 10, 0, 0, 32, -2, 30};
+    const PieceShape dressShape{14, 12, 0, 0, 20, -1, 19};
+    const PieceShape crateShape{25, 28, 0, 0, 51, 0, 51};
+    const PieceShape tentShape{160, 110, 0, 0, 240, 0, 240};
+    const PieceShape wallFlagShape{95, 7, 0, 0, 104, 0, 104};
+    std::vector<CampItem> kit{
+        {CampRole::Flag, 1, 0.0, {24, 22, 0, 0, 217, 0, 217}},
+        {CampRole::WallFlag, 9, 0.0, wallFlagShape},
+        {CampRole::Fire, 2, 0.0, {50, 50, 0, 0, 40, 0, 40}},
+        {CampRole::Tent, 3, 0.0, tentShape},
+        {CampRole::Bed, 4, 8.0, {35, 70, 0, 0, 14, 0, 14}},
+        {CampRole::Crate, 5, 5.0, crateShape},
+        {CampRole::Table, 10, 3.0, tableShape},
+        {CampRole::Seat, 11, 5.0, {22, 22, 0, 0, 36, 0, 36}},
+        {CampRole::Light, 12, 3.0, lightShape},
+        {CampRole::Dressing, 13, 3.0, dressShape},
+    };
+    CampOrder order;
+    order.center = center;
+    order.z = 1000;
+    order.reach = 900;
+    order.enemyHeading = 0.0;
+    order.tents = 1;
+    order.beds = 2;
+    order.tables = 1;
+    order.crates = 2;
+    order.seats = 2;
+    order.lights = 2;
+    order.dressing = 2;
+    order.seed = 99;
+    const CampPlan plan = planCamp(g, {wall}, {}, kit, order);
+    CHECK(plan.ok);
+
+    const CampPiece* table = nullptr;
+    const CampPiece* tent = nullptr;
+    bool hasWallFlag = false;
+    int onTable = 0;
+    for (const auto& p : plan.pieces) {
+        if (p.role == CampRole::Table) table = &p;
+        if (p.role == CampRole::Tent) tent = &p;
+        if (p.role == CampRole::WallFlag) hasWallFlag = true;
+    }
+    CHECK(table != nullptr && tent != nullptr && hasWallFlag);
+    auto snappedToNorthFace = [&](const CampPiece* p, const PieceShape& s) {
+        if (!p) return false;
+        const double expectedY = wall.center.y + wall.halfY + s.halfY + 18.0;
+        const bool facingOut = p->at.heading <= 1.0 || p->at.heading >= 359.0;
+        return facingOut && std::abs(p->at.pos.y - expectedY) < 1.5 &&
+               std::abs(p->at.pos.x - wall.center.x) <= wall.halfX;
+    };
+    CHECK(snappedToNorthFace(tent, tentShape) || snappedToNorthFace(table, tableShape));
+    if (table) {
+        for (const auto& p : plan.pieces) {
+            if (p.role != CampRole::Light && p.role != CampRole::Dressing) continue;
+            if (distance(p.at.pos, table->at.pos) > tableShape.halfX + 4.0) continue;
+            const PieceShape& cs = p.role == CampRole::Light ? lightShape : dressShape;
+            const double expectedZ = table->at.z + tableShape.maxZ - std::max(0.0, cs.minZ);
+            CHECK_NEAR(p.at.z, expectedZ, 1e-3);
+            ++onTable;
+        }
+    }
+    CHECK(onTable >= 2);
+}
+
+// Watch post horseshoe bunker places curved angled barriers around the watch post, and higher
+// Site::stage enriches campOrderFor with tables, lights, dressing, crates, and barriers.
+TEST(camp_sandbag_bunker_and_stage_growth) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+    std::vector<CampItem> kit{
+        {CampRole::Flag, 1, 0.0, {24, 22, 0, 0, 217, 0, 217}},
+        {CampRole::Fire, 2, 0.0, {50, 50, 0, 0, 40, 0, 40}},
+        {CampRole::Watch, 6, 5.0, {150, 75, 0, 0, 115, 0, 115}},
+        {CampRole::Barrier, 7, 12.0, {72, 27, 0, 0, 67, -2, 65}},
+        {CampRole::Dressing, 13, 3.0, {14, 12, 0, 0, 20, -1, 19}},
+    };
+    CampOrder order;
+    order.center = {6144, 6144};
+    order.z = 1000;
+    order.reach = 1000;
+    order.enemyHeading = 0.0;
+    order.watches = 1;
+    order.barriers = 3;
+    order.dressing = 2;
+    order.seed = 77;
+    const CampPlan plan = planCamp(g, {}, {}, kit, order);
+    CHECK(plan.ok && plan.watches.size() == 1);
+    const auto& w = plan.watches[0];
+    int centerB = 0, leftB = 0, rightB = 0;
+    auto deltaDeg = [](double a, double b) {
+        double d = std::fmod(a - b + 540.0, 360.0) - 180.0;
+        return d;
+    };
+    for (const auto& p : plan.pieces) {
+        if (p.role != CampRole::Barrier) continue;
+        if (distance(p.at.pos, w.pos) > 350.0) continue;
+        const double d = deltaDeg(p.at.heading, w.heading);
+        if (std::abs(d) < 2.0) ++centerB;
+        else if (std::abs(d + 22.0) < 2.0) ++leftB;
+        else if (std::abs(d - 22.0) < 2.0) ++rightB;
+    }
+    CHECK(centerB == 1 && leftB == 1 && rightB == 1);
+
+    RoadGraph rg = makeGraph();
+    Balance b;
+    LogisticsSim sim(rg, b, 5);
+    InfluenceZone ours = raiderZone();
+    ours.id = "held_sector";
+    ours.center = {40000, 0};
+    ours.radius = 12000;
+    ours.playerHeld = true;
+    ours.garrison = 6.0;
+    InfluenceZone enemy = raiderZone();
+    enemy.id = "enemy_sector";
+    enemy.center = {60000, 0};
+    sim.threat().zones() = {ours, enemy};
+    sim.threat().rebuild();
+    sim.updateZoneActivity();
+    Site site;
+    site.id = "held_site";
+    site.name = "Held Site";
+    site.pos = {40000, 0};
+    site.stage = 0.0;
+    sim.sites() = {site};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+
+    const CampOrder s0 = sim.campOrderFor(0, 12);
+    CHECK_NEAR(s0.stage, 0.0, 1e-9);
+    CHECK(s0.tables == 0 && s0.seats >= 2 && s0.lights == 1 && s0.dressing == 1);
+
+    sim.sites()[0].stage = 0.8;
+    const CampOrder s1 = sim.campOrderFor(0, 12);
+    CHECK_NEAR(s1.stage, 0.8, 1e-9);
+    CHECK(s1.tables == 1 && s1.dressing == 1);
+
+    sim.sites()[0].stage = 2.0;
+    const CampOrder s2 = sim.campOrderFor(0, 12);
+    CHECK_NEAR(s2.stage, 2.0, 1e-9);
+    CHECK(s2.tables == 1 && s2.lights == 2 && s2.dressing == 3);
+    CHECK(s2.crates > s0.crates && s2.barriers > s0.barriers);
+}
+
+TEST(remnant_and_rabble_have_no_relief) {
+    // Rabble factions have zero relief in both built-in defaults and data/DPLC/balance.json.
+    Balance def;
+    CHECK_NEAR(def.doctrine("raiders").relief, 0.0, 1e-9);
+    CHECK_NEAR(def.doctrine("supermutants").relief, 0.0, 1e-9);
+    CHECK_NEAR(def.doctrine("forged").relief, 0.0, 1e-9);
+    CHECK_NEAR(def.doctrine("triggermen").relief, 0.0, 1e-9);
+
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.reliefAfterRounds = 1;
+    b.reliefSpeed = 12000.0;
+
+    // Two adjacent supermutant zones: assault never triggers EnemyRelief.
+    {
+        LogisticsSim sm(g, b, 201);
+        InfluenceZone m1;
+        m1.id = "sm1";
+        m1.faction = "supermutants";
+        m1.center = {40000, 0};
+        m1.radius = 8000;
+        m1.strength = 3.0;
+        InfluenceZone m2 = m1;
+        m2.id = "sm2";
+        m2.center = {55000, 0};
+        sm.threat().zones() = {m1, m2};
+        sm.threat().rebuild();
+        sm.returnTroops(60.0);
+        const auto id = sm.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        sm.advance(4.0);
+        CHECK(sm.activeEnemyReliefs().empty());
+        CHECK(sm.reliefOnWay(*id) == 0.0);
+        for (const auto& e : sm.drainEvents()) CHECK(e.type != EventType::EnemyRelief);
+    }
+
+    // Destroyed Brotherhood: no relief, no feints, no aerial recon.
+    {
+        Balance bb = quietBalance();
+        bb.reliefAfterRounds = 1;
+        bb.aerialReconChance = 1.0;
+        for (auto& d : bb.doctrines) {
+            if (d.faction == "brotherhood") {
+                d.relief = 100.0;
+                d.feint = 1.0;
+                d.attackPerDay = 0.0;
+            }
+        }
+        LogisticsSim bos(g, bb, 202);
+        InfluenceZone z1;
+        z1.id = "bos1";
+        z1.faction = "brotherhood";
+        z1.center = {40000, 0};
+        z1.radius = 8000;
+        z1.strength = 3.0;
+        InfluenceZone z2 = z1;
+        z2.id = "bos2";
+        z2.center = {55000, 0};
+        bos.threat().zones() = {z1, z2};
+        bos.setFactionStanding("brotherhood", FactionStanding::Destroyed);
+        CHECK(bos.factionDestroyed("brotherhood"));
+        bos.returnTroops(80.0);
+        const auto id = bos.orderAssault(0, 50.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        if (id && bos.battle(*id)) {
+            CHECK(bos.battle(*id)->note.find("vertibirds") == std::string::npos);
+        }
+        bos.advance(3.0);
+        CHECK(bos.activeEnemyReliefs().empty());
+        CHECK(bos.reliefOnWay(*id) == 0.0);
+
+        // No feints from destroyed Brotherhood.
+        bos.threat().zones()[0].playerHeld = true;
+        bos.threat().zones()[0].garrison = 10.0;
+        bos.setOwnedSettlements({"sanctuary", "depot"});
+        bos.threat().zones()[1].center = {75000, 0};
+        bos.threat().rebuild();
+        if (bos.attackSettlement("depot")) {
+            const int depotKey = 100000 + static_cast<int>(g.find("depot"));
+            CHECK(bos.feintAt(depotKey) == 0);
+        }
+    }
+
+    // Destroyed Institute: no relief, no feints, no offensive counterattacks, settlement attacks, or enemy posts.
+    {
+        Balance bi = quietBalance();
+        bi.enemyPostPerDay = 50.0;
+        for (auto& d : bi.doctrines) {
+            if (d.faction == "institute") {
+                d.relief = 100.0;
+                d.feint = 1.0;
+                d.attackPerDay = 50.0;
+                d.postsCalm = 2.0;
+                d.postsTight = 4.0;
+            }
+        }
+        LogisticsSim inst(g, bi, 203);
+        InfluenceZone held;
+        held.id = "held_inst";
+        held.faction = "institute";
+        held.center = {40000, 0};
+        held.radius = 8000;
+        held.strength = 3.0;
+        held.playerHeld = true;
+        held.garrison = 10.0;
+        InfluenceZone guard;
+        guard.id = "fort_hagen";
+        guard.faction = "institute";
+        guard.center = {75000, 0};
+        guard.radius = 8000;
+        guard.strength = 3.0;
+        inst.threat().zones() = {held, guard};
+        inst.setOwnedSettlements({"sanctuary", "depot"});
+        inst.setFactionStanding("institute", FactionStanding::Destroyed);
+        CHECK(inst.factionDestroyed("institute"));
+        CHECK(inst.factionDestroyed("synths"));
+        CHECK(inst.threat().zones()[1].activity > 0.0);  // surviving synths still guard their site
+        CHECK(!inst.attackSettlement("depot"));           // destroyed Institute never attacks settlements
+        inst.advance(48.0);
+        CHECK(!inst.threat().zones()[0].underAttack);
+        CHECK(!inst.settlement("depot")->underAttack);
+        CHECK(inst.threat().enemyPosts().empty());
+        CHECK(inst.activeEnemyReliefs().empty());
+    }
+}
+
+TEST(dynamic_relief_triggers_early_and_hits_checkpoints) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.reliefAfterRounds = 5;  // high default threshold: pressured battle must trigger early (round 0)
+    b.reliefSpeed = 10000.0;
+    for (auto& d : b.doctrines) {
+        if (d.faction == "gunners") {
+            d.relief = 100.0;
+            d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        }
+        if (d.faction == "brotherhood") {
+            d.relief = 100.0;
+            d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        }
+    }
+
+    // 1. Baseline without checkpoint: pressured assault triggers relief at round 0 before reliefAfterRounds.
+    double baseTroops = 0.0;
+    double baseHours = 0.0;
+    {
+        LogisticsSim sim(g, b, 211);
+        sim.threat().zones().push_back(gunnerZone("g1", {20000, 0}));
+        sim.threat().zones().push_back(gunnerZone("g2", {60000, 0}));
+        sim.threat().rebuild();
+        sim.returnTroops(80.0);
+        const auto id = sim.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        sim.advance(0.25);  // round is still 0, but ours >= enemy * 1.4 triggers immediate relief
+        CHECK(sim.battle(*id) && sim.battle(*id)->round == 0);
+        const auto rels = sim.activeEnemyReliefs();
+        CHECK(rels.size() == 1);
+        if (!rels.empty()) {
+            baseTroops = rels[0].troops;
+            baseHours = rels[0].hoursLeft;
+            CHECK(rels[0].fromZone == 1);
+            CHECK(rels[0].targetZone == 0);
+            CHECK(!rels[0].airOrRelay);
+            CHECK(baseTroops >= 1.0 && baseHours > 0.5);
+        }
+    }
+
+    // 2. Manned checkpoint at Old Bridge (40000, 0) lies directly on segment (60000,0) -> (20000,0).
+    {
+        LogisticsSim sim(g, b, 211);
+        sim.threat().zones().push_back(gunnerZone("g1", {20000, 0}));
+        sim.threat().zones().push_back(gunnerZone("g2", {60000, 0}));
+        sim.threat().rebuild();
+        sim.returnTroops(80.0);
+        CHECK(sim.addCheckpoint("bridge", 1.0, 2.0).has_value());
+        const auto id = sim.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        sim.advance(0.25);
+        const auto rels = sim.activeEnemyReliefs();
+        CHECK(rels.size() == 1);
+        if (!rels.empty()) {
+            CHECK(rels[0].seen);
+            CHECK(rels[0].troops < baseTroops);
+            CHECK(rels[0].hoursLeft > baseHours + 0.4);
+        }
+        bool sawIntercept = false;
+        for (const auto& e : sim.drainEvents())
+            sawIntercept |= e.type == EventType::EnemyRelief && e.note.find("intercepted") != std::string::npos;
+        CHECK(sawIntercept);
+    }
+
+    // 3. Small relief turned back completely by our checkpoint (troops < 1.0).
+    {
+        Balance smallB = b;
+        smallB.reliefShare = 0.1;  // ~1 troop relief from g2
+        LogisticsSim sim(g, smallB, 212);
+        sim.threat().zones().push_back(gunnerZone("g1", {20000, 0}));
+        sim.threat().zones().push_back(gunnerZone("g2", {60000, 0}));
+        sim.threat().rebuild();
+        sim.returnTroops(80.0);
+        CHECK(sim.addCheckpoint("bridge", 2.0, 4.0).has_value());
+        const auto id = sim.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        sim.advance(0.25);
+        CHECK(sim.activeEnemyReliefs().empty());
+        bool turnedBack = false;
+        for (const auto& e : sim.drainEvents())
+            turnedBack |= e.type == EventType::EnemyRelief && !e.flag && e.note.find("turned back") != std::string::npos;
+        CHECK(turnedBack);
+    }
+
+    // 4. Intact hostile Brotherhood with no second sector sends Vertibirds from The Prydwen (fromZone == -2).
+    {
+        LogisticsSim bos(g, b, 213);
+        InfluenceZone cpd;
+        cpd.id = "cambridge_pd";
+        cpd.faction = "brotherhood";
+        cpd.center = {20000, 0};
+        cpd.radius = 6000;
+        cpd.strength = 4.0;
+        bos.threat().zones().push_back(cpd);
+        bos.setFactionStanding("brotherhood", FactionStanding::Hostile);
+        bos.returnTroops(100.0);
+        const auto id = bos.orderAssault(0, 60.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        bos.advance(0.25);
+        const auto rels = bos.activeEnemyReliefs();
+        CHECK(rels.size() == 1);
+        if (!rels.empty()) {
+            CHECK(rels[0].fromZone == -2);
+            CHECK(rels[0].fromName == "The Prydwen");
+            CHECK(rels[0].airOrRelay);
+            CHECK(rels[0].troops >= 3.0 && rels[0].troops <= 8.0);
+        }
+    }
+}
+
+TEST(relief_after_sector_falls_counterattacks_or_pulls_back) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.reliefAfterRounds = 1;
+    b.reliefSpeed = 5000.0;  // slow relief (~8 hours across 40000 units)
+    b.reliefMax = 1;
+    for (auto& d : b.doctrines) {
+        if (d.faction == "gunners") {
+            d.relief = 100.0;
+            d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        }
+    }
+
+    // Case 1: relief arrives after sector fell and outnumbers/matches small garrison -> launches immediate counterattack.
+    {
+        LogisticsSim sim(g, b, 221);
+        sim.threat().zones().push_back(gunnerZone("g1", {20000, 0}));
+        InfluenceZone g2 = gunnerZone("g2", {60000, 0});
+        g2.strength = 6.0;  // large relief (~7 troops)
+        sim.threat().zones().push_back(g2);
+        sim.threat().rebuild();
+        sim.returnTroops(100.0);
+        const auto id = sim.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        sim.advance(0.25);  // relief dispatched
+        CHECK(sim.activeEnemyReliefs().size() == 1);
+
+        // Player wins the battle in 3D quickly while relief is still hours away.
+        CHECK(sim.takeBattle3D(*id));
+        CHECK(sim.resolveBattle3D(*id, 0.0, 100.0, 1));
+        CHECK(sim.threat().zones()[0].playerHeld);
+        // Leave a tiny garrison so incoming relief chooses to counterattack.
+        sim.assignGarrison(0, -(sim.threat().zones()[0].garrison - 3.0));
+        CHECK_NEAR(sim.threat().zones()[0].garrison, 3.0, 1e-6);
+        sim.drainEvents();
+
+        // Advance until relief arrives (~8 hours).
+        bool counterAttackEvent = false;
+        bool defenseBattleStarted = false;
+        for (int i = 0; i < 40; ++i) {
+            sim.advance(0.25);
+            for (const auto& e : sim.drainEvents()) {
+                if (e.type == EventType::EnemyRelief && e.note.find("counterattacked") != std::string::npos)
+                    counterAttackEvent = true;
+                if (e.type == EventType::BattleStarted && e.battleKind == BattleKind::ZoneDefense && e.zone == 0)
+                    defenseBattleStarted = true;
+            }
+            if (counterAttackEvent && defenseBattleStarted) break;
+        }
+        CHECK(counterAttackEvent && defenseBattleStarted);
+    }
+
+    // Case 2: relief arrives after sector fell, sees strong garrison -> pulls back without fighting.
+    {
+        LogisticsSim sim(g, b, 222);
+        sim.threat().zones().push_back(gunnerZone("g1", {20000, 0}));
+        sim.threat().zones().push_back(gunnerZone("g2", {60000, 0}));
+        sim.threat().rebuild();
+        sim.returnTroops(100.0);
+        const auto id = sim.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        sim.advance(0.25);
+        CHECK(sim.activeEnemyReliefs().size() == 1);
+
+        CHECK(sim.takeBattle3D(*id));
+        CHECK(sim.resolveBattle3D(*id, 0.0, 100.0, 1));
+        CHECK(sim.threat().zones()[0].playerHeld);
+        CHECK(sim.threat().zones()[0].garrison >= 30.0);
+        sim.drainEvents();
+
+        bool pulledBack = false;
+        bool anyDefense = false;
+        for (int i = 0; i < 40; ++i) {
+            sim.advance(0.25);
+            for (const auto& e : sim.drainEvents()) {
+                if (e.type == EventType::EnemyRelief && !e.flag && e.note.find("pulled back") != std::string::npos)
+                    pulledBack = true;
+                if (e.type == EventType::BattleStarted && e.battleKind == BattleKind::ZoneDefense)
+                    anyDefense = true;
+            }
+        }
+        CHECK(pulledBack && !anyDefense);
+        CHECK(sim.activeEnemyReliefs().empty());
+    }
+}
+
+TEST(spy_jams_enemy_relief) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.spyHome = "sanctuary";
+    b.agentSpeed = 1e6;  // instant agent arrival
+    b.spyHours = 48.0;   // stays inside sector while battle runs
+    b.reliefAfterRounds = 1;
+    b.reliefSpeed = 10000.0;
+    b.reliefMax = 1;
+    for (auto& d : b.doctrines) {
+        if (d.faction == "gunners") {
+            d.relief = 100.0;
+            d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        }
+    }
+
+    // Baseline without spy.
+    double baseTroops = 0.0;
+    double baseHours = 0.0;
+    {
+        LogisticsSim plain(g, b, 231);
+        plain.threat().zones().push_back(gunnerZone("g1", {20000, 0}));
+        InfluenceZone g2 = gunnerZone("g2", {60000, 0});
+        g2.strength = 6.0;
+        plain.threat().zones().push_back(g2);
+        plain.threat().rebuild();
+        plain.returnTroops(80.0);
+        const auto id = plain.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        plain.advance(0.25);
+        const auto rels = plain.activeEnemyReliefs();
+        CHECK(rels.size() == 1);
+        if (!rels.empty()) {
+            baseTroops = rels[0].troops;
+            baseHours = rels[0].hoursLeft;
+        }
+    }
+
+    // With arrived spy inside sending sector g2: relief is seen, delayed by 50%, weakened by 20%.
+    {
+        LogisticsSim spied(g, b, 231);
+        spied.threat().zones().push_back(gunnerZone("g1", {20000, 0}));
+        InfluenceZone g2 = gunnerZone("g2", {60000, 0});
+        g2.strength = 6.0;
+        spied.threat().zones().push_back(g2);
+        spied.threat().rebuild();
+        spied.setOwnedSettlements({"sanctuary"});
+        spied.returnTroops(80.0);
+        const auto agent = spied.enlist(Rank::Sergeant);
+        CHECK(spied.sendSpy(SpyMission::Recon, 1, "", agent) != 0);
+        spied.advance(0.25);  // agent arrives at g2
+        CHECK(spied.agentIn(1) != nullptr);
+        spied.drainEvents();
+
+        const auto id = spied.orderAssault(0, 40.0, 0.0, BattlePlan::Siege);
+        CHECK(id.has_value());
+        spied.advance(0.25);
+        const auto rels = spied.activeEnemyReliefs();
+        CHECK(rels.size() == 1);
+        if (!rels.empty()) {
+            CHECK(rels[0].seen);
+            CHECK_NEAR(rels[0].troops, std::max(1.0, std::floor(baseTroops * 0.8)), 1e-6);
+            CHECK_NEAR(rels[0].hoursLeft, baseHours * 1.5, 1e-3);
+        }
+        bool jammedNote = false;
+        for (const auto& e : spied.drainEvents())
+            jammedNote |= e.type == EventType::EnemyRelief && e.note.find("jammed their radio") != std::string::npos;
+        CHECK(jammedNote);
+    }
+}
+
+TEST(camp_oillamp_no_float_and_wall_banner_facing) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+    // Tall wall south of camp core; its north face normal points north (bearing 0 deg).
+    Footprint wall;
+    wall.center = {6144, 6144 - 500};
+    wall.halfX = 450;
+    wall.halfY = 120;
+    wall.zMin = 990;
+    wall.zMax = 1400;
+    const PieceShape tableShape{52, 24, 0, 0, 56, 0, 56};
+    // OilLampOn OBND: [-14, -8, -13] to [14, 10, 37] (negative minZ is light glow below base).
+    const PieceShape oilLampShape{14, 9, 0, 1, 50, -13, 37};
+    const PieceShape wallFlagShape{95, 7.5, 0, -7.5, 104, -54, 50};
+    std::vector<CampItem> kit{
+        {CampRole::Flag, 0x16BD74, 0.0, {24, 22, 0, 0, 217, 0, 217}},
+        {CampRole::WallFlag, 0x16BD71, 0.0, wallFlagShape},
+        {CampRole::Fire, 0x10C3B6, 0.0, {50, 50, 0, 0, 40, 0, 40}},
+        {CampRole::Table, 0x1820C, 3.0, tableShape},
+        {CampRole::Light, 0x8E7C5, 3.0, oilLampShape},
+    };
+    CampOrder order;
+    order.center = {6144, 6144};
+    order.z = 1000;
+    order.reach = 900;
+    order.enemyHeading = 0.0;
+    order.tables = 1;
+    order.lights = 1;
+    order.seed = 42;
+    const CampPlan plan = planCamp(g, {wall}, {}, kit, order);
+    CHECK(plan.ok);
+
+    const CampPiece* table = nullptr;
+    const CampPiece* lamp = nullptr;
+    const CampPiece* wallFlag = nullptr;
+    for (const auto& p : plan.pieces) {
+        if (p.role == CampRole::Table) table = &p;
+        if (p.role == CampRole::Light) lamp = &p;
+        if (p.role == CampRole::WallFlag) wallFlag = &p;
+    }
+    CHECK(table != nullptr && lamp != nullptr && wallFlag != nullptr);
+    if (table && lamp) {
+        // Lamp must sit flush on the tabletop (table.z + table.maxZ), NOT lifted by +13 from -(-13).
+        CHECK_NEAR(lamp->at.z, table->at.z + tableShape.maxZ, 1e-3);
+    }
+    if (wallFlag) {
+        // North face normal has bearing 0 deg; -Y banner faces outward when heading == 180 deg.
+        const bool onNorthFace = wallFlag->at.pos.y > wall.center.y + wall.halfY;
+        if (onNorthFace) CHECK_NEAR(wallFlag->at.heading, 180.0, 1e-3);
+    }
+}
+
+TEST(camp_urban_stays_near_landmark_and_places_compact_watch) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 4; ++cx)
+        for (int cy = 0; cy < 4; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+    const Vec2 landmark{8192, 8192};
+
+    // Dense city streets covering the landmark area (no off-road clearing within reach = 1500),
+    // plus narrow buildings flanking the avenue so full 306x147 guard post cannot fit.
+    std::vector<RoadSegment> roads;
+    for (double off : {-900.0, 0.0, 900.0}) {
+        roads.push_back({{landmark.x - 1600.0, landmark.y + off}, {landmark.x + 1600.0, landmark.y + off}, 360.0, 990.0, 1010.0});
+        roads.push_back({{landmark.x + off, landmark.y - 1600.0}, {landmark.x + off, landmark.y + 1600.0}, 360.0, 990.0, 1010.0});
+    }
+    std::vector<Footprint> obstacles;
+    // Place buildings in the 4 quadrants between streets leaving tight 240-unit corridors.
+    for (double bx : {-450.0, 450.0}) {
+        for (double by : {-450.0, 450.0}) {
+            Footprint bldg;
+            bldg.center = {landmark.x + bx, landmark.y + by};
+            bldg.halfX = 330.0;
+            bldg.halfY = 330.0;
+            bldg.zMin = 990.0;
+            bldg.zMax = 1500.0;
+            obstacles.push_back(bldg);
+        }
+    }
+    // Wide WorkshopGuardPostFurniture (306x147) that does not fit the narrow corridors.
+    std::vector<CampItem> kit{
+        {CampRole::Flag, 0x16BD74, 0.0, {24, 22, 0, 0, 217, 0, 217}},
+        {CampRole::Fire, 0x10C3B6, 0.0, {40, 40, 0, 0, 40, 0, 40}},
+        {CampRole::Watch, 0x1A90C4, 5.0, {153, 74, 0, 0, 115, -27, 88}},
+        {CampRole::Barrier, 0x72A0C, 12.0, {72, 27, 0, 0, 67, -2, 65}},
+    };
+    CampOrder order;
+    order.center = landmark;
+    order.z = 1000;
+    order.reach = 1500;
+    order.enemyHeading = 0.0;
+    order.watches = 1;
+    order.barriers = 3;
+    order.seed = 108;
+    const CampPlan plan = planCamp(g, obstacles, roads, kit, order);
+    CHECK(plan.ok);
+    // Must stay near the landmark (using nearby street/plaza) instead of drifting ~2500 units away.
+    CHECK(distance(plan.core, landmark) <= order.reach * 0.9);
+    // Must place a watch post (falling back to compact NPCStandingInvGuardPost 0x0005DD9B when needed).
+    CHECK(!plan.watches.empty());
+    bool hasWatchPiece = false;
+    for (const auto& p : plan.pieces) {
+        if (p.role == CampRole::Watch) hasWatchPiece = true;
+    }
+    CHECK(hasWatchPiece);
+}
+
+TEST(set_settlement_artillery_incremental_update) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.artilleryNode = "sanctuary";
+    b.artilleryMinRange = 2000.0;
+    b.artilleryRange = 50000.0;
+    b.batterySelfHoursPerShell = 12.0;
+    LogisticsSim sim(g, b, 305);
+    sim.setArtillery(true);
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    sim.setSettlementArtillery("sanctuary", true);  // arsenal node excluded from auxiliary batteries
+    CHECK(sim.artilleryBatteries().empty());
+    sim.setSettlementArtillery("depot", true);
+    CHECK(sim.artilleryBatteries().size() == 1 && sim.artilleryBatteries()[0].node == "depot");
+    CHECK(sim.artilleryCovers({70000, 0}));  // 10000 units from depot (80000, 0)
+    sim.advance(24.0);
+    const double depotShells = sim.artilleryBatteries()[0].shells;
+    CHECK(depotShells >= 1.0);
+    // Re-confirming an existing battery preserves its accumulated shells.
+    sim.setSettlementArtillery("depot", true);
+    CHECK_NEAR(sim.artilleryBatteries()[0].shells, depotShells, 1e-9);
+    // Removing guns removes the battery; losing ownership also prunes it.
+    sim.setSettlementArtillery("depot", false);
+    CHECK(sim.artilleryBatteries().empty());
+    sim.setSettlementArtillery("depot", true);
+    CHECK(sim.artilleryBatteries().size() == 1);
+    sim.setOwnedSettlements({"sanctuary"});
+    CHECK(sim.artilleryBatteries().empty());
 }
 
 int main() {

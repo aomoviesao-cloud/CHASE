@@ -176,27 +176,18 @@ int Function SendSupplyRun(DPLC:Controller ctl, string asOrigin, string asArsena
     if !bench
         return 0
     endif
-    Form[] stock = bench.GetInventoryItems()
-    Form[] foods = DPLC:Plugin.FilterSupplyFoods(stock)
-    Form[] items = new Form[0]
-    int[] counts = new int[0]
+    Form[] items = DPLC:Plugin.ScanSupplyFoods(bench, afKeep, ctl.SUPPLY_SCAN_MAX, ctl.SUPPLY_KINDS_MAX)
+    int[] counts = DPLC:Plugin.LastSupplyCounts()
+    if !items || items.Length == 0 || !counts || counts.Length == 0
+        return 0
+    endif
     int i = 0
-    while foods && i < foods.Length && i < ctl.SUPPLY_SCAN_MAX && items.Length < ctl.SUPPLY_KINDS_MAX
-        Form food = foods[i]
-        if food
-            int have = bench.GetItemCount(food)
-            int take = have - Math.Ceiling(have * afKeep)
-            if take > 0
-                bench.RemoveItem(food, take, true)
-                items.Add(food)
-                counts.Add(take)
-            endif
+    while i < items.Length && i < counts.Length
+        if items[i] && counts[i] > 0
+            bench.RemoveItem(items[i], counts[i], true)
         endif
         i += 1
     endwhile
-    if items.Length == 0
-        return 0
-    endif
     float troops = afEscort
     if troops > DPLC:Plugin.Manpower()
         troops = Math.Floor(DPLC:Plugin.Manpower())

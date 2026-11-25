@@ -83,6 +83,7 @@ struct HazardPoint {
     Vec2 pos;
     double strength = 0.0;
     double radius = 1800.0;
+    std::string faction;
 };
 
 // Active external cover source (e.g. YAWA2 Foothold camps).
@@ -97,6 +98,7 @@ struct ThreatSample {
     double value = 0.0;          // 0..5 after cover
     int zoneIndex = -1;          // dominant zone, -1 if none
     double raw = 0.0;            // 0..5 before checkpoint cover
+    std::string faction;         // dominant faction (zone, outdoor hazard, or enemy post)
 };
 
 class ThreatMap {

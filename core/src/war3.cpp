@@ -22,6 +22,32 @@ bool reliefKind(BattleKind k) {
 bool defendingKind(BattleKind k) {
     return k == BattleKind::ZoneDefense || k == BattleKind::SettlementDefense;
 }
+
+double pointToSegmentDistance(Vec2 p, Vec2 a, Vec2 b) {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double len2 = dx * dx + dy * dy;
+    if (len2 <= 1e-9) return distance(p, a);
+    const double t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0, 1.0);
+    return distance(p, {a.x + dx * t, a.y + dy * t});
+}
+
+Vec2 hqPosition(const RoadGraph& g, const std::vector<InfluenceZone>& zones, const std::string& faction) {
+    if (sameId(faction, "brotherhood")) {
+        const NodeIndex airport = g.find("boston_airport");
+        if (airport != kInvalidNode) return g.node(airport).pos;
+        for (const auto& z : zones)
+            if (sameId(z.id, "boston_airport")) return z.center;
+        return {46843.0, -4647.0};
+    }
+    for (const auto& z : zones)
+        if (sameId(z.id, "cit_rotunda")) return z.center;
+    const NodeIndex citLair = g.find("cit_rotunda_lair");
+    if (citLair != kInvalidNode) return g.node(citLair).pos;
+    const NodeIndex cit = g.find("cit_rotunda");
+    if (cit != kInvalidNode) return g.node(cit).pos;
+    return {-16794.0, -2777.0};
+}
 }  // namespace
 
 void LogisticsSim::resetV19() {
@@ -43,88 +69,342 @@ double LogisticsSim::reliefOnWay(std::uint32_t battle) const {
 }
 
 double LogisticsSim::reliefAway(int zone) const {
+    if (zone < 0) return 0.0;
     double share = 0.0;
     for (const auto& r : reliefs_)
         if (r.fromZone == zone) share += r.share;
     return std::clamp(share, 0.0, 0.9);
 }
 
-void LogisticsSim::stepRelief(double dt) {
-    auto& zones = threat_.zones();
-    for (auto& b : battles_) {
-        // By the hours it has gone on, 3D hours too (seen 2026-11-22: a fight the player
-        // was in never got relief, its rounds wait meanwhile); dug in, they call at once.
-        const bool attacked = b.kind == BattleKind::Assault || b.kind == BattleKind::Raid || b.kind == BattleKind::PostAssault;
-        const int after = attacked && b.enemyPlan == static_cast<std::uint8_t>(DefensePlan::Hold) ? 1 : balance_.reliefAfterRounds;
-        if (b.outcome != BattleOutcome::Ongoing || !reliefKind(b.kind) || std::max(b.round, b.hours) < after) continue;
-        const Doctrine& d = balance_.doctrine(b.faction);
-        if (d.relief <= 0.0) continue;
-        int sent = 0;
-        for (const auto& r : reliefs_) sent += r.battle == b.id ? 1 : 0;
-        if (sent >= balance_.reliefMax || cutOff(b.zone) || !rng_.chance(Rng::hazard(d.relief, dt))) continue;  // war5.cpp: no way in
-        // The nearest other sector of theirs in reach that can still spare men.
-        int from = -1;
-        double fromDist = 0.0;
-        for (std::size_t i = 0; i < zones.size(); ++i) {
-            const auto& z = zones[i];
-            const int zi = static_cast<int>(i);
-            if (zi == b.zone || z.playerHeld || z.skipped || z.activity <= 0.0 || !sameId(z.faction, b.faction)) continue;
-            if (zoneInBattle(zi) || reliefAway(zi) >= 0.5 || cutOff(zi)) continue;
-            const double dist = distance(z.center, b.pos);
-            if (dist > balance_.reliefRange * std::max(0.1, d.reliefRangeMult)) continue;  // radio, vertibirds, the relay
-            if (from < 0 || dist < fromDist) {
-                from = zi;
-                fromDist = dist;
-            }
-        }
-        if (from < 0) continue;
-        const auto& z = zones[static_cast<std::size_t>(from)];
-        const double share = balance_.reliefShare * d.reliefShareMult;
+std::vector<LogisticsSim::EnemyReliefView> LogisticsSim::activeEnemyReliefs() const {
+    std::vector<EnemyReliefView> out;
+    for (const auto& r : reliefs_) {
+        if (r.arrived) continue;
+        EnemyReliefView v;
+        v.battle = r.battle;
+        v.fromZone = r.fromZone;
+        v.targetZone = r.targetZone;
+        v.faction = r.faction;
+        if (r.fromZone >= 0) v.fromName = zoneName(r.fromZone);
+        else if (r.fromZone == -2) v.fromName = "The Prydwen";
+        else if (r.fromZone == -3) v.fromName = "The Institute";
+        else if (r.fromPost != kInvalidNode && r.fromPost < graph_.nodeCount())
+            v.fromName = graph_.node(r.fromPost).name;
+        else v.fromName = "nearby forces";
+        v.troops = r.troops;
+        v.fromPos = r.fromPos;
+        v.toPos = r.toPos;
+        const double span = std::max(0.01, r.arrive - r.departedAt);
+        const double t = std::clamp((now_ - r.departedAt) / span, 0.0, 1.0);
+        v.pos = lerp(r.fromPos, r.toPos, t);
+        v.hoursLeft = std::max(0.0, r.arrive - now_);
+        v.seen = r.seen;
+        v.airOrRelay = r.airOrRelay;
+        out.push_back(std::move(v));
+    }
+    return out;
+}
+
+bool LogisticsSim::pickReliefSource(const std::string& faction, int excludeZone, Vec2 toPos, double enemySize,
+                                    bool airOrRelay, ReliefArmy& out) {
+    const auto& zones = threat_.zones();
+    const Doctrine& d = balance_.doctrine(faction);
+    const double maxRange = balance_.reliefRange * std::max(0.1, d.reliefRangeMult);
+    const double share = balance_.reliefShare * d.reliefShareMult;
+
+    // 1. Nearest eligible same-faction sector.
+    int bestZone = -1;
+    double bestZoneDist = 0.0;
+    double bestZoneMen = 0.0;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        const int zi = static_cast<int>(i);
+        if (zi == excludeZone || z.playerHeld || z.skipped || z.vacant || z.activity <= 0.0 ||
+            !sameId(z.faction, faction))
+            continue;
+        if (zoneInBattle(zi) || reliefAway(zi) >= 0.5 || (!airOrRelay && cutOff(zi))) continue;
+        const double dist = distance(z.center, toPos);
+        if (dist > maxRange) continue;
         const double men = enemyTroops(z.strength * z.modifier * z.activity * (1.0 - z.suppression) *
                                        balance_.attackPerStrength * d.attackMult) *
-                           share * (1.0 - reliefAway(from));
+                           share * (1.0 - reliefAway(zi));
         if (men < 1.0) continue;
-        ReliefArmy r;
-        r.battle = b.id;
-        r.fromZone = from;
-        r.troops = std::floor(men);
-        r.share = share;
-        // The Brotherhood by vertibird (fast), the Institute's synths by relay (at once),
-        // the rest on foot.
-        r.arrive = d.reliefTeleport
-                       ? now_ + 0.1
-                       : now_ + std::max(0.25, fromDist / (balance_.reliefSpeed * std::max(0.1, d.reliefSpeedMult)));
-        // Seen on the way: a manned post or foothold of ours near their road out, or recon on them.
-        for (const auto& cp : threat_.checkpoints())
-            if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, z.center) <= 10000.0)
-                r.seen = true;
-        r.seen = r.seen || intelOn(from) || footholdNear(z.center, 10000.0);
-        if (d.reliefTeleport) r.seen = false;  // nobody sees the relay coming
-        reliefs_.push_back(r);
-        if (r.seen) {
-            SimEvent e;
-            e.type = EventType::EnemyRelief;
-            e.time = now_;
-            e.pos = z.center;
-            e.zone = from;
-            e.faction = b.faction;
-            e.battle = b.id;
-            e.ours = r.troops;
-            e.holdHours = r.arrive - now_;
-            e.note = d.reliefSpeedMult > 1.5
-                         ? "Scouts: vertibirds over " + zoneName(from) + ", " +
-                               std::to_string(static_cast<int>(r.troops)) + " " + b.faction + " coming."
-                         : "Scouts: " + std::to_string(static_cast<int>(r.troops)) + " " + b.faction + " leave " +
-                               zoneName(from) + " to relieve the battle.";
-            emit(std::move(e));
+        if (bestZone < 0 || dist < bestZoneDist) {
+            bestZone = zi;
+            bestZoneDist = dist;
+            bestZoneMen = men;
         }
     }
-    // Arrivals.
-    for (auto& r : reliefs_) {
+
+    // 2. Nearest eligible same-faction enemy checkpoint.
+    auto& posts = threat_.enemyPosts();
+    int bestPostIdx = -1;
+    double bestPostDist = 0.0;
+    for (std::size_t i = 0; i < posts.size(); ++i) {
+        const auto& cp = posts[i];
+        if (!sameId(cp.faction, faction) || cp.troops < 2.0 || cp.node >= graph_.nodeCount()) continue;
+        bool busy = false;
+        for (const auto& b : battles_)
+            if (b.outcome == BattleOutcome::Ongoing && b.node == cp.node) {
+                busy = true;
+                break;
+            }
+        if (busy) continue;
+        const double dist = distance(graph_.node(cp.node).pos, toPos);
+        if (dist > maxRange) continue;
+        if (bestPostIdx < 0 || dist < bestPostDist) {
+            bestPostIdx = static_cast<int>(i);
+            bestPostDist = dist;
+        }
+    }
+
+    if (bestPostIdx >= 0 && (bestZone < 0 || bestPostDist < bestZoneDist)) {
+        auto& cp = posts[static_cast<std::size_t>(bestPostIdx)];
+        const double pulled = std::floor(cp.troops * 0.6);
+        if (pulled >= 1.0) {
+            cp.troops = std::max(0.0, cp.troops - pulled);
+            out.fromZone = -1;
+            out.fromPost = cp.node;
+            out.fromPos = graph_.node(cp.node).pos;
+            out.troops = pulled;
+            out.share = 0.0;
+            out.airOrRelay = airOrRelay;
+            return true;
+        }
+    }
+
+    if (bestZone >= 0) {
+        out.fromZone = bestZone;
+        out.fromPost = kInvalidNode;
+        out.fromPos = zones[static_cast<std::size_t>(bestZone)].center;
+        out.troops = std::floor(bestZoneMen);
+        out.share = share;
+        out.airOrRelay = airOrRelay;
+        return true;
+    }
+
+    // 3. Intact Brotherhood HQ Vertibird airlift from the Prydwen / Boston Airport.
+    if (sameId(faction, "brotherhood") && standingOf("brotherhood") == FactionStanding::Hostile) {
+        out.fromZone = -2;
+        out.fromPost = kInvalidNode;
+        out.fromPos = hqPosition(graph_, zones, "brotherhood");
+        out.troops = std::clamp(std::floor(enemySize * 0.35), 3.0, 8.0);
+        out.share = 0.0;
+        out.airOrRelay = true;
+        return true;
+    }
+
+    // 4. Intact Institute Molecular Relay from CIT Rotunda.
+    if ((sameId(faction, "institute") || sameId(faction, "synths")) &&
+        standingOf("institute") == FactionStanding::Hostile) {
+        out.fromZone = -3;
+        out.fromPost = kInvalidNode;
+        out.fromPos = hqPosition(graph_, zones, "institute");
+        out.troops = std::clamp(std::floor(enemySize * 0.35), 3.0, 8.0);
+        out.share = 0.0;
+        out.airOrRelay = true;
+        return true;
+    }
+
+    return false;
+}
+
+void LogisticsSim::dispatchRelief(ReliefArmy r, const Doctrine& d) {
+    auto fromName = [&]() -> std::string {
+        if (r.fromZone >= 0) return zoneName(r.fromZone);
+        if (r.fromZone == -2) return "The Prydwen";
+        if (r.fromZone == -3) return "The Institute";
+        if (r.fromPost != kInvalidNode && r.fromPost < graph_.nodeCount())
+            return graph_.node(r.fromPost).name;
+        return "nearby forces";
+    };
+
+    const double dist = distance(r.fromPos, r.toPos);
+    r.departedAt = now_;
+    // The Brotherhood by vertibird (fast), the Institute's synths by relay (at once),
+    // the rest on foot.
+    r.arrive = d.reliefTeleport
+                   ? now_ + 0.1
+                   : now_ + std::max(0.25, dist / (balance_.reliefSpeed * std::max(0.1, d.reliefSpeedMult)));
+
+    // Seen on the way: a manned post or foothold of ours near their road out, or recon on them.
+    for (const auto& cp : threat_.checkpoints())
+        if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, r.fromPos) <= 10000.0)
+            r.seen = true;
+    r.seen = r.seen || (r.fromZone >= 0 && intelOn(r.fromZone)) || (r.targetZone >= 0 && intelOn(r.targetZone)) ||
+             footholdNear(r.fromPos, 10000.0);
+    if (d.reliefTeleport) r.seen = false;  // nobody sees the relay coming
+
+    // Ground checkpoint interception: manned posts along the march corridor delay and weaken ground relief.
+    std::string interceptNote;
+    if (!r.airOrRelay) {
+        const double reach = balance_.checkpointRange * 0.75;
+        for (const auto& cp : threat_.checkpoints()) {
+            if (!cp.manned() || cp.node >= graph_.nodeCount()) continue;
+            const Vec2 cpPos = graph_.node(cp.node).pos;
+            if (pointToSegmentDistance(cpPos, r.fromPos, r.toPos) > reach) continue;
+            const double loss = std::min(r.troops * 0.45, cp.troops * 1.5 + cp.strength * 2.0);
+            r.troops -= loss;
+            r.arrive += 0.5;
+            r.seen = true;
+            if (r.troops < 1.0) {
+                SimEvent e;
+                e.type = EventType::EnemyRelief;
+                e.time = now_;
+                e.pos = cpPos;
+                e.node = cp.node;
+                e.zone = r.fromZone;
+                e.faction = r.faction;
+                e.battle = r.battle;
+                e.ours = 0.0;
+                e.flag = false;
+                e.note = "Our post at " + graph_.node(cp.node).name + " turned back " + r.faction + " relief!";
+                emit(std::move(e));
+                return;
+            }
+            if (!interceptNote.empty()) interceptNote += " ";
+            interceptNote += "Our post at " + graph_.node(cp.node).name + " intercepted " + r.faction +
+                             " relief: delayed and weakened.";
+        }
+    }
+
+    // Spy sabotage: an arrived agent inside either the target or sending sector jams their radio.
+    if (!d.reliefTeleport) {
+        bool hasSpy = false;
+        for (const auto& j : spyJobs_) {
+            if (!agentArrived(j)) continue;
+            if ((r.targetZone >= 0 && j.zone == r.targetZone) || (r.fromZone >= 0 && j.zone == r.fromZone)) {
+                hasSpy = true;
+                break;
+            }
+        }
+        if (hasSpy) {
+            r.seen = true;
+            r.jammed = true;
+            r.arrive = now_ + (r.arrive - now_) * 1.5;
+            r.troops = std::max(1.0, std::floor(r.troops * 0.8));
+        }
+    }
+
+    reliefs_.push_back(r);
+    if (r.seen) {
+        SimEvent e;
+        e.type = EventType::EnemyRelief;
+        e.time = now_;
+        e.pos = r.fromPos;
+        e.zone = r.fromZone;
+        e.faction = r.faction;
+        e.battle = r.battle;
+        e.ours = r.troops;
+        e.holdHours = std::max(0.0, r.arrive - now_);
+        if (r.airOrRelay && !d.reliefTeleport) {
+            e.note = "Scouts: vertibirds from " + fromName() + ", " +
+                     std::to_string(static_cast<int>(r.troops)) + " " + r.faction + " coming.";
+        } else if (r.battle != 0) {
+            e.note = "Scouts: " + std::to_string(static_cast<int>(r.troops)) + " " + r.faction + " leave " +
+                     fromName() + " to relieve the battle.";
+        } else {
+            e.note = "Scouts: " + std::to_string(static_cast<int>(r.troops)) + " " + r.faction + " leave " +
+                     fromName() + " to reinforce " + zoneName(r.targetZone) + ".";
+        }
+        if (!interceptNote.empty()) e.note += " " + interceptNote;
+        if (r.jammed) e.note += " (our agent jammed their radio: delayed)";
+        emit(std::move(e));
+    }
+}
+
+void LogisticsSim::stepRelief(double dt) {
+    auto& zones = threat_.zones();
+
+    // 1. Reactive relief for ongoing battles.
+    for (auto& b : battles_) {
+        if (b.outcome != BattleOutcome::Ongoing || !reliefKind(b.kind)) continue;
+        const Doctrine& d = balance_.doctrine(b.faction);
+        if (d.relief <= 0.0 || factionDestroyed(b.faction)) continue;
+        const bool attacked = b.kind == BattleKind::Assault || b.kind == BattleKind::Raid ||
+                              b.kind == BattleKind::PostAssault;
+        const bool pressured = (b.ours() >= std::max(1.0, b.enemy) * 1.4) ||
+                               (b.startEnemy > 0.0 && b.enemy <= b.startEnemy * 0.65);
+        const int after = (pressured || (attacked && b.enemyPlan == static_cast<std::uint8_t>(DefensePlan::Hold)))
+                              ? 0
+                              : balance_.reliefAfterRounds;
+        if (std::max(b.round, b.hours) < after) continue;
+        int sent = 0;
+        for (const auto& r : reliefs_) sent += r.battle == b.id ? 1 : 0;
+        const bool airOrRelay = d.reliefTeleport || d.reliefSpeedMult > 1.5;
+        if (sent >= balance_.reliefMax || (!airOrRelay && cutOff(b.zone))) continue;
+        const double rate = d.relief * (pressured ? 2.5 : 1.0) * (b.in3D ? 2.0 : 1.0);
+        if (!rng_.chance(Rng::hazard(rate, dt))) continue;
+
+        ReliefArmy r;
+        r.battle = b.id;
+        r.targetZone = b.kind == BattleKind::Assault ? b.zone : -1;
+        r.faction = b.faction;
+        r.toPos = b.pos;
+        const int excludeZone = b.kind == BattleKind::Assault ? b.zone : -1;
+        const double enemySize = std::max(b.enemy, b.startEnemy);
+        if (!pickReliefSource(b.faction, excludeZone, b.pos, enemySize, airOrRelay, r)) continue;
+        dispatchRelief(std::move(r), d);
+    }
+
+    // 2. Pre-emptive relief when enemies detect our marching armies.
+    for (const auto& c : caravans_) {
+        if (!c.march || c.marchTarget.empty()) continue;
+        const auto kind = static_cast<OrderKind>(std::min<std::uint8_t>(c.marchKind, 4));
+        if (kind == OrderKind::Liberation || kind == OrderKind::Post) continue;
+        const int zi = findZone(c.marchTarget);
+        if (zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) continue;
+        const auto& z = zones[static_cast<std::size_t>(zi)];
+        if (z.playerHeld || z.skipped || z.vacant || z.activity <= 0.0 || zoneInBattle(zi)) continue;
+        const Doctrine& d = balance_.doctrine(z.faction);
+        if (d.relief <= 0.0 || factionDestroyed(z.faction)) continue;
+        const bool alreadyComing = std::any_of(reliefs_.begin(), reliefs_.end(), [&](const ReliefArmy& r) {
+            return !r.arrived && r.battle == 0 && r.targetZone == zi;
+        });
+        if (alreadyComing) continue;
+        const bool detected =
+            (d.aerialRecon && rng_.chance(Rng::hazard(balance_.aerialReconChance * 0.5, dt))) ||
+            (d.spies && enemySpies_ > 0.0 && rng_.chance(Rng::hazard(std::min(0.5, enemySpies_), dt)));
+        if (!detected) continue;
+        const bool airOrRelay = d.reliefTeleport || d.reliefSpeedMult > 1.5;
+        if (!airOrRelay && cutOff(zi)) continue;
+
+        ReliefArmy r;
+        r.battle = 0;
+        r.targetZone = zi;
+        r.faction = z.faction;
+        r.toPos = z.center;
+        const double enemySize = enemyTroops(z.strength * z.modifier * z.activity * (1.0 - z.suppression) *
+                                             balance_.attackPerStrength * d.attackMult);
+        if (!pickReliefSource(z.faction, zi, z.center, enemySize, airOrRelay, r)) continue;
+        dispatchRelief(std::move(r), d);
+    }
+
+    // 3. Arrivals.
+    auto fromNameOf = [&](const ReliefArmy& r) -> std::string {
+        if (r.fromZone >= 0) return zoneName(r.fromZone);
+        if (r.fromZone == -2) return "The Prydwen";
+        if (r.fromZone == -3) return "The Institute";
+        if (r.fromPost != kInvalidNode && r.fromPost < graph_.nodeCount())
+            return graph_.node(r.fromPost).name;
+        return "nearby forces";
+    };
+
+    for (std::size_t ri = 0; ri < reliefs_.size(); ++ri) {
+        auto& r = reliefs_[ri];
         if (r.arrived || r.arrive > now_) continue;
         r.arrived = true;
-        for (auto& b : battles_) {
-            if (b.id != r.battle || b.outcome != BattleOutcome::Ongoing) continue;
+        Battle* activeBattle = nullptr;
+        if (r.battle != 0) {
+            for (auto& b : battles_) {
+                if (b.id == r.battle && b.outcome == BattleOutcome::Ongoing) {
+                    activeBattle = &b;
+                    break;
+                }
+            }
+        }
+        if (activeBattle) {
+            Battle& b = *activeBattle;
             b.enemy += r.troops;
             b.startEnemy += r.troops;
             b.enemyMorale = std::min(100.0, b.enemyMorale + 10.0);
@@ -138,11 +418,72 @@ void LogisticsSim::stepRelief(double dt) {
             e.battle = b.id;
             e.ours = r.troops;
             e.flag = true;
-            e.note = std::to_string(static_cast<int>(r.troops)) + " " + b.faction + " from " + zoneName(r.fromZone) +
+            e.note = std::to_string(static_cast<int>(r.troops)) + " " + b.faction + " from " + fromNameOf(r) +
                      " reach battle #" + std::to_string(b.id) + ".";
             emit(std::move(e));
+        } else {
+            r.battle = 0;
+            if (r.targetZone >= 0 && static_cast<std::size_t>(r.targetZone) < zones.size()) {
+                auto& z = zones[static_cast<std::size_t>(r.targetZone)];
+                const std::string fac = r.faction.empty() ? z.faction : r.faction;
+                if (z.playerHeld && !z.underAttack && !zoneInBattle(r.targetZone)) {
+                    if (r.troops >= std::max(2.0, z.garrison * 0.85)) {
+                        Battle cb;
+                        cb.kind = BattleKind::ZoneDefense;
+                        cb.zone = r.targetZone;
+                        cb.faction = fac;
+                        cb.pos = z.center;
+                        cb.minutemen = z.garrison;
+                        z.garrison = 0.0;
+                        z.underAttack = true;
+                        cb.morale = balance_.moraleMinutemen + recruitBonus_ * balance_.moraleProgressBonus;
+                        cb.supply = supplyAt(z.center);
+                        cb.artillery = artilleryAt(z.center);
+                        cb.fixedDefense = zoneDefense(r.targetZone);
+                        if (z.defensePlan == static_cast<std::uint8_t>(BattlePlan::Barrage))
+                            cb.fixedDefense = std::max(0.0, cb.fixedDefense - cb.artillery);
+                        cb.enemy = r.troops;
+                        cb.plan = static_cast<BattlePlan>(std::min<std::uint8_t>(z.defensePlan, kBattlePlanCount - 1));
+                        cb.note = "Enemy relief arrived after the fall and launched a counterattack!";
+                        const std::uint32_t bid = startBattle(cb);
+                        SimEvent e;
+                        e.type = EventType::EnemyRelief;
+                        e.time = now_;
+                        e.pos = z.center;
+                        e.zone = r.fromZone;
+                        e.faction = fac;
+                        e.battle = bid;
+                        e.ours = r.troops;
+                        e.flag = false;
+                        e.note = std::to_string(static_cast<int>(r.troops)) + " " + fac +
+                                 " relief arrived after " + zoneName(r.targetZone) + " fell and counterattacked!";
+                        emit(std::move(e));
+                    } else {
+                        SimEvent e;
+                        e.type = EventType::EnemyRelief;
+                        e.time = now_;
+                        e.pos = z.center;
+                        e.zone = r.fromZone;
+                        e.faction = fac;
+                        e.ours = r.troops;
+                        e.flag = false;
+                        e.note = std::to_string(static_cast<int>(r.troops)) + " " + fac + " relief saw " +
+                                 zoneName(r.targetZone) + " had fallen and pulled back.";
+                        emit(std::move(e));
+                    }
+                }
+            }
         }
     }
+
+    // 4. Clean up arrived reliefs whose battles are no longer ongoing.
+    reliefs_.erase(std::remove_if(reliefs_.begin(), reliefs_.end(), [&](const ReliefArmy& r) {
+                       if (!r.arrived) return false;
+                       if (r.battle == 0) return true;
+                       const Battle* b = battle(r.battle);
+                       return !b || b->outcome != BattleOutcome::Ongoing;
+                   }),
+                   reliefs_.end());
 }
 
 // ---------------------------------------------------------------- feints
@@ -160,7 +501,7 @@ int LogisticsSim::feintAt(int key) const {
 }
 
 double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone, Vec2 pos) {
-    if (feintsOff_) return 1.0;  // the real strike itself
+    if (feintsOff_ || factionDestroyed(faction)) return 1.0;  // real strike or remnant
     const Doctrine& d = balance_.doctrine(faction);
     if (d.feint <= 0.0 || fromZone < 0) return 1.0;
     for (const auto& f : feints_)
@@ -193,7 +534,7 @@ double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone
     std::size_t pick = static_cast<std::size_t>(rng_.uniform() * targets.size()) % targets.size();
     // Their spies show them our weakest place, or (the Brotherhood) their vertibirds do.
     if ((d.spies && rng_.chance(std::min(0.9, enemySpies_ * 2.0))) ||
-        (d.aerialRecon && rng_.chance(balance_.aerialReconChance)))
+        (d.aerialRecon && !factionDestroyed(faction) && rng_.chance(balance_.aerialReconChance)))
         pick = static_cast<std::size_t>(std::min_element(targets.begin(), targets.end(),
                                                          [](const Target& a, const Target& b) {
                                                              return a.defense < b.defense;
@@ -238,6 +579,7 @@ void LogisticsSim::stepFeints() {
         if (f.realAt > now_ || f.realKey < 0) continue;
         const int realKey = f.realKey;
         f.realKey = -1;  // fired (the record stays a while for feintAt)
+        if (factionDestroyed(f.faction)) continue;
         // The enemy learns: a bait taken makes the next feint likelier.
         bool found = false;
         for (auto& b : feintBait_)
@@ -287,6 +629,14 @@ void LogisticsSim::stepFeints() {
 }
 
 void LogisticsSim::battleStartedV19(Battle& b) {
+    if (reliefKind(b.kind) && b.zone >= 0) {
+        for (auto& r : reliefs_) {
+            if (!r.arrived && r.battle == 0 && r.targetZone == b.zone && sameId(r.faction, b.faction)) {
+                r.battle = b.id;
+                r.toPos = b.pos;
+            }
+        }
+    }
     if (!defendingKind(b.kind)) return;
     const int key = b.kind == BattleKind::SettlementDefense ? kSettlementKey + static_cast<int>(b.node) : b.zone;
     if (feintAt(key) == 0) return;
@@ -295,8 +645,14 @@ void LogisticsSim::battleStartedV19(Battle& b) {
 }
 
 void LogisticsSim::battleEndedV19(const Battle& b) {
+    for (auto& r : reliefs_) {
+        if (r.battle == b.id && !r.arrived) {
+            r.battle = 0;
+            if (b.kind == BattleKind::Assault && b.zone >= 0) r.targetZone = b.zone;
+        }
+    }
     reliefs_.erase(std::remove_if(reliefs_.begin(), reliefs_.end(),
-                                  [&](const ReliefArmy& r) { return r.battle == b.id; }),
+                                  [&](const ReliefArmy& r) { return r.battle == b.id && r.arrived; }),
                    reliefs_.end());
 }
 
@@ -377,6 +733,7 @@ void LogisticsSim::saveV19(ByteWriter& w) const {
 bool LogisticsSim::loadV19(ByteReader& r) {
     std::uint32_t n = 0;
     if (!r.count(n, 10000)) return false;
+    const auto& zones = threat_.zones();
     for (std::uint32_t i = 0; i < n; ++i) {
         ReliefArmy a;
         std::uint32_t from = 0;
@@ -387,6 +744,26 @@ bool LogisticsSim::loadV19(ByteReader& r) {
         a.arrived = (flags & 1) != 0;
         a.seen = (flags & 2) != 0;
         a.share = std::clamp(a.share, 0.0, 0.9);
+        a.departedAt = std::max(0.0, a.arrive - 1.0);
+        if (const Battle* b = battle(a.battle)) {
+            a.targetZone = b->kind == BattleKind::Assault ? b->zone : -1;
+            a.faction = b->faction;
+            a.toPos = b->pos;
+            const Doctrine& d = balance_.doctrine(a.faction);
+            a.airOrRelay = d.reliefTeleport || d.reliefSpeedMult > 1.5;
+        }
+        if (a.fromZone >= 0 && static_cast<std::size_t>(a.fromZone) < zones.size()) {
+            a.fromPos = zones[static_cast<std::size_t>(a.fromZone)].center;
+            if (a.faction.empty()) a.faction = zones[static_cast<std::size_t>(a.fromZone)].faction;
+        } else if (a.fromZone == -2) {
+            a.fromPos = hqPosition(graph_, zones, "brotherhood");
+            a.airOrRelay = true;
+            if (a.faction.empty()) a.faction = "brotherhood";
+        } else if (a.fromZone == -3) {
+            a.fromPos = hqPosition(graph_, zones, "institute");
+            a.airOrRelay = true;
+            if (a.faction.empty()) a.faction = "institute";
+        }
         reliefs_.push_back(a);
     }
     if (!r.count(n, 10000)) return false;

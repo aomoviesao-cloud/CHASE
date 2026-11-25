@@ -19,9 +19,12 @@
 namespace dplc {
 
 // Barrier: sandbags and walls round a watch post or across a camp's front. Block: across a
-// road (a checkpoint's block). Light, Seat (furniture markers, tables), Decor: round the fire.
+// road (a checkpoint's block). Light, Seat (furniture markers), Decor: round the fire.
 // WallFlag: a banner hung on a wall (a building's side, a tower), never standing alone.
-enum class CampRole : std::uint8_t { Flag, Fire, Tent, Bed, Crate, Watch, Barrier, Work, Block, Light, Seat, Decor, WallFlag };
+// Table: command/work surface for stacked props. Dressing: small props (radios, ammo boxes, lanterns).
+enum class CampRole : std::uint8_t {
+    Flag, Fire, Tent, Bed, Crate, Watch, Barrier, Work, Block, Light, Seat, Decor, WallFlag, Table, Dressing
+};
 const char* campRoleName(CampRole r);
 std::optional<CampRole> parseCampRole(std::string_view s);
 // How far a piece of this role may lean with the ground (0: stands level).
@@ -49,6 +52,8 @@ struct CampOrder {
     bool flag = true, fire = true;
     int tents = 0, beds = 0, crates = 0, watches = 0, barriers = 0, workers = 0;
     std::uint64_t seed = 0;              // the place (and stage): the same camp each visit
+    int tables = 0, seats = 0, lights = 0, dressing = 0;
+    double stage = 0.0;
 };
 
 struct CampPiece {

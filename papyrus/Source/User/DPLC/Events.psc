@@ -193,7 +193,12 @@ Function OnAmbush(DPLC:Controller ctl, int i, int aiConvoy) global
     if ctl.RadioSOSSound
         ctl.RadioSOSSound.Play(DPLC:WorldData.Me(ctl))
     endif
-    Debug.MessageBox(DPLC:Plugin.EventMessage(i))
+    if UI.IsMenuOpen(ctl.WINDOW_MENU)
+        DPLC:SettlementWar.QueueBox(ctl, DPLC:Plugin.EventMessage(i))
+        DPLC:CommandWindow.WindowToast(ctl, "Convoy #" + aiConvoy + " ambushed!")
+    else
+        Debug.MessageBox(DPLC:Plugin.EventMessage(i))
+    endif
 
     FireFlare(ctl, ctl.RedFlareExplosion)
 EndFunction

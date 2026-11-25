@@ -360,6 +360,17 @@ std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
             static_cast<float>(std::min(b->enemyInside, b->enemy))};  // [7]: of [4], inside their place
 }
 
+bool HasLyingLowBattle(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const auto& sim = rt.Sim();
+    for (const auto& b : sim.battles()) {
+        if (b.outcome == BattleOutcome::Ongoing && sim.waitingForDark(b)) return true;
+    }
+    return false;
+}
+
 // For the 3D battle: [plan, planFactor, backfire 0/1,
 // artillery power, enemy familiarity 0..1]. Empty if the battle is gone.
 std::vector<float> BattlePlanInfo(std::monostate, std::int32_t a_battle) {
@@ -536,6 +547,38 @@ std::int32_t FactionStandingOf(std::monostate, RE::BSFixedString a_faction) {
     return f ? static_cast<std::int32_t>(f->standing) : 0;
 }
 
+bool FactionDestroyed(std::monostate, RE::BSFixedString a_faction) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() && rt.Sim().factionDestroyed(a_faction.c_str());
+}
+
+std::vector<float> ReliefOriginPos(std::monostate, std::int32_t a_fromZone, RE::BSFixedString a_faction) {
+    (void)a_faction;
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& zones = rt.Sim().threat().zones();
+    if (a_fromZone >= 0 && static_cast<std::size_t>(a_fromZone) < zones.size()) {
+        const auto& c = zones[static_cast<std::size_t>(a_fromZone)].center;
+        return {static_cast<float>(c.x), static_cast<float>(c.y)};
+    }
+    if (a_fromZone == -2) {
+        const NodeIndex n = rt.Graph().find("boston_airport");
+        if (n != kInvalidNode) {
+            const auto& p = rt.Graph().node(n).pos;
+            return {static_cast<float>(p.x), static_cast<float>(p.y)};
+        }
+    } else if (a_fromZone == -3) {
+        const int z = rt.Sim().findZone("cit_rotunda");
+        if (z >= 0 && static_cast<std::size_t>(z) < zones.size()) {
+            const auto& c = zones[static_cast<std::size_t>(z)].center;
+            return {static_cast<float>(c.x), static_cast<float>(c.y)};
+        }
+    }
+    return {};
+}
+
 bool WarTight(std::monostate, RE::BSFixedString a_faction) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -617,6 +660,14 @@ void SetArtilleryBatteries(std::monostate, std::vector<RE::BSFixedString> a_node
     nodes.reserve(a_nodes.size());
     for (const auto& n : a_nodes) nodes.emplace_back(n.c_str());
     rt.Sim().setArtilleryBatteries(nodes);
+    InvalidateMapCaches();
+}
+
+void SetSettlementArtillery(std::monostate, RE::BSFixedString a_node, bool a_hasGuns) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    rt.Sim().setSettlementArtillery(a_node.c_str(), a_hasGuns);
     InvalidateMapCaches();
 }
 
@@ -1515,6 +1566,23 @@ bool NameIsFemale(std::monostate, RE::BSFixedString a_name) {
     return rt.Loaded() && rt.Sim().balance().nameIsFemale(a_name.c_str());
 }
 
+// Engine Legendary INNR overwrites ActorBase::SetName; reject Legendary disguises.
+bool IsLegendaryName(std::monostate, RE::BSFixedString a_name) {
+    std::string s = a_name.c_str() ? a_name.c_str() : "";
+    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return s.find("legendary ") != std::string::npos || s == "legendary";
+}
+
+// Idempotent disguised-agent name: "Agent <name> (<disguise>)" without double-wrapping.
+RE::BSFixedString FormatAgentName(std::monostate, RE::BSFixedString a_agent, RE::BSFixedString a_disguise) {
+    const std::string agent = a_agent.c_str() ? a_agent.c_str() : "";
+    const std::string disguise = a_disguise.c_str() ? a_disguise.c_str() : "";
+    if (agent.empty()) return "";
+    if (disguise.rfind("Agent ", 0) == 0) return disguise.c_str();
+    if (disguise.empty()) return ("Agent " + agent).c_str();
+    return ("Agent " + agent + " (" + disguise + ")").c_str();
+}
+
 float EnemySpyLevel(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2322,6 +2390,22 @@ bool OfFaction(RE::Actor* a_actor, const RE::TESFaction* a_faction) {
     return npc && npc->IsInFaction(a_faction);
 }
 
+// Player allies, companions, Minutemen, and revealed undercover agents: never sweep or treat as hostile foes.
+bool IsOurAlly(RE::Actor* a_actor) {
+    if (!a_actor) return false;
+    if (a_actor->boolFlags.any(RE::Actor::BOOL_FLAGS::kIsCommandedActor)) return true;
+    constexpr RE::TESFormID kAllyFactions[] = {
+        0x00068043,  // MinutemenFaction
+        0x00106C30,  // PlayerAllyFaction
+        0x0001C21C,  // PlayerFaction
+        0x00023C01,  // CurrentCompanionFaction
+    };
+    for (const RE::TESFormID id : kAllyFactions) {
+        if (const auto* f = RE::TESForm::GetFormByID<RE::TESFaction>(id); f && a_actor->IsInFaction(f)) return true;
+    }
+    return false;
+}
+
 bool IsTurret(RE::Actor* a_actor) {
     constexpr RE::TESFormID kActorTypeTurret = 0x000B2BF3;
     const auto* npc = a_actor->GetNPC();
@@ -2352,6 +2436,41 @@ std::vector<std::int32_t> IdsOf(const std::vector<RE::Actor*>& a_actors) {
     return out;
 }
 
+// Runs on the main thread (bound false). Returns the occupied settlement node near (a_x, a_y)
+// or matching the player's current Location, or "" if none.
+RE::BSFixedString OccupiedNodeNear(std::monostate, float a_x, float a_y, float a_radius) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const RE::BGSLocation* here = player ? player->GetCurrentLocation() : nullptr;
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || rt.Sim().occupiedCount() <= 0) return "";
+    const auto& sim = rt.Sim();
+    const auto& g = rt.Graph();
+    const double r = static_cast<double>(a_radius);
+    for (NodeIndex n = 0; n < g.nodeCount(); ++n) {
+        const auto& node = g.node(n);
+        if (node.kind != NodeKind::Settlement) continue;
+        const auto* s = sim.settlement(node.id);
+        if (!s || !s->occupied) continue;
+        if (distance(node.pos, {static_cast<double>(a_x), static_cast<double>(a_y)}) <= r) {
+            return node.id.c_str();
+        }
+        if (here && !node.location.empty()) {
+            std::string file;
+            std::uint32_t id = 0;
+            if (ParseFormString(node.location, file, id)) {
+                const auto* loc = _stricmp(file.c_str(), "Fallout4.esm") == 0
+                                      ? RE::TESForm::GetFormByID<RE::BGSLocation>(id)
+                                      : (RE::TESDataHandler::GetSingleton()
+                                             ? RE::TESDataHandler::GetSingleton()->LookupForm<RE::BGSLocation>(id, file)
+                                             : nullptr);
+                if (loc && Within(here, loc)) return node.id.c_str();
+            }
+        }
+    }
+    return "";
+}
+
 // Runs on the main thread (bound false).
 std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, RE::TESFaction* a_faction) {
     std::vector<RE::Actor*> out;
@@ -2361,6 +2480,10 @@ std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, 
     ForLoadedActors([&](RE::Actor* a) {
         if (!Within(a->GetCurrentLocation(), a_lair)) return;
         ++inside;
+        if (IsOurAlly(a)) {
+            ++friendly;
+            return;
+        }
         const auto* npc = a->GetNPC();
         if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) {
             ++named;
@@ -2375,12 +2498,12 @@ std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, 
             ++friendly;
             return;
         }
-        // A generic one hostile to the player held by a quest is one of its enemies to
-        // kill (a radiant "clear the place"): it goes like the rest (seen 2026-11-21 at
-        // Andrew Station: five such raiders were left standing after the place was ours).
+        // Generic enabled enemy faction members attached to encounter/radiant quest aliases
+        // count even before entering aggro radius; disabled quest actors and non-faction
+        // non-hostile quest NPCs are left alone.
         if (InQuest(a)) {
-            if (!a->GetHostileToActor(player)) {
-                ++friendly;  // held by a quest and not against the player: left alone
+            if (a->IsDisabled() || (!mine && !a->GetHostileToActor(player))) {
+                ++friendly;
                 return;
             }
             ++quest;
@@ -2404,23 +2527,22 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
     std::vector<RE::Actor*> out;
     if (!a_faction) return {};
     const RE::NiPoint3 c{a_x, a_y, 0.0f};
+    auto* player = RE::PlayerCharacter::GetSingleton();
     int inside = 0;
     ForLoadedActors([&](RE::Actor* a) {
         const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
         if (dx * dx + dy * dy > a_radius * a_radius) return;
+        if (IsOurAlly(a)) return;
         auto* npc = a->GetNPC();
-        // its faction, and any hostile turret there (seen 2026-11-20: a raiders' Mk III
-        // turret by the road, outside the place's Location and not in the faction, was
-        // left standing)
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!npc || !(OfFaction(a, a_faction) || (IsTurret(a) && player && a->GetHostileToActor(player)))) return;
+        const bool mine = OfFaction(a, a_faction);
+        if (!npc || !(mine || (IsTurret(a) && player && a->GetHostileToActor(player)))) return;
         ++inside;
         if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
         // lying in wait (disabled) counts; deleted or calmed (a captive) does not
         if (a->IsDeleted() || Calmed(a)) return;
-        // held by a quest: only if it is one of its enemies, hostile to the player (one a
-        // quest keeps disabled waits for that quest: left alone)
-        if (InQuest(a) && (a->IsDisabled() || !(player && a->GetHostileToActor(player)))) return;
+        // Generic enabled enemy faction members in encounter/radiant aliases count even before
+        // aggro; disabled quest actors and non-faction non-hostiles are left alone.
+        if (InQuest(a) && (a->IsDisabled() || (!mine && !(player && a->GetHostileToActor(player))))) return;
         out.push_back(a);
     });
     if (inside > 0) {
@@ -2432,6 +2554,57 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
         last = line;
     }
     return IdsOf(out);
+}
+
+// Single-pass union of SweepTargetsNear(a_x, a_y, a_radius, a_faction) and
+// SweepTargets(a_lair, a_faction). Runs on the main thread (bound false).
+std::vector<std::int32_t> SweepTargetsZone(std::monostate, float a_x, float a_y, float a_radius,
+                                           RE::BGSLocation* a_lair, RE::TESFaction* a_faction) {
+    std::vector<RE::Actor*> out;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || (!a_faction && !a_lair)) return {};
+    const float r2 = a_radius * a_radius;
+    ForLoadedActors([&](RE::Actor* a) {
+        if (IsOurAlly(a)) return;
+        const auto* npc = a->GetNPC();
+        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
+        if (a->IsDeleted() || Calmed(a)) return;
+        const bool mine = a_faction && OfFaction(a, a_faction);
+        const bool inLoc = a_lair && Within(a->GetCurrentLocation(), a_lair);
+        const float dx = a->data.location.x - a_x, dy = a->data.location.y - a_y;
+        const bool inArea = a_faction && a_radius > 0.0f && (dx * dx + dy * dy <= r2);
+        if (!inLoc && !inArea) return;
+        const bool hostile = a->GetHostileToActor(player);
+        bool match = false;
+        if (inLoc) {
+            if (!(a->IsDisabled() && !mine) && (hostile || mine || IsTurret(a))) match = true;
+        }
+        if (!match && inArea) {
+            if (mine || (IsTurret(a) && hostile)) match = true;
+        }
+        if (!match) return;
+        if (InQuest(a) && (a->IsDisabled() || (!mine && !hostile))) return;
+        out.push_back(a);
+    });
+    return IdsOf(out);
+}
+
+// Runs on the main thread (bound false). True if any living, enabled, non-ally hostile actor
+// stands within a_radius of a_center.
+bool HasHostilesNear(std::monostate, RE::TESObjectREFR* a_center, float a_radius) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!a_center || !player || a_radius <= 0.0f) return false;
+    const RE::NiPoint3 c = a_center->data.location;
+    const float r2 = a_radius * a_radius;
+    bool found = false;
+    ForLoadedActors([&](RE::Actor* a) {
+        if (found) return;
+        if (Gone(a) || Calmed(a) || IsOurAlly(a)) return;
+        const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
+        if (dx * dx + dy * dy > r2) return;
+        if (a->GetHostileToActor(player) || a->IsInCombat()) found = true;
+    });
+    return found;
 }
 
 // The player inside the place of an assault whose people hold out inside (an interior
@@ -2524,7 +2697,7 @@ std::vector<std::int32_t> PostGroundFoes(std::monostate, float a_x, float a_y, f
         const float dx = a->data.location.x - a_x, dy = a->data.location.y - a_y;
         if (dx * dx + dy * dy > a_radius * a_radius) return;
         const auto* npc = a->GetNPC();
-        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected() || Gone(a) || Calmed(a)) return;
+        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected() || Gone(a) || Calmed(a) || IsOurAlly(a)) return;
         if (!a->GetHostileToActor(player) || (owner && OfFaction(a, owner)) || (ours && OfFaction(a, ours))) return;
         out.push_back(a);
     });
@@ -2720,7 +2893,7 @@ std::int32_t LookAtClearedSites(std::monostate) {
             continue;
         }
         ForLoadedActors([&](RE::Actor* a) {
-            if (Gone(a) || Calmed(a) || !OfFaction(a, faction)) return;
+            if (Gone(a) || Calmed(a) || IsOurAlly(a) || !OfFaction(a, faction)) return;
             for (const auto& q : looks[i].people) {
                 const float dx = a->data.location.x - static_cast<float>(q.x), dy = a->data.location.y - static_cast<float>(q.y);
                 if (dx * dx + dy * dy <= reach * reach) {
@@ -2748,22 +2921,36 @@ std::int32_t LookAtClearedSites(std::monostate) {
     return changed;
 }
 
-// [x, y, z, outdoors (1: in the Commonwealth worldspace)] of the player; runs on the main thread (bound false).
+RE::TESFormID g_lastPlayerLocId = 0;
+std::uint32_t g_playerLocSeq = 0;
+
+// [x, y, z, outdoors (1: in the Commonwealth worldspace), locSeq (0..65535)] of the player;
+// runs on the main thread (bound false).
 std::vector<float> PlayerSpot(std::monostate) {
     auto* player = RE::PlayerCharacter::GetSingleton();
-    if (!player) return {0.0f, 0.0f, 0.0f, 0.0f};
+    if (!player) return {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     const auto* cell = player->GetParentCell();
     const bool outdoors = cell && cell->IsExterior() && cell->worldSpace && cell->worldSpace->GetFormID() == 0x3C;
     const auto& p = player->data.location;
+    const RE::BGSLocation* loc = player->GetCurrentLocation();
+    const RE::TESFormID locId = loc ? loc->GetFormID() : 0;
+    if (locId != g_lastPlayerLocId) {
+        g_lastPlayerLocId = locId;
+        ++g_playerLocSeq;
+    }
     {
         auto& rt = Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
         if (rt.Loaded()) rt.Sim().setPlayerSpot({p.x, p.y}, outdoors);
     }
-    return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f};
+    return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f, static_cast<float>(g_playerLocSeq & 0xFFFFu)};
 }
 
 }  // namespace
+
+void ClearWarTransientCaches() {
+    g_lastPlayerLocId = 0;
+}
 
 void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     if (!a_vm) return;
@@ -2796,6 +2983,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EventMarch);
     BIND(ConvoyTroops);
     BIND(BattleState);
+    BIND(HasLyingLowBattle);
     BIND(BattlePlanInfo);
     BIND(BattleNote);
     BIND(BattleFactionOf);
@@ -2812,6 +3000,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(FactionHome);
     BIND(ConvoyMorale);
     BIND(FactionStandingOf);
+    BIND(FactionDestroyed);
+    BIND(ReliefOriginPos);
     BIND(WarTight);
     BIND(OwnCheckpoints);
     BIND(BattleSpots);
@@ -2819,6 +3009,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ArtilleryNodeId);
     BIND(GunsLine);
     BIND(SetArtilleryBatteries);
+    BIND(SetSettlementArtillery);
     BIND(DonateCastleShell);
     BIND(TotalArtilleryShells);
     BIND(ArsenalShells);
@@ -2887,6 +3078,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EnemySpyLevel);
     BIND(SpyAgentNameIn);
     BIND(NameIsFemale);
+    BIND(IsLegendaryName);
+    BIND(FormatAgentName);
     BIND(AgentFell);
     BIND(ToggleSpyHidden);
     BIND(SpyJobName);
@@ -2939,6 +3132,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SettlementUnderAttack);
     BIND(SettlementBattle);
     BIND(OccupiedCount);
+    BIND_MAIN(OccupiedNodeNear);
     BIND(SettlementEnemy);
     BIND(Occupiers);
     BIND(SetSettlementDefense);
@@ -2966,6 +3160,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(LocationWithin);
     BIND_MAIN(SweepTargets);
     BIND_MAIN(SweepTargetsNear);
+    BIND_MAIN(SweepTargetsZone);
+    BIND_MAIN(HasHostilesNear);
     BIND_MAIN(AlliesNear);
     BIND_MAIN(InsideBattleHere);
     BIND_MAIN(PostGroundFoes);

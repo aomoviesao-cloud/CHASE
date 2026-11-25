@@ -207,9 +207,22 @@ CampOrder LogisticsSim::campOrderFor(int zone, int maxMen) const {
     const int sleepers = std::max(0, men - o.watches);
     o.beds = std::clamp(sleepers, 0, b.campMaxBeds);
     o.tents = o.beds >= 2 ? std::clamp(static_cast<int>(o.beds / std::max(1.0, b.campMenPerTent)), 0, b.campMaxTents) : 0;
-    o.crates = std::clamp(1 + o.tents, 0, b.campMaxCrates);
-    o.barriers = o.watches * 2 + (o.enemyHeading ? 3 : 0);
+    double maxStage = 0.0;
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (sites_[s].skipped) continue;
+        const bool inZone = s < siteZone_.size() ? (siteZone_[s] == zone) : (distance(sites_[s].pos, z.center) <= z.radius);
+        if (inZone) maxStage = std::max(maxStage, sites_[s].stage);
+    }
+    o.stage = maxStage;
+    const int stageCrateBoost = maxStage >= 1.5 ? 2 : 0;
+    const int stageBarrierBoost = maxStage >= 1.5 ? 2 : 0;
+    o.crates = std::clamp(1 + o.tents + stageCrateBoost, 0, b.campMaxCrates + stageCrateBoost);
+    o.barriers = o.watches * 2 + (o.enemyHeading ? 3 : 0) + stageBarrierBoost;
     o.workers = std::clamp(static_cast<int>(captivesIn(zone)), 0, 4);
+    o.tables = (men >= 3 && maxStage >= 0.5) ? 1 : 0;
+    o.seats = men >= 2 ? std::min(3, 1 + men / 3) : 0;
+    o.lights = men >= 1 ? (maxStage >= 1.5 ? 2 : 1) : 0;
+    o.dressing = men >= 2 ? (maxStage >= 1.0 ? 3 : 1) : 0;
     o.flag = true;
     o.fire = men > 0;
     std::uint64_t seed = 1469598103934665603ull;  // FNV-1a of the sector's id

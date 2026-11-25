@@ -1146,6 +1146,11 @@ float TickX = 0.0
 float TickY = 0.0
 float TickZ = 0.0
 bool TickOutdoors = false
+int TickLocSeq = 0
+int ScanLocSeq = -1
+int ZoneSweepTicks = 0
+bool ArtillerySeeded = false
+Actor[] YardVanilla  ; vanilla enemies already standing in the yard during a 3D battle (never deleted)
 Actor ThePlayer  ; Me(), asked once
 
 ; ---------------------------------------------------------------- distant battles
@@ -1201,6 +1206,14 @@ int OwnPostIndex = 0
 int Property PLAN_BARRAGE = 7 AutoReadOnly
 float Property LOW_CHANCE = 0.25 AutoReadOnly
 bool MarkerPending = false
+bool PendingDailyReport = false
+string[] PendingBoxes
+int[] PendingZoneAttacks
+float[] PendingZoneChances
+float[] PendingZoneHours
+string[] PendingSettleAttacks
+float[] PendingSettleChances
+float[] PendingSettleHours
 ObjectReference OrderMarker
 ObjectReference[] ArmyMarkers
 float[] ArmyMarkerX
@@ -2747,6 +2760,38 @@ bool Property PTickOutdoors
         TickOutdoors = v
     EndFunction
 EndProperty
+int Property PTickLocSeq
+    int Function Get()
+        return TickLocSeq
+    EndFunction
+    Function Set(int v)
+        TickLocSeq = v
+    EndFunction
+EndProperty
+int Property PZoneSweepTicks
+    int Function Get()
+        return ZoneSweepTicks
+    EndFunction
+    Function Set(int v)
+        ZoneSweepTicks = v
+    EndFunction
+EndProperty
+bool Property PArtillerySeeded
+    bool Function Get()
+        return ArtillerySeeded
+    EndFunction
+    Function Set(bool v)
+        ArtillerySeeded = v
+    EndFunction
+EndProperty
+Actor[] Property PYardVanilla
+    Actor[] Function Get()
+        return YardVanilla
+    EndFunction
+    Function Set(Actor[] v)
+        YardVanilla = v
+    EndFunction
+EndProperty
 Actor Property PThePlayer
     Actor Function Get()
         return ThePlayer
@@ -2939,6 +2984,70 @@ bool Property PMarkerPending
         MarkerPending = v
     EndFunction
 EndProperty
+bool Property PPendingDailyReport
+    bool Function Get()
+        return PendingDailyReport
+    EndFunction
+    Function Set(bool v)
+        PendingDailyReport = v
+    EndFunction
+EndProperty
+string[] Property PPendingBoxes
+    string[] Function Get()
+        return PendingBoxes
+    EndFunction
+    Function Set(string[] v)
+        PendingBoxes = v
+    EndFunction
+EndProperty
+int[] Property PPendingZoneAttacks
+    int[] Function Get()
+        return PendingZoneAttacks
+    EndFunction
+    Function Set(int[] v)
+        PendingZoneAttacks = v
+    EndFunction
+EndProperty
+float[] Property PPendingZoneChances
+    float[] Function Get()
+        return PendingZoneChances
+    EndFunction
+    Function Set(float[] v)
+        PendingZoneChances = v
+    EndFunction
+EndProperty
+float[] Property PPendingZoneHours
+    float[] Function Get()
+        return PendingZoneHours
+    EndFunction
+    Function Set(float[] v)
+        PendingZoneHours = v
+    EndFunction
+EndProperty
+string[] Property PPendingSettleAttacks
+    string[] Function Get()
+        return PendingSettleAttacks
+    EndFunction
+    Function Set(string[] v)
+        PendingSettleAttacks = v
+    EndFunction
+EndProperty
+float[] Property PPendingSettleChances
+    float[] Function Get()
+        return PendingSettleChances
+    EndFunction
+    Function Set(float[] v)
+        PendingSettleChances = v
+    EndFunction
+EndProperty
+float[] Property PPendingSettleHours
+    float[] Function Get()
+        return PendingSettleHours
+    EndFunction
+    Function Set(float[] v)
+        PendingSettleHours = v
+    EndFunction
+EndProperty
 ObjectReference Property POrderMarker
     ObjectReference Function Get()
         return OrderMarker
@@ -3092,6 +3201,9 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.Advance(gameTime)
     DPLC:Plugin.PerfMark("Advance")
     DPLC:Events.ProcessEvents(self)
+    if !UI.IsMenuOpen(WINDOW_MENU)
+        DPLC:SettlementWar.FlushPendingPopups(self)
+    endif
     DPLC:Plugin.PerfMark("Events")
     DPLC:Events.UpdateActiveSOS(self)
     DPLC:Plugin.PerfMark("SOS")
@@ -3128,13 +3240,11 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.PerfMark("Places")
     DPLC:AmbientWorld3D.CheckDisguisedAgent(self)
     DPLC:Plugin.PerfMark("Agent")
-    ; Places found on the way show on the War Map without waiting for it to open (seen
-    ; 2026-11-22: the Nuka-World Transit Center, reached, still not on it): the marker
-    ; scan in the background when the player enters a new place, else every 2 minutes.
-    Location hereNow = DPLC:WorldData.Me(self).GetCurrentLocation()
+    ; Places found on the way show on the War Map without waiting for it to open: scan in the
+    ; background when PlayerSpot() reports a location change, else every 2 minutes.
     float sinceScan = Utility.GetCurrentRealTime() - PLastMarkerScan
-    if (hereNow != ScanLocation && sinceScan > 10.0) || sinceScan > 120.0 || sinceScan < 0.0
-        ScanLocation = hereNow
+    if (TickLocSeq != ScanLocSeq && sinceScan > 10.0) || sinceScan > 120.0 || sinceScan < 0.0
+        ScanLocSeq = TickLocSeq
         DPLC:WorldData.ScanMapMarkers(self)
     endif
     DPLC:Battle3D.CheckLyingLow(self)

@@ -148,6 +148,16 @@ std::optional<bool> WorldMap::onSurface(Vec2 p, double z, double tolerance) cons
     return false;
 }
 
+std::optional<double> WorldMap::clearSpot(Vec2 p, double z, double halfSize) const {
+    const auto g = groundAt(p, z);
+    if (!g) return std::nullopt;
+    if (const auto w = waterAt(p); w && *g < *w + 10.0) return std::nullopt;
+    const Footprint body{p, halfSize, halfSize, 0.0, *g + 16.0, *g + 128.0};
+    for (const auto* o : obstaclesNear(p, halfSize))
+        if (overlaps(body, o->shape, 0.0)) return std::nullopt;
+    return *g;
+}
+
 std::vector<const WorldObstacle*> WorldMap::obstaclesNear(Vec2 p, double r) const {
     std::vector<std::uint32_t> ids;
     eachBucket(p, r, [&](std::int64_t k) {

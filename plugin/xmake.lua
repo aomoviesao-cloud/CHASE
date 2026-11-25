@@ -66,7 +66,7 @@ task("dplc-package")
         if not option.get("no-pdb") then
             os.cp(target:symbolfile(), path.join(stage, "F4SE", "Plugins") .. "/")
         end
-        for _, f in ipairs({ "roads.json", "zones.json", "balance.json", "road_pieces.json", "site_refs.json", "names.json", "sites.json", "footholds.json", "road_paths.json", "wild.json", "ground.json" }) do
+        for _, f in ipairs({ "roads.json", "zones.json", "balance.json", "road_pieces.json", "site_refs.json", "names.json", "sites.json", "footholds.json", "road_paths.json", "wild.json", "ground.json", "clutter.json" }) do
             os.cp(path.join(repo, "data", "DPLC", f), path.join(stage, "DPLC") .. "/")
         end
         -- The whole map's ground and obstacles (built from the game's Fallout4.esm, not in git).

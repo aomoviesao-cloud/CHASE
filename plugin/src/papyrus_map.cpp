@@ -184,6 +184,25 @@ MapStateStamp ComputeMapStateStamp(const LogisticsSim& a_sim) {
         HashString(h, cp.faction);
     }
 
+    std::size_t seenReliefCount = 0;
+    for (const auto& r : a_sim.activeEnemyReliefs()) {
+        if (!r.seen) continue;
+        ++seenReliefCount;
+        HashCombine(h, r.battle);
+        HashCombine(h, static_cast<std::uint64_t>(r.fromZone));
+        HashCombine(h, static_cast<std::uint64_t>(r.targetZone));
+        HashString(h, r.faction);
+        HashString(h, r.fromName);
+        HashDouble(h, r.troops);
+        HashDouble(h, r.pos.x);
+        HashDouble(h, r.pos.y);
+        HashDouble(h, r.toPos.x);
+        HashDouble(h, r.toPos.y);
+        HashDouble(h, r.hoursLeft);
+        HashCombine(h, r.airOrRelay ? 1ULL : 0ULL);
+    }
+    HashCombine(h, seenReliefCount);
+
     stamp.detailHash = h;
     return stamp;
 }
@@ -353,6 +372,28 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
                 }
             } else if (c.state == CaravanState::Relieved) {
                 it.info += "Battle: in progress\n";
+            }
+            out.push_back(std::move(it));
+        }
+        for (const auto& r : sim.activeEnemyReliefs()) {
+            if (!r.seen || out.size() >= 60) continue;
+            std::string targetName = "the field";
+            if (r.targetZone >= 0) {
+                targetName = sim.zoneName(r.targetZone);
+            } else {
+                const std::string place = sim.battlePlace(r.battle);
+                const NodeIndex pn = place.empty() ? kInvalidNode : g.find(place);
+                if (pn != kInvalidNode) targetName = g.node(pn).name;
+            }
+            const std::string fmtHours = OneDecimal(std::max(0.0, r.hoursLeft));
+            MapItem it;
+            it.line = std::to_string(r.battle) + "|" + Num(r.pos.x) + "|" + Num(r.pos.y) + "|" +
+                      Num(r.toPos.x) + "|" + Num(r.toPos.y) + "|" + Num(r.troops) + "|1";
+            it.info = "Enemy relief (" + r.faction + ")\nFrom: " + r.fromName + "\nTarget: " + targetName +
+                      "\nTroops: ~" + std::to_string(static_cast<int>(r.troops)) + "\nArrives in: ~" + fmtHours +
+                      " h" + (r.airOrRelay ? " (air/relay)" : " (on foot)");
+            if (r.battle > 0) {
+                it.action = "battle|" + std::to_string(r.battle);
             }
             out.push_back(std::move(it));
         }

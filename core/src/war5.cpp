@@ -240,7 +240,7 @@ void LogisticsSim::rebuildThreat() {
         const double str = (balance_.doctrine(site.native).unitPower >= 2.0 ? 3.0 : 2.0) *
                            factionHazardScale(*this, site.native);
         if (str <= 0.0) continue;
-        for (const Vec2& q : site.people) hazards.push_back({q, str, balance_.peopleReach});
+        for (const Vec2& q : site.people) hazards.push_back({q, str, balance_.peopleReach, site.native});
     }
     auto& covers = threat_.coverSources();
     covers.clear();
