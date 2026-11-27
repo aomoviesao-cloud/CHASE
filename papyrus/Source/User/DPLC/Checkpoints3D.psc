@@ -405,6 +405,9 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
             ctl.PSetRefs.Add(ctl.PSetCursor.PlaceActorAtMe(ctl.LvlBrahmin))
         endif
     endif
+    if tier >= 1 && stage == 2
+        DPLC:AmbientWorld3D.StringCampPowerWires(ctl.PSetRefs)
+    endif
     ctl.PSetNode = asNode
     ctl.PSetStage = stage
     ctl.PSetFaction = owner

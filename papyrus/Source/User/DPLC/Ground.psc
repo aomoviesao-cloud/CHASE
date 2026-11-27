@@ -25,6 +25,36 @@ float[] Function Place(ObjectReference akRef, bool abMan = true, bool abWhere = 
     endif
     float[] at = DPLC:Plugin.RefSpot(akRef)  ; [x, y, z, ground]
     if at.Length < 4 || at[3] < -999998.0 || Math.Abs(at[3] - at[2]) > 600.0
+        if at.Length >= 4
+            ; Unknown ground or elevated deck/tabletop: try live physics raycast before navmesh fallback.
+            float hitZ = DPLC:Plugin.RaycastGround(at[0], at[1], at[2], 180.0, 500.0)
+            if hitZ > -999998.0
+                float rx = at[0]
+                float ry = at[1]
+                float[] hitOut = new float[4]
+                hitOut[0] = rx
+                hitOut[1] = ry
+                hitOut[2] = hitZ
+                hitOut[3] = 1.0
+                akRef.SetPosition(rx, ry, hitZ)
+                if abMan
+                    akRef.MoveToNearestNavmeshLocation()
+                    float[] nav = DPLC:Plugin.RefSpot(akRef)
+                    if nav.Length >= 3
+                        float ndx = nav[0] - rx
+                        float ndy = nav[1] - ry
+                        if Math.Abs(nav[2] - hitZ) > 180.0 || ndx * ndx + ndy * ndy > 250.0 * 250.0
+                            akRef.SetPosition(rx, ry, hitZ)
+                        else
+                            hitOut[0] = nav[0]
+                            hitOut[1] = nav[1]
+                            hitOut[2] = nav[2]
+                        endif
+                    endif
+                endif
+                return hitOut
+            endif
+        endif
         ; not known, or far from where it was set (a bridge deck)
         akRef.MoveToNearestNavmeshLocation()
         if !abWhere  ; the caller does not ask where (Settle): no more calls

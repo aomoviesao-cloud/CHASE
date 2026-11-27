@@ -31,16 +31,21 @@ float Function HeadingOf(float afDx, float afDy) global
 EndFunction
 
 ; An invisible place to stand watch at afX, afY, facing afHeading; None if not placed.
-ObjectReference Function PlaceWatchPost(DPLC:Controller ctl, ObjectReference akNear, float afX, float afY, float afHeading) global
+; When afZ > -999998.0, place at exact elevation (e.g. rooftop overwatch) without snapping down.
+ObjectReference Function PlaceWatchPost(DPLC:Controller ctl, ObjectReference akNear, float afX, float afY, float afHeading, float afZ = -1000000.0) global
     Form base = Game.GetFormFromFile(ctl.WATCH_POST_FORM, "Fallout4.esm")
     if !base || !akNear
         return None
     endif
     ObjectReference post = akNear.PlaceAtMe(base)
     if post
-        post.SetPosition(afX, afY, akNear.GetPositionZ())
-        DPLC:Ground.Settle(post, false)
-        post.SetAngle(0.0, 0.0, afHeading)
+        if afZ > -999998.0
+            DPLC:Plugin.PlaceRefTransform(post, afX, afY, afZ, 0.0, 0.0, afHeading)
+        else
+            post.SetPosition(afX, afY, akNear.GetPositionZ())
+            DPLC:Ground.Settle(post, false)
+            post.SetAngle(0.0, 0.0, afHeading)
+        endif
     endif
     return post
 EndFunction

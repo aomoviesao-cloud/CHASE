@@ -157,6 +157,11 @@ Function Boot(DPLC:Controller ctl) global
         ctl.PAgentActor = None
         ctl.PAgentZone = ""
     endif
+    if ctl.PAgentMoveGoal
+        ctl.PAgentMoveGoal.Delete()
+        ctl.PAgentMoveGoal = None
+    endif
+    ctl.PAgentNextMoveAt = 0.0
     DPLC:SettlementWar.LowerBarricade(ctl)
     DPLC:AmbientWorld3D.HideMarchers(ctl)
     int h = 0

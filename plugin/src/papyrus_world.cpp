@@ -3107,6 +3107,314 @@ std::int32_t SyncWorkshopsNative(std::monostate, bool a_gunsUnlocked) {
     return static_cast<std::int32_t>(ownedIds.size());
 }
 
+// ------------------------------------------------------------- Tier A/B: raycast, audio, linked ref, rooftops, visual wires
+
+RE::BGSProjectile* LookupRaycastProjectile() {
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return nullptr;
+    if (auto* proj = dh->LookupForm<RE::BGSProjectile>(0x00126030u, "Fallout4.esm")) {
+        return proj;
+    }
+    return dh->LookupForm<RE::BGSProjectile>(0x0012602Cu, "Fallout4.esm");
+}
+
+// Main thread (bound non-threadsafe): live Havok vertical raycast via CombatUtilities::CalculateProjectileLOS
+// overload 2 (bhkPickData). Returns hit Z in [a_z - down, a_z + up], or -1000000.0f on miss/unready.
+float RaycastGround(std::monostate, float a_x, float a_y, float a_z, float a_up, float a_down) {
+    constexpr float kNoGround = -1000000.0f;
+    if (!std::isfinite(a_x) || !std::isfinite(a_y) || !std::isfinite(a_z) ||
+        !std::isfinite(a_up) || !std::isfinite(a_down)) {
+        return kNoGround;
+    }
+    const float up = std::clamp(a_up, 16.0f, 1500.0f);
+    const float down = std::clamp(a_down, 32.0f, 2500.0f);
+
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || player->IsDeleted() || !player->GetParentCell() || !player->Get3D()) {
+        return kNoGround;
+    }
+    auto* proj = LookupRaycastProjectile();
+    if (!proj) return kNoGround;
+
+    RE::bhkPickData pickData;
+    pickData.SetStartEnd(RE::NiPoint3{a_x, a_y, a_z + up}, RE::NiPoint3{a_x, a_y, a_z - down});
+    RE::CombatUtilities::CalculateProjectileLOS(player, proj, pickData);
+    if (pickData.pickFailed || !pickData.HasHit()) {
+        return kNoGround;
+    }
+    const float frac = pickData.GetHitFraction();
+    if (!std::isfinite(frac) || frac <= 0.0f || frac > 1.0f) {
+        return kNoGround;
+    }
+    const float hitZ = (a_z + up) - (up + down) * frac;
+    return std::clamp(hitZ, a_z - down, a_z + up);
+}
+
+// Main thread (bound non-threadsafe): live Havok 3D line-of-sight check between two points.
+bool HasLineOfSight3D(std::monostate, float a_x1, float a_y1, float a_z1, float a_x2, float a_y2, float a_z2) {
+    if (!std::isfinite(a_x1) || !std::isfinite(a_y1) || !std::isfinite(a_z1) ||
+        !std::isfinite(a_x2) || !std::isfinite(a_y2) || !std::isfinite(a_z2)) {
+        return false;
+    }
+    const float dx = a_x2 - a_x1;
+    const float dy = a_y2 - a_y1;
+    const float dz = a_z2 - a_z1;
+    const float distSq = dx * dx + dy * dy + dz * dz;
+    if (!std::isfinite(distSq)) return false;
+    if (distSq < 16.0f) return true;
+    if (distSq > 144000000.0f) return false;
+
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || player->IsDeleted() || !player->GetParentCell() || !player->Get3D()) {
+        return true;
+    }
+    auto* proj = LookupRaycastProjectile();
+    if (!proj) return true;
+
+    RE::bhkPickData pickData;
+    pickData.SetStartEnd(RE::NiPoint3{a_x1, a_y1, a_z1}, RE::NiPoint3{a_x2, a_y2, a_z2});
+    RE::CombatUtilities::CalculateProjectileLOS(player, proj, pickData);
+    if (pickData.pickFailed || !pickData.HasHit()) {
+        return true;
+    }
+    const float frac = pickData.GetHitFraction();
+    return !std::isfinite(frac) || frac >= 0.96f;
+}
+
+// Main thread (bound non-threadsafe): plays a 3D positional Fallout4.esm sound descriptor at (x, y, z)
+// with optional delay (ms) and static attenuation.
+bool PlaySound3DAt(std::monostate, std::int32_t a_soundFormId, float a_x, float a_y, float a_z,
+                   std::int32_t a_delayMs, std::int32_t a_attenuation) {
+    if (a_soundFormId == 0 || !std::isfinite(a_x) || !std::isfinite(a_y) || !std::isfinite(a_z)) {
+        return false;
+    }
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    auto* audio = RE::BSAudioManager::GetSingleton();
+    if (!dh || !audio) return false;
+
+    auto* sound = dh->LookupForm<RE::BGSSoundDescriptorForm>(static_cast<std::uint32_t>(a_soundFormId), "Fallout4.esm");
+    if (!sound) return false;
+
+    float dist = 0.0f;
+    if (auto* player = RE::PlayerCharacter::GetSingleton(); player && !player->IsDeleted()) {
+        const float dx = a_x - player->data.location.x;
+        const float dy = a_y - player->data.location.y;
+        const float dz = a_z - player->data.location.z;
+        const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (std::isfinite(d)) dist = d;
+    }
+
+    RE::BSSoundHandle handle;
+    if (!audio->GetSoundHandle(handle, sound, dist, 0x1Au)) {
+        return false;
+    }
+    handle.SetPosition(RE::NiPoint3{a_x, a_y, a_z});
+    if (a_attenuation > 0) {
+        handle.SetStaticAttenuation(static_cast<std::uint16_t>(std::min(a_attenuation, 10000)));
+    }
+    if (a_delayMs > 0) {
+        return handle.PlayAfter(static_cast<std::uint32_t>(std::min(a_delayMs, 10000)));
+    }
+    return handle.Play();
+}
+
+// Main thread (bound non-threadsafe): plays distant artillery explosion delayed by speed of sound.
+bool PlayDelayedArtilleryBoom(std::monostate, float a_x, float a_y, float a_z, float a_originDist) {
+    if (!std::isfinite(a_x) || !std::isfinite(a_y) || !std::isfinite(a_z)) return false;
+    const float originDist = std::isfinite(a_originDist) ? a_originDist : 0.0f;
+    const int delayMs = static_cast<int>(std::clamp(originDist / 14.0f, 120.0f, 2200.0f));
+    return PlaySound3DAt({}, static_cast<std::int32_t>(0x000628F6u), a_x, a_y, a_z, delayMs, 0);
+}
+
+// Main thread (bound non-threadsafe): plays a short 2D radio static + beacon cue chain.
+bool PlayRadioCueChain(std::monostate, bool a_urgent) {
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    auto* audio = RE::BSAudioManager::GetSingleton();
+    if (!dh || !audio) return false;
+
+    auto* radioStatic = dh->LookupForm<RE::BGSSoundDescriptorForm>(0x002408BDu, "Fallout4.esm");
+    auto* beaconHeader = dh->LookupForm<RE::BGSSoundDescriptorForm>(0x001B5B2Fu, "Fallout4.esm");
+
+    auto play2D = [&](RE::BGSSoundDescriptorForm* a_sound, std::uint32_t a_delayMs) -> bool {
+        if (!a_sound) return false;
+        RE::BSSoundHandle handle;
+        if (!audio->GetSoundHandle(handle, a_sound, 0.0f, 0u)) return false;
+        return a_delayMs > 0u ? handle.PlayAfter(a_delayMs) : handle.Play();
+    };
+
+    const bool firstOk = play2D(radioStatic, 0u);
+    if (a_urgent) {
+        (void)play2D(beaconHeader, 180u);
+        (void)play2D(radioStatic, 480u);
+    } else {
+        (void)play2D(beaconHeader, 160u);
+    }
+    return firstOk;
+}
+
+// Main thread (bound non-threadsafe): assigns or clears a reference's default linked reference natively.
+bool SetLinkedRefNative(std::monostate, RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_target) {
+    if (!a_ref || a_ref->IsDeleted()) return false;
+    if (a_target && a_target->IsDeleted()) a_target = nullptr;
+    a_ref->SetLinkedRef(a_target, nullptr);
+    return true;
+}
+
+// Task thread (bound threadsafe): selects elevated rooftop watch perches near (x, y, z) facing enemyHeading.
+// Returns flat [x, y, z, heading, ...] (4 floats per spot).
+std::vector<float> RooftopWatchSpots(std::monostate, float a_x, float a_y, float a_z, float a_enemyHeading,
+                                     std::int32_t a_count, float a_radius) {
+    if (!std::isfinite(a_x) || !std::isfinite(a_y) || !std::isfinite(a_z) ||
+        !std::isfinite(a_enemyHeading) || !std::isfinite(a_radius)) {
+        return {};
+    }
+
+    const std::size_t want = static_cast<std::size_t>(std::clamp(a_count, 1, 16));
+    const double radius = static_cast<double>(std::clamp(a_radius, 128.0f, 4000.0f));
+    const double baseX = static_cast<double>(a_x);
+    const double baseY = static_cast<double>(a_y);
+    const double baseZ = static_cast<double>(a_z);
+    const Vec2 enemyDir = headingForward(static_cast<double>(a_enemyHeading));
+    double spotHeading = std::fmod(static_cast<double>(a_enemyHeading), 360.0);
+    if (spotHeading < 0.0) spotHeading += 360.0;
+
+    struct RoofCandidate {
+        double x = 0.0;
+        double y = 0.0;
+        double z = 0.0;
+        double heading = 0.0;
+        double score = 0.0;
+    };
+    std::vector<RoofCandidate> candidates;
+
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        const auto& world = rt.Ground().world;
+        if (!world || world->rooftopCount() == 0u) return {};
+
+        const auto slabs = world->rooftopsNear({baseX, baseY}, radius);
+        candidates.reserve(slabs.size());
+        for (const Footprint* f : slabs) {
+            if (!f) continue;
+            if (f->halfX < 64.0 || f->halfY < 64.0) continue;
+            if (f->zMin < baseZ + 120.0 || f->zMin > baseZ + 1800.0) continue;
+
+            const Vec2 slabRight = headingRight(f->heading);
+            const Vec2 slabFwd = headingForward(f->heading);
+            const double lx = enemyDir.x * slabRight.x + enemyDir.y * slabRight.y;
+            const double ly = enemyDir.x * slabFwd.x + enemyDir.y * slabFwd.y;
+            const double safeX = std::max(0.0, f->halfX - 48.0);
+            const double safeY = std::max(0.0, f->halfY - 48.0);
+
+            double px = 0.0;
+            double py = 0.0;
+            if (std::abs(lx) > 1e-6 || std::abs(ly) > 1e-6) {
+                const double tx = std::abs(lx) > 1e-6 ? safeX / std::abs(lx) : 1e18;
+                const double ty = std::abs(ly) > 1e-6 ? safeY / std::abs(ly) : 1e18;
+                const double t = std::min(tx, ty);
+                px = std::clamp(lx * t, -safeX, safeX);
+                py = std::clamp(ly * t, -safeY, safeY);
+            }
+
+            const double wx = f->center.x + slabRight.x * px + slabFwd.x * py;
+            const double wy = f->center.y + slabRight.y * px + slabFwd.y * py;
+            const double dx = wx - baseX;
+            const double dy = wy - baseY;
+            const double dist = std::hypot(dx, dy);
+            if (dist > radius) continue;
+
+            const double wz = std::max(f->zMin, f->zMax);
+            const double elevAdv = std::min(wz - baseZ, 900.0) / 300.0;
+            const double areaScore = std::min(std::sqrt(4.0 * f->halfX * f->halfY), 800.0) / 400.0;
+            const double sectorAlign = dist > 1.0 ? ((dx * enemyDir.x + dy * enemyDir.y) / dist) : 0.0;
+            const double sectorScore = 1.5 * (sectorAlign + 1.0) * 0.5;
+            const double prefDist = radius * 0.45;
+            const double distScore = 1.0 - std::min(1.0, std::abs(dist - prefDist) / std::max(1.0, radius));
+            const double score = elevAdv + areaScore + sectorScore + distScore;
+
+            candidates.push_back({wx, wy, wz, spotHeading, score});
+        }
+    }
+
+    std::sort(candidates.begin(), candidates.end(),
+              [](const RoofCandidate& a, const RoofCandidate& b) { return a.score > b.score; });
+
+    std::vector<RoofCandidate> picked;
+    picked.reserve(want);
+    for (const auto& c : candidates) {
+        if (picked.size() >= want) break;
+        bool tooClose = false;
+        for (const auto& p : picked) {
+            const double dx = c.x - p.x;
+            const double dy = c.y - p.y;
+            if (dx * dx + dy * dy < 350.0 * 350.0) {
+                tooClose = true;
+                break;
+            }
+        }
+        if (tooClose) continue;
+        picked.push_back(c);
+    }
+
+    std::vector<float> out;
+    out.reserve(picked.size() * 4u);
+    for (const auto& p : picked) {
+        out.push_back(static_cast<float>(p.x));
+        out.push_back(static_cast<float>(p.y));
+        out.push_back(static_cast<float>(p.z));
+        out.push_back(static_cast<float>(p.heading));
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): spawns a pure visual BNDS bendable wire between two points
+// without touching Workshop::ExtraData::PowerGrid or SplineUtils::ConnectSpline.
+std::int32_t SpawnPowerWire(std::monostate, float a_x1, float a_y1, float a_z1,
+                            float a_x2, float a_y2, float a_z2, float a_slack) {
+    if (!std::isfinite(a_x1) || !std::isfinite(a_y1) || !std::isfinite(a_z1) ||
+        !std::isfinite(a_x2) || !std::isfinite(a_y2) || !std::isfinite(a_z2)) {
+        return 0;
+    }
+    const float dx = a_x2 - a_x1;
+    const float dy = a_y2 - a_y1;
+    const float dz = a_z2 - a_z1;
+    const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!std::isfinite(len) || len < 32.0f || len > 2000.0f) {
+        return 0;
+    }
+
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return 0;
+    RE::TESForm* form = dh->LookupForm(0x00240C24u, "Fallout4.esm");  // BlackWireSpline01_Wind
+    if (!form) {
+        form = dh->LookupForm(0x0001D971u, "Fallout4.esm");           // BlackWireSpline01
+    }
+    auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+    if (!obj) return 0;
+
+    const float mx = 0.5f * (a_x1 + a_x2);
+    const float my = 0.5f * (a_y1 + a_y2);
+    const float mz = 0.5f * (a_z1 + a_z2);
+    const std::uint32_t refId = SpawnRefNative(obj, mx, my, mz, 0.0f, 0.0f, 0.0f, false);
+    if (refId == 0u) return 0;
+
+    auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(refId);
+    if (!ref) return 0;
+    if (!ref->extraList) {
+        ref->extraList = RE::make_smart<RE::ExtraDataList>();
+    }
+    if (ref->extraList) {
+        float thickness = 1.5f;
+        float slack = std::clamp(std::isfinite(a_slack) ? a_slack : 24.0f, 4.0f, 96.0f);
+        RE::NiPoint3 halfExt{dx * 0.5f, dy * 0.5f, dz * 0.5f};
+        bool detached = false;
+        ref->extraList->SetBendableSplineInfo(&thickness, &slack, &halfExt, &detached);
+        ref->RebuildBendableSpline(false, nullptr);
+    }
+    return static_cast<std::int32_t>(refId);
+}
+
 std::uint32_t GetArsenalBenchFormId() {
     if (g_arsenalBenchResolved.load(std::memory_order_acquire)) {
         return g_arsenalBenchFormId.load(std::memory_order_relaxed);
@@ -3359,6 +3667,14 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SpawnCheckpointBatch);
     BIND_MAIN(SpawnRefsBatch);
     BIND_MAIN(SyncWorkshopsNative);
+    BIND_MAIN(RaycastGround);
+    BIND_MAIN(HasLineOfSight3D);
+    BIND_MAIN(PlaySound3DAt);
+    BIND_MAIN(PlayDelayedArtilleryBoom);
+    BIND_MAIN(PlayRadioCueChain);
+    BIND_MAIN(SetLinkedRefNative);
+    BIND_TASK(RooftopWatchSpots);
+    BIND_MAIN(SpawnPowerWire);
 #undef BIND_MAIN
 #undef BIND_TASK
 }

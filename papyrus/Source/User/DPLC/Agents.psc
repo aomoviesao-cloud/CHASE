@@ -622,6 +622,7 @@ Function AgentInBattle(DPLC:Controller ctl, int aiBattle, int aiKind) global
         return
     endif
     ; Revealed: detach from the disguised stash, stand up, leave their faction, and join our side.
+    DPLC:Plugin.SetLinkedRefNative(agent, None)
     DPLC:AmbientWorld3D.DetachBody(ctl, agent)
     DPLC:AmbientWorld3D.ApplyAgentName(agent, name)
     if agent.IsSneaking()
@@ -694,30 +695,76 @@ Function OnOurRelief(DPLC:Controller ctl, int i) global
         return
     endif
     int caravan = DPLC:Plugin.EventCaravan(i)
-    if caravan <= 0 || caravan != ctl.PActiveSOS || !ctl.PSOSMarker || !ctl.PActiveSOSEngaged
+    if caravan > 0 && caravan == ctl.PActiveSOS && ctl.PSOSMarker && ctl.PActiveSOSEngaged
+        ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+        int count = Math.Ceiling(DPLC:Plugin.EventOurs(i))
+        if count > 6
+            count = 6
+        endif
+        float side = DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction) + 180.0
+        Actor[] men = new Actor[0]
+        int k = 0
+        while soldier && k < count
+            Actor man = ctl.PSOSMarker.PlaceActorAtMe(soldier)
+            if man
+                float d = Utility.RandomFloat(1600.0, 2200.0)
+                float a = side + Utility.RandomFloat(-25.0, 25.0)
+                man.MoveTo(ctl.PSOSMarker, d * Math.Sin(a), d * Math.Cos(a), 0.0)
+                DPLC:Ground.Settle(man)
+                men.Add(man)
+                ctl.PSpawnedConvoy.Add(man)  ; taken away with the convoy's people
+            endif
+            k += 1
+        endwhile
+        if men.Length > 0
+            DPLC:Battle3D.StartFighting(ctl, men, ctl.PSpawnedAttackers)
+        endif
         return
     endif
-    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
-    int count = Math.Ceiling(DPLC:Plugin.EventOurs(i))
-    if count > 6
-        count = 6
-    endif
-    float side = DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction) + 180.0
-    Actor[] men = new Actor[0]
-    int k = 0
-    while soldier && k < count
-        Actor man = ctl.PSOSMarker.PlaceActorAtMe(soldier)
-        if man
-            float d = Utility.RandomFloat(1600.0, 2200.0)
-            float a = side + Utility.RandomFloat(-25.0, 25.0)
-            man.MoveTo(ctl.PSOSMarker, d * Math.Sin(a), d * Math.Cos(a), 0.0)
-            DPLC:Ground.Settle(man)
-            men.Add(man)
-            ctl.PSpawnedConvoy.Add(man)  ; taken away with the convoy's people
+    ; Settlement defense 3D relief
+    string node = DPLC:Plugin.EventNodeId(i)
+    if node != "" && node == ctl.PDefendNode && ctl.PDefendEngaged
+        ObjectReference workshop = DPLC:WorldData.NodeRef(ctl, node)
+        ActorBase defSoldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+        if workshop && defSoldier
+            int defCount = Math.Ceiling(DPLC:Plugin.EventOurs(i))
+            if defCount > 6
+                defCount = 6
+            elseif defCount < 1
+                defCount = 1
+            endif
+            string defEnemy = DPLC:Plugin.SettlementEnemy(node)
+            float defSide = DPLC:MoraleAndCrowd.SideOfHome(ctl, workshop, defEnemy) + 180.0
+            Actor[] defMen = new Actor[0]
+            Actor[] allies = ctl.PDefendAllies
+            int m = 0
+            while m < defCount
+                Actor defMan = workshop.PlaceActorAtMe(defSoldier)
+                if defMan
+                    float dd = Utility.RandomFloat(1600.0, 2200.0)
+                    float da = defSide + Utility.RandomFloat(-25.0, 25.0)
+                    defMan.MoveTo(workshop, dd * Math.Sin(da), dd * Math.Cos(da), 0.0)
+                    DPLC:Ground.Settle(defMan)
+                    defMen.Add(defMan)
+                    if allies.Length < 24
+                        allies.Add(defMan)
+                    endif
+                endif
+                m += 1
+            endwhile
+            if defMen.Length > 0
+                DPLC:AmbientWorld3D.AssignNamedSoldiers(defMen, -1, node, ctl.PDefendBattle, 2)
+                if ctl.PDefendAttackers && ctl.PDefendAttackers.Length > 0
+                    DPLC:Battle3D.StartFighting(ctl, defMen, ctl.PDefendAttackers)
+                endif
+            endif
         endif
-        k += 1
-    endwhile
-    if men.Length > 0
-        DPLC:Battle3D.StartFighting(ctl, men, ctl.PSpawnedAttackers)
+        return
+    endif
+    ; Active sector battle 3D relief
+    int zone = DPLC:Plugin.EventZone(i)
+    int bId = DPLC:Plugin.EventBattle(i)
+    if ctl.PBattle3DId > 0 && ((bId > 0 && bId == ctl.PBattle3DId) || (zone >= 0 && DPLC:Plugin.BattleZone(ctl.PBattle3DId) == zone))
+        DPLC:Battle3D.Reinforce3DNow(ctl, DPLC:Plugin.EventOurs(i))
     endif
 EndFunction

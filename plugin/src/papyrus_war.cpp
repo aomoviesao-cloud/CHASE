@@ -3592,6 +3592,42 @@ std::int32_t PollInstantNightRaid(std::monostate) {
     return g_nightRaidTriggeredBattle.exchange(0, std::memory_order_acq_rel);
 }
 
+// Main thread (bound non-threadsafe): plays Institute relay teleport-in shader and 3D sound on an actor.
+bool PlayRelayTeleportFX(std::monostate, RE::Actor* a_actor, float a_duration) {
+    if (!a_actor || a_actor->IsDeleted() || a_actor->IsDead(false)) return false;
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return false;
+
+    bool anyOk = false;
+    const float duration = std::clamp(std::isfinite(a_duration) ? a_duration : 2.0f, 0.5f, 6.0f);
+    if (auto* shader = dh->LookupForm<RE::TESEffectShader>(0x000F62AEu, "Fallout4.esm")) {
+        if (a_actor->ApplyEffectShader(shader, duration) != nullptr) {
+            anyOk = true;
+        }
+    }
+
+    if (auto* audio = RE::BSAudioManager::GetSingleton()) {
+        if (auto* sound = dh->LookupForm<RE::BGSSoundDescriptorForm>(0x00239557u, "Fallout4.esm")) {
+            float dist = 0.0f;
+            if (auto* player = RE::PlayerCharacter::GetSingleton(); player && !player->IsDeleted()) {
+                const float dx = a_actor->data.location.x - player->data.location.x;
+                const float dy = a_actor->data.location.y - player->data.location.y;
+                const float dz = a_actor->data.location.z - player->data.location.z;
+                const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (std::isfinite(d)) dist = d;
+            }
+            RE::BSSoundHandle handle;
+            if (audio->GetSoundHandle(handle, sound, dist, 0x1Au)) {
+                handle.SetPosition(a_actor->data.location);
+                if (handle.Play()) {
+                    anyOk = true;
+                }
+            }
+        }
+    }
+    return anyOk;
+}
+
 }  // namespace
 
 void SyncLyingLowFlag(const LogisticsSim& a_sim) {
@@ -3711,6 +3747,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(RegisterAgent3D);
     BIND_MAIN(UnregisterAgent3D);
     BIND(PollInstantNightRaid);
+    BIND_MAIN(PlayRelayTeleportFX);
     BIND(SetArtilleryShells);
     BIND(ArtilleryNodeId);
     BIND(GunsLine);

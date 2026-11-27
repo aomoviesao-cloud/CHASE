@@ -132,7 +132,9 @@ Function CheckDistantBattle(DPLC:Controller ctl) global
                 ctl.PDistantSmokeTicks = ctl.SMOKE_TICKS
             endif
             if Utility.RandomFloat() < 0.35
-                PlaceOnGround(ctl, Utility.RandomInt(0, ctl.PGroundCount - 1), BoomForm(ctl))  ; goes by itself
+                int spot = Utility.RandomInt(0, ctl.PGroundCount - 1)
+                PlaceOnGround(ctl, spot, BoomForm(ctl))  ; goes by itself
+                DPLC:Plugin.PlayDelayedArtilleryBoom(ctl.PGroundX[spot], ctl.PGroundY[spot], ctl.PGroundZ[spot], dist)
             endif
         endif
     endif

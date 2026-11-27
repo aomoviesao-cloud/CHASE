@@ -404,6 +404,7 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
     ObjectReference[] watchPosts = new ObjectReference[0]
     ObjectReference[] workSpots = new ObjectReference[0]
     PlacePlanned(anchor, forms, pieces, camp, watchPosts, workSpots, ctl.PCampLightsOn)
+    StringCampPowerWires(camp)
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     int men = Math.Ceiling(DPLC:Plugin.ZoneGarrison(aiZone))
     if men > ctl.HELD_MAX
@@ -420,6 +421,25 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
         m += 1
     endwhile
     AssignNamedSoldiers(heldMen, aiZone, "", 0, 3)
+    if heldMen.Length >= 4
+        float[] roofs = DPLC:Plugin.RooftopWatchSpots(plan[1], plan[2], plan[3], plan[4], 1, 1400.0)
+        if roofs && roofs.Length >= 3
+            float rx = roofs[0]
+            float ry = roofs[1]
+            float rz = roofs[2]
+            if DPLC:Plugin.HasLineOfSight3D(rx, ry, rz + 64.0, plan[1], plan[2], plan[3] + 64.0)
+                ObjectReference roofPost = DPLC:Watch.PlaceWatchPost(ctl, anchor, rx, ry, plan[4], rz)
+                if roofPost
+                    if camp.Length < 128
+                        camp.Add(roofPost)
+                    endif
+                    if watchPosts.Length < 128
+                        watchPosts.Add(roofPost)
+                    endif
+                endif
+            endif
+        endif
+    endif
     DPLC:Watch.Settle(ctl, anchor, heldMen, watchPosts)
     ; captives at work, one at each work spot the camp has
     ActorBase prisoner = DPLC:MoraleAndCrowd.EnemyBase(ctl, DPLC:Plugin.ZoneFaction(aiZone))
@@ -1082,8 +1102,42 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                 ctl.PAgentTold = true
                 DPLC:Agents.AgentSpeaks(ctl, agent, DPLC:Plugin.FindZone(ctl.PAgentZone))
             endif
-        elseif dist > ctl.AGENT_TALK * 3.0
-            ctl.PAgentTold = false  ; he speaks again when the player comes back
+        else
+            if dist > ctl.AGENT_TALK * 3.0
+                ctl.PAgentTold = false  ; he speaks again when the player comes back
+            endif
+            float now = Utility.GetCurrentRealTime()
+            if dist > ctl.AGENT_TALK * 2.0 && dist <= ctl.AGENT_HIDE && !agent.IsInCombat() && (now >= ctl.PAgentNextMoveAt || now < ctl.PAgentNextMoveAt - 120.0)
+                ctl.PAgentNextMoveAt = now + Utility.RandomFloat(35.0, 55.0)
+                ctl.PAgentMoveAngle = (ctl.PAgentMoveAngle + 55) % 360
+                int azone = DPLC:Plugin.FindZone(ctl.PAgentZone)
+                float[] zat = DPLC:HolotapeUI.ZoneTargetPoint(ctl, azone)
+                if azone >= 0 && zat.Length >= 3
+                    float ang = ctl.PAgentMoveAngle as float
+                    float pseudoX = zat[0] + (ctl.AGENT_OUT + 600.0) * Math.Sin(ang)
+                    float pseudoY = zat[1] + (ctl.AGENT_OUT + 600.0) * Math.Cos(ang)
+                    float amaxOut = ctl.AGENT_OUT + 1800.0
+                    if amaxOut > ctl.AGENT_HIDE - 500.0
+                        amaxOut = ctl.AGENT_HIDE - 500.0
+                    endif
+                    float[] nextPt = DPLC:Plugin.AgentWaitPoint(azone, zat[0], zat[1], pseudoX, pseudoY, ctl.AGENT_OUT, amaxOut)
+                    if nextPt.Length >= 2
+                        ctl.PAgentMoveGoal = DPLC:WorldData.SetMarker(ctl, ctl.PAgentMoveGoal)
+                        if ctl.PAgentMoveGoal
+                            ctl.PAgentMoveGoal.SetPosition(nextPt[0], nextPt[1], zat[2])
+                            DPLC:Ground.Settle(ctl.PAgentMoveGoal)
+                            DPLC:Plugin.SetLinkedRefNative(agent, ctl.PAgentMoveGoal)
+                            if !agent.IsSneaking()
+                                agent.StartSneaking()
+                            endif
+                            Var[] moveArgs = new Var[2]
+                            moveArgs[0] = ctl.PAgentMoveGoal
+                            moveArgs[1] = 0.5
+                            agent.CallFunctionNoWait("PathToReference", moveArgs)
+                        endif
+                    endif
+                endif
+            endif
         endif
         return
     endif
@@ -1144,6 +1198,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     ctl.PAgentActor = kept
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
+                    ctl.PAgentNextMoveAt = Utility.GetCurrentRealTime() + 40.0
                     Debug.Notification("Our agent waits near here.")
                     return
                 endif
@@ -1202,6 +1257,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     newAgent.StopCombat()
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
+                    ctl.PAgentNextMoveAt = Utility.GetCurrentRealTime() + 40.0
                     Debug.Notification("Our agent waits near here.")
                 endif
             endif
@@ -1277,6 +1333,95 @@ Function SyncCampLights(DPLC:Controller ctl, bool abOn) global
     ToggleLightsInArray(ctl.PHeldCamp, abOn)
     ToggleLightsInArray(ctl.PCampPieces, abOn)
     ToggleLightsInArray(ctl.PPlacePieces, abOn)
+EndFunction
+
+Function StringCampPowerWires(ObjectReference[] akRefs) global
+    if !akRefs || akRefs.Length < 2
+        return
+    endif
+    ObjectReference[] lights = new ObjectReference[0]
+    float[] lightZOffs = new float[0]
+    ObjectReference[] hubs = new ObjectReference[0]
+    float[] hubZOffs = new float[0]
+    int i = 0
+    while i < akRefs.Length
+        ObjectReference r = akRefs[i]
+        if r && !r.IsDeleted()
+            Form base = r.GetBaseObject()
+            if base
+                int fid = base.GetFormID()
+                if fid == 0x000B3918 || fid == 0x000B3919
+                    lights.Add(r)
+                    lightZOffs.Add(130.0)
+                elseif fid == 0x0008E7C5 || fid == 0x0015A0A7
+                    lights.Add(r)
+                    lightZOffs.Add(42.0)
+                elseif fid == 0x00030386
+                    hubs.Add(r)
+                    hubZOffs.Add(105.0)
+                elseif fid == 0x00058837
+                    hubs.Add(r)
+                    hubZOffs.Add(135.0)
+                elseif fid == 0x000192E0
+                    hubs.Add(r)
+                    hubZOffs.Add(230.0)
+                elseif fid == 0x00064130
+                    hubs.Add(r)
+                    hubZOffs.Add(175.0)
+                elseif fid == 0x001A90C4
+                    hubs.Add(r)
+                    hubZOffs.Add(140.0)
+                endif
+            endif
+        endif
+        i += 1
+    endwhile
+    if lights.Length == 0 || hubs.Length == 0
+        return
+    endif
+    int wires = 0
+    int l = 0
+    while l < lights.Length && wires < 4 && akRefs.Length < 128
+        ObjectReference lt = lights[l]
+        float lx = lt.GetPositionX()
+        float ly = lt.GetPositionY()
+        float lz = lt.GetPositionZ()
+        int bestHub = -1
+        float bestDist = 950.1
+        int h = 0
+        while h < hubs.Length
+            ObjectReference hb = hubs[h]
+            float dx = hb.GetPositionX() - lx
+            float dy = hb.GetPositionY() - ly
+            float d = Math.Sqrt(dx * dx + dy * dy)
+            if d >= 80.0 && d <= 950.0 && d < bestDist
+                bestDist = d
+                bestHub = h
+            endif
+            h += 1
+        endwhile
+        if bestHub >= 0
+            ObjectReference chosen = hubs[bestHub]
+            float hx = chosen.GetPositionX()
+            float hy = chosen.GetPositionY()
+            float hz = chosen.GetPositionZ() + hubZOffs[bestHub]
+            float slack = bestDist * 0.08
+            if slack < 12.0
+                slack = 12.0
+            elseif slack > 38.0
+                slack = 38.0
+            endif
+            int wireId = DPLC:Plugin.SpawnPowerWire(hx, hy, hz, lx, ly, lz + lightZOffs[l], slack)
+            if wireId != 0
+                ObjectReference wire = Game.GetForm(wireId) as ObjectReference
+                if wire && akRefs.Length < 128
+                    akRefs.Add(wire)
+                    wires += 1
+                endif
+            endif
+        endif
+        l += 1
+    endwhile
 EndFunction
 
 ; ---------------------------------------------------------------- clean captured American flags

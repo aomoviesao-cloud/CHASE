@@ -2184,6 +2184,7 @@ void LogisticsSim::arriveRelief(OurReliefInfo& r) {
                 fight = &b;
         if (fight) {
             joined = true;
+            e.battle = fight->id;
             fight->minutemen += men;
             fight->morale = std::min(100.0, fight->morale + balance_.reinforceMorale);
             officerJoins(fight);
@@ -2204,6 +2205,7 @@ void LogisticsSim::arriveRelief(OurReliefInfo& r) {
                 fight = &b;
         if (fight) {
             joined = true;
+            e.battle = fight->id;
             fight->minutemen += men;
             fight->morale = std::min(100.0, fight->morale + balance_.reinforceMorale);
             officerJoins(fight);

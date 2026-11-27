@@ -325,20 +325,7 @@ Function SpawnRelief3D(DPLC:Controller ctl, int aiFromZone, float afMen) global
         endif
     endif
     if synthRelay
-        Form teleBoom = Game.GetFormFromFile(0x0015FF5E, "Fallout4.esm")  ; TeleportFXExplosion
-        EffectShader teleFx = Game.GetFormFromFile(0x000F62AE, "Fallout4.esm") as EffectShader  ; TeleportInFXS
-        int k = 0
-        while k < relief.Length
-            if relief[k] && !relief[k].IsDead()
-                if teleBoom
-                    relief[k].PlaceAtMe(teleBoom)
-                endif
-                if teleFx
-                    teleFx.Play(relief[k], 2.0)
-                endif
-            endif
-            k += 1
-        endwhile
+        TriggerRelayFX(relief)
     endif
     DPLC:Battle3D.AddAll(ctl, ctl.PEnemy3D, relief)
     if ctl.POur3D && ctl.POur3D.Length > 0
@@ -346,6 +333,27 @@ Function SpawnRelief3D(DPLC:Controller ctl, int aiFromZone, float afMen) global
     endif
     ctl.PBattle3DEnemy += afMen
     Debug.Notification(say)
+EndFunction
+
+Function TriggerRelayFX(Actor[] akActors) global
+    if !akActors || akActors.Length == 0
+        return
+    endif
+    Form teleBoom = Game.GetFormFromFile(0x0015FF5E, "Fallout4.esm")  ; TeleportFXExplosion
+    EffectShader teleFx = Game.GetFormFromFile(0x000F62AE, "Fallout4.esm") as EffectShader  ; TeleportInFXS fallback
+    int k = 0
+    while k < akActors.Length
+        Actor a = akActors[k]
+        if a && !a.IsDead()
+            if teleBoom
+                a.PlaceAtMe(teleBoom)
+            endif
+            if !DPLC:Plugin.PlayRelayTeleportFX(a, 2.0) && teleFx
+                teleFx.Play(a, 2.0)
+            endif
+        endif
+        k += 1
+    endwhile
 EndFunction
 
 Function OnWarEvent(DPLC:Controller ctl, int i, int aiType) global
@@ -803,7 +811,7 @@ Function CheckDefense(DPLC:Controller ctl) global
             DPLC:Plugin.DamageAttackers(ctl.PDefendNode, share)
             DPLC:Plugin.PlayerDefendsSettlement(ctl.PDefendNode, false)
         endif
-        DeleteDefenseSpawns(ctl)
+        DeleteDefenseSpawns(ctl, true)
         ctl.PDefendEngaged = false
     endif
 EndFunction
@@ -847,6 +855,7 @@ Function StartDefenseFight(DPLC:Controller ctl) global
     ctl.PDefendBroken = false
     ctl.PDefendWaveCalled = false
     ctl.PDefendWave2 = 0
+    ctl.PDefendAllies = new Actor[0]
     if enemy == "gunners" && n >= 4
         ctl.PDefendWave2 = n / 3  ; held back: the leader radios for them
         n -= ctl.PDefendWave2
@@ -855,6 +864,9 @@ Function StartDefenseFight(DPLC:Controller ctl) global
     ; Seen in game 2026-11-13 (Warwick): they appeared in plain view. Now farther out, and
     ; they walk in.
     ctl.PDefendAttackers = DPLC:MoraleAndCrowd.SpawnGroup(ctl, workshop, enemy, n, DPLC:MoraleAndCrowd.SideOfHome(ctl, workshop, enemy), 3500.0, 4500.0, DPLC:WorldData.Me(ctl))
+    if (enemy == "institute" || enemy == "synths") && !DPLC:Plugin.FactionDestroyed(enemy)
+        TriggerRelayFX(ctl.PDefendAttackers)
+    endif
     Debug.Notification("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(ctl.PDefendNode) + "!")
 EndFunction
 
@@ -882,7 +894,7 @@ Function UpdateDefenseMorale(DPLC:Controller ctl, ObjectReference akWorkshop, st
     endif
 EndFunction
 
-Function DeleteDefenseSpawns(DPLC:Controller ctl) global
+Function DeleteDefenseSpawns(DPLC:Controller ctl, bool abNow = false) global
     int k = 0
     while k < ctl.PDefendAttackers.Length
         if ctl.PDefendAttackers[k]
@@ -891,6 +903,24 @@ Function DeleteDefenseSpawns(DPLC:Controller ctl) global
         k += 1
     endwhile
     ctl.PDefendAttackers = new Actor[0]
+    Actor[] allies = ctl.PDefendAllies
+    k = 0
+    while allies && k < allies.Length
+        Actor a = allies[k]
+        if a
+            if abNow
+                if !a.IsDead()
+                    DPLC:Plugin.UnregisterSoldier3D(a)
+                endif
+                a.DisableNoWait()
+                a.Delete()
+            else
+                DPLC:Battle3D.Linger(ctl, a)
+            endif
+        endif
+        k += 1
+    endwhile
+    ctl.PDefendAllies = new Actor[0]
 EndFunction
 
 Function EndDefense(DPLC:Controller ctl) global

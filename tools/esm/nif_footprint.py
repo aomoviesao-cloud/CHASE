@@ -309,19 +309,29 @@ def decompose_footprint(verts, tris, z_lo, z_hi, cell_size=64.0, obnd=None):
         px1 = max(p[0] for p in poly)
         py0 = min(p[1] for p in poly)
         py1 = max(p[1] for p in poly)
-        ix0 = max(0, int(math.floor((px0 - gx0) / cell_size)))
-        ix1 = min(nx - 1, int(math.floor((px1 - gx0) / cell_size)))
-        iy0 = max(0, int(math.floor((py0 - gy0) / cell_size)))
-        iy1 = min(ny - 1, int(math.floor((py1 - gy0) / cell_size)))
+        rx0 = int(math.floor((px0 - gx0) / cell_size))
+        rx1 = int(math.floor((px1 - gx0) / cell_size))
+        ry0 = int(math.floor((py0 - gy0) / cell_size))
+        ry1 = int(math.floor((py1 - gy0) / cell_size))
+        if rx1 < 0 or rx0 >= nx or ry1 < 0 or ry0 >= ny:
+            continue
+        if rx0 == rx1 and ry0 == ry1:
+            grid[ry0][rx0] = True
+            continue
+        ix0 = 0 if rx0 < 0 else rx0
+        ix1 = nx - 1 if rx1 >= nx else rx1
+        iy0 = 0 if ry0 < 0 else ry0
+        iy1 = ny - 1 if ry1 >= ny else ry1
         for iy in range(iy0, iy1 + 1):
             cy0 = gy0 + iy * cell_size
             cy1 = cy0 + cell_size
+            row = grid[iy]
             for ix in range(ix0, ix1 + 1):
-                if grid[iy][ix]:
+                if row[ix]:
                     continue
                 cx0 = gx0 + ix * cell_size
                 if _poly_overlaps_cell(poly, cx0, cy0, cx0 + cell_size, cy1):
-                    grid[iy][ix] = True
+                    row[ix] = True
 
     # Fill enclosed interior cavities of solid building walls so hollow LOD shells
     # stay solid inside the building walls while keeping open exterior plazas/courtyards free!
@@ -393,6 +403,199 @@ def decompose_footprint(verts, tris, z_lo, z_hi, cell_size=64.0, obnd=None):
         "reclaimedPct": round(reclaimed_pct, 2),
         "subBoxes": boxes,
     }
+
+
+def extract_rooftops(verts, tris, min_z_above_base=220.0, cell_size=64.0, obnd=None):
+    """Extracts elevated walkable flat/gentle rooftop slabs with clear standing headroom."""
+    if not verts or not tris:
+        return []
+    mesh_z0 = min(v[2] for v in verts)
+    if obnd is not None:
+        min_x, min_y, _, max_x, max_y, _ = [float(v) for v in obnd]
+    else:
+        min_x = min(v[0] for v in verts)
+        max_x = max(v[0] for v in verts)
+        min_y = min(v[1] for v in verts)
+        max_y = max(v[1] for v in verts)
+    if max_x <= min_x or max_y <= min_y:
+        return []
+
+    gx0 = math.floor(min_x / cell_size) * cell_size
+    gy0 = math.floor(min_y / cell_size) * cell_size
+    nx = max(1, int(math.ceil((max_x - gx0) / cell_size)))
+    ny = max(1, int(math.ceil((max_y - gy0) / cell_size)))
+    if nx > 256 or ny > 256:
+        return []
+
+    z_thresh = mesh_z0 + min_z_above_base
+    bands = {}
+    band_area = {}
+    tri_z = []
+    for a, b, c in tris:
+        pa, pb, pc = verts[a], verts[b], verts[c]
+        tz0 = min(pa[2], pb[2], pc[2])
+        tz1 = max(pa[2], pb[2], pc[2])
+        tri_z.append((pa, pb, pc, tz0, tz1))
+        cz = (pa[2] + pb[2] + pc[2]) / 3.0
+        if cz < z_thresh:
+            continue
+        ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+        vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+        nx_v = uy * vz - uz * vy
+        ny_v = uz * vx - ux * vz
+        nz_v = ux * vy - uy * vx
+        norm_len = math.sqrt(nx_v * nx_v + ny_v * ny_v + nz_v * nz_v)
+        if norm_len < 1e-6 or nz_v < 0.85 * norm_len:
+            continue
+        band = round(cz / 64.0)
+        if band not in bands:
+            bands[band] = []
+            band_area[band] = 0.0
+        bands[band].append((pa, pb, pc, cz))
+        band_area[band] += 0.5 * nz_v
+
+    if not bands:
+        return []
+
+    # Consider up to the top 3 non-empty elevation bands large enough to support a 128x128 slab.
+    non_trivial = [b for b in bands if band_area[b] >= 4096.0]
+    if not non_trivial:
+        return []
+    top_bands = sorted(non_trivial, reverse=True)[:3]
+
+    slabs = []
+    min_slab_area = 128.0 * 128.0
+    cell_area = cell_size * cell_size
+    for band in top_bands:
+        btris = bands[band]
+        czs = sorted(item[3] for item in btris)
+        mid = len(czs) // 2
+        roof_z = czs[mid] if (len(czs) & 1) else 0.5 * (czs[mid - 1] + czs[mid])
+
+        grid = [[False] * nx for _ in range(ny)]
+        for pa, pb, pc, _ in btris:
+            px0 = min(pa[0], pb[0], pc[0])
+            px1 = max(pa[0], pb[0], pc[0])
+            py0 = min(pa[1], pb[1], pc[1])
+            py1 = max(pa[1], pb[1], pc[1])
+            rx0 = int(math.floor((px0 - gx0) / cell_size))
+            rx1 = int(math.floor((px1 - gx0) / cell_size))
+            ry0 = int(math.floor((py0 - gy0) / cell_size))
+            ry1 = int(math.floor((py1 - gy0) / cell_size))
+            if rx1 < 0 or rx0 >= nx or ry1 < 0 or ry0 >= ny:
+                continue
+            if rx0 == rx1 and ry0 == ry1:
+                grid[ry0][rx0] = True
+                continue
+            poly = (pa, pb, pc)
+            ix0 = 0 if rx0 < 0 else rx0
+            ix1 = nx - 1 if rx1 >= nx else rx1
+            iy0 = 0 if ry0 < 0 else ry0
+            iy1 = ny - 1 if ry1 >= ny else ry1
+            for iy in range(iy0, iy1 + 1):
+                cy0 = gy0 + iy * cell_size
+                cy1 = cy0 + cell_size
+                row = grid[iy]
+                for ix in range(ix0, ix1 + 1):
+                    if row[ix]:
+                        continue
+                    cx0 = gx0 + ix * cell_size
+                    if _poly_overlaps_cell(poly, cx0, cy0, cx0 + cell_size, cy1):
+                        row[ix] = True
+
+        act_x0, act_y0, act_x1, act_y1 = nx, ny, -1, -1
+        for iy in range(ny):
+            row = grid[iy]
+            for ix in range(nx):
+                if row[ix]:
+                    if ix < act_x0:
+                        act_x0 = ix
+                    if ix > act_x1:
+                        act_x1 = ix
+                    if iy < act_y0:
+                        act_y0 = iy
+                    if iy > act_y1:
+                        act_y1 = iy
+        if act_x1 < act_x0:
+            continue
+
+        # Verify clear standing headroom: reject cells overlapped in XY by any triangle
+        # spanning [roof_z + 24.0, roof_z + 144.0].
+        hr_lo = roof_z + 24.0
+        hr_hi = roof_z + 144.0
+        for pa, pb, pc, tz0, tz1 in tri_z:
+            if tz1 < hr_lo or tz0 > hr_hi:
+                continue
+            px0 = min(pa[0], pb[0], pc[0])
+            px1 = max(pa[0], pb[0], pc[0])
+            py0 = min(pa[1], pb[1], pc[1])
+            py1 = max(pa[1], pb[1], pc[1])
+            rx0 = int(math.floor((px0 - gx0) / cell_size))
+            rx1 = int(math.floor((px1 - gx0) / cell_size))
+            ry0 = int(math.floor((py0 - gy0) / cell_size))
+            ry1 = int(math.floor((py1 - gy0) / cell_size))
+            if rx1 < act_x0 or rx0 > act_x1 or ry1 < act_y0 or ry0 > act_y1:
+                continue
+            poly = _clip_poly_z([pa, pb, pc], hr_lo, True)
+            poly = _clip_poly_z(poly, hr_hi, False)
+            if len(poly) < 3:
+                continue
+            px0 = min(p[0] for p in poly)
+            px1 = max(p[0] for p in poly)
+            py0 = min(p[1] for p in poly)
+            py1 = max(p[1] for p in poly)
+            rx0 = int(math.floor((px0 - gx0) / cell_size))
+            rx1 = int(math.floor((px1 - gx0) / cell_size))
+            ry0 = int(math.floor((py0 - gy0) / cell_size))
+            ry1 = int(math.floor((py1 - gy0) / cell_size))
+            if rx1 < act_x0 or rx0 > act_x1 or ry1 < act_y0 or ry0 > act_y1:
+                continue
+            if rx0 == rx1 and ry0 == ry1:
+                grid[ry0][rx0] = False
+                continue
+            ix0 = act_x0 if rx0 < act_x0 else rx0
+            ix1 = act_x1 if rx1 > act_x1 else rx1
+            iy0 = act_y0 if ry0 < act_y0 else ry0
+            iy1 = act_y1 if ry1 > act_y1 else ry1
+            for iy in range(iy0, iy1 + 1):
+                row = grid[iy]
+                cy0 = gy0 + iy * cell_size
+                cy1 = cy0 + cell_size
+                for ix in range(ix0, ix1 + 1):
+                    if not row[ix]:
+                        continue
+                    cx0 = gx0 + ix * cell_size
+                    if _poly_overlaps_cell(poly, cx0, cy0, cx0 + cell_size, cy1):
+                        row[ix] = False
+
+        rem = [row[:] for row in grid]
+        while True:
+            area_cells, bx0, by0, bx1, by1 = _largest_rect(rem, nx, ny)
+            if area_cells == 0 or area_cells * cell_area < min_slab_area:
+                break
+            for iy in range(by0, by1):
+                for ix in range(bx0, bx1):
+                    rem[iy][ix] = False
+            x0 = max(min_x, gx0 + bx0 * cell_size)
+            y0 = max(min_y, gy0 + by0 * cell_size)
+            x1 = min(max_x, gx0 + bx1 * cell_size)
+            y1 = min(max_y, gy0 + by1 * cell_size)
+            w = x1 - x0
+            h = y1 - y0
+            if w >= 128.0 and h >= 128.0:
+                slabs.append(
+                    {
+                        "cx": round((x0 + x1) * 0.5, 1),
+                        "cy": round((y0 + y1) * 0.5, 1),
+                        "halfX": round(w * 0.5, 1),
+                        "halfY": round(h * 0.5, 1),
+                        "zMin": round(roof_z, 1),
+                        "zMax": round(roof_z + 24.0, 1),
+                    }
+                )
+
+    slabs.sort(key=lambda s: s["halfX"] * s["halfY"], reverse=True)
+    return slabs[:6]
 
 
 def lookup_esm_base(esm_path, target_fid):
@@ -500,6 +703,13 @@ def main():
             )
         if len(res["subBoxes"]) > 12:
             print(f"    ... (+{len(res['subBoxes']) - 12} more small boxes)")
+        roofs = extract_rooftops(verts, tris, min_z_above_base=220.0, cell_size=cell_size, obnd=obnd)
+        print(f"  Rooftops ({len(roofs):2d})  :")
+        for ri, r in enumerate(roofs):
+            print(
+                f"    roof[{ri:2d}]: center=({r['cx']:7.1f}, {r['cy']:7.1f}) "
+                f"half=({r['halfX']:5.1f} x {r['halfY']:5.1f}) z=[{r['zMin']:7.1f}, {r['zMax']:7.1f}]"
+            )
 
 
 if __name__ == "__main__":

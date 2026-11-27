@@ -7926,6 +7926,216 @@ TEST(workshop_sync_updates_owned_defense_happiness_and_artillery) {
     CHECK(sim.artilleryBatteries().empty());
 }
 
+TEST(world_bin_v1_compat_and_version_check) {
+    auto buildV1 = [](std::uint32_t version) {
+        std::string b = "DPLW";
+        auto put = [&](auto v) { b.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+        put(version);
+        put(200.0f);            // default water
+        put(std::uint32_t{1});  // cells
+        put(std::uint32_t{1});  // floors
+        put(std::uint32_t{0});  // obstacles
+        put(std::uint32_t{0});  // roads
+        // cell (0, 0): flat terrain at Z = 1000
+        put(std::int16_t{0});
+        put(std::int16_t{0});
+        put(200.0f);
+        put(1000.0f);
+        for (int i = 0; i < 33 * 33; ++i) put(std::uint16_t{0});
+        // floor slab at (1000, 1000), zMin = 1200, tall = 40 -> top 1240
+        put(1000.0f);
+        put(1000.0f);
+        put(1200.0f);
+        put(std::uint16_t{120});
+        put(std::uint16_t{120});
+        put(std::uint16_t{40});
+        put(std::uint16_t{0});
+        return b;
+    };
+
+    WorldMap w1;
+    ConfigReport rep1;
+    CHECK(loadWorld(buildV1(1), w1, rep1) && rep1.ok());
+    CHECK(w1.cellCount() == 1 && w1.floorCount() == 1 && w1.rooftopCount() == 0);
+    CHECK(w1.rooftopsNear({1000.0, 1000.0}, 2000.0).empty());
+    CHECK_NEAR(*w1.groundAt({1000.0, 1000.0}, 1300.0), 1240.0, 1e-3);
+    CHECK_NEAR(*w1.groundAt({2000.0, 2000.0}, 1300.0), 1000.0, 1e-3);
+
+    // Unsupported version fails cleanly.
+    WorldMap wBad;
+    ConfigReport repBad;
+    CHECK(!loadWorld(buildV1(3), wBad, repBad) && wBad.empty() && !repBad.ok());
+}
+
+TEST(world_bin_v2_rooftops_index_and_ground_isolation) {
+    std::string b = "DPLW";
+    auto put = [&](auto v) { b.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    auto putShape = [&](float x, float y, float z, std::uint16_t hx, std::uint16_t hy, std::uint16_t tall,
+                        std::uint16_t heading100) {
+        put(x);
+        put(y);
+        put(z);
+        put(hx);
+        put(hy);
+        put(tall);
+        put(heading100);
+    };
+    put(std::uint32_t{2});  // version 2
+    put(200.0f);            // default water
+    put(std::uint32_t{1});  // cells
+    put(std::uint32_t{1});  // floors
+    put(std::uint32_t{0});  // obstacles
+    put(std::uint32_t{0});  // roads
+    // cell (0, 0): flat terrain at Z = 1000
+    put(std::int16_t{0});
+    put(std::int16_t{0});
+    put(200.0f);
+    put(1000.0f);
+    for (int i = 0; i < 33 * 33; ++i) put(std::uint16_t{0});
+    // One ground floor slab at (1000, 1000), top = 1120
+    putShape(1000.0f, 1000.0f, 1100.0f, 100, 100, 20, 0);
+    // Rooftops section: 3 rooftops
+    put(std::uint32_t{3});
+    // Rooftop 0: directly over the floor slab at (1000, 1000), zMin=1500, tall=300 -> top 1800, heading 45 deg
+    putShape(1000.0f, 1000.0f, 1500.0f, 200, 150, 300, 4500);
+    // Rooftop 1: large multi-bucket rooftop centered at (1100, 1000), spanning bucket boundaries
+    putShape(1100.0f, 1000.0f, 1600.0f, 600, 600, 250, 9000);
+    // Rooftop 2: far away at (3600, 3600)
+    putShape(3600.0f, 3600.0f, 1700.0f, 100, 100, 200, 0);
+
+    WorldMap w;
+    ConfigReport rep;
+    CHECK(loadWorld(b, w, rep) && rep.ok());
+    CHECK(w.cellCount() == 1 && w.floorCount() == 1 && w.rooftopCount() == 3);
+
+    // Spatial query finds the two nearby rooftops (deduplicated across buckets) and excludes the far one.
+    const auto near = w.rooftopsNear({1000.0, 1000.0}, 200.0);
+    CHECK(near.size() == 2);
+    bool found0 = false, found1 = false, foundFar = false;
+    for (const Footprint* fp : near) {
+        if (std::abs(fp->center.x - 1000.0) < 1e-3 && std::abs(fp->center.y - 1000.0) < 1e-3) {
+            found0 = true;
+            CHECK_NEAR(fp->halfX, 200.0, 1e-6);
+            CHECK_NEAR(fp->halfY, 150.0, 1e-6);
+            CHECK_NEAR(fp->heading, 45.0, 1e-6);
+            CHECK_NEAR(fp->zMin, 1500.0, 1e-6);
+            CHECK_NEAR(fp->zMax, 1800.0, 1e-6);
+        }
+        if (std::abs(fp->center.x - 1100.0) < 1e-3 && std::abs(fp->center.y - 1000.0) < 1e-3) found1 = true;
+        if (std::abs(fp->center.x - 3600.0) < 1e-3) foundFar = true;
+    }
+    CHECK(found0 && found1 && !foundFar);
+
+    // Far query finds only Rooftop 2.
+    const auto farHits = w.rooftopsNear({3600.0, 3600.0}, 50.0);
+    CHECK(farHits.size() == 1 && std::abs(farHits[0]->center.x - 3600.0) < 1e-3);
+
+    // CRITICAL: groundAt and onSurface completely ignore rooftops.
+    CHECK_NEAR(*w.groundAt({1000.0, 1000.0}, 1850.0), 1120.0, 1e-3);  // slab top, not rooftop 1800
+    CHECK_NEAR(*w.groundAt({1400.0, 1000.0}, 1900.0), 1000.0, 1e-3);  // bare land under rooftop 1, not 1850
+    CHECK(!w.onSurface({1000.0, 1000.0}, 1800.0, 20.0).value_or(true));
+    CHECK(!w.onSurface({1400.0, 1000.0}, 1850.0, 20.0).value_or(true));
+
+    // Truncated v2 rooftop payload fails cleanly and clears out.
+    WorldMap cut;
+    ConfigReport cutRep;
+    CHECK(!loadWorld(std::string_view(b).substr(0, b.size() - 4), cut, cutRep));
+    CHECK(cut.empty() && cut.rooftopCount() == 0 && !cutRep.ok());
+}
+
+TEST(our_relief_populates_active_battle_id) {
+    // 1. SettlementDefense: relief arriving during an ongoing settlement defense sets e.battle == battleId.
+    {
+        RoadGraph g = makeGraph();
+        Balance b = quietBalance();
+        b.ourReliefSpeed = 200000.0;
+        LogisticsSim sim(g, b, 701);
+        sim.threat().zones().push_back(gunnerZone("gunners_here", {40000, -20000}));
+        sim.threat().rebuild();
+        sim.setOwnedSettlements({"sanctuary", "depot"});
+        sim.setSettlementDefense("depot", 40.0, 12.0);
+        sim.returnTroops(30.0);
+        CHECK_NEAR(sim.assignSettlementGarrison("depot", 12.0), 12.0, 1e-9);
+
+        CHECK(sim.attackSettlement("depot"));
+        sim.advance(b.zoneHoldHours + 0.1);
+
+        std::uint32_t settlementBattleId = 0;
+        for (const auto& bt : sim.battles()) {
+            if (bt.kind == BattleKind::SettlementDefense && bt.outcome == BattleOutcome::Ongoing &&
+                bt.node == g.find("depot")) {
+                settlementBattleId = bt.id;
+                break;
+            }
+        }
+        CHECK(settlementBattleId != 0);
+
+        sim.drainEvents();
+        CHECK(sim.sendRelief(1, "depot", 6.0, -1) != 0);
+        bool sawRelief = false;
+        std::uint32_t eventBattleId = 0;
+        NodeIndex eventNode = kInvalidNode;
+        for (int step = 0; step < 8 && !sawRelief; ++step) {
+            sim.advance(0.25);
+            for (const auto& e : sim.drainEvents()) {
+                if (e.type == EventType::OurRelief && e.flag) {
+                    sawRelief = true;
+                    eventBattleId = e.battle;
+                    eventNode = e.node;
+                }
+            }
+        }
+        CHECK(sawRelief);
+        CHECK(eventNode == g.find("depot"));
+        CHECK(eventBattleId == settlementBattleId);
+    }
+
+    // 2. ZoneDefense: relief arriving during an ongoing zone defense sets e.battle == battleId.
+    {
+        RoadGraph g = makeGraph();
+        Balance b = quietBalance();
+        b.ourReliefSpeed = 200000.0;
+        LogisticsSim sim(g, b, 702);
+        sim.threat().zones().push_back(raiderZone());
+        sim.threat().rebuild();
+        sim.setOwnedSettlements({"sanctuary", "depot"});
+        sim.returnTroops(30.0);
+        CHECK(sim.lairCleared("lair"));
+        CHECK_NEAR(sim.assignGarrison(0, 12.0), 12.0, 1e-9);
+
+        CHECK(sim.lairRespawned("lair"));
+        sim.advance(b.zoneHoldHours + 0.1);
+
+        std::uint32_t zoneBattleId = 0;
+        for (const auto& bt : sim.battles()) {
+            if (bt.kind == BattleKind::ZoneDefense && bt.outcome == BattleOutcome::Ongoing && bt.zone == 0) {
+                zoneBattleId = bt.id;
+                break;
+            }
+        }
+        CHECK(zoneBattleId != 0);
+
+        sim.drainEvents();
+        CHECK(sim.sendRelief(2, "bridge_raiders", 6.0, -1) != 0);
+        bool sawRelief = false;
+        std::uint32_t eventBattleId = 0;
+        int eventZone = -1;
+        for (int step = 0; step < 8 && !sawRelief; ++step) {
+            sim.advance(0.25);
+            for (const auto& e : sim.drainEvents()) {
+                if (e.type == EventType::OurRelief && e.flag) {
+                    sawRelief = true;
+                    eventBattleId = e.battle;
+                    eventZone = e.zone;
+                }
+            }
+        }
+        CHECK(sawRelief);
+        CHECK(eventZone == 0);
+        CHECK(eventBattleId == zoneBattleId);
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the test it was in
     int failedTests = 0;

@@ -439,6 +439,10 @@ Function BreakGroup(DPLC:Controller ctl, Actor[] akGroup, int aiSlot, ObjectRefe
         ctl.PFleeOrderly = new bool[6]
     endif
     ctl.PFleeOrderly[aiSlot] = abOrderly
+    if !ctl.PFleeTicks || ctl.PFleeTicks.Length < 6
+        ctl.PFleeTicks = new int[6]
+    endif
+    ctl.PFleeTicks[aiSlot] = 0
     string routeFaction = ""
     if aiSlot == ctl.FLEE_ENEMY3D
         routeFaction = ctl.PBattle3DFaction
@@ -498,16 +502,22 @@ Function BreakGroup(DPLC:Controller ctl, Actor[] akGroup, int aiSlot, ObjectRefe
     endwhile
 EndFunction
 
-Function KeepRetreating(DPLC:Controller ctl, Actor akWho, int aiSlot, Actor akPlayer) global
+Function KeepRetreating(DPLC:Controller ctl, Actor akWho, int aiSlot, Actor akPlayer, int aiIndex = 0) global
     if !ctl.PFleeOrderly || aiSlot < 0 || aiSlot >= ctl.PFleeOrderly.Length || !ctl.PFleeOrderly[aiSlot] || !ctl.PFleeGoals[aiSlot]
         return
     endif
-    ; Not cornered: keep him moving off (he keeps his weapon up and may shoot as he goes).
+    ; Not cornered: alternate bounding half falling back while covering half holds and shoots.
     if akWho.GetDistance(akPlayer) > ctl.CORNERED
-        Var[] args = new Var[2]
-        args[0] = ctl.PFleeGoals[aiSlot]
-        args[1] = 1.0
-        akWho.CallFunctionNoWait("PathToReference", args)
+        int tick = 0
+        if ctl.PFleeTicks && aiSlot < ctl.PFleeTicks.Length
+            tick = ctl.PFleeTicks[aiSlot]
+        endif
+        if (aiIndex + tick) % 2 == 0
+            Var[] args = new Var[2]
+            args[0] = ctl.PFleeGoals[aiSlot]
+            args[1] = 1.0
+            akWho.CallFunctionNoWait("PathToReference", args)
+        endif
     endif
 EndFunction
 
@@ -526,6 +536,12 @@ int Function StillFighting(DPLC:Controller ctl, Actor[] akGroup, ObjectReference
     float since = 0.0
     if abBroken
         since = BrokenFor(ctl, aiSlot)
+        if aiSlot >= 0 && aiSlot < 6
+            if !ctl.PFleeTicks || ctl.PFleeTicks.Length < 6
+                ctl.PFleeTicks = new int[6]
+            endif
+            ctl.PFleeTicks[aiSlot] = ctl.PFleeTicks[aiSlot] + 1
+        endif
     endif
     Actor player = DPLC:WorldData.Me(ctl)
     ; read once: each ctl.X is a call into the Controller, per fighter per tick otherwise
@@ -554,7 +570,7 @@ int Function StillFighting(DPLC:Controller ctl, Actor[] akGroup, ObjectReference
                     DPLC:Plugin.NoteDiagnostic("A broken fighter cornered " + (since as int) + " s gave up")
                 endif
             elseif abBroken && since < giveUp
-                KeepRetreating(ctl, a, aiSlot, player)
+                KeepRetreating(ctl, a, aiSlot, player, k)
                 n += 1
             elseif abBroken && since >= giveUp && !a.IsInCombat()
                 ; Seen 2026-11-13: cowering in view, they kept the fight going forever (the

@@ -9,7 +9,8 @@ Function ProcessEvents(DPLC:Controller ctl) global
         int type = DPLC:Plugin.EventType(i)
         int convoy = DPLC:Plugin.EventCaravan(i)
         if type == ctl.EVENT_AMBUSH || type == ctl.EVENT_ZONE_ATTACKED || type == ctl.EVENT_SETTLEMENT_ATTACKED || type == ctl.EVENT_BATTLE_STARTED || type == ctl.EVENT_ENEMY_RELIEF || type == ctl.EVENT_SOLDIER_FELL
-            RadioCue(ctl)
+            bool urgent = type == ctl.EVENT_AMBUSH || type == ctl.EVENT_SETTLEMENT_ATTACKED || type == ctl.EVENT_ZONE_ATTACKED || type == ctl.EVENT_SOLDIER_FELL
+            RadioCue(ctl, urgent)
         endif
         if type == ctl.EVENT_ZONE_ATTACKED || type == ctl.EVENT_SETTLEMENT_ATTACKED || type == ctl.EVENT_OUR_RELIEF
             TryEventFlare(ctl, i, type)
@@ -212,12 +213,16 @@ Function OnAmbush(DPLC:Controller ctl, int i, int aiConvoy) global
     DPLC:DistantFX.FireDistressFlare(ctl, pos[0], pos[1], z)
 EndFunction
 
-Function RadioCue(DPLC:Controller ctl) global
+Function RadioCue(DPLC:Controller ctl, bool abUrgent = false) global
     if !ctl.PRadioFreedomOn
         return
     endif
     float now = Utility.GetCurrentRealTime()
     if ctl.PLastRadioCueTime > -50.0 && now >= ctl.PLastRadioCueTime && now - ctl.PLastRadioCueTime < 12.0
+        return
+    endif
+    if DPLC:Plugin.PlayRadioCueChain(abUrgent)
+        ctl.PLastRadioCueTime = now
         return
     endif
     Sound cue = Game.GetFormFromFile(0x002408BD, "Fallout4.esm") as Sound  ; UIRadioStatic
@@ -401,6 +406,9 @@ Function SpawnFight(DPLC:Controller ctl) global
         side = DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction)
     endif
     ctl.PSpawnedAttackers = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction, n, side, 1800.0, 2800.0, guard)
+    if (ctl.PActiveSOSFaction == "institute" || ctl.PActiveSOSFaction == "synths") && !DPLC:Plugin.FactionDestroyed(ctl.PActiveSOSFaction)
+        DPLC:SettlementWar.TriggerRelayFX(ctl.PSpawnedAttackers)
+    endif
     if ctl.PActiveSOSGlowing && ctl.PSpawnedAttackers.Length > 0
         ; One of them is a Glowing One: it takes the first one's place.
         ActorBase glow = Game.GetFormFromFile(0x000B7ED3, "Fallout4.esm") as ActorBase  ; LvlFeralGhoulGlowingOneAggro1024

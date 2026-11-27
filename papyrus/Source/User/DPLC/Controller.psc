@@ -1295,6 +1295,11 @@ int MarchWaypointIndex = 0
 Cell IntPostCell
 ObjectReference[] IntPostPieces
 Actor[] IntPostMen
+Actor[] DefendAllies
+ObjectReference AgentMoveGoal
+float AgentNextMoveAt = 0.0
+int AgentMoveAngle = 0
+int[] FleeTicks
 
 ; ---------------------------------------------------------------- Full Property wrappers for bare save-state fields (zero VMAD change)
 int Property PTicksToRecruit
@@ -3364,6 +3369,49 @@ Actor[] Property PIntPostMen
     EndFunction
     Function Set(Actor[] v)
         IntPostMen = v
+    EndFunction
+EndProperty
+Actor[] Property PDefendAllies
+    Actor[] Function Get()
+        if !DefendAllies
+            DefendAllies = new Actor[0]
+        endif
+        return DefendAllies
+    EndFunction
+    Function Set(Actor[] v)
+        DefendAllies = v
+    EndFunction
+EndProperty
+ObjectReference Property PAgentMoveGoal
+    ObjectReference Function Get()
+        return AgentMoveGoal
+    EndFunction
+    Function Set(ObjectReference v)
+        AgentMoveGoal = v
+    EndFunction
+EndProperty
+float Property PAgentNextMoveAt
+    float Function Get()
+        return AgentNextMoveAt
+    EndFunction
+    Function Set(float v)
+        AgentNextMoveAt = v
+    EndFunction
+EndProperty
+int Property PAgentMoveAngle
+    int Function Get()
+        return AgentMoveAngle
+    EndFunction
+    Function Set(int v)
+        AgentMoveAngle = v
+    EndFunction
+EndProperty
+int[] Property PFleeTicks
+    int[] Function Get()
+        return FleeTicks
+    EndFunction
+    Function Set(int[] v)
+        FleeTicks = v
     EndFunction
 EndProperty
 

@@ -542,3 +542,14 @@ int Function SyncWorkshopsNative(bool abGunsUnlocked) global native  ; owned set
 Function RegisterAgent3D(Actor akAgent, string asName, string asZone) global native
 Function UnregisterAgent3D(Actor akAgent) global native
 int Function PollInstantNightRaid() global native  ; battle id sprung by player shot, 0 none
+
+; Live physics raycast, positional audio, Institute relay FX, linked ref, rooftops, visual camp wires (Tier A/B)
+float Function RaycastGround(float afX, float afY, float afZ, float afUp = 200.0, float afDown = 400.0) global native
+bool Function HasLineOfSight3D(float afX1, float afY1, float afZ1, float afX2, float afY2, float afZ2) global native
+bool Function PlaySound3DAt(int aiSoundFormId, float afX, float afY, float afZ, int aiDelayMs = 0, int aiAttenuation = 0) global native
+bool Function PlayDelayedArtilleryBoom(float afX, float afY, float afZ, float afOriginDist) global native
+bool Function PlayRadioCueChain(bool abUrgent = false) global native
+bool Function PlayRelayTeleportFX(Actor akActor, float afDuration = 2.0) global native
+bool Function SetLinkedRefNative(ObjectReference akRef, ObjectReference akTarget) global native
+float[] Function RooftopWatchSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native
+int Function SpawnPowerWire(float afX1, float afY1, float afZ1, float afX2, float afY2, float afZ2, float afSlack = 24.0) global native

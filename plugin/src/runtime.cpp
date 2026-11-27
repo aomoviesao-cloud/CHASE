@@ -231,7 +231,8 @@ bool Runtime::LoadData() {
             if (loadWorld(text, *world, worldRep)) {
                 Log("World: " + std::to_string(world->cellCount()) + " cells, " +
                     std::to_string(world->floorCount()) + " floors, " + std::to_string(world->obstacleCount()) +
-                    " obstacles, " + std::to_string(world->roadCount()) + " road lines");
+                    " obstacles, " + std::to_string(world->roadCount()) + " road lines, " +
+                    std::to_string(world->rooftopCount()) + " rooftops");
                 ground.world = std::move(world);
             }
             LogReport("world.bin", worldRep);

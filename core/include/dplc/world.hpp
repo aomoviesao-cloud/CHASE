@@ -1,7 +1,7 @@
 #pragma once
 // The whole Commonwealth as Fallout4.esm lays it out (world.bin, tools/esm/world.py): the
 // landscape of every cell, the water, and everything solid placed there as a footprint:
-// road centre lines, floors laid on the land, obstacles. What the planner reads to put a
+// road centre lines, floors laid on the land, obstacles, rooftops. What the planner reads to put a
 // camp or a post on the real ground and clear of what stands there, anywhere on the map.
 
 #include <array>
@@ -32,6 +32,7 @@ public:
     std::size_t floorCount() const { return floors_.size(); }
     std::size_t obstacleCount() const { return obstacles_.size(); }
     std::size_t roadCount() const { return roads_.size(); }
+    std::size_t rooftopCount() const { return rooftops_.size(); }
 
     // The landscape at p; empty off the known cells.
     std::optional<double> landAt(Vec2 p) const;
@@ -49,12 +50,14 @@ public:
     std::vector<const WorldObstacle*> obstaclesNear(Vec2 p, double r) const;
     std::vector<const Footprint*> floorsNear(Vec2 p, double r) const;
     std::vector<RoadSegment> roadsNear(Vec2 p, double r) const;
+    std::vector<const Footprint*> rooftopsNear(Vec2 p, double radius) const;
 
     // Building it (loadWorld; tests).
     void addCell(int cx, int cy, double water, const std::array<float, 33 * 33>& heights);
     void addFloor(const Footprint& f);
     void addObstacle(const WorldObstacle& o);
     void addRoad(const RoadSegment& r);
+    void addRooftop(const Footprint& f);
     void clear();
 
 private:
@@ -72,7 +75,8 @@ private:
     std::vector<Footprint> floors_;
     std::vector<WorldObstacle> obstacles_;
     std::vector<RoadSegment> roads_;
-    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> floorIdx_, obstacleIdx_, roadIdx_;
+    std::vector<Footprint> rooftops_;
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> floorIdx_, obstacleIdx_, roadIdx_, rooftopIdx_;
 };
 
 struct ConfigReport;

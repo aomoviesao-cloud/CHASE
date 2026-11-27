@@ -57,9 +57,11 @@ void WorldMap::clear() {
     floors_.clear();
     obstacles_.clear();
     roads_.clear();
+    rooftops_.clear();
     floorIdx_.clear();
     obstacleIdx_.clear();
     roadIdx_.clear();
+    rooftopIdx_.clear();
 }
 
 void WorldMap::addCell(int cx, int cy, double water, const std::array<float, 33 * 33>& heights) {
@@ -91,6 +93,11 @@ void WorldMap::addRoad(const RoadSegment& r) {
     roads_.push_back(r);
     const Vec2 mid{(r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2};
     index(roadIdx_, mid, distance(r.a, r.b) / 2 + r.halfWidth, static_cast<std::uint32_t>(roads_.size() - 1));
+}
+
+void WorldMap::addRooftop(const Footprint& f) {
+    rooftops_.push_back(f);
+    index(rooftopIdx_, f.center, reachOf(f), static_cast<std::uint32_t>(rooftops_.size() - 1));
 }
 
 template <class F>
@@ -211,6 +218,21 @@ std::vector<RoadSegment> WorldMap::roadsNear(Vec2 p, double r) const {
     return out;
 }
 
+std::vector<const Footprint*> WorldMap::rooftopsNear(Vec2 p, double radius) const {
+    if (radius < 0.0) return {};
+    std::vector<std::uint32_t> ids;
+    eachBucket(p, radius, [&](std::int64_t k) {
+        if (const auto it = rooftopIdx_.find(k); it != rooftopIdx_.end())
+            ids.insert(ids.end(), it->second.begin(), it->second.end());
+    });
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    std::vector<const Footprint*> out;
+    for (auto i : ids)
+        if (distance(rooftops_[i].center, p) <= radius + reachOf(rooftops_[i])) out.push_back(&rooftops_[i]);
+    return out;
+}
+
 bool loadWorld(std::string_view bytes, WorldMap& out, ConfigReport& report) {
     out.clear();
     Reader r(bytes);
@@ -222,8 +244,8 @@ bool loadWorld(std::string_view bytes, WorldMap& out, ConfigReport& report) {
         report.errors.push_back("world.bin: not a world file");
         return false;
     }
-    if (version != 1) {
-        report.errors.push_back("world.bin: version " + std::to_string(version) + " (expected 1)");
+    if (version != 1 && version != 2) {
+        report.errors.push_back("world.bin: version " + std::to_string(version) + " (expected 1 or 2)");
         return false;
     }
     std::array<float, 33 * 33> heights{};
@@ -267,6 +289,23 @@ bool loadWorld(std::string_view bytes, WorldMap& out, ConfigReport& report) {
             return false;
         }
         out.addRoad({{v[0], v[1]}, {v[2], v[3]}, v[4], v[5], v[6]});
+    }
+    if (version >= 2) {
+        std::uint32_t rooftops = 0;
+        if (!r.get(rooftops)) {
+            report.errors.push_back("world.bin: cut short in the rooftops");
+            out.clear();
+            return false;
+        }
+        for (std::uint32_t i = 0; i < rooftops; ++i) {
+            Footprint f;
+            if (!r.shape(f)) {
+                report.errors.push_back("world.bin: cut short in the rooftops");
+                out.clear();
+                return false;
+            }
+            out.addRooftop(f);
+        }
     }
     return true;
 }

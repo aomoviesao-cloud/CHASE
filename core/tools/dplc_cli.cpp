@@ -524,8 +524,9 @@ int main(int argc, char** argv) {
             return 1;
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        std::printf("world.bin: %zu cells, %zu floors, %zu obstacles, %zu road lines, read in %.0f ms\n",
-                    world.cellCount(), world.floorCount(), world.obstacleCount(), world.roadCount(), ms);
+        std::printf("world.bin: %zu cells, %zu floors, %zu obstacles, %zu road lines, %zu rooftops, read in %.0f ms\n",
+                    world.cellCount(), world.floorCount(), world.obstacleCount(), world.roadCount(),
+                    world.rooftopCount(), ms);
         if (!readFile(dir + "/ground.json", text) || !loadGround(text, ground, gr)) return 0;
         double worst = 0.0, sum = 0.0;
         int count = 0, off = 0;

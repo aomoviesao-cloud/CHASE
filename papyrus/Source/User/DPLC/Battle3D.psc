@@ -479,6 +479,7 @@ Function Reinforce3DNow(DPLC:Controller ctl, float afMen) global
     ctl.PBattle3DOurs += afMen
     if n > 0
         Actor[] fresh = SpawnOurs(ctl, n, ctl.PBattle3DOurSide, 25.0, 1800.0, 2500.0)
+        DPLC:AmbientWorld3D.AssignNamedSoldiers(fresh, DPLC:Plugin.BattleZone(ctl.PBattle3DId), DPLC:Plugin.BattlePlace(ctl.PBattle3DId), ctl.PBattle3DId, 2)
         AddAll(ctl, ctl.POur3D, fresh)
         StartFighting(ctl, fresh, ctl.PEnemy3D)
         Debug.Notification("Battle #" + ctl.PBattle3DId + ": " + n + " more Minutemen come in.")
@@ -610,6 +611,9 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
         endwhile
     else
         ctl.PEnemy3D = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PBattle3DMarker, ctl.PBattle3DFaction, theirCount, 360.0, 300.0, 1200.0, None)
+    endif
+    if (ctl.PBattle3DFaction == "institute" || ctl.PBattle3DFaction == "synths") && !DPLC:Plugin.FactionDestroyed(ctl.PBattle3DFaction)
+        DPLC:SettlementWar.TriggerRelayFX(ctl.PEnemy3D)
     endif
 
     ; Ours: the column the player saw marching in joins the main group first (no swap
@@ -789,6 +793,10 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
     float cz = ctl.PBattle3DMarker.GetPositionZ()
     bool allRound = afSpread >= 180.0
     float[] cover = new float[0]
+    float[] roofs = new float[0]
+    int roofStride = 3
+    int totalRoofs = 0
+    int roofSlots = 0
     if aiCount > 0
         float midDist = (afMin + afMax) * 0.5
         float sx = cx
@@ -799,6 +807,25 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
         endif
         cover = DPLC:Plugin.TacticalCoverSpots(sx, sy, cz, afSide + 180.0, aiCount, 900.0)
     endif
+    if aiCount >= 4 && !allRound
+        roofs = DPLC:Plugin.RooftopWatchSpots(cx, cy, cz, afSide, 2, 1800.0)
+        if roofs && roofs.Length >= 3
+            if roofs.Length % 3 != 0 && roofs.Length % 4 == 0
+                roofStride = 4
+            endif
+            totalRoofs = roofs.Length / roofStride
+            int maxMarksmen = 1
+            if aiCount >= 5
+                maxMarksmen = 2
+            endif
+            roofSlots = totalRoofs
+            if roofSlots > maxMarksmen
+                roofSlots = maxMarksmen
+            endif
+        endif
+    endif
+    int roofStart = aiCount - roofSlots
+    int nextRoof = 0
     int maxTries = 3
     if allRound
         maxTries = 2
@@ -809,8 +836,37 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
         if !man
             return out
         endif
+        bool placedOnRoof = false
+        if roofSlots > 0 && k >= roofStart
+            while !placedOnRoof && nextRoof < totalRoofs
+                int ri = nextRoof * roofStride
+                nextRoof += 1
+                if ri + 2 < roofs.Length
+                    float rx = roofs[ri]
+                    float ry = roofs[ri + 1]
+                    float rz = roofs[ri + 2]
+                    if DPLC:Plugin.HasLineOfSight3D(rx, ry, rz + 64.0, cx, cy, cz + 64.0)
+                        float rface = DPLC:DistantFX.HeadingOf(ctl, cx - rx, cy - ry)
+                        man.MoveTo(ctl.PBattle3DMarker, rx - cx, ry - cy, rz - cz, false)
+                        DPLC:Plugin.PlaceRefTransform(man, rx, ry, rz, 0.0, 0.0, rface)
+                        man.MoveToNearestNavmeshLocation()
+                        float[] rnow = DPLC:Plugin.RefSpot(man)
+                        if rnow.Length >= 3
+                            float rdx = rnow[0] - rx
+                            float rdy = rnow[1] - ry
+                            if Math.Abs(rnow[2] - rz) > 100.0 || rdx * rdx + rdy * rdy > 200.0 * 200.0
+                                DPLC:Plugin.PlaceRefTransform(man, rx, ry, rz, 0.0, 0.0, rface)
+                            endif
+                        endif
+                        placedOnRoof = true
+                    endif
+                endif
+            endwhile
+        endif
         int ci = k * 3
-        if cover && ci + 2 < cover.Length
+        if placedOnRoof
+            ; marksman holds elevated rooftop overwatch
+        elseif cover && ci + 2 < cover.Length
             float tx = cover[ci]
             float ty = cover[ci + 1]
             float tz = cover[ci + 2]
@@ -987,9 +1043,11 @@ bool Function RunPlan3D(DPLC:Controller ctl, Actor akPlayer) global
                     tx = ctl.PDistantCursor.GetPositionX()
                     ty = ctl.PDistantCursor.GetPositionY()
                     float tz = ctl.PDistantCursor.GetPositionZ()
-                    Sound whistle = Game.GetFormFromFile(0x000629DD, "Fallout4.esm") as Sound  ; FXProjectileArtilleryMinutemen
-                    if whistle
-                        whistle.Play(ctl.PDistantCursor)
+                    if !DPLC:Plugin.PlaySound3DAt(0x000629DD, tx, ty, tz + 300.0, 0, 0)
+                        Sound whistle = Game.GetFormFromFile(0x000629DD, "Fallout4.esm") as Sound  ; FXProjectileArtilleryMinutemen
+                        if whistle
+                            whistle.Play(ctl.PDistantCursor)
+                        endif
                     endif
                     bool fired = false
                     float[] arc = DPLC:Plugin.ArtillerySkyArc(ctl.PBattle3DId, tx, ty, tz)
@@ -1004,7 +1062,9 @@ bool Function RunPlan3D(DPLC:Controller ctl, Actor akPlayer) global
                             fired = true
                         endif
                     endif
-                    if !fired
+                    if fired
+                        DPLC:Plugin.PlayDelayedArtilleryBoom(tx, ty, tz, DPLC:WorldData.PlayerDist(ctl, tx, ty))
+                    else
                         Form shell = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion fallback
                         if shell
                             ctl.PDistantCursor.PlaceAtMe(shell)
@@ -1175,6 +1235,16 @@ Function KeepWithdrawing(DPLC:Controller ctl) global
     endif
     int k = ctl.PWithdrawing.Length
     if !ctl.PWithdrawGoal || Utility.GetCurrentRealTime() - ctl.PWithdrawSince > ctl.WITHDRAW_MAX
+        if ctl.PWithdrawGoal
+            int rem = 0
+            while rem < ctl.PWithdrawing.Length
+                Actor ra = ctl.PWithdrawing[rem]
+                if ra && !ra.IsDead() && !ra.IsDisabled()
+                    DPLC:MoraleAndCrowd.RunOff(ctl, ra, ctl.PWithdrawGoal, ctl.WITHDRAW_SPEED, false)
+                endif
+                rem += 1
+            endwhile
+        endif
         ctl.PWithdrawing = new Actor[0]  ; those still short of it run on (the package holds them)
         return
     endif
@@ -1186,11 +1256,21 @@ Function KeepWithdrawing(DPLC:Controller ctl) global
     endwhile
     ctl.PWithdrawDone = new Actor[0]
     ctl.PWithdrawTicks += 1
-    ; Seen in game 2026-11-14: let go every third tick to fire back, they ran back into
-    ; the fight and then off again. They now keep going until they are there.
-    bool fire = ctl.WITHDRAW_FIRE > 0 && ctl.PWithdrawTicks % ctl.WITHDRAW_FIRE == 0
+    ; Leapfrog ordered retreat by bounds: half bounds back while the other half pauses to
+    ; provide covering fire when enemies are still alive nearby (groups of 2 or fewer fall back together).
+    bool hasFoes = false
+    if ctl.PWithdrawing.Length > 2
+        if ctl.PBattle3DMarker && DPLC:Plugin.HasHostilesNear(ctl.PBattle3DMarker, 4500.0)
+            hasFoes = true
+        elseif ctl.PWithdrawing[0] && DPLC:Plugin.HasHostilesNear(ctl.PWithdrawing[0], 3000.0)
+            hasFoes = true
+        endif
+    endif
+    bool useBounds = hasFoes && ctl.PWithdrawing.Length > 2
+    int coverParity = ctl.PWithdrawTicks % 2
     k = 0
     while k < ctl.PWithdrawing.Length
+        bool fire = useBounds && (k % 2 == coverParity)
         Var[] args = new Var[2]  ; one each: the thread reads it later
         args[0] = ctl.PWithdrawing[k]
         args[1] = fire
@@ -1201,16 +1281,19 @@ EndFunction
 
 Function WithdrawStep(DPLC:Controller ctl, Actor akWho, bool abFire) global
     ; Seen in game 2026-11-14: let go at the fall-back point, they went back into the
-    ; fight and back again. They stay on the running package there (it holds them at the
-    ; point, out of the fight) until they are out of sight and taken off (Linger).
-    if !akWho || akWho.IsDead() || akWho.IsDisabled() || akWho.GetDistance(ctl.PWithdrawGoal) < 500.0
+    ; fight and back again. Once within 600u of the rally point they stay on the running
+    ; package there (holding them out of the fight) until out of sight (Linger).
+    if !akWho || akWho.IsDead() || akWho.IsDisabled() || akWho.GetDistance(ctl.PWithdrawGoal) < 600.0
+        if akWho && !akWho.IsDead() && !akWho.IsDisabled() && ctl.PWithdrawGoal
+            DPLC:MoraleAndCrowd.RunOff(ctl, akWho, ctl.PWithdrawGoal, ctl.WITHDRAW_SPEED, false)
+        endif
         if ctl.PWithdrawDone
             ctl.PWithdrawDone.Add(akWho)
         endif
         return
     endif
     if abFire
-        DPLC:MoraleAndCrowd.StopRunning(ctl, akWho)  ; turn and fire for a tick
+        DPLC:MoraleAndCrowd.StopRunning(ctl, akWho)  ; pause and provide covering fire for the bounding half
     elseif !DPLC:MoraleAndCrowd.RunOff(ctl, akWho, ctl.PWithdrawGoal, ctl.WITHDRAW_SPEED, false)
         Var[] args = new Var[2]
         args[0] = ctl.PWithdrawGoal
