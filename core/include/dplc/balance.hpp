@@ -960,9 +960,10 @@ struct Balance {
     // losses are scaled to the real numbers). Fallout 4's combat AI is heavy: 12 is
     // safe, up to 25 for strong PCs (clamped 4..25).
     int battle3DMax = 12;
-    // Men for 3D battles, held camps and posts placed by the DLL in one call each group
-    // (false: one by one from the scripts, as before).
-    bool nativeActorSpawn = true;
+    // Men for 3D battles, held camps and posts placed by the DLL in one call each group.
+    // Off: actors made that way (CreateReferenceAtLocation) were seen in game without their
+    // body shown and without a script object (2026-11-27, USS Riptide); kept for testing.
+    bool nativeActorSpawn = false;
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

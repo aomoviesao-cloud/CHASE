@@ -67,7 +67,9 @@ for i, l in enumerate(lines):
     lm = loc_re.search(l)
     x, y = float(m.group(2)), float(m.group(3))
     cells = []
-    if lm:
+    # a place with its own "reach" (a ship: its Location's cells are the whole yard round
+    # it) holds only that much round itself: no cells
+    if lm and '"reach":' not in l:
         for gx, gy in sorted(set(cells_of.get(int(lm.group(1), 16), []))):
             if math.hypot((gx + 0.5) * CELL - x, (gy + 0.5) * CELL - y) <= GROUND_MAX:
                 cells.append((gx, gy))

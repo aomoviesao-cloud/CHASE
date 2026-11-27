@@ -173,27 +173,58 @@ void LogisticsSim::syncClearedSectors() {
         const int zi = siteZone_[s];
         if (!sites_[s].cleared() || zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) continue;
         const auto& z = zones[static_cast<std::size_t>(zi)];
-        if (z.vacant || z.playerHeld || z.activity <= 0.0 || sites_[s].location.empty() || !sameId(sites_[s].location, z.location)) continue;
+        if (z.vacant || z.playerHeld || z.activity <= 0.0 || !sitePlaceOfZone(s, zi)) continue;
         zoneEmptied(zi);
     }
 }
 
+// Site s is sector zi's own place: the same Location as the sector, or as its lair.
+bool LogisticsSim::sitePlaceOfZone(std::size_t s, int zi) const {
+    const auto& zones = threat_.zones();
+    if (s >= sites_.size() || zi < 0 || static_cast<std::size_t>(zi) >= zones.size() || sites_[s].location.empty())
+        return false;
+    if (sameId(sites_[s].location, zones[static_cast<std::size_t>(zi)].location)) return true;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
+        if (zoneOfLair(n) == zi && !graph_.node(n).location.empty() && sameId(graph_.node(n).location, sites_[s].location))
+            return true;
+    return false;
+}
+
+// The game layer looked at where place s's people stood outdoors (the player near): how
+// many of them are alive there. One rule both ways: a place the game calls cleared whose
+// people stand there again is theirs again; a place the game does not call cleared whose
+// people are all gone (killed, or taken away by a quest) is cleared, after two looks in a
+// row, not while a battle for its sector goes on; its sector empties with it.
 bool LogisticsSim::notePeopleSeen(std::size_t s, int alive) {
     if (s >= sites_.size()) return false;
     Site& site = sites_[s];
-    if (site.skipped || site.off() || !site.clearedInGame || site.people.empty()) return false;
-    const bool back = alive > 0;
-    if (back == site.peopleBack) return false;
-    site.peopleBack = back;
+    if (site.skipped || site.off() || site.people.empty()) return false;
     mapProvinceSites();
     const int zi = s < siteZone_.size() ? siteZone_[s] : -1;
-    const auto& zones = threat_.zones();
-    if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() && !site.location.empty() &&
-        sameId(site.location, zones[static_cast<std::size_t>(zi)].location)) {
-        if (back)
-            zoneRetaken(zi);  // its sector is back with them
-        else
-            syncClearedSectors();
+    const bool own = sitePlaceOfZone(s, zi);
+    if (site.clearedInGame) {
+        site.goneLooks = 0;
+        const bool back = alive > 0;
+        if (back == site.peopleBack) return false;
+        site.peopleBack = back;
+        if (own) {
+            if (back)
+                zoneRetaken(zi);  // its sector is back with them
+            else
+                syncClearedSectors();
+        }
+    } else if (alive > 0) {
+        site.goneLooks = 0;
+        if (!site.peopleGone) return false;
+        site.peopleGone = false;
+        if (own) zoneRetaken(zi);
+    } else {
+        if (site.peopleGone) return false;
+        for (const auto& b : battles_)
+            if (b.outcome == BattleOutcome::Ongoing && zi >= 0 && b.zone == zi) return false;
+        if (++site.goneLooks < 2) return false;
+        site.peopleGone = true;
+        if (own) syncClearedSectors();
     }
     markProvincesStale();
     rebuildThreat();
@@ -296,14 +327,19 @@ bool LogisticsSim::footholdNear(Vec2 p, double reach) const {
     return false;
 }
 
+double LogisticsSim::siteOwnReach(std::size_t s) const {
+    if (s < sites_.size() && sites_[s].reach > 0.0) return std::min(sites_[s].reach, balance_.nativeReach);
+    return balance_.nativeReach;
+}
+
 bool LogisticsSim::noMansLand(int cell) const {
     if (cell < 0 || static_cast<std::size_t>(cell) >= provinceSites_.size() || provinceSide_ <= 0) return false;
     const int s = provinceSites_[static_cast<std::size_t>(cell)];
     if (s < 0) return false;
-    // the cheap test first: most cells lie beyond nativeReach of their place
+    // the cheap test first: most cells lie beyond its own reach of their place
     const double cw = (provinceMax_.x - provinceMin_.x) / provinceSide_, ch = (provinceMax_.y - provinceMin_.y) / provinceSide_;
     const Vec2 c{provinceMin_.x + (cell % provinceSide_ + 0.5) * cw, provinceMin_.y + (cell / provinceSide_ + 0.5) * ch};
-    if (distance(c, sites_[static_cast<std::size_t>(s)].pos) > balance_.nativeReach) return false;
+    if (distance(c, sites_[static_cast<std::size_t>(s)].pos) > siteOwnReach(static_cast<std::size_t>(s))) return false;
     return siteEmpty(static_cast<std::size_t>(s)) && siteTakenBy(static_cast<std::size_t>(s)).empty();
 }
 

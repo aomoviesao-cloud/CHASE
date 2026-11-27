@@ -3446,12 +3446,14 @@ double LogisticsSim::reinforceBattle(std::uint32_t id, double minutemen) {
     if (minutemen <= 0.0) return 0.0;
     for (auto& b : battles_) {
         if (b.id != id || b.outcome != BattleOutcome::Ongoing || b.teleported) continue;
-        // Only battles whose survivors go back to the pool or the garrison. Fought in
+        // Only battles whose survivors go back to the pool, the garrison or the post (a
+        // settlement's defenders stay as its garrison, a post's as its troops). Fought in
         // 3D, the new men are placed there too (the Controller).
         const bool ours = b.kind == BattleKind::Assault || b.kind == BattleKind::Raid ||
                           b.kind == BattleKind::Liberation || b.kind == BattleKind::PostAssault ||
                           b.kind == BattleKind::Diversion || b.kind == BattleKind::Spoiling ||
-                          b.kind == BattleKind::ZoneDefense;
+                          b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::SettlementDefense ||
+                          b.kind == BattleKind::CheckpointDefense;
         if (!ours) return 0.0;
         const double n = std::min(minutemen, std::floor(manpower_));
         if (n <= 0.0) return 0.0;
@@ -4654,6 +4656,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV34(w);
     saveV35(w);
     saveV36(w);
+    saveV37(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -5100,6 +5103,11 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 34 && !loadV34(r)) return fail();
     if (version >= 35 && !loadV35(r)) return fail();
     if (version >= 36 && !loadV36(r)) return fail();
+    for (auto& s : sites_) {
+        s.peopleGone = false;
+        s.goneLooks = 0;
+    }
+    if (version >= 37 && !loadV37(r)) return fail();
     refreshAway();  // war7.cpp: places whose leader is at another of his places
     if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp

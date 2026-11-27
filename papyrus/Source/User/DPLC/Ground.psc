@@ -24,25 +24,42 @@ Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt
     endif
     int[] got = DPLC:Plugin.SpawnActorsBatch(akBase, afXYZH, abOnGround)
     bool batch = got != None && got.Length >= 2
+    ; One by one (the default): the ground under each spot read from the data first (no
+    ; frame's wait), so a man costs about 4 waits, not 7. Only in the Commonwealth.
+    bool known = false
+    if !batch && akAt && abOnGround
+        known = !akAt.IsInInterior() && akAt.GetWorldSpace() == Game.GetFormFromFile(0x0000003C, "Fallout4.esm")
+    endif
     int i = 0
     while i < n
         Actor man = None
-        bool known = false
         if batch && i * 2 + 1 < got.Length && got[i * 2] != 0
             man = Game.GetForm(got[i * 2]) as Actor
-            known = got[i * 2 + 1] == 1
-        endif
-        if man
-            if !known && abOnGround
+            if man && got[i * 2 + 1] != 1 && abOnGround
                 Settle(man)
             endif
-        elseif akAt
+        endif
+        if !man && akAt
             man = akAt.PlaceActorAtMe(akBase)
             if man
-                man.SetPosition(afXYZH[i * 4], afXYZH[i * 4 + 1], afXYZH[i * 4 + 2])
-                man.SetAngle(0.0, 0.0, afXYZH[i * 4 + 3])
-                if abOnGround
-                    Settle(man)
+                float x = afXYZH[i * 4]
+                float y = afXYZH[i * 4 + 1]
+                float z = afXYZH[i * 4 + 2]
+                if !abOnGround
+                    man.SetPosition(x, y, z)  ; a roof, a cover spot: exactly there, facing as asked
+                    man.SetAngle(0.0, 0.0, afXYZH[i * 4 + 3])
+                else
+                    float g = -1000000.0
+                    if known
+                        g = DPLC:Plugin.GroundAt(x, y, z)
+                    endif
+                    if g > -999998.0 && Math.Abs(g - z) <= 600.0
+                        man.SetPosition(x, y, g)
+                        OntoNavmesh(man, x, y, g)
+                    else
+                        man.SetPosition(x, y, z)
+                        Settle(man)
+                    endif
                 endif
             endif
         endif
@@ -52,6 +69,21 @@ Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt
         i += 1
     endwhile
     return men
+EndFunction
+
+; A man set on the known ground at (x, y, g) steps onto the navmesh there, but not up onto a
+; roof, down into a pit or off somewhere else (as Place does).
+Function OntoNavmesh(ObjectReference akRef, float x, float y, float g) global
+    akRef.MoveToNearestNavmeshLocation()
+    float[] now = DPLC:Plugin.RefSpot(akRef)  ; [x, y, z, ground, on a known surface]
+    if now.Length >= 5
+        float dx = now[0] - x
+        float dy = now[1] - y
+        bool up = now[2] > g + 150.0 && now[4] < 0.5
+        if up || now[2] < g - 300.0 || dx * dx + dy * dy > 250.0 * 250.0
+            akRef.SetPosition(x, y, g)
+        endif
+    endif
 EndFunction
 
 ; Adds [x, y, z, heading] to afXYZH (not None).
@@ -77,9 +109,13 @@ float[] Function Place(ObjectReference akRef, bool abMan = true, bool abWhere = 
     if !akRef
         return empty
     endif
-    float[] at = DPLC:Plugin.RefSpot(akRef)  ; [x, y, z, ground]
+    float[] at = DPLC:Plugin.RefSpot(akRef)  ; [x, y, z, ground, on a surface, under water]
     if at.Length < 4 || at[3] < -999998.0 || Math.Abs(at[3] - at[2]) > 600.0
-        if at.Length >= 4
+        ; The physics ray only for things on a deck or a table: men go by the navmesh (a
+        ; ray from inside a wreck found the floor inside its hull: a raider in the wall, seen
+        ; 2026-11-27 at the USS Riptide), and nothing is set on the water's face.
+        bool wet = at.Length >= 6 && at[5] > 0.5
+        if at.Length >= 4 && !abMan && !wet
             ; Unknown ground or elevated deck/tabletop: try live physics raycast before navmesh fallback.
             float hitZ = DPLC:Plugin.RaycastGround(at[0], at[1], at[2], 180.0, 500.0)
             if hitZ > -999998.0

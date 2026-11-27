@@ -885,7 +885,9 @@ std::vector<float> RefSpot(std::monostate, RE::TESObjectREFR* a_ref) {
     // [4]: 1 when it stands on a known surface now (the land or a floor within 60): a
     // street laid over the land is ground, not a roof (seen 2026-11-21: men set from below
     // the street were put back under it)
-    std::vector<float> out{p.x, p.y, p.z, kUnknown, 0.0f};
+    // [5]: 1 when the ground there is under water (seen 2026-11-27 at the USS Riptide:
+    // sandbags set on the water's face, a raider put inside the wreck's hull)
+    std::vector<float> out{p.x, p.y, p.z, kUnknown, 0.0f, 0.0f};
     const auto* cell = a_ref->GetParentCell();
     if (!cell || !cell->IsExterior() || !cell->worldSpace || cell->worldSpace->GetFormID() != 0x3C) return out;
     auto& rt = Runtime::Get();
@@ -895,7 +897,10 @@ std::vector<float> RefSpot(std::monostate, RE::TESObjectREFR* a_ref) {
     if (const auto on = ground.onSurface(at, static_cast<double>(p.z), 60.0); on && *on) out[4] = 1.0f;
     const auto g = ground.at(at, static_cast<double>(p.z));
     if (!g) return out;
-    if (const auto water = ground.waterAt(at); water && *g < *water + 10.0) return out;
+    if (const auto water = ground.waterAt(at); water && *g < *water + 10.0) {
+        out[5] = 1.0f;
+        return out;
+    }
     out[3] = static_cast<float>(*g);
     return out;
 }

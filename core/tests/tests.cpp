@@ -8174,13 +8174,13 @@ TEST(agent_face_by_sex_and_name) {
     CHECK(b.agentFaceFor("gunners", "Walter Nash") == walt);
 }
 
-// Men placed by the DLL in one call per group unless balance.json turns it off.
+// Men placed by the DLL in one call per group only when balance.json turns it on.
 TEST(native_actor_spawn_switch) {
     Balance b;
-    CHECK(b.nativeActorSpawn);
-    ConfigReport rep;
-    CHECK(loadBalance(R"({"nativeActorSpawn": false})", b, rep));
     CHECK(!b.nativeActorSpawn);
+    ConfigReport rep;
+    CHECK(loadBalance(R"({"nativeActorSpawn": true})", b, rep));
+    CHECK(b.nativeActorSpawn);
 }
 
 // Convoys the simulation sends by itself (shell runs, quartermaster runs, C.H.A.S.E.
@@ -8324,6 +8324,80 @@ TEST(walls_take_their_share_of_the_fire) {
             CHECK(fell && !held);
         }
     }
+}
+
+// A place the game never calls cleared whose people are all gone outdoors (killed, or taken
+// away by a quest: Gunners Plaza) is cleared after two looks in a row, its sector emptied
+// with it, and that is saved; its people seen there again: theirs again.
+TEST(a_place_whose_people_are_gone_is_cleared) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 186);
+    InfluenceZone camp = raiderZone();
+    camp.location = "Fallout4.esm|0x5";
+    sim.threat().zones() = {camp};
+    sim.threat().rebuild();
+    Site den;
+    den.id = "den";
+    den.name = "Den";
+    den.pos = {40000, 0};
+    den.location = "Fallout4.esm|0x5";
+    den.native = "raiders";
+    den.people = {{40000, 500}};
+    den.folkOut = 3;
+    sim.sites() = {den};
+    sim.markProvincesStale();
+    sim.ensureProvinces();
+    CHECK(!sim.notePeopleSeen(0, 0));  // one look is not enough (cells still loading)
+    CHECK(!sim.threat().zones()[0].vacant);
+    CHECK(!sim.notePeopleSeen(0, 1));  // one of them there: the count starts again
+    CHECK(!sim.notePeopleSeen(0, 0));
+    CHECK(sim.notePeopleSeen(0, 0));
+    CHECK(sim.sites()[0].cleared());
+    CHECK(sim.threat().zones()[0].vacant);
+    {
+        ByteWriter w;
+        sim.save(w);
+        RoadGraph g2 = makeGraph();
+        LogisticsSim loaded(g2, b, 187);
+        loaded.threat().zones() = {camp};
+        loaded.sites() = {den};
+        ByteReader r(w.data());
+        CHECK(loaded.load(r) && r.atEnd());
+        CHECK(loaded.sites()[0].peopleGone);
+    }
+    CHECK(sim.notePeopleSeen(0, 2));
+    CHECK(!sim.sites()[0].cleared());
+    CHECK(!sim.threat().zones()[0].vacant);
+}
+
+// A settlement under attack takes reinforcements from the reserve; those left when it holds
+// stay as its garrison.
+TEST(reinforce_a_settlement_defense) {
+    RoadGraph g = makeGraph();
+    Balance q = noAmbushBalance();
+    InfluenceZone rz = raiderZone();
+    rz.center = {60000, 0};
+    LogisticsSim sim(g, q, 305);
+    sim.threat().zones().push_back(rz);
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    CHECK(sim.setSettlementDefense("depot", 20.0, 4.0));
+    CHECK(sim.attackSettlement("depot"));
+    sim.returnTroops(30.0);
+    std::uint32_t id = 0;
+    for (double t = 0.0; t < q.zoneHoldHours + 2.0 && id == 0; t += 0.25) {
+        sim.advance(0.25);
+        for (const auto& bt : sim.battles())
+            if (bt.kind == BattleKind::SettlementDefense && bt.outcome == BattleOutcome::Ongoing) id = bt.id;
+    }
+    CHECK(id != 0);
+    const double pool = sim.manpower();
+    const double before = sim.battle(id)->minutemen;
+    CHECK_NEAR(sim.reinforceBattle(id, 5.0), 5.0, 1e-9);
+    CHECK_NEAR(sim.battle(id)->minutemen, before + 5.0, 1e-9);
+    CHECK_NEAR(sim.manpower(), pool - 5.0, 1e-9);
 }
 
 int main() {

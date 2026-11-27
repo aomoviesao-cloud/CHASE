@@ -56,12 +56,20 @@ struct Site {
     // Its grounds as the game draws them: the exterior cells (grid x, y; 4096 wide) that
     // carry its own Location, near its marker (tools/esm/site_grounds.py).
     std::vector<std::pair<int, int>> grounds;
+    // How far round itself it holds when that is less than Balance::nativeReach (sites.json
+    // "reach"; a ship is far smaller than the 2000 round a place); 0: nativeReach.
+    double reach = 0.0;
     bool clearedInGame = false;     // runtime, from the game (its Location cleared), not saved
     // Its people seen standing outdoors again since the game called its Location cleared
     // (the game keeps the flag while the outdoor cells respawn: seen 2026-11-21, super
     // mutants in front of the Gwinnett Restaurant while the map said nobody's). Saved v26.
     bool peopleBack = false;
-    bool cleared() const { return clearedInGame && !peopleBack; }
+    // None of its people left standing outdoors, looked at twice with the player near every
+    // spot where they stood, though the game never called its Location cleared (seen
+    // 2026-11-27: Gunners Plaza fallen in a quest, still holding its sector). Saved v37.
+    bool peopleGone = false;
+    int goneLooks = 0;              // runtime: looks in a row that found none of them
+    bool cleared() const { return (clearedInGame && !peopleBack) || peopleGone; }
     bool gone = false;             // runtime: its map marker is off in the game (the ship moved on), not saved
     bool away = false;             // runtime: its leader is at another place of his (LogisticsSim::siteAway)
     bool off() const { return gone || away; }  // holds nothing on the map

@@ -15,6 +15,7 @@ Function ProcessEvents(DPLC:Controller ctl) global
     int count = DPLC:Plugin.EventCount()
     int i = 0
     while i < count
+        float startedAt = Utility.GetCurrentRealTime()
         int type = DPLC:Plugin.EventType(i)
         int convoy = DPLC:Plugin.EventCaravan(i)
         if type == ctl.EVENT_AMBUSH || type == ctl.EVENT_ZONE_ATTACKED || type == ctl.EVENT_SETTLEMENT_ATTACKED || type == ctl.EVENT_BATTLE_STARTED || type == ctl.EVENT_ENEMY_RELIEF || type == ctl.EVENT_SOLDIER_FELL
@@ -128,6 +129,10 @@ Function ProcessEvents(DPLC:Controller ctl) global
                 ctl.PMarchWaypoints = new float[0]
                 ctl.PMarchWaypointIndex = 0
             endif
+        endif
+        float took = Utility.GetCurrentRealTime() - startedAt
+        if took > 0.5  ; seen 2026-11-27: four ambushes in one tick took 6.9 s, which one unknown
+            DPLC:Plugin.NoteDiagnostic("Slow event: type " + type + ", convoy " + convoy + ", " + ((took * 1000.0) as int) + " ms")
         endif
         i += 1
     endwhile

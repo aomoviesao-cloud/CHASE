@@ -428,6 +428,10 @@ string Function SendReinforcements(DPLC:Controller ctl, int aiBattle) global
         Reinforce3DNow(ctl, went)
         return (went as int) + " more Minutemen join the fight."
     endif
+    if ctl.PDefendEngaged && aiBattle == ctl.PDefendBattle && ctl.PDefendNode != ""
+        DPLC:Agents.SettlementRelief3D(ctl, ctl.PDefendNode, went)
+        return (went as int) + " more Minutemen join the fight."
+    endif
     return (went as int) + " more Minutemen join the battle."
 EndFunction
 

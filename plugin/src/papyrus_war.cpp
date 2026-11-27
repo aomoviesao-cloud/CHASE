@@ -2978,6 +2978,28 @@ RE::TESFaction* NativeFaction(const std::string& a_native) {
 }
 
 constexpr float kClearedLookRange = 3000.0f;  // LookAtClearedSites / AnyClearedSiteNear
+constexpr float kAllPeopleRange = 6000.0f;    // every spot this near: all their cells loaded
+
+// A place worth a look from (a_x, a_y): a hostile place whose people stood outdoors. One the
+// game calls cleared, or whose people were found gone (are they back?), with a spot within
+// look range; one the game does not call cleared (are they all gone? seen 2026-11-27: Gunners
+// Plaza fallen in a quest kept its sector), only with every spot near, so none is counted
+// gone because its cell was not loaded.
+bool SiteToLook(const dplc::LogisticsSim& a_sim, const dplc::Site& a_site, double a_x, double a_y) {
+    if (a_site.skipped || a_site.off() || a_site.people.empty() || a_site.native.empty() ||
+        a_sim.isFriendlyNative(a_site.native))
+        return false;
+    const double look2 = static_cast<double>(kClearedLookRange) * kClearedLookRange;
+    const double all2 = static_cast<double>(kAllPeopleRange) * kAllPeopleRange;
+    bool any = false, all = true;
+    for (const auto& q : a_site.people) {
+        const double dx = q.x - a_x, dy = q.y - a_y, d2 = dx * dx + dy * dy;
+        any |= d2 <= look2;
+        all &= d2 <= all2;
+    }
+    if (a_site.clearedInGame || a_site.peopleGone) return any;
+    return any && all;
+}
 
 // Places the game calls cleared whose people stood outdoors near the player: are they
 // back? (Seen 2026-11-21: the game kept the Gwinnett Restaurant's Location cleared while
@@ -2985,7 +3007,6 @@ constexpr float kClearedLookRange = 3000.0f;  // LookAtClearedSites / AnyCleared
 // none: cleared again. Only within lookRange of the player outdoors, so their cells are
 // loaded. Returns how many places changed. Runs on the main thread (bound false).
 std::int32_t LookAtClearedSites(std::monostate) {
-    constexpr float kLookRange = kClearedLookRange;
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!player) return 0;
     const auto* cell = player->GetParentCell();
@@ -3007,15 +3028,7 @@ std::int32_t LookAtClearedSites(std::monostate) {
         const auto& sites = sim.sites();
         for (std::size_t s = 0; s < sites.size(); ++s) {
             const auto& site = sites[s];
-            if (site.skipped || site.off() || !site.clearedInGame || site.people.empty() || site.native.empty() ||
-                sim.isFriendlyNative(site.native))
-                continue;
-            bool near = false;
-            for (const auto& q : site.people) {
-                const double dx = q.x - me.x, dy = q.y - me.y;
-                near |= dx * dx + dy * dy <= kLookRange * kLookRange;
-            }
-            if (near) looks.push_back({s, site.name, site.native, site.people});
+            if (SiteToLook(sim, site, me.x, me.y)) looks.push_back({s, site.name, site.native, site.people});
         }
     }
     if (looks.empty()) return 0;
@@ -3054,9 +3067,9 @@ std::int32_t LookAtClearedSites(std::monostate) {
     for (std::size_t i = 0; i < looks.size(); ++i) {
         if (alive[i] < 0 || !rt.Sim().notePeopleSeen(looks[i].site, alive[i])) continue;
         ++changed;
-        Log(alive[i] > 0 ? looks[i].name + ": cleared in the game, but " + std::to_string(alive[i]) + " of its " +
-                               looks[i].native + " stand outdoors again: theirs again"
-                         : looks[i].name + ": none of its " + looks[i].native + " left outdoors: cleared again");
+        Log(alive[i] > 0 ? looks[i].name + ": " + std::to_string(alive[i]) + " of its " + looks[i].native +
+                               " stand outdoors again: theirs again"
+                         : looks[i].name + ": none of its " + looks[i].native + " left outdoors: cleared");
     }
     if (changed > 0) {
         for (auto& e : rt.Sim().drainEvents()) rt.Pending().push_back(std::move(e));
@@ -3072,20 +3085,12 @@ std::int32_t LookAtClearedSites(std::monostate) {
 // only the simulation: bound true, no wait for a frame, so the main-thread look (one frame
 // wait each minute) runs only when there is something to look at.
 bool AnyClearedSiteNear(std::monostate, float a_x, float a_y) {
-    const double range2 = static_cast<double>(kClearedLookRange) * static_cast<double>(kClearedLookRange);
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return false;
     const auto& sim = rt.Sim();
-    for (const auto& site : sim.sites()) {
-        if (site.skipped || site.off() || !site.clearedInGame || site.people.empty() || site.native.empty() ||
-            sim.isFriendlyNative(site.native))
-            continue;
-        for (const auto& q : site.people) {
-            const double dx = q.x - static_cast<double>(a_x), dy = q.y - static_cast<double>(a_y);
-            if (dx * dx + dy * dy <= range2) return true;
-        }
-    }
+    for (const auto& site : sim.sites())
+        if (SiteToLook(sim, site, a_x, a_y)) return true;
     return false;
 }
 

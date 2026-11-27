@@ -747,10 +747,20 @@ Function OnOurRelief(DPLC:Controller ctl, int i) global
     ; Settlement defense 3D relief
     string node = DPLC:Plugin.EventNodeId(i)
     if node != "" && node == ctl.PDefendNode && ctl.PDefendEngaged
+        SettlementRelief3D(ctl, node, DPLC:Plugin.EventOurs(i))
+        return
+    endif
+    ; Active sector battle 3D relief
+    ActiveBattleRelief(ctl, i)
+EndFunction
+
+; Our men coming in to a settlement the player defends in 3D (relief, or reinforcements sent
+; from the Battles tab): up to six, from the side away from the enemy's home.
+Function SettlementRelief3D(DPLC:Controller ctl, string node, float afMen) global
         ObjectReference workshop = DPLC:WorldData.NodeRef(ctl, node)
         ActorBase defSoldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
         if workshop && defSoldier
-            int defCount = Math.Ceiling(DPLC:Plugin.EventOurs(i))
+            int defCount = Math.Ceiling(afMen)
             if defCount > 6
                 defCount = 6
             elseif defCount < 1
@@ -788,9 +798,9 @@ Function OnOurRelief(DPLC:Controller ctl, int i) global
                 endif
             endif
         endif
-        return
-    endif
-    ; Active sector battle 3D relief
+EndFunction
+
+Function ActiveBattleRelief(DPLC:Controller ctl, int i) global
     int zone = DPLC:Plugin.EventZone(i)
     int bId = DPLC:Plugin.EventBattle(i)
     if ctl.PBattle3DId > 0 && ((bId > 0 && bId == ctl.PBattle3DId) || (zone >= 0 && DPLC:Plugin.BattleZone(ctl.PBattle3DId) == zone))

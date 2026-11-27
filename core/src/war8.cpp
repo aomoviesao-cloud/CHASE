@@ -158,6 +158,27 @@ bool LogisticsSim::loadV36(ByteReader& r) {
     return true;
 }
 
+// v37: places whose people are all gone outdoors though the game never called them cleared.
+void LogisticsSim::saveV37(ByteWriter& w) const {
+    std::uint32_t n = 0;
+    for (const auto& s : sites_) n += s.peopleGone ? 1u : 0u;
+    w.u32(n);
+    for (const auto& s : sites_)
+        if (s.peopleGone) w.str(s.id);
+}
+
+bool LogisticsSim::loadV37(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 10000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id;
+        if (!r.str(id, 256)) return false;
+        for (auto& s : sites_)
+            if (s.id == id) s.peopleGone = true;
+    }
+    return true;
+}
+
 std::optional<double> LogisticsSim::ourHeadingOf(Vec2 from) const {
     std::optional<Vec2> best;
     auto consider = [&](Vec2 p) {

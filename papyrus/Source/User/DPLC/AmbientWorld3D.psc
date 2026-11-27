@@ -308,8 +308,17 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     while spots.Length > 1 && k < heldMen.Length
         ObjectReference post = spots[k % spots.Length]
         if post != anchor && heldMen[k]
-            heldMen[k].MoveTo(post, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
-            DPLC:Ground.Settle(heldMen[k])
+            float[] ps = DPLC:Plugin.RefSpot(post)
+            float mx = ps[0] + Utility.RandomFloat(-400.0, 400.0)
+            float my = ps[1] + Utility.RandomFloat(-400.0, 400.0)
+            float mg = DPLC:Plugin.GroundAt(mx, my, ps[2])
+            if mg > -999998.0 && Math.Abs(mg - ps[2]) <= 600.0
+                heldMen[k].SetPosition(mx, my, mg)
+                DPLC:Ground.OntoNavmesh(heldMen[k], mx, my, mg)
+            else
+                heldMen[k].MoveTo(post, mx - ps[0], my - ps[1], 0.0)
+                DPLC:Ground.Settle(heldMen[k])
+            endif
         endif
         k += 1
     endwhile
@@ -549,22 +558,25 @@ Function PlaceCampPiece(DPLC:Controller ctl, ObjectReference akAt, int aiForm, f
     if !base || !akAt
         return
     endif
-    ObjectReference piece = akAt.PlaceAtMe(base)
+    ; Only on ground the data knows, near the post's own height (seen 2026-11-11 and again
+    ; 2026-11-27: sandbags floating on the water at the Riptide; 2026-11-13: in mid-air on
+    ; its deck, and stacked across a bridge after a snap): where it is not known (water, off
+    ; the data) the piece is left out. The ground comes from the data, so a piece costs four
+    ; frames' waits, not a dozen (a simple camp took 6.7 s at the Riptide).
+    float[] post = DPLC:Plugin.RefSpot(akAt)
+    if post.Length < 3
+        return
+    endif
+    float x = post[0] + afX
+    float y = post[1] + afY
+    float g = DPLC:Plugin.GroundAt(x, y, post[2])
+    if g < -999998.0 || Math.Abs(g - post[2]) > 150.0
+        return
+    endif
+    ObjectReference piece = akAt.PlaceAtMe(base, 1, false, true)  ; out of sight until set
     if piece
-        piece.MoveTo(akAt, afX, afY, 0.0)
-        float wantX = piece.GetPositionX()
-        float wantY = piece.GetPositionY()
-        DPLC:Ground.Settle(piece, false)  ; seen 2026-11-11: sandbags floating on the water at the Riptide
-        ; Seen 2026-11-13: sandbags in mid-air on the Riptide's deck (the nearest navmesh
-        ; was a deck above). A piece that ends up far above or below its post goes.
-        ; Seen 2026-11-13 on a bridge: both walls of a post were off the narrow deck,
-        ; snapped back to its middle and stood one on the other across the way. A piece
-        ; that the snap moved far from its place goes too.
-        if Math.Abs(piece.GetPositionZ() - akAt.GetPositionZ()) > 150.0 || DPLC:WorldData.FlatDistance(ctl, piece, wantX, wantY) > 120.0
-            piece.Delete()
-            return
-        endif
-        piece.SetAngle(0.0, 0.0, afRot)
+        DPLC:Plugin.PlaceRefTransform(piece, x, y, g, 0.0, 0.0, afRot)
+        piece.EnableNoWait()
         ctl.PHeldCamp.Add(piece)
     endif
 EndFunction

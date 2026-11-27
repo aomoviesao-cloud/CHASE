@@ -123,8 +123,12 @@ NO_ROLE = {
     'Massachusetts State House', 'Faneuil Hall', 'Boston Common', 'Edge of the Glowing Sea',
     'Combat Zone', 'Diamond City', 'Goodneighbor', 'Hubris Comics',
 }
-# Another mod owns the place (as zones.json skipWith).
-SKIP_WITH = {'Gunners Plaza': 'SS2_XPAC_Chapter2.esm'}
+# Another mod owns the place (as zones.json skipWith). Gunners Plaza is in the war with SS2
+# Chapter 2 too (its sector is): taken in SS2's quest, it falls here as well.
+SKIP_WITH = {}
+# A place far smaller than the reach of a place (Balance::nativeReach 2000): how far round
+# its marker it holds. The ship's Location covers whole cells of the yard round it.
+REACH = {'USS Constitution': 1200}
 
 def slug(name, fid):
     s = re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')
@@ -146,6 +150,8 @@ for name, fid, (x, y, z), kind in sorted(markers, key=lambda m: (m[0], m[1])):
         site['location'] = f'Fallout4.esm|0x{loc:08X}'
     if name in SKIP_WITH:
         site['skipWith'] = SKIP_WITH[name]
+    if name in REACH:
+        site['reach'] = REACH[name]
     sites.append(site)
 
 print('{')

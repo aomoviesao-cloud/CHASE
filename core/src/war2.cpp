@@ -1445,6 +1445,8 @@ void LogisticsSim::stepProvinces(double dt) {
     // held by its own people (or taken while empty): only round the place itself, as
     // they stay home (seen in game 2026-11-15: a raider brewery coloured the roads round it)
     std::vector<double> siteLocal(sites_.size(), 0.0);  // how far round it, 0 all its ground
+    // round itself: nativeReach, or less for a small place (a ship: Site::reach)
+    auto ownReach = [&](std::size_t s) { return siteOwnReach(s); };
     // per sector, worked out once a pass (by name it cost the grid ~20 ms a pass)
     std::vector<char> rabbleZone(zones.size(), 0);
     for (std::size_t i = 0; i < zones.size(); ++i) rabbleZone[i] = balance_.doctrine(zones[i].faction).encircles <= 0.0;
@@ -1507,11 +1509,11 @@ void LogisticsSim::stepProvinces(double dt) {
             // (seen 2026-11-21: the Gunners' Quincy sector, 24000 round, coloured the whole
             // south shore; the synths' 9000 round Malden, where super mutants are more):
             // the rest of an army's sector is its claim (the pale wash), not its ground
-            if (siteHolder[s] > 0) siteLocal[s] = balance_.nativeReach;
+            if (siteHolder[s] > 0) siteLocal[s] = ownReach(s);
             ownPeople[s] = siteHolder[s] > 0;
         } else if (s < siteNative_.size() && siteNative_[s] >= 0 && !nativeGone(site.native)) {
             siteHolder[s] = static_cast<std::int16_t>(kNativeBase + siteNative_[s]);
-            siteLocal[s] = balance_.nativeReach;
+            siteLocal[s] = ownReach(s);
             ownPeople[s] = 1;
             friendGround[s] = friendlyPeople;
         }
@@ -1520,13 +1522,13 @@ void LogisticsSim::stepProvinces(double dt) {
             const int code = ownerCode(siteHold_[s].takenBy);
             if (code >= 0) {
                 siteHolder[s] = static_cast<std::int16_t>(code);
-                siteLocal[s] = code != 0 ? balance_.nativeReach : 0.0;
+                siteLocal[s] = code != 0 ? ownReach(s) : 0.0;
             }
         }
         // an empty place (cleared, its sector emptied) is nobody's round itself only, not
         // all the land nearer to it than to any other place (seen 2026-11-15: a cleared
         // place left the Charles shore's mirelurks and a raider camp beside it uncoloured)
-        if (siteHolder[s] == -1) siteLocal[s] = balance_.nativeReach;
+        if (siteHolder[s] == -1) siteLocal[s] = ownReach(s);
     }
     // Who should hold each cell now: a sector we hold covering it, else its site's
     // holder (all the land, as the sites cover it), else the strongest enemy sector
@@ -1636,7 +1638,7 @@ void LogisticsSim::stepProvinces(double dt) {
                 const int c = provinceAt(p);
                 if (c >= 0) todo.push({left, c, siteHolder[s], static_cast<int>(s)});
             };
-            seed(site.pos, (siteLocal[s] > 0.0 ? siteLocal[s] : balance_.nativeReach) + land);
+            seed(site.pos, (siteLocal[s] > 0.0 ? siteLocal[s] : ownReach(s)) + land);
             for (const Vec2& p : site.people) seed(p, balance_.peopleReach + land);
         }
         std::vector<double> best(static_cast<std::size_t>(cellCount), 0.0);
@@ -1652,7 +1654,7 @@ void LogisticsSim::stepProvinces(double dt) {
             if (s < 0) continue;
             const auto si = static_cast<std::size_t>(s);
             const Vec2 at{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
-            if (distance(at, sites_[si].pos) > balance_.nativeReach) continue;
+            if (distance(at, sites_[si].pos) > ownReach(si)) continue;
             if (placeEmpty[si] < 0) placeEmpty[si] = siteEmpty(si) && siteTakenBy(si).empty() ? 1 : 0;
             cleared[c] = placeEmpty[si] != 0;
         }
