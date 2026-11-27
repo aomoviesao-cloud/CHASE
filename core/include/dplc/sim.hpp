@@ -487,7 +487,8 @@ public:
     // factions retreat (part of the strength regroups in their nearest sector);
     // `decisive` routs them instead. False if the lair feeds no sector or it is
     // already the player's.
-    bool lairCleared(const std::string& lairId, bool decisive = false);
+    // plan: how it was taken, when the sim fought it (who gives up depends on it).
+    bool lairCleared(const std::string& lairId, bool decisive = false, std::optional<BattlePlan> plan = std::nullopt);
     // The game respawned a lair the player holds: its faction attacks at once.
     bool lairRespawned(const std::string& lairId);
     // The player walks into a lair we hold that the game respawned:
@@ -737,6 +738,13 @@ public:
     // Nerve, mercy & fear reputation (v25).
     double fearOf(const std::string& faction) const;
     double mercy() const { return mercy_; }
+    void setMercy(double m) { mercy_ = std::clamp(m, 0.0, 1.0); }
+    // Who gives up, the same rule in 3D (MoraleAndCrowd.CanSurrender) and in the sim: the
+    // Gunners only when encircled and our mercy is known (>= 0.7; lore: they do not
+    // surrender); those whose kind never gives up (super mutants, synths, creatures,
+    // zealots, machines) never; the others do. Sets the last few inside giving up and the
+    // captives a taken sector yields.
+    bool takesCaptivesFrom(const std::string& faction, std::optional<BattlePlan> plan) const;
     void recordCaptiveKilled(const std::string& faction, int count = 1);
     void recordNerveRoute(const std::string& faction);
     // Read-only roadside preview without mutating road graph; rollback an unconfirmed roadside node.
@@ -1238,7 +1246,7 @@ private:
     void finishBattle(Battle& b);
     void emitBattle(EventType type, const Battle& b);
     double ourSideOf(Vec2 p) const;
-    void paySalvage(int zone);
+    void paySalvage(int zone, std::optional<BattlePlan> plan = std::nullopt);
     void raidDone(Battle& b);  // a won raid: loot home, the sector weak by what they lost
     // war2.cpp
     void saveV18(ByteWriter& w) const;
@@ -1332,7 +1340,7 @@ private:
     std::optional<Battle> orderBattle(OrderKind kind, const std::string& target, double minutemen, double synths,
                                       BattlePlan plan) const;
     double fogOfWarAt(Vec2 p) const;
-    void takeZone(int zone, bool decisive);
+    void takeZone(int zone, bool decisive, std::optional<BattlePlan> plan = std::nullopt);
     bool zoneInBattle(int zone) const;
     double enemyTroops(double attackPower) const;
     double artilleryAt(Vec2 p) const;

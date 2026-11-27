@@ -1419,7 +1419,15 @@ std::string LogisticsSim::zoneName(int zone) const {
 
 // ---------------------------------------------------------------- war layer
 
-bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
+bool LogisticsSim::takesCaptivesFrom(const std::string& faction, std::optional<BattlePlan> plan) const {
+    // lore: the Gunners do not give up, unless surrounded and trusting our mercy (the same
+    // rule as MoraleAndCrowd.CanSurrender in 3D)
+    if (sameId(faction, "gunners")) return plan && *plan == BattlePlan::Encircle && mercy_ >= 0.7;
+    const Doctrine& d = balance_.doctrine(faction);
+    return !d.noSurrender && !d.noRout && d.infestation <= 0.0;
+}
+
+bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive, std::optional<BattlePlan> plan) {
     const int zi = zoneOfLair(graph_.find(lairId));
     if (zi < 0) return false;
     auto& zones = threat_.zones();
@@ -1445,18 +1453,19 @@ bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive) {
     double& fear = entryFactionMap(fearOfUs_, z.faction);
     fear = std::clamp(fear + balance_.fearGainPerTake, 0.0, 1.0);
     rebuildThreat();
-    paySalvage(zi);
+    paySalvage(zi, plan);
     freeCapturedSpiesIn(zi);
     emitZone(EventType::ZoneTaken, zi, routed);
     return true;
 }
 
-void LogisticsSim::paySalvage(int zone) {
+void LogisticsSim::paySalvage(int zone, std::optional<BattlePlan> plan) {
     const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
     const Doctrine& d = balance_.doctrine(z.faction);
-    // The stronger the sector, the more it held.
+    // The stronger the sector, the more it held. Captives only from those who give up.
     const double size = std::max(0.5, z.strength / 3.0);
-    lastSalvage_ = {d.salvageWeapons * size, d.salvageSupplies * size, std::floor(d.captives * size), zone};
+    const double captives = takesCaptivesFrom(z.faction, plan) ? std::floor(d.captives * size) : 0.0;
+    lastSalvage_ = {d.salvageWeapons * size, d.salvageSupplies * size, captives, zone};
     addToArsenal(lastSalvage_.weapons, lastSalvage_.supplies);
     manpower_ = std::min(manpowerLimit(), manpower_ + lastSalvage_.recruits);
 }
@@ -3156,8 +3165,7 @@ int LogisticsSim::insideReport(std::uint32_t id, int kills, double oursLost, boo
         const bool allDead = b.enemyInside < 0.5;
         // the last few give up, unless their kind never does (super mutants, synths,
         // ferals, zealots, machines, creatures: all of them must die)
-        const Doctrine& d = balance_.doctrine(b.faction);
-        const bool canGiveUp = !d.noSurrender && !d.noRout;
+        const bool canGiveUp = takesCaptivesFrom(b.faction, b.plan);
         const bool giveUp = canGiveUp && cellEmpty && b.insideStartHeads > 0.0 &&
                             b.insideHeads <= std::max(1.0, b.insideStartHeads * balance_.insideGiveUpShare);
         if (!allDead && !giveUp) return 1;
@@ -3889,11 +3897,11 @@ void LogisticsSim::startCheckpointRaid(std::size_t index, int zone) {
     startBattle(b);
 }
 
-void LogisticsSim::takeZone(int zone, bool decisive) {
+void LogisticsSim::takeZone(int zone, bool decisive, std::optional<BattlePlan> plan) {
     // Same as clearing its lair (lairCleared), minus the lair lookup.
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
         if (zoneOfLair(n) == zone) {
-            lairCleared(graph_.node(n).id, decisive);
+            lairCleared(graph_.node(n).id, decisive, plan);
             return;
         }
     }
@@ -3911,7 +3919,7 @@ void LogisticsSim::takeZone(int zone, bool decisive) {
     double& fear = entryFactionMap(fearOfUs_, z.faction);
     fear = std::clamp(fear + balance_.fearGainPerTake, 0.0, 1.0);
     rebuildThreat();
-    paySalvage(zone);
+    paySalvage(zone, plan);
     freeCapturedSpiesIn(zone);
     emitZone(EventType::ZoneTaken, zone, decisive);
 }
@@ -3964,7 +3972,7 @@ void LogisticsSim::finishBattle(Battle& b) {
             break;
         case BattleKind::Assault:
             if (won && zoneOk) {
-                takeZone(b.zone, b.enemyRouted || b.plan == BattlePlan::Encircle);
+                takeZone(b.zone, b.enemyRouted || b.plan == BattlePlan::Encircle, b.plan);
                 zones[b.zone].garrison += b.minutemen;  // the victors hold it
                 // The game never saw this lair cleared: when the player walks in, its
                 // generic enemies are found dead (game layer, lairNeedsSweep).

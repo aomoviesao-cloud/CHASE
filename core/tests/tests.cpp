@@ -8527,6 +8527,45 @@ TEST(reinforce_a_settlement_defense) {
     CHECK_NEAR(sim.manpower(), pool - 5.0, 1e-9);
 }
 
+// Who gives up is one rule in 3D and in the sim: the Gunners only when encircled and our
+// mercy is known (>= 0.7); super mutants and creatures never; raiders do. A taken sector
+// yields captives only from those who give up.
+TEST(gunners_give_up_only_encircled_with_mercy) {
+    RoadGraph g;
+    g.addNode({"hq", "Gunner HQ", NodeKind::Lair, {0, 0}, 0.0, "", "gunners", "", "front"});
+    Balance b = quietBalance();
+    const_cast<Doctrine&>(b.doctrine("gunners")).captives = 3.0;
+    LogisticsSim sim(g, b);
+    CHECK(sim.mercy() < 0.7);
+    CHECK(!sim.takesCaptivesFrom("gunners", BattlePlan::Encircle));
+    sim.setMercy(0.8);
+    CHECK(sim.takesCaptivesFrom("gunners", BattlePlan::Encircle));
+    CHECK(!sim.takesCaptivesFrom("gunners", BattlePlan::Flank));
+    CHECK(!sim.takesCaptivesFrom("gunners", std::nullopt));  // cleared by the player in 3D: its own captives
+    CHECK(sim.takesCaptivesFrom("raiders", BattlePlan::Frontal));
+    CHECK(!sim.takesCaptivesFrom("supermutants", BattlePlan::Encircle));
+    CHECK(!sim.takesCaptivesFrom("ghouls", BattlePlan::Encircle));
+
+    // the sector's salvage: no captives from a Gunner lair taken by a flank attack...
+    LogisticsSim flank(g, b);
+    flank.setMercy(0.8);
+    flank.threat().zones().push_back(gunnerZone("front", {0, 0}));
+    CHECK(flank.lairCleared("hq", false, BattlePlan::Flank));
+    CHECK(flank.lastSalvage().recruits == 0.0);
+    CHECK(flank.lastSalvage().zone == 0);
+    // ...some from one encircled with our mercy known, none when it is not
+    LogisticsSim ring(g, b);
+    ring.setMercy(0.8);
+    ring.threat().zones().push_back(gunnerZone("front", {0, 0}));
+    CHECK(ring.lairCleared("hq", true, BattlePlan::Encircle));
+    CHECK(ring.lastSalvage().recruits >= 1.0);
+    LogisticsSim harsh(g, b);
+    harsh.setMercy(0.3);
+    harsh.threat().zones().push_back(gunnerZone("front", {0, 0}));
+    CHECK(harsh.lairCleared("hq", true, BattlePlan::Encircle));
+    CHECK(harsh.lastSalvage().recruits == 0.0);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the test it was in
     int failedTests = 0;
