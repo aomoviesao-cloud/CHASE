@@ -172,7 +172,7 @@ enum class EventType : std::uint8_t {
     MarchArrived,         // an army reached its target: battle = the battle it started (0 = nothing to fight), node
     // 2026-11-11 (save v18)
     SoldierPromoted,      // note = name, round = new rank
-    SoldierFell,          // note = name
+    SoldierFell,          // note = name; flag = friendly fire
     SpyReport,            // a mission ended: flag = success, note = what happened, zone
     SpyCaught,            // note = name, zone
     EnemySpyCaught,       // counter-intelligence caught one of theirs
@@ -515,6 +515,8 @@ public:
     double weapons() const { return weapons_; }
     double supplies() const { return supplies_; }
     void addToArsenal(double weapons, double supplies);
+    // Credits direct deposits into the arsenal using the same rates as deliver().
+    bool recordArsenalDeposit(CargoCategory cat, std::uint32_t count);
     // Share of the army that has a weapon kit (1 if all), and the power that gives:
     // armed + (1 - armed) x Balance::unarmedPower.
     double armedShare() const;
@@ -585,6 +587,9 @@ public:
     // Our agent of that name was killed in a fight the game showed: the named soldier is
     // dead (his mission, if any, ends). False if no such soldier alive.
     bool agentFell(const std::string& name);
+    // Our agent of that name was killed by friendly fire: marks fallen, clears duty/picks/spy job,
+    // emits SoldierFell with flag = true, and drops battleId's morale by 10 (clamped >= 0).
+    bool agentFellByFriendlyFire(const std::string& name, std::uint32_t battleId = 0);
     // The spy job of our agent in an enemy sector (there now: on a mission or staying), null if none.
     const SpyJob* agentIn(int zone) const;
     // Hours an agent takes from the Castle to that sector (0: no sector, or no Castle).

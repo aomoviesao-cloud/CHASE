@@ -532,6 +532,60 @@ bool LogisticsSim::agentFell(const std::string& name) {
     return false;
 }
 
+bool LogisticsSim::agentFellByFriendlyFire(const std::string& name, std::uint32_t battleId) {
+    for (auto& s : roster_) {
+        if (s.status != 0 || s.name != name) continue;
+        s.status = 1;
+        s.posting = 0;
+        s.duty = Duty::None;
+        s.dutyRef.clear();
+        std::erase(orderPicks_, s.id);
+        std::erase(pendingOfficers_, s.id);
+        spyJobs_.erase(std::remove_if(spyJobs_.begin(), spyJobs_.end(), [&](const SpyJob& j) { return j.agent == s.id; }),
+                       spyJobs_.end());
+        noteSoldier(s, "killed by friendly fire.");
+        SimEvent e;
+        e.type = EventType::SoldierFell;
+        e.time = now_;
+        e.flag = true;
+        e.note = std::string(rankName(s.rank)) + " " + s.name;
+        if (battleId > 0) {
+            for (auto& b : battles_) {
+                if (b.id != battleId || b.outcome != BattleOutcome::Ongoing) continue;
+                b.morale = std::max(0.0, b.morale - 10.0);
+                e.battle = b.id;
+                e.pos = b.pos;
+                break;
+            }
+        }
+        emit(std::move(e));
+        rebalanceAgentRoles(roster_);
+        return true;
+    }
+    return false;
+}
+
+bool LogisticsSim::recordArsenalDeposit(CargoCategory cat, std::uint32_t count) {
+    if (count == 0) return false;
+    const std::uint32_t n = std::min<std::uint32_t>(count, 10000u);
+    switch (cat) {
+        case CargoCategory::Weapons:
+            addToArsenal(static_cast<double>(n), 0.0);
+            return true;
+        case CargoCategory::Ammo:
+            addToArsenal(0.0, static_cast<double>(n) / std::max(1.0, balance_.ammoPerSupply));
+            return true;
+        case CargoCategory::Aid:
+            addToArsenal(0.0, static_cast<double>(n) * std::max(0.0, balance_.aidSupply));
+            return true;
+        case CargoCategory::Armor:
+        case CargoCategory::Materials:
+        case CargoCategory::Count:
+            return false;
+    }
+    return false;
+}
+
 const SpyJob* LogisticsSim::agentIn(int zone) const {
     if (zone < 0) return nullptr;
     for (const auto& j : spyJobs_)

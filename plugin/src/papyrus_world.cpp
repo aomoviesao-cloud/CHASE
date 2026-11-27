@@ -1,5 +1,6 @@
 // World, 3D checkpoint set, roadside, site, foothold, node, loot, and supply food Papyrus natives.
 
+#include "papyrus.hpp"
 #include "papyrus_internal.hpp"
 
 #include "dplc/world.hpp"
@@ -17,6 +18,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1011,10 +1013,14 @@ std::vector<std::int32_t> PlanCheckpointSetForms(std::monostate, RE::BSFixedStri
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     std::optional<PlannedCheckpointResult> res;
-    if (g_lastPlan && g_lastPlan->node == a_node.c_str() && g_lastPlan->tier == a_tier && g_lastPlan->building == a_building)
+    if (g_lastPlan && g_lastPlan->node == a_node.c_str() && g_lastPlan->tier == a_tier && g_lastPlan->building == a_building) {
         res = g_lastPlan->res;  // the plan just made
-    else
+    } else {
         res = PlanCheckpointSetImpl(rt, a_node.c_str(), a_tier, a_building, false);
+        if (res) {
+            g_lastPlan = CachedPlan{a_node.c_str(), a_tier, a_building, *res};
+        }
+    }
     if (!res) return {};
     const std::size_t pieceCount = std::min(res->plan.pieces.size(), res->forms.size());
     std::vector<std::int32_t> out;
@@ -2293,8 +2299,8 @@ std::vector<float> SyncEnvironment(std::monostate) {
             lightsWanted ? 1.0f : 0.0f, gameHour};
 }
 
-bool IsCampLightForm(std::monostate, std::int32_t a_formId) {
-    const std::uint32_t id = static_cast<std::uint32_t>(a_formId) & 0x00FFFFFFu;
+bool IsCampLightFormId(std::uint32_t a_formId) {
+    const std::uint32_t id = a_formId & 0x00FFFFFFu;
     switch (id) {
         case 0x0008E7C5u:
         case 0x0015A0A7u:
@@ -2306,6 +2312,10 @@ bool IsCampLightForm(std::monostate, std::int32_t a_formId) {
         default:
             return false;
     }
+}
+
+bool IsCampLightForm(std::monostate, std::int32_t a_formId) {
+    return IsCampLightFormId(static_cast<std::uint32_t>(a_formId));
 }
 
 struct CachedFlagSwap {
@@ -2733,12 +2743,494 @@ std::vector<float> InteriorCampAnchorHere(std::monostate) {
             static_cast<float>(match->heading), static_cast<float>(match->clearRadius)};
 }
 
+// ------------------------------------------------------------- batch spawning & native workshops
+
+std::uint32_t SpawnRefNative(RE::TESBoundObject* a_obj, float a_x, float a_y, float a_z,
+                             float a_rxDeg, float a_ryDeg, float a_rzDeg, bool a_initiallyDisabled) {
+    if (!a_obj) return 0u;
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    auto* tes = RE::TES::GetSingleton();
+    if (!dh || !tes) return 0u;
+
+    RE::TESObjectCELL* interior = tes->interiorCell;
+    RE::TESWorldSpace* world = nullptr;
+    if (!interior) {
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            if (auto* cell = player->GetParentCell(); cell && cell->IsExterior() && cell->worldSpace) {
+                world = cell->worldSpace;
+            }
+        }
+        if (!world && tes->worldSpace) {
+            world = tes->worldSpace;
+        }
+        if (!world) {
+            world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(0x0000003Cu);
+        }
+        if (!world) return 0u;
+    }
+
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    RE::NEW_REFR_DATA data;
+    data.location = RE::NiPoint3{a_x, a_y, a_z};
+    data.direction = RE::NiPoint3{a_rxDeg * kDegToRad, a_ryDeg * kDegToRad, a_rzDeg * kDegToRad};
+    data.object = a_obj;
+    data.interior = interior;
+    data.world = interior ? nullptr : world;
+    data.forcePersist = false;
+    data.clearStillLoadingFlag = false;
+    data.initializeScripts = true;
+    data.initiallyDisabled = a_initiallyDisabled;
+
+    auto handle = dh->CreateReferenceAtLocation(data);
+    auto ref = handle.get();
+    return ref ? ref->GetFormID() : 0u;
+}
+
+struct BatchSpawnPiece {
+    std::uint32_t formId = 0u;
+    bool placed = true;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float rxDeg = 0.0f;
+    float ryDeg = 0.0f;
+    float rzDeg = 0.0f;
+};
+
+// Main thread (bound non-threadsafe): spawns all pieces from the last PlanHeldCamp / PlanRearCamp
+// in one native call. Returns spawned reference FormIDs in piece order (0 on failure).
+std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
+    std::vector<BatchSpawnPiece> work;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!g_camp || g_camp->pieces.empty()) return {};
+        const auto& b = rt.BalanceData();
+        const std::size_t count = std::min<std::size_t>(g_camp->pieces.size(), 128u);
+        work.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& p = g_camp->pieces[i];
+            work.push_back({p.form,
+                            true,
+                            static_cast<float>(p.at.pos.x),
+                            static_cast<float>(p.at.pos.y),
+                            static_cast<float>(p.at.z),
+                            static_cast<float>(b.pieceTiltSignX * p.at.pitch),
+                            static_cast<float>(b.pieceTiltSignY * p.at.roll),
+                            static_cast<float>(p.at.heading)});
+        }
+    }
+
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return {};
+    std::vector<std::int32_t> out;
+    out.reserve(work.size());
+    for (const auto& pc : work) {
+        if (pc.formId == 0u) {
+            out.push_back(0);
+            continue;
+        }
+        auto* form = dh->LookupForm(pc.formId, "Fallout4.esm");
+        auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+        const bool disabled = IsCampLightFormId(pc.formId) && !a_lightsOn;
+        const std::uint32_t refId =
+            SpawnRefNative(obj, pc.x, pc.y, pc.z, pc.rxDeg, pc.ryDeg, pc.rzDeg, disabled);
+        out.push_back(static_cast<std::int32_t>(refId));
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): spawns all placed pieces from the last PlanCheckpointSet
+// in one native call. Returns spawned reference FormIDs in piece order (0 if omitted or failed).
+std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) {
+    std::vector<BatchSpawnPiece> work;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!g_lastPlan) return {};
+        const auto& res = g_lastPlan->res;
+        const std::size_t count =
+            std::min({res.plan.pieces.size(), res.forms.size(), std::size_t{128}});
+        if (count == 0u) return {};
+        const auto& b = rt.BalanceData();
+        work.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& p = res.plan.pieces[i];
+            work.push_back({res.forms[i],
+                            p.placed,
+                            static_cast<float>(p.pos.x),
+                            static_cast<float>(p.pos.y),
+                            static_cast<float>(p.z),
+                            static_cast<float>(b.pieceTiltSignX * p.pitch),
+                            static_cast<float>(b.pieceTiltSignY * p.roll),
+                            static_cast<float>(p.heading)});
+        }
+    }
+
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return {};
+    std::vector<std::int32_t> out;
+    out.reserve(work.size());
+    for (const auto& pc : work) {
+        if (!pc.placed || pc.formId == 0u) {
+            out.push_back(0);
+            continue;
+        }
+        auto* form = dh->LookupForm(pc.formId, "Fallout4.esm");
+        auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+        const bool disabled = IsCampLightFormId(pc.formId) && !a_lightsOn;
+        const std::uint32_t refId =
+            SpawnRefNative(obj, pc.x, pc.y, pc.z, pc.rxDeg, pc.ryDeg, pc.rzDeg, disabled);
+        out.push_back(static_cast<std::int32_t>(refId));
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): general batch spawner for Fallout4.esm forms with
+// flattened [x, y, z, rxDeg, ryDeg, rzDeg] transforms (capped at 120 refs).
+std::vector<std::int32_t> SpawnRefsBatch(std::monostate, std::vector<std::int32_t> a_forms,
+                                         std::vector<float> a_transforms, bool a_lightsOn) {
+    const std::size_t count = std::min({a_forms.size(), a_transforms.size() / 6u, std::size_t{120}});
+    if (count == 0u) return {};
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return {};
+
+    std::vector<std::int32_t> out;
+    out.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uint32_t formId = static_cast<std::uint32_t>(a_forms[i]);
+        if (formId == 0u) {
+            out.push_back(0);
+            continue;
+        }
+        auto* form = dh->LookupForm(formId, "Fallout4.esm");
+        auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+        const std::size_t base = i * 6u;
+        const bool disabled = IsCampLightFormId(formId) && !a_lightsOn;
+        const std::uint32_t refId = SpawnRefNative(obj, a_transforms[base], a_transforms[base + 1u],
+                                                   a_transforms[base + 2u], a_transforms[base + 3u],
+                                                   a_transforms[base + 4u], a_transforms[base + 5u],
+                                                   disabled);
+        out.push_back(static_cast<std::int32_t>(refId));
+    }
+    return out;
+}
+
+struct WorkshopAVs {
+    RE::ActorValueInfo* owned = nullptr;
+    RE::ActorValueInfo* safety = nullptr;
+    RE::ActorValueInfo* happiness = nullptr;
+    RE::ActorValueInfo* population = nullptr;
+    RE::ActorValueInfo* artillery = nullptr;
+    RE::ActorValueInfo* damageArtillery = nullptr;
+};
+
+WorkshopAVs ResolveWorkshopAVs() {
+    WorkshopAVs out;
+    auto* av = RE::ActorValue::GetSingleton();
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!av) return out;
+    out.owned = av->workshopPlayerOwned;
+    out.safety = av->resourceSafety
+                     ? av->resourceSafety
+                     : (dh ? dh->LookupForm<RE::ActorValueInfo>(0x00000333u, "Fallout4.esm") : nullptr);
+    out.happiness = av->resourceHappiness
+                        ? av->resourceHappiness
+                        : (dh ? dh->LookupForm<RE::ActorValueInfo>(0x00129157u, "Fallout4.esm") : nullptr);
+    out.population = dh ? dh->LookupForm<RE::ActorValueInfo>(0x0012723Eu, "Fallout4.esm") : nullptr;
+    out.artillery = av->resourceArtillery;
+    out.damageArtillery = dh ? dh->LookupForm<RE::ActorValueInfo>(0x0012722Eu, "Fallout4.esm") : nullptr;
+    return out;
+}
+
+std::mutex g_workshopMapMutex;
+std::unordered_map<std::uint32_t, std::string> g_workshopNodeMap;
+std::atomic<bool> g_gunsUnlocked{false};
+std::atomic<bool> g_arsenalBenchResolved{false};
+std::atomic<std::uint32_t> g_arsenalBenchFormId{0u};
+
+std::string LookupWorkshopNodeId(std::uint32_t a_wsFormId) {
+    if (a_wsFormId == 0u) return {};
+    {
+        std::scoped_lock lock(g_workshopMapMutex);
+        if (!g_workshopNodeMap.empty()) {
+            const auto it = g_workshopNodeMap.find(a_wsFormId);
+            return it != g_workshopNodeMap.end() ? it->second : std::string{};
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> nodes;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return {};
+        const auto& g = rt.Graph();
+        for (NodeIndex i = 0; i < g.nodeCount(); ++i) {
+            const auto& node = g.node(i);
+            if (node.kind == NodeKind::Settlement) {
+                nodes.emplace_back(node.id, node.form);
+            }
+        }
+    }
+    std::unordered_map<std::uint32_t, std::string> built;
+    for (const auto& [id, formStr] : nodes) {
+        if (auto* form = ResolveFormString(formStr)) {
+            if (auto* ref = form->As<RE::TESObjectREFR>()) {
+                built.emplace(ref->GetFormID(), id);
+            }
+        }
+    }
+    std::scoped_lock lock(g_workshopMapMutex);
+    if (g_workshopNodeMap.empty()) {
+        g_workshopNodeMap = std::move(built);
+    }
+    const auto it = g_workshopNodeMap.find(a_wsFormId);
+    return it != g_workshopNodeMap.end() ? it->second : std::string{};
+}
+
+void RefreshSingleWorkshop(RE::TESObjectREFR* a_ws) {
+    if (!a_ws || a_ws->IsDeleted()) return;
+    const std::string nodeId = LookupWorkshopNodeId(a_ws->GetFormID());
+    if (nodeId.empty()) return;
+
+    const WorkshopAVs avs = ResolveWorkshopAVs();
+    if (!avs.owned) return;
+    if (a_ws->GetActorValue(*avs.owned) <= 0.5f) return;
+
+    const float safety = avs.safety ? a_ws->GetActorValue(*avs.safety) : 0.0f;
+    const float pop = avs.population ? a_ws->GetActorValue(*avs.population) : 0.0f;
+    const float happy = avs.happiness ? a_ws->GetActorValue(*avs.happiness) : 50.0f;
+    const float artVal = avs.artillery ? a_ws->GetActorValue(*avs.artillery) : 0.0f;
+    const float dmgArtVal = avs.damageArtillery ? a_ws->GetActorValue(*avs.damageArtillery) : 0.0f;
+    const bool hasGuns = avs.artillery && (artVal - dmgArtVal > 0.0f);
+
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    auto& sim = rt.Sim();
+    bool hadBattery = false;
+    for (const auto& bat : sim.artilleryBatteries()) {
+        if (sameId(bat.node, nodeId) && bat.built) {
+            hadBattery = true;
+            break;
+        }
+    }
+    sim.setSettlementDefense(nodeId, safety, pop);
+    sim.setSettlementHappiness(nodeId, happy);
+    const bool gunsActive = g_gunsUnlocked.load(std::memory_order_relaxed) ||
+                            sim.gunStatus() != LogisticsSim::GunStatus::None;
+    if (gunsActive && avs.artillery) {
+        sim.setSettlementArtillery(nodeId, hasGuns);
+        if (!sameId(nodeId, sim.balance().artilleryNode) && hasGuns != hadBattery) {
+            Log("Workshop sink: artillery battery " + std::string(hasGuns ? "online" : "offline") +
+                " at " + nodeId);
+        }
+    }
+    InvalidateMapCaches();
+}
+
+// Main thread (bound non-threadsafe): reads all settlement workshop ActorValues directly
+// instead of polling WorkshopParentScript from Papyrus. Returns owned count, or -1 to fall back.
+std::int32_t SyncWorkshopsNative(std::monostate, bool a_gunsUnlocked) {
+    g_gunsUnlocked.store(a_gunsUnlocked, std::memory_order_relaxed);
+    const WorkshopAVs avs = ResolveWorkshopAVs();
+    if (!avs.owned) return -1;
+
+    struct SettlementNodeForm {
+        std::string id;
+        std::string form;
+    };
+    std::vector<SettlementNodeForm> nodes;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return -1;
+        const auto& g = rt.Graph();
+        for (NodeIndex i = 0; i < g.nodeCount(); ++i) {
+            const auto& node = g.node(i);
+            if (node.kind == NodeKind::Settlement) {
+                nodes.push_back({node.id, node.form});
+            }
+        }
+    }
+
+    struct OwnedSettlementUpdate {
+        std::string id;
+        float safety = 0.0f;
+        float pop = 0.0f;
+        float happy = 50.0f;
+        bool hasGuns = false;
+    };
+    std::vector<std::string> ownedIds;
+    std::vector<OwnedSettlementUpdate> updates;
+    std::unordered_map<std::uint32_t, std::string> wsMap;
+    ownedIds.reserve(nodes.size());
+    updates.reserve(nodes.size());
+    wsMap.reserve(nodes.size());
+
+    for (const auto& n : nodes) {
+        auto* form = ResolveFormString(n.form);
+        auto* ws = form ? form->As<RE::TESObjectREFR>() : nullptr;
+        if (!ws || ws->IsDeleted()) continue;
+        wsMap.emplace(ws->GetFormID(), n.id);
+        if (ws->GetActorValue(*avs.owned) <= 0.5f) continue;
+
+        const float safety = avs.safety ? ws->GetActorValue(*avs.safety) : 0.0f;
+        const float pop = avs.population ? ws->GetActorValue(*avs.population) : 0.0f;
+        const float happy = avs.happiness ? ws->GetActorValue(*avs.happiness) : 50.0f;
+        const bool hasGuns =
+            a_gunsUnlocked && avs.artillery
+                ? ((ws->GetActorValue(*avs.artillery) -
+                    (avs.damageArtillery ? ws->GetActorValue(*avs.damageArtillery) : 0.0f)) > 0.0f)
+                : false;
+        ownedIds.push_back(n.id);
+        updates.push_back({n.id, safety, pop, happy, hasGuns});
+    }
+
+    {
+        std::scoped_lock mapLock(g_workshopMapMutex);
+        g_workshopNodeMap = std::move(wsMap);
+    }
+
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return -1;
+    auto& sim = rt.Sim();
+    sim.setOwnedSettlements(ownedIds);
+    for (const auto& u : updates) {
+        sim.setSettlementDefense(u.id, u.safety, u.pop);
+        sim.setSettlementHappiness(u.id, u.happy);
+        if (a_gunsUnlocked) {
+            sim.setSettlementArtillery(u.id, u.hasGuns);
+        }
+    }
+    InvalidateMapCaches();
+    return static_cast<std::int32_t>(ownedIds.size());
+}
+
+std::uint32_t GetArsenalBenchFormId() {
+    if (g_arsenalBenchResolved.load(std::memory_order_acquire)) {
+        return g_arsenalBenchFormId.load(std::memory_order_relaxed);
+    }
+    std::string formStr;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return 0u;
+        const NodeIndex n = rt.Graph().find(rt.Sim().balance().artilleryNode);
+        if (n != kInvalidNode) {
+            formStr = rt.Graph().node(n).form;
+        }
+    }
+    std::uint32_t fid = 0u;
+    if (!formStr.empty()) {
+        if (auto* form = ResolveFormString(formStr)) {
+            fid = form->GetFormID();
+        }
+    }
+    if (fid == 0u) {
+        fid = 0x00066EB6u;  // The Castle workbench fallback
+    }
+    g_arsenalBenchFormId.store(fid, std::memory_order_relaxed);
+    g_arsenalBenchResolved.store(true, std::memory_order_release);
+    return fid;
+}
+
+class WorkshopItemSink final :
+    public RE::BSTEventSink<RE::Workshop::ItemPlacedEvent>,
+    public RE::BSTEventSink<RE::Workshop::ItemDestroyedEvent>,
+    public RE::BSTEventSink<RE::Workshop::ItemMovedEvent> {
+public:
+    RE::BSEventNotifyControl ProcessEvent(
+        const RE::Workshop::ItemPlacedEvent& a_event,
+        RE::BSTEventSource<RE::Workshop::ItemPlacedEvent>*) override {
+        RefreshSingleWorkshop(a_event.workshop.get());
+        return RE::BSEventNotifyControl::kContinue;
+    }
+
+    RE::BSEventNotifyControl ProcessEvent(
+        const RE::Workshop::ItemDestroyedEvent& a_event,
+        RE::BSTEventSource<RE::Workshop::ItemDestroyedEvent>*) override {
+        RefreshSingleWorkshop(a_event.workshop.get());
+        return RE::BSEventNotifyControl::kContinue;
+    }
+
+    RE::BSEventNotifyControl ProcessEvent(
+        const RE::Workshop::ItemMovedEvent& a_event,
+        RE::BSTEventSource<RE::Workshop::ItemMovedEvent>*) override {
+        RefreshSingleWorkshop(a_event.workshop.get());
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+class ArsenalContainerSink final : public RE::BSTEventSink<RE::TESContainerChangedEvent> {
+public:
+    RE::BSEventNotifyControl ProcessEvent(
+        const RE::TESContainerChangedEvent& a_event,
+        RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
+        if (a_event.itemCount <= 0 || a_event.oldContainerFormID != 0x00000014u ||
+            a_event.newContainerFormID == 0u) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        const std::uint32_t benchId = GetArsenalBenchFormId();
+        if (benchId == 0u || a_event.newContainerFormID != benchId) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        RE::TESForm* base = RE::TESForm::GetFormByID(a_event.baseObjectFormID);
+        if (!base) return RE::BSEventNotifyControl::kContinue;
+        const CargoCategory cat = CategoryOf(base);
+        if (cat != CargoCategory::Weapons && cat != CargoCategory::Ammo && cat != CargoCategory::Aid) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return RE::BSEventNotifyControl::kContinue;
+        if (rt.Sim().recordArsenalDeposit(cat, static_cast<std::uint32_t>(a_event.itemCount))) {
+            InvalidateMapCaches();
+            const char* catName = cat == CargoCategory::Weapons ? "weapons"
+                                : cat == CargoCategory::Ammo    ? "ammo"
+                                                                : "aid";
+            Log("Arsenal deposit: " + std::to_string(a_event.itemCount) + " " + catName +
+                " (kits " + Dec(rt.Sim().weapons()) + ", supplies " + Dec(rt.Sim().supplies()) + ")");
+        }
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
 }  // namespace
+
+void RegisterWorldEventSinks() {
+    static bool s_workshopRegistered = false;
+    static WorkshopItemSink s_workshopSink;
+    if (!s_workshopRegistered) {
+        RE::Workshop::RegisterForItemPlaced(&s_workshopSink);
+        RE::Workshop::RegisterForItemDestroyed(&s_workshopSink);
+        RE::Workshop::RegisterForItemMoved(&s_workshopSink);
+        s_workshopRegistered = true;
+        Log("Registered Workshop item placed/destroyed/moved sinks");
+    }
+
+    static bool s_arsenalRegistered = false;
+    static ArsenalContainerSink s_arsenalSink;
+    if (!s_arsenalRegistered) {
+        if (auto* src = RE::TESContainerChangedEvent::GetEventSource()) {
+            src->RegisterSink(&s_arsenalSink);
+            s_arsenalRegistered = true;
+            Log("Registered TESContainerChangedEvent sink for Castle arsenal deposits");
+        }
+    }
+}
 
 void ClearFootholdsRead() {
     g_footholdsRead = false;
     g_lastSupplyCounts.clear();
     g_flagSwapCache.clear();
+    g_lastPlan.reset();
+    g_camp.reset();
+    g_gunsUnlocked.store(false, std::memory_order_relaxed);
+    g_arsenalBenchResolved.store(false, std::memory_order_release);
+    g_arsenalBenchFormId.store(0u, std::memory_order_release);
+    std::scoped_lock lock(g_workshopMapMutex);
+    g_workshopNodeMap.clear();
 }
 
 void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
@@ -2863,6 +3355,10 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(TacticalCoverSpots);
     BIND_MAIN(RoadNavWaypoints);
     BIND_MAIN(InteriorCampAnchorHere);
+    BIND_MAIN(SpawnHeldCampBatch);
+    BIND_MAIN(SpawnCheckpointBatch);
+    BIND_MAIN(SpawnRefsBatch);
+    BIND_MAIN(SyncWorkshopsNative);
 #undef BIND_MAIN
 #undef BIND_TASK
 }

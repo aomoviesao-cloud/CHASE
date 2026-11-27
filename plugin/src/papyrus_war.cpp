@@ -2,6 +2,8 @@
 #include "papyrus_internal.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +22,11 @@
 namespace dplc::plugin {
 
 namespace {
+
+std::atomic<bool> g_hasLyingLow{false};
+std::atomic<std::int32_t> g_nightRaidTriggeredBattle{0};
+std::atomic<std::uint32_t> g_agent3DFormIdAtomic{0u};
+std::vector<std::string> g_instantClearNotes;  // guarded by Runtime::Get().Mutex()
 
 // ------------------------------------------------------------- helpers
 
@@ -68,7 +75,10 @@ std::int32_t OrderAssault(std::monostate, std::int32_t a_zone, float a_minutemen
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return 0;
     const auto id = rt.Sim().orderAssault(a_zone, a_minutemen, a_synths, PlanOf(a_plan));
-    if (id) InvalidateMapCaches();
+    if (id) {
+        SyncLyingLowFlag(rt.Sim());
+        InvalidateMapCaches();
+    }
     FlushEvents(rt);
     return id ? static_cast<std::int32_t>(*id) : 0;
 }
@@ -78,7 +88,10 @@ std::int32_t OrderRaid(std::monostate, std::int32_t a_zone, float a_minutemen, f
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return 0;
     const auto id = rt.Sim().orderRaid(a_zone, a_minutemen, a_synths, PlanOf(a_plan));
-    if (id) InvalidateMapCaches();
+    if (id) {
+        SyncLyingLowFlag(rt.Sim());
+        InvalidateMapCaches();
+    }
     FlushEvents(rt);
     return id ? static_cast<std::int32_t>(*id) : 0;
 }
@@ -111,7 +124,10 @@ bool OrderRetreat(std::monostate, std::int32_t a_battle) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     const bool ok = rt.Loaded() && rt.Sim().orderRetreat(static_cast<std::uint32_t>(a_battle));
-    if (ok) InvalidateMapCaches();
+    if (ok) {
+        SyncLyingLowFlag(rt.Sim());
+        InvalidateMapCaches();
+    }
     return ok;
 }
 
@@ -213,7 +229,10 @@ std::int32_t SendOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return 0;
     const auto id = rt.Sim().sendOrder(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan));
-    if (id) InvalidateMapCaches();
+    if (id) {
+        SyncLyingLowFlag(rt.Sim());
+        InvalidateMapCaches();
+    }
     return id ? static_cast<std::int32_t>(*id) : 0;
 }
 
@@ -234,6 +253,7 @@ std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a
         Log(std::string("March refused: ") + a_target.c_str());
         return 0;
     }
+    SyncLyingLowFlag(rt.Sim());
     InvalidateMapCaches();
     if (const Caravan* c = *id > 0 ? rt.Sim().caravan(*id) : nullptr) {
         Log("Army #" + std::to_string(*id) + " marching from " + rt.Graph().node(c->origin).id + " to " +
@@ -353,6 +373,7 @@ float ConvoyTroops(std::monostate, std::int32_t a_convoy) {
 std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded()) SyncLyingLowFlag(rt.Sim());
     const Battle* b = rt.Loaded() ? rt.Sim().battle(static_cast<std::uint32_t>(a_battle)) : nullptr;
     if (!b || b->outcome != BattleOutcome::Ongoing) return {};
     return {static_cast<float>(b->pos.x), static_cast<float>(b->pos.y), static_cast<float>(static_cast<int>(b->kind)),
@@ -364,12 +385,12 @@ std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
 bool HasLyingLowBattle(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    if (!rt.Loaded()) return false;
-    const auto& sim = rt.Sim();
-    for (const auto& b : sim.battles()) {
-        if (b.outcome == BattleOutcome::Ongoing && sim.waitingForDark(b)) return true;
+    if (!rt.Loaded()) {
+        g_hasLyingLow.store(false, std::memory_order_relaxed);
+        return false;
     }
-    return false;
+    SyncLyingLowFlag(rt.Sim());
+    return g_hasLyingLow.load(std::memory_order_relaxed);
 }
 
 // For the 3D battle: [plan, planFactor, backfire 0/1,
@@ -404,6 +425,7 @@ bool TakeBattle3D(std::monostate, std::int32_t a_battle) {
     std::scoped_lock lock(rt.Mutex());
     const bool ok = rt.Loaded() && rt.Sim().takeBattle3D(static_cast<std::uint32_t>(a_battle));
     if (ok) {
+        SyncLyingLowFlag(rt.Sim());
         Log("Battle #" + std::to_string(a_battle) + " fought in 3D");
         InvalidateMapCaches();
     }
@@ -422,7 +444,10 @@ bool ResolveBattle3D(std::monostate, std::int32_t a_battle, float a_oursLost, fl
     Log("Battle #" + std::to_string(a_battle) + " 3D result " + std::to_string(a_result) + ": the whole fight cost us " +
         OneDecimal(before.first + a_oursLost) + ", them " + OneDecimal(before.second + a_enemyLost) + " (at the end " +
         OneDecimal(a_oursLost) + " / " + OneDecimal(a_enemyLost) + ")");
-    if (ok) InvalidateMapCaches();
+    if (ok) {
+        SyncLyingLowFlag(rt.Sim());
+        InvalidateMapCaches();
+    }
     return ok;
 }
 
@@ -446,6 +471,7 @@ bool GoInNow(std::monostate, std::int32_t a_battle) {
     std::scoped_lock lock(rt.Mutex());
     const bool ok = rt.Loaded() && rt.Sim().goInNow(static_cast<std::uint32_t>(a_battle));
     if (ok) {
+        SyncLyingLowFlag(rt.Sim());
         Log("Battle #" + std::to_string(a_battle) + ": the player went in, the night raid follows now");
         InvalidateMapCaches();
     }
@@ -1006,6 +1032,12 @@ std::vector<RE::BSFixedString> ClearedScan(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return notes;
+    if (!g_instantClearNotes.empty()) {
+        for (const auto& note : g_instantClearNotes) {
+            notes.emplace_back(note.c_str());
+        }
+        g_instantClearNotes.clear();
+    }
     auto& sim = rt.Sim();
     const auto& g = rt.Graph();
     bool changed = false;
@@ -2154,7 +2186,10 @@ std::int32_t OrderLiberation(std::monostate, RE::BSFixedString a_node, float a_m
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return 0;
     const auto id = rt.Sim().orderLiberation(a_node.c_str(), a_minutemen, a_synths, PlanOf(a_plan));
-    if (id) InvalidateMapCaches();
+    if (id) {
+        SyncLyingLowFlag(rt.Sim());
+        InvalidateMapCaches();
+    }
     FlushEvents(rt);
     return id ? static_cast<std::int32_t>(*id) : 0;
 }
@@ -3023,6 +3058,19 @@ std::vector<float> PlayerSpot(std::monostate) {
 
 std::mutex g_namedSoldiersMutex;
 std::unordered_map<std::uint32_t, std::uint32_t> g_namedSoldiers3D;
+std::uint32_t g_agent3DFormId = 0u;
+std::string g_agent3DName;
+std::string g_agent3DZone;
+std::chrono::steady_clock::time_point g_lastAgentWarn{};
+
+bool IsFriendlyFireSource(RE::TESObjectREFR* a_ref) {
+    if (!a_ref) return false;
+    if (a_ref->GetFormID() == 0x00000014u) return true;
+    auto* actor = a_ref->As<RE::Actor>();
+    if (!actor) return false;
+    if (actor == RE::PlayerCharacter::GetSingleton()) return true;
+    return IsOurAlly(actor);
+}
 
 std::string SafeRefDisplayName(RE::TESObjectREFR* a_ref, const char* a_fallback) {
     if (a_ref) {
@@ -3061,12 +3109,24 @@ public:
 
         std::uint32_t dyingSoldierId = 0u;
         std::uint32_t killerSoldierId = 0u;
+        bool agentDied = false;
+        std::string agentName;
+        std::string agentZone;
         {
             std::scoped_lock slock(g_namedSoldiersMutex);
             if (dyingId != 0u) {
                 if (const auto it = g_namedSoldiers3D.find(dyingId); it != g_namedSoldiers3D.end()) {
                     dyingSoldierId = it->second;
                     g_namedSoldiers3D.erase(it);
+                }
+                if (dyingId == g_agent3DFormId) {
+                    agentDied = true;
+                    agentName = g_agent3DName;
+                    agentZone = g_agent3DZone;
+                    g_agent3DFormId = 0u;
+                    g_agent3DName.clear();
+                    g_agent3DZone.clear();
+                    g_agent3DFormIdAtomic.store(0u, std::memory_order_relaxed);
                 }
             }
             if (killerId != 0u) {
@@ -3075,10 +3135,11 @@ public:
                 }
             }
         }
-        if (dyingSoldierId == 0u && killerSoldierId == 0u) {
+        if (dyingSoldierId == 0u && killerSoldierId == 0u && !agentDied) {
             return RE::BSEventNotifyControl::kContinue;
         }
 
+        const bool friendlyKill = agentDied && killerId != dyingId && IsFriendlyFireSource(killerRef);
         const std::string victimName = SafeRefDisplayName(dyingRef, "enemy");
         const std::string killerName = SafeRefDisplayName(killerRef, "hostile");
         std::string locName = SafeRefLocationName(dyingRef);
@@ -3123,10 +3184,189 @@ public:
         if (dyingSoldierId != 0u) {
             changed |= rt.Sim().recordSoldierDeath3D(dyingSoldierId, killerName, locName);
         }
+        if (agentDied && !agentName.empty()) {
+            if (friendlyKill) {
+                std::uint32_t battleId = 0u;
+                const int zoneIdx = agentZone.empty() ? -1 : rt.Sim().findZone(agentZone);
+                for (const auto& b : rt.Sim().battles()) {
+                    if (b.outcome != BattleOutcome::Ongoing) continue;
+                    if (b.in3D) {
+                        battleId = b.id;
+                        if (zoneIdx >= 0 && b.zone == zoneIdx) break;
+                    } else if (battleId == 0u && zoneIdx >= 0 && b.zone == zoneIdx) {
+                        battleId = b.id;
+                    }
+                }
+                if (rt.Sim().agentFellByFriendlyFire(agentName, battleId)) {
+                    Log("Agent fell by friendly fire: " + agentName +
+                        (battleId != 0u ? " (battle #" + std::to_string(battleId) + ")" : ""));
+                    changed = true;
+                }
+            } else if (rt.Sim().agentFell(agentName)) {
+                Log("Agent fell in 3D: " + agentName);
+                changed = true;
+            }
+        }
         if (changed) {
             FlushEvents(rt);
             InvalidateMapCaches();
         }
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+class LocationClearedSink final : public RE::BSTEventSink<RE::TESLocationClearedEvent> {
+public:
+    RE::BSEventNotifyControl ProcessEvent(
+        const RE::TESLocationClearedEvent& a_event,
+        RE::BSTEventSource<RE::TESLocationClearedEvent>*) override {
+        const RE::BGSLocation* clearedLoc = a_event.location;
+        if (!clearedLoc) return RE::BSEventNotifyControl::kContinue;
+        const std::uint32_t clearedId = clearedLoc->GetFormID();
+
+        auto matchesCleared = [&](const std::string& a_locStr) -> bool {
+            if (a_locStr.empty()) return false;
+            std::string file;
+            std::uint32_t id = 0u;
+            if (!ParseFormString(a_locStr, file, id)) return false;
+            if (_stricmp(file.c_str(), "Fallout4.esm") == 0) {
+                return clearedId == id;
+            }
+            auto* dh = RE::TESDataHandler::GetSingleton();
+            return dh && dh->LookupForm<RE::BGSLocation>(id, file) == clearedLoc;
+        };
+
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return RE::BSEventNotifyControl::kContinue;
+        auto& sim = rt.Sim();
+        const auto& g = rt.Graph();
+        bool changed = false;
+
+        for (NodeIndex i = 0; i < g.nodeCount(); ++i) {
+            const auto& n = g.node(i);
+            if (n.kind != NodeKind::Lair) continue;
+            const int z = sim.zoneOfLair(i);
+            if (z >= 0 && sim.threat().zones()[static_cast<std::size_t>(z)].playerHeld) continue;
+            if (matchesCleared(n.location) && sim.lairEmptied(n.id)) {
+                Log("LocationClearedSink: lair cleared, no man's land: " + n.id);
+                g_instantClearNotes.push_back(n.name + " was cleared: no man's land. Send men to hold it.");
+                changed = true;
+            }
+        }
+
+        const auto zoneCount = static_cast<int>(sim.threat().zones().size());
+        for (int z = 0; z < zoneCount; ++z) {
+            const auto& zone = sim.threat().zones()[static_cast<std::size_t>(z)];
+            if (sim.zoneClearMethod(z) != 1 || zone.vacant) continue;
+            if (matchesCleared(zone.location) && sim.zoneEmptied(z)) {
+                Log("LocationClearedSink: sector cleared, no man's land: " + sim.zoneName(z));
+                g_instantClearNotes.push_back(sim.zoneName(z) + " was cleared: no man's land. Send men to hold it.");
+                changed = true;
+            }
+        }
+
+        bool siteChanged = false;
+        for (auto& s : sim.sites()) {
+            if (s.clearedInGame || !matchesCleared(s.location)) continue;
+            s.clearedInGame = true;
+            siteChanged = true;
+            changed = true;
+            if (!s.skipped && !s.native.empty()) {
+                Log("LocationClearedSink: site cleared: " + s.name);
+            }
+        }
+        if (siteChanged) {
+            sim.markProvincesStale();
+            sim.syncClearedSectors();
+        }
+        if (changed) {
+            FlushEvents(rt);
+            InvalidateMapCaches();
+        }
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+class CombatHitSink final : public RE::BSTEventSink<RE::TESHitEvent> {
+public:
+    RE::BSEventNotifyControl ProcessEvent(
+        const RE::TESHitEvent& a_event,
+        RE::BSTEventSource<RE::TESHitEvent>*) override {
+        RE::TESObjectREFR* targetRef = a_event.target.get();
+        RE::TESObjectREFR* causeRef = a_event.cause.get();
+        const std::uint32_t targetId = targetRef ? targetRef->GetFormID() : 0u;
+        const std::uint32_t causeId = causeRef ? causeRef->GetFormID() : 0u;
+
+        const std::uint32_t agentId = g_agent3DFormIdAtomic.load(std::memory_order_relaxed);
+        const bool hitAgent = targetId != 0u && targetId == agentId;
+        const bool playerShotLyingLow =
+            causeId == 0x00000014u && g_hasLyingLow.load(std::memory_order_relaxed);
+        if (!hitAgent && !playerShotLyingLow) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+
+        if (hitAgent && causeId != targetId && IsFriendlyFireSource(causeRef)) {
+            if (auto* agentActor = targetRef->As<RE::Actor>();
+                agentActor && !agentActor->IsDead(false)) {
+                agentActor->boolFlags.reset(RE::Actor::BOOL_FLAGS::kAngryWithPlayer);
+                if (agentActor->IsInCombat()) {
+                    bool targetingAlly = false;
+                    if (auto ct = agentActor->currentCombatTarget.get()) {
+                        targetingAlly = IsFriendlyFireSource(ct.get());
+                    }
+                    if (targetingAlly || !agentActor->currentCombatTarget) {
+                        agentActor->StopCombat();
+                    }
+                }
+                bool showWarn = false;
+                {
+                    std::scoped_lock slock(g_namedSoldiersMutex);
+                    const auto now = std::chrono::steady_clock::now();
+                    if (g_lastAgentWarn.time_since_epoch().count() == 0 ||
+                        std::chrono::duration_cast<std::chrono::seconds>(now - g_lastAgentWarn).count() >= 8) {
+                        g_lastAgentWarn = now;
+                        showWarn = true;
+                    }
+                }
+                if (showWarn) {
+                    RE::SendHUDMessage::ShowHUDMessage("Watch your fire! That's our agent!", nullptr, true, false);
+                }
+            }
+        }
+
+        if (playerShotLyingLow && targetRef && targetId != 0x00000014u) {
+            auto* targetActor = targetRef->As<RE::Actor>();
+            if (targetActor && !targetActor->IsDead(false) && !targetActor->IsDisabled() &&
+                !IsOurAlly(targetActor)) {
+                const auto* cell = targetActor->GetParentCell();
+                if (cell && cell->IsExterior()) {
+                    const Vec2 hitPos{static_cast<double>(targetActor->data.location.x),
+                                      static_cast<double>(targetActor->data.location.y)};
+                    auto& rt = Runtime::Get();
+                    std::scoped_lock lock(rt.Mutex());
+                    if (rt.Loaded()) {
+                        const auto& sim = rt.Sim();
+                        bool anyLyingLow = false;
+                        for (const auto& b : sim.battles()) {
+                            if (b.outcome != BattleOutcome::Ongoing || !sim.waitingForDark(b)) continue;
+                            anyLyingLow = true;
+                            if (distance(hitPos, b.pos) <= 2500.0) {
+                                g_nightRaidTriggeredBattle.store(static_cast<std::int32_t>(b.id),
+                                                                 std::memory_order_release);
+                                Log("CombatHitSink: player shot sprung night raid battle #" +
+                                    std::to_string(b.id));
+                                break;
+                            }
+                        }
+                        if (!anyLyingLow) {
+                            g_hasLyingLow.store(false, std::memory_order_relaxed);
+                        }
+                    }
+                }
+            }
+        }
+
         return RE::BSEventNotifyControl::kContinue;
     }
 };
@@ -3323,23 +3563,92 @@ void UnregisterSoldier3D(std::monostate, RE::Actor* a_actor) {
     g_namedSoldiers3D.erase(a_actor->GetFormID());
 }
 
+// Main thread (bound non-threadsafe): registers an active disguised or revealed 3D agent
+// for friendly-fire protection and native TESDeathEvent loss tracking.
+void RegisterAgent3D(std::monostate, RE::Actor* a_agent, RE::BSFixedString a_name, RE::BSFixedString a_zone) {
+    if (!a_agent || a_agent->IsDeleted()) return;
+    a_agent->boolFlags.reset(RE::Actor::BOOL_FLAGS::kAngryWithPlayer);
+    const std::uint32_t fid = a_agent->GetFormID();
+    std::scoped_lock slock(g_namedSoldiersMutex);
+    g_agent3DFormId = fid;
+    g_agent3DName = a_name.c_str() ? a_name.c_str() : "";
+    g_agent3DZone = a_zone.c_str() ? a_zone.c_str() : "";
+    g_agent3DFormIdAtomic.store(fid, std::memory_order_relaxed);
+}
+
+// Main thread (bound non-threadsafe): unregisters active 3D agent tracking.
+void UnregisterAgent3D(std::monostate, RE::Actor* a_agent) {
+    std::scoped_lock slock(g_namedSoldiersMutex);
+    if (!a_agent || a_agent->GetFormID() == g_agent3DFormId) {
+        g_agent3DFormId = 0u;
+        g_agent3DName.clear();
+        g_agent3DZone.clear();
+        g_agent3DFormIdAtomic.store(0u, std::memory_order_relaxed);
+    }
+}
+
+// Returns battle id sprung by a player shot while a night raid lay low, or 0 if none.
+std::int32_t PollInstantNightRaid(std::monostate) {
+    return g_nightRaidTriggeredBattle.exchange(0, std::memory_order_acq_rel);
+}
+
 }  // namespace
 
+void SyncLyingLowFlag(const LogisticsSim& a_sim) {
+    bool any = false;
+    for (const auto& b : a_sim.battles()) {
+        if (b.outcome == BattleOutcome::Ongoing && a_sim.waitingForDark(b)) {
+            any = true;
+            break;
+        }
+    }
+    g_hasLyingLow.store(any, std::memory_order_relaxed);
+}
+
 void RegisterDeathEventSink() {
-    static bool s_registered = false;
-    static NamedSoldierDeathSink s_sink;
-    if (s_registered) return;
-    if (auto* src = RE::TESDeathEvent::GetEventSource()) {
-        src->RegisterSink(&s_sink);
-        s_registered = true;
-        Log("Registered TESDeathEvent sink for named soldiers");
+    static bool s_deathRegistered = false;
+    static NamedSoldierDeathSink s_deathSink;
+    if (!s_deathRegistered) {
+        if (auto* src = RE::TESDeathEvent::GetEventSource()) {
+            src->RegisterSink(&s_deathSink);
+            s_deathRegistered = true;
+            Log("Registered TESDeathEvent sink for named soldiers and agents");
+        }
+    }
+
+    static bool s_locClearedRegistered = false;
+    static LocationClearedSink s_locClearedSink;
+    if (!s_locClearedRegistered) {
+        if (auto* src = RE::TESLocationClearedEvent::GetEventSource()) {
+            src->RegisterSink(&s_locClearedSink);
+            s_locClearedRegistered = true;
+            Log("Registered TESLocationClearedEvent sink");
+        }
+    }
+
+    static bool s_hitRegistered = false;
+    static CombatHitSink s_hitSink;
+    if (!s_hitRegistered) {
+        if (auto* src = RE::TESHitEvent::GetEventSource()) {
+            src->RegisterSink(&s_hitSink);
+            s_hitRegistered = true;
+            Log("Registered TESHitEvent sink for agent protection and night raids");
+        }
     }
 }
 
 void ClearWarTransientCaches() {
     g_lastPlayerLocId = 0;
+    g_instantClearNotes.clear();
+    g_hasLyingLow.store(false, std::memory_order_relaxed);
+    g_nightRaidTriggeredBattle.store(0, std::memory_order_relaxed);
     std::scoped_lock slock(g_namedSoldiersMutex);
     g_namedSoldiers3D.clear();
+    g_agent3DFormId = 0u;
+    g_agent3DName.clear();
+    g_agent3DZone.clear();
+    g_lastAgentWarn = {};
+    g_agent3DFormIdAtomic.store(0u, std::memory_order_relaxed);
 }
 
 void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
@@ -3399,6 +3708,9 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SoldiersForContext);
     BIND_MAIN(ApplySoldierIdentity);
     BIND_MAIN(UnregisterSoldier3D);
+    BIND_MAIN(RegisterAgent3D);
+    BIND_MAIN(UnregisterAgent3D);
+    BIND(PollInstantNightRaid);
     BIND(SetArtilleryShells);
     BIND(ArtilleryNodeId);
     BIND(GunsLine);

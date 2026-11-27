@@ -633,6 +633,8 @@ Function AgentInBattle(DPLC:Controller ctl, int aiBattle, int aiKind) global
     endif
     agent.SetValue(Game.GetAggressionAV(), 1.0)
     agent.SetValue(Game.GetConfidenceAV(), 3.0)
+    agent.IgnoreFriendlyHits(true)
+    DPLC:Plugin.RegisterAgent3D(agent, name, ctl.PAgentZone)
     ctl.POur3D.Add(agent)
     Actor[] one = new Actor[1]
     one[0] = agent
@@ -671,6 +673,7 @@ Function AgentDied(DPLC:Controller ctl, Actor akDead) global
         return
     endif
     if akDead == ctl.PAgentRevealed
+        DPLC:Plugin.UnregisterAgent3D(akDead)
         ctl.UnregisterForRemoteEvent(akDead, "OnDeath")
         string name = ctl.PAgentRevealedName
         ctl.PAgentRevealed = None

@@ -7727,6 +7727,205 @@ TEST(load_interior_anchors_config_validation) {
     CHECK(!shapeRep.ok());
 }
 
+TEST(agent_friendly_fire_kills_agent_and_hurts_battle_morale) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.spyHome = "sanctuary";
+    LogisticsSim sim(g, b, 601);
+    sim.threat().zones().push_back(gunnerZone("enemy_sector", {60000, 0}));
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(60.0);
+
+    const auto agentId = sim.enlist(Rank::Corporal);
+    const auto otherId = sim.enlist(Rank::Private);
+    CHECK(sim.sendSpy(SpyMission::Recon, 0, "", agentId) == agentId);
+    CHECK(sim.spyJobs().size() == 1);
+    const Soldier* agentBefore = sim.soldier(agentId);
+    CHECK(agentBefore != nullptr);
+    const std::string agentName = agentBefore ? agentBefore->name : std::string();
+
+    const auto bid = sim.orderAssault(0, 15.0, 0.0, BattlePlan::Frontal);
+    CHECK(bid.has_value());
+    const Battle* btBefore = sim.battle(*bid);
+    CHECK(btBefore != nullptr);
+    const double moraleBefore = btBefore ? btBefore->morale : 0.0;
+    CHECK(moraleBefore >= 10.0);
+
+    sim.drainEvents();
+    CHECK(sim.agentFellByFriendlyFire(agentName, *bid));
+
+    const Soldier* agentAfter = sim.soldier(agentId);
+    CHECK(agentAfter != nullptr && agentAfter->status == 1 && agentAfter->posting == 0 &&
+          agentAfter->duty == Duty::None && agentAfter->dutyRef.empty());
+    CHECK(agentAfter && !agentAfter->record.empty() &&
+          agentAfter->record.back().text.find("friendly fire") != std::string::npos);
+    CHECK(sim.spyJobs().empty());
+
+    const Battle* btAfter = sim.battle(*bid);
+    CHECK(btAfter != nullptr);
+    if (btAfter) {
+        CHECK_NEAR(btAfter->morale, std::max(0.0, moraleBefore - 10.0), 1e-9);
+    }
+
+    bool friendlyFireEvent = false;
+    for (const auto& e : sim.drainEvents()) {
+        if (e.type == EventType::SoldierFell && e.flag && e.battle == *bid &&
+            e.note.find(agentName) != std::string::npos) {
+            friendlyFireEvent = true;
+        }
+    }
+    CHECK(friendlyFireEvent);
+
+    // Calling again on the same fallen agent returns false and leaves battle morale unchanged.
+    CHECK(!sim.agentFellByFriendlyFire(agentName, *bid));
+    if (const Battle* btRepeat = sim.battle(*bid)) {
+        CHECK_NEAR(btRepeat->morale, std::max(0.0, moraleBefore - 10.0), 1e-9);
+    }
+    CHECK(!sim.agentFellByFriendlyFire("Unknown Agent", *bid));
+
+    // Enemy kill via agentFell keeps flag == false.
+    const std::string otherName = sim.soldier(otherId) ? sim.soldier(otherId)->name : std::string();
+    sim.drainEvents();
+    CHECK(sim.agentFell(otherName));
+    bool enemyKillEvent = false;
+    for (const auto& e : sim.drainEvents()) {
+        if (e.type == EventType::SoldierFell && !e.flag && e.note.find(otherName) != std::string::npos) {
+            enemyKillEvent = true;
+        }
+    }
+    CHECK(enemyKillEvent);
+}
+
+TEST(arsenal_direct_deposit_credits_kits_and_supplies) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 602);
+    const double w0 = sim.weapons();
+    const double s0 = sim.supplies();
+
+    CHECK(!sim.recordArsenalDeposit(CargoCategory::Weapons, 0));
+    CHECK(!sim.recordArsenalDeposit(CargoCategory::Ammo, 0));
+    CHECK(!sim.recordArsenalDeposit(CargoCategory::Aid, 0));
+    CHECK_NEAR(sim.weapons(), w0, 1e-9);
+    CHECK_NEAR(sim.supplies(), s0, 1e-9);
+
+    // Weapons credit +1 kit each.
+    CHECK(sim.recordArsenalDeposit(CargoCategory::Weapons, 4));
+    CHECK_NEAR(sim.weapons(), w0 + 4.0, 1e-9);
+    CHECK_NEAR(sim.supplies(), s0, 1e-9);
+
+    // Ammo credits 1 supply per 20 rounds.
+    CHECK(sim.recordArsenalDeposit(CargoCategory::Ammo, 20));
+    CHECK_NEAR(sim.weapons(), w0 + 4.0, 1e-9);
+    CHECK_NEAR(sim.supplies(), s0 + 1.0, 1e-9);
+
+    // Aid credits +2 supplies each.
+    CHECK(sim.recordArsenalDeposit(CargoCategory::Aid, 3));
+    CHECK_NEAR(sim.weapons(), w0 + 4.0, 1e-9);
+    CHECK_NEAR(sim.supplies(), s0 + 7.0, 1e-9);
+
+    // Materials and Armor do not credit arsenal kits or supplies.
+    CHECK(!sim.recordArsenalDeposit(CargoCategory::Materials, 100));
+    CHECK(!sim.recordArsenalDeposit(CargoCategory::Armor, 12));
+    CHECK_NEAR(sim.weapons(), w0 + 4.0, 1e-9);
+    CHECK_NEAR(sim.supplies(), s0 + 7.0, 1e-9);
+
+    // Single-transfer clamp caps extreme counts at 10000.
+    CHECK(sim.recordArsenalDeposit(CargoCategory::Weapons, 25000));
+    CHECK_NEAR(sim.weapons(), w0 + 10004.0, 1e-9);
+}
+
+TEST(location_cleared_instant_event_empties_lair_and_zone) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 603);
+    sim.threat().zones().push_back(raiderZone());
+    InfluenceZone locZone;
+    locZone.id = "hospital_ghouls";
+    locZone.faction = "ghouls";
+    locZone.center = {40000, 40000};
+    locZone.radius = 5000.0;
+    locZone.strength = 3.0;
+    locZone.location = "Fallout4.esm|0x00012345";
+    sim.threat().zones().push_back(locZone);
+    sim.threat().rebuild();
+
+    CHECK(!sim.threat().zones()[0].vacant);
+    CHECK(!sim.threat().zones()[1].vacant);
+
+    // First clear via lairEmptied marks vacant; second call (e.g. periodic scan) is idempotent.
+    CHECK(sim.lairEmptied("lair"));
+    CHECK(sim.threat().zones()[0].vacant && !sim.threat().zones()[0].playerHeld);
+    CHECK(!sim.lairEmptied("lair"));
+    CHECK(!sim.zoneEmptied(0));
+
+    // First clear via zoneEmptied marks vacant; second call is idempotent.
+    CHECK(sim.zoneEmptied(1));
+    CHECK(sim.threat().zones()[1].vacant && !sim.threat().zones()[1].playerHeld);
+    CHECK(!sim.zoneEmptied(1));
+
+    CHECK((sim.vacantZones() == std::vector<int>{0, 1}));
+    CHECK((sim.vacantLairs() == std::vector<std::string>{"lair"}));
+}
+
+TEST(workshop_sync_updates_owned_defense_happiness_and_artillery) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.artilleryNode = "sanctuary";
+    b.artilleryMinRange = 2000.0;
+    b.artilleryRange = 50000.0;
+    LogisticsSim sim(g, b, 604);
+
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    CHECK(sim.ownedSettlements().size() == 2);
+
+    CHECK(sim.setSettlementDefense("depot", 42.5, 14.0));
+    CHECK(sim.setSettlementHappiness("depot", 84.0));
+    const SettlementState* st = sim.settlement("depot");
+    CHECK(st != nullptr);
+    if (st) {
+        CHECK_NEAR(st->defenseRating, 42.5, 1e-9);
+        CHECK_NEAR(st->settlers, 14.0, 1e-9);
+        CHECK_NEAR(st->happiness, 84.0, 1e-9);
+    }
+    CHECK(!sim.setSettlementDefense("unknown_node", 10.0, 5.0));
+    CHECK(!sim.setSettlementHappiness("unknown_node", 50.0));
+
+    // Clamping preserves valid bounds.
+    CHECK(sim.setSettlementDefense("depot", -3.0, -1.0));
+    CHECK(sim.setSettlementHappiness("depot", 130.0));
+    if (const SettlementState* st2 = sim.settlement("depot")) {
+        CHECK_NEAR(st2->defenseRating, 0.0, 1e-9);
+        CHECK_NEAR(st2->settlers, 0.0, 1e-9);
+        CHECK_NEAR(st2->happiness, 100.0, 1e-9);
+    }
+
+    // Enabling artillery and syncing a settlement battery gives coverage; gun destruction clears it.
+    sim.setArtillery(true);
+    sim.setSettlementArtillery("depot", true);
+    CHECK(sim.artilleryBatteries().size() == 1 && sim.artilleryBatteries()[0].node == "depot");
+    CHECK(sim.artilleryCovers({70000, 0}));
+
+    sim.setSettlementArtillery("depot", false);
+    CHECK(sim.artilleryBatteries().empty());
+    CHECK(!sim.artilleryCovers({70000, 0}));
+
+    // Re-adding the gun restores coverage; disabling artillery globally clears coverage and status.
+    sim.setSettlementArtillery("depot", true);
+    CHECK(sim.artilleryCovers({70000, 0}));
+    sim.setArtillery(false);
+    CHECK(!sim.artilleryCovers({70000, 0}));
+    CHECK(!sim.artilleryCovers({10000, 0}));
+    CHECK(sim.gunStatus() == LogisticsSim::GunStatus::None);
+
+    // Losing ownership prunes the settlement and its auxiliary battery.
+    sim.setArtillery(true);
+    sim.setOwnedSettlements({"sanctuary"});
+    CHECK(sim.ownedSettlements().size() == 1);
+    CHECK(sim.artilleryBatteries().empty());
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the test it was in
     int failedTests = 0;

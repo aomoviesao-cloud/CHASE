@@ -175,7 +175,11 @@ Function OnWar2Event(DPLC:Controller ctl, int i, int aiType) global
     if aiType == ctl.EVENT_SOLDIER_PROMOTED
         Debug.Notification("Promoted: " + note + ".")
     elseif aiType == ctl.EVENT_SOLDIER_FELL
-        Debug.Notification(note + " has fallen.")
+        if DPLC:Plugin.EventFlag(i)
+            Debug.Notification("Agent " + note + " was killed by our own fire.")
+        else
+            Debug.Notification(note + " has fallen.")
+        endif
     elseif aiType == ctl.EVENT_SPY_REPORT
         Debug.Notification(note)
     elseif aiType == ctl.EVENT_SPY_CAUGHT

@@ -278,46 +278,90 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     ctl.PSetSoldiers = new Actor[0]
     ObjectReference[] watchPosts = new ObjectReference[0]  ; the guard post and tower: someone stands watch there
     int skipped = 0
-    int i = 0
-    while i < pieces
-        float[] pc = DPLC:Plugin.CheckpointSetPiece(i)
-        int formId = 0
-        if i < formIds.Length
-            formId = formIds[i]
+    bool batchDone = false
+    if grounded
+        int[] spawned = DPLC:Plugin.SpawnCheckpointBatch(ctl.PCampLightsOn)
+        if spawned && spawned.Length > 0
+            int lim = spawned.Length
+            if pieces < lim
+                lim = pieces
+            endif
+            int okCount = 0
+            int s = 0
+            while s < lim
+                if spawned[s] != 0
+                    okCount += 1
+                endif
+                s += 1
+            endwhile
+            if okCount > 0
+                batchDone = true
+                int b = 0
+                while b < lim
+                    int formId = 0
+                    if formIds && b < formIds.Length
+                        formId = formIds[b]
+                    endif
+                    if spawned[b] != 0
+                        ObjectReference piece = Game.GetForm(spawned[b]) as ObjectReference
+                        if piece
+                            if ctl.PSetRefs.Length < 128
+                                ctl.PSetRefs.Add(piece)
+                            endif
+                            if (formId == 0x001A90C4 || formId == 0x000192E0 || formId == 0x0005DD9B) && watchPosts.Length < 128  ; WorkshopGuardPostFurniture, WorkshopGuardTowerFurniture, NPCStandingInvGuardPost
+                                watchPosts.Add(piece)
+                            endif
+                        endif
+                    elseif formId != 0
+                        skipped += 1
+                    endif
+                    b += 1
+                endwhile
+            endif
         endif
-        Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
-        if base && pc.Length >= 8 && pc[0] > 0.5
-            ObjectReference piece = None
-            if grounded
-                piece = ctl.PSetAnchor.PlaceAtMe(base, 1, false, true, true)  ; out of sight until set
-                if piece
-                    DPLC:Plugin.PlaceRefTransform(piece, pc[1], pc[2], pc[5], pc[6], pc[7], pc[3])
-                    if ctl.PCampLightsOn || !DPLC:Plugin.IsCampLightForm(formId)
-                        piece.EnableNoWait()
+    endif
+    if !batchDone
+        int i = 0
+        while i < pieces
+            float[] pc = DPLC:Plugin.CheckpointSetPiece(i)
+            int formId = 0
+            if i < formIds.Length
+                formId = formIds[i]
+            endif
+            Form base = Game.GetFormFromFile(formId, "Fallout4.esm")
+            if base && pc.Length >= 8 && pc[0] > 0.5
+                ObjectReference piece = None
+                if grounded
+                    piece = ctl.PSetAnchor.PlaceAtMe(base, 1, false, true, true)  ; out of sight until set
+                    if piece
+                        DPLC:Plugin.PlaceRefTransform(piece, pc[1], pc[2], pc[5], pc[6], pc[7], pc[3])
+                        if ctl.PCampLightsOn || !DPLC:Plugin.IsCampLightForm(formId)
+                            piece.EnableNoWait()
+                        endif
+                    endif
+                else
+                    MoveCursor(ctl, pc[1], pc[2], z, false)
+                    ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + pc[5])
+                    piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
+                    if piece
+                        piece.SetAngle(0.0, 0.0, pc[3])
+                        if !ctl.PCampLightsOn && DPLC:Plugin.IsCampLightForm(formId)
+                            piece.DisableNoWait()
+                        endif
                     endif
                 endif
-            else
-                MoveCursor(ctl, pc[1], pc[2], z, false)
-                ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + pc[5])
-                piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
                 if piece
-                    piece.SetAngle(0.0, 0.0, pc[3])
-                    if !ctl.PCampLightsOn && DPLC:Plugin.IsCampLightForm(formId)
-                        piece.DisableNoWait()
+                    ctl.PSetRefs.Add(piece)
+                    if formId == 0x001A90C4 || formId == 0x000192E0 || formId == 0x0005DD9B  ; WorkshopGuardPostFurniture, WorkshopGuardTowerFurniture, NPCStandingInvGuardPost
+                        watchPosts.Add(piece)
                     endif
                 endif
+            elseif base
+                skipped += 1
             endif
-            if piece
-                ctl.PSetRefs.Add(piece)
-                if formId == 0x001A90C4 || formId == 0x000192E0 || formId == 0x0005DD9B  ; WorkshopGuardPostFurniture, WorkshopGuardTowerFurniture, NPCStandingInvGuardPost
-                    watchPosts.Add(piece)
-                endif
-            endif
-        elseif base
-            skipped += 1
-        endif
-        i += 1
-    endwhile
+            i += 1
+        endwhile
+    endif
     if stage != 3  ; a mothballed post stands empty
         ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(owner), "Fallout4.esm") as ActorBase
         int troops = DPLC:Plugin.CheckpointTroopsAt(asNode)

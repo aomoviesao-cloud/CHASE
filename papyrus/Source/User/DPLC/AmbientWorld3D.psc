@@ -444,11 +444,54 @@ EndFunction
 ; The last camp the DLL planned (PlanHeldCamp / PlanRearCamp): each piece at its spot, height
 ; and lean; watch posts (role 5) and work spots (role 7) handed back.
 Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, ObjectReference[] akCamp, ObjectReference[] akWatch, ObjectReference[] akWork, bool abLightsOn = true) global
+    int[] spawned = DPLC:Plugin.SpawnHeldCampBatch(abLightsOn)
+    if spawned && spawned.Length > 0
+        int lim = spawned.Length
+        if aiPieces < lim
+            lim = aiPieces
+        endif
+        int okCount = 0
+        int s = 0
+        while s < lim
+            if spawned[s] != 0
+                okCount += 1
+            endif
+            s += 1
+        endwhile
+        if okCount > 0
+            int b = 0
+            while b < lim
+                if spawned[b] != 0
+                    ObjectReference piece = Game.GetForm(spawned[b]) as ObjectReference
+                    if piece
+                        if akCamp && akCamp.Length < 128
+                            akCamp.Add(piece)
+                        endif
+                        float[] p = DPLC:Plugin.HeldCampPiece(b)
+                        if p && p.Length >= 1
+                            int role = p[0] as int
+                            if role == 5
+                                if akWatch && akWatch.Length < 128
+                                    akWatch.Add(piece)
+                                endif
+                            elseif role == 7
+                                if akWork && akWork.Length < 128
+                                    akWork.Add(piece)
+                                endif
+                            endif
+                        endif
+                    endif
+                endif
+                b += 1
+            endwhile
+            return
+        endif
+    endif
     int i = 0
-    while i < aiPieces && i < aiForms.Length
+    while i < aiPieces && aiForms && i < aiForms.Length
         float[] p = DPLC:Plugin.HeldCampPiece(i)
         Form base = Game.GetFormFromFile(aiForms[i], "Fallout4.esm")
-        if p.Length >= 7 && base
+        if p && p.Length >= 7 && base
             ; placed out of sight, then set where planned and shown
             ObjectReference piece = akAnchor.PlaceAtMe(base, 1, false, true, true)
             if piece
@@ -456,12 +499,18 @@ Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, Obj
                 if abLightsOn || !DPLC:Plugin.IsCampLightForm(aiForms[i])
                     piece.EnableNoWait()
                 endif
-                akCamp.Add(piece)
+                if akCamp && akCamp.Length < 128
+                    akCamp.Add(piece)
+                endif
                 int role = p[0] as int
                 if role == 5
-                    akWatch.Add(piece)
+                    if akWatch && akWatch.Length < 128
+                        akWatch.Add(piece)
+                    endif
                 elseif role == 7
-                    akWork.Add(piece)
+                    if akWork && akWork.Length < 128
+                        akWork.Add(piece)
+                    endif
                 endif
             endif
         endif
@@ -959,6 +1008,9 @@ EndFunction
 
 ; Gone for good (dead, or his work there over): deleted, out of the list.
 Function DropBody(DPLC:Controller ctl, Actor akBody) global
+    if akBody
+        DPLC:Plugin.UnregisterAgent3D(akBody)
+    endif
     DetachBody(ctl, akBody)
     if akBody && !akBody.IsDeleted()
         DPLC:Battle3D.KeepOrDelete(ctl, akBody, true)
@@ -986,6 +1038,7 @@ Function PruneBodies(DPLC:Controller ctl, string[] asZones) global
             endif
             ctl.PAgentBodyNames.Remove(k)
             if body && !body.IsDeleted()
+                DPLC:Plugin.UnregisterAgent3D(body)
                 DPLC:Battle3D.KeepOrDelete(ctl, body, true)
             endif
         endif
@@ -1018,6 +1071,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
             if done
                 DropBody(ctl, agent)  ; dead, or his work there is over: gone for good
             else
+                DPLC:Plugin.UnregisterAgent3D(agent)
                 agent.Disable()  ; the player went away: kept for next time (same person, same face)
             endif
             ctl.PAgentActor = None
@@ -1085,6 +1139,8 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     if !kept.IsSneaking()
                         kept.StartSneaking()
                     endif
+                    kept.IgnoreFriendlyHits(true)
+                    DPLC:Plugin.RegisterAgent3D(kept, agentFor, zones[i])
                     ctl.PAgentActor = kept
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
@@ -1141,6 +1197,8 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     if minutemen
                         newAgent.AddToFaction(minutemen)
                     endif
+                    newAgent.IgnoreFriendlyHits(true)
+                    DPLC:Plugin.RegisterAgent3D(newAgent, agentFor, zones[i])
                     newAgent.StopCombat()
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
@@ -1427,15 +1485,70 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     Actor[] men = new Actor[0]
     ctl.PIntPostMen = men
 
+    int[] forms = new int[5]
+    float[] tfs = new float[30]
     ; 1 Minutemen flag behind anchor
-    PlaceInteriorPiece(player, pieces, 0x0016BD74, ax - fx * (r * 0.7), ay - fy * (r * 0.7), az, heading)
+    forms[0] = 0x0016BD74
+    tfs[0] = ax - fx * (r * 0.7)
+    tfs[1] = ay - fy * (r * 0.7)
+    tfs[2] = az
+    tfs[3] = 0.0
+    tfs[4] = 0.0
+    tfs[5] = heading
     ; 1 sandbag barricade forward facing heading
-    PlaceInteriorPiece(player, pieces, 0x00072A0C, ax + fx * (r * 0.8), ay + fy * (r * 0.8), az, heading)
+    forms[1] = 0x00072A0C
+    tfs[6] = ax + fx * (r * 0.8)
+    tfs[7] = ay + fy * (r * 0.8)
+    tfs[8] = az
+    tfs[9] = 0.0
+    tfs[10] = 0.0
+    tfs[11] = heading
     ; 1 supply crate (0x000211F6) and 1 lit OilLampOn (0x0008E7C5) to the side
-    PlaceInteriorPiece(player, pieces, 0x000211F6, ax + rx * (r * 0.65) + fx * (r * 0.25), ay + ry * (r * 0.65) + fy * (r * 0.25), az, heading + 15.0)
-    PlaceInteriorPiece(player, pieces, 0x0008E7C5, ax + rx * (r * 0.65) - fx * (r * 0.25), ay + ry * (r * 0.65) - fy * (r * 0.25), az, heading)
+    forms[2] = 0x000211F6
+    tfs[12] = ax + rx * (r * 0.65) + fx * (r * 0.25)
+    tfs[13] = ay + ry * (r * 0.65) + fy * (r * 0.25)
+    tfs[14] = az
+    tfs[15] = 0.0
+    tfs[16] = 0.0
+    tfs[17] = heading + 15.0
+    forms[3] = 0x0008E7C5
+    tfs[18] = ax + rx * (r * 0.65) - fx * (r * 0.25)
+    tfs[19] = ay + ry * (r * 0.65) - fy * (r * 0.25)
+    tfs[20] = az
+    tfs[21] = 0.0
+    tfs[22] = 0.0
+    tfs[23] = heading
     ; 1 bedroll behind and to the other side
-    PlaceInteriorPiece(player, pieces, ctl.BEDROLL_FORM, ax - fx * (r * 0.55) - rx * (r * 0.6), ay - fy * (r * 0.55) - ry * (r * 0.6), az, heading + 90.0)
+    forms[4] = ctl.BEDROLL_FORM
+    tfs[24] = ax - fx * (r * 0.55) - rx * (r * 0.6)
+    tfs[25] = ay - fy * (r * 0.55) - ry * (r * 0.6)
+    tfs[26] = az
+    tfs[27] = 0.0
+    tfs[28] = 0.0
+    tfs[29] = heading + 90.0
+
+    int[] spawned = DPLC:Plugin.SpawnRefsBatch(forms, tfs, true)
+    int okCount = 0
+    if spawned && spawned.Length > 0
+        int k = 0
+        while k < spawned.Length
+            if spawned[k] != 0
+                okCount += 1
+                ObjectReference piece = Game.GetForm(spawned[k]) as ObjectReference
+                if piece && pieces.Length < 128
+                    pieces.Add(piece)
+                endif
+            endif
+            k += 1
+        endwhile
+    endif
+    if okCount == 0
+        int j = 0
+        while j < 5
+            PlaceInteriorPiece(player, pieces, forms[j], tfs[j * 6], tfs[j * 6 + 1], tfs[j * 6 + 2], tfs[j * 6 + 5])
+            j += 1
+        endwhile
+    endif
 
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     float px = player.GetPositionX()

@@ -88,6 +88,7 @@ void InvalidateMapCaches();
 void ClearSupplyRunsWaiting();  // on a load / new game
 void ClearFootholdsRead();      // on a load / new game
 void ClearWarTransientCaches(); // on a load / new game
+void SyncLyingLowFlag(const LogisticsSim& a_sim);
 
 // Implemented in papyrus.cpp; registered as Runtime::SetCacheClearCallback(&ClearPapyrusCaches)
 void ClearPapyrusCaches();

@@ -2,6 +2,8 @@
 //
 // Built with libxse CommonLibF4 (AE 1.11.x); see plugin/README.md.
 
+#include <mutex>
+#include <string_view>
 #include <vector>
 
 #include "F4SE/F4SE.h"
@@ -14,6 +16,100 @@ namespace {
 
 constexpr std::uint32_t kRecordMain = 'MAIN';
 constexpr std::uint32_t kRecordVersion = 1;
+
+class MenuPauseSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
+public:
+    RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& a_event,
+                                          RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
+        const auto* ui = RE::UI::GetSingleton();
+        dplc::plugin::PerfSetMenuPaused(ui && ui->menuMode > 0);
+
+        if (a_event.menuName == std::string_view("DPLCMenu")) {
+            if (a_event.opening) {
+                OnDplcMenuOpen(ui);
+            } else {
+                ResetOverlay();
+            }
+        }
+        return RE::BSEventNotifyControl::kContinue;
+    }
+
+    void ResetOverlay() {
+        bool restoreBlur = false;
+        bool savedBlur = false;
+        bool showHud = false;
+        {
+            std::scoped_lock lock(mutex_);
+            if (!dplcMenuOpen_) return;
+            dplcMenuOpen_ = false;
+            restoreBlur = hasSavedBlur_;
+            savedBlur = savedBlurDisable_;
+            hasSavedBlur_ = false;
+            savedBlurDisable_ = false;
+            showHud = hidHudMenu_;
+            hidHudMenu_ = false;
+        }
+        if (restoreBlur) {
+            if (auto* blurDisable = RE::ImageSpaceEffectFullScreenBlur::GetDisable()) {
+                *blurDisable = savedBlur;
+            }
+        }
+        if (showHud) {
+            if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+                queue->AddMessage(RE::BSFixedString("HUDMenu"), RE::UI_MESSAGE_TYPE::kShow);
+            }
+        }
+    }
+
+private:
+    void OnDplcMenuOpen(const RE::UI* a_ui) {
+        bool shouldHideHud = false;
+        {
+            std::scoped_lock lock(mutex_);
+            if (dplcMenuOpen_) return;
+            dplcMenuOpen_ = true;
+            if (auto* blurDisable = RE::ImageSpaceEffectFullScreenBlur::GetDisable()) {
+                savedBlurDisable_ = *blurDisable;
+                hasSavedBlur_ = true;
+                *blurDisable = true;
+            }
+            if (a_ui && a_ui->GetMenuOpen(RE::BSFixedString("HUDMenu"))) {
+                hidHudMenu_ = true;
+                shouldHideHud = true;
+            }
+        }
+        if (shouldHideHud) {
+            if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+                queue->AddMessage(RE::BSFixedString("HUDMenu"), RE::UI_MESSAGE_TYPE::kHide);
+            }
+        }
+    }
+
+    std::mutex mutex_;
+    bool dplcMenuOpen_ = false;
+    bool hasSavedBlur_ = false;
+    bool savedBlurDisable_ = false;
+    bool hidHudMenu_ = false;
+};
+
+MenuPauseSink& GetMenuPauseSink() {
+    static MenuPauseSink s_sink;
+    return s_sink;
+}
+
+void ResetDplcMenuOverlay() {
+    GetMenuPauseSink().ResetOverlay();
+}
+
+void RegisterMenuPauseSink() {
+    static bool s_registered = false;
+    if (s_registered) return;
+    if (auto* ui = RE::UI::GetSingleton()) {
+        ui->RegisterSink<RE::MenuOpenCloseEvent>(&GetMenuPauseSink());
+        dplc::plugin::PerfSetMenuPaused(ui->menuMode > 0);
+        s_registered = true;
+    }
+}
 
 void OnSave(const F4SE::SerializationInterface* a_intfc) {
     auto& rt = dplc::plugin::Runtime::Get();
@@ -43,43 +139,26 @@ void OnLoad(const F4SE::SerializationInterface* a_intfc) {
 }
 
 void OnRevert(const F4SE::SerializationInterface*) {
+    ResetDplcMenuOverlay();
     dplc::plugin::PerfReset();
     auto& rt = dplc::plugin::Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     rt.Revert();
 }
 
-class MenuPauseSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
-public:
-    RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent&,
-                                          RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
-        const auto* ui = RE::UI::GetSingleton();
-        dplc::plugin::PerfSetMenuPaused(ui && ui->menuMode > 0);
-        return RE::BSEventNotifyControl::kContinue;
-    }
-};
-
-void RegisterMenuPauseSink() {
-    static bool s_registered = false;
-    static MenuPauseSink s_sink;
-    if (s_registered) return;
-    if (auto* ui = RE::UI::GetSingleton()) {
-        ui->RegisterSink<RE::MenuOpenCloseEvent>(&s_sink);
-        dplc::plugin::PerfSetMenuPaused(ui->menuMode > 0);
-        s_registered = true;
-    }
-}
-
 void OnMessage(F4SE::MessagingInterface::Message* a_msg) {
     if (!a_msg) return;
     switch (a_msg->type) {
         case F4SE::MessagingInterface::kGameDataReady: {
-            auto& rt = dplc::plugin::Runtime::Get();
-            std::scoped_lock lock(rt.Mutex());
-            rt.LoadData();
+            {
+                auto& rt = dplc::plugin::Runtime::Get();
+                std::scoped_lock lock(rt.Mutex());
+                rt.LoadData();
+            }
             dplc::plugin::InstallCrashNote();  // late, after the game set its own filter
             RegisterMenuPauseSink();
             dplc::plugin::RegisterDeathEventSink();
+            dplc::plugin::RegisterWorldEventSinks();
             break;
         }
         case F4SE::MessagingInterface::kPreSaveGame:
@@ -89,6 +168,9 @@ void OnMessage(F4SE::MessagingInterface::Message* a_msg) {
             dplc::plugin::PerfResume();
             break;
         case F4SE::MessagingInterface::kPreLoadGame:
+            ResetDplcMenuOverlay();
+            dplc::plugin::PerfReset();
+            break;
         case F4SE::MessagingInterface::kPostLoadGame:
             dplc::plugin::PerfReset();
             break;

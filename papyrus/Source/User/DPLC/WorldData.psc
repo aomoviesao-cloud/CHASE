@@ -152,6 +152,7 @@ Function Boot(DPLC:Controller ctl) global
     DPLC:Battle3D.HideLyingLow(ctl)
     DPLC:AmbientWorld3D.HideCamp(ctl)
     if ctl.PAgentActor
+        DPLC:Plugin.UnregisterAgent3D(ctl.PAgentActor)
         ctl.PAgentActor.Delete()
         ctl.PAgentActor = None
         ctl.PAgentZone = ""
@@ -350,64 +351,75 @@ EndFunction
 Function UpdateRecruitment(DPLC:Controller ctl) global
     ; Owned settlements also feed troops nearby (supply, round 5), and defend
     ; themselves with their Defense rating and settlers when attacked.
-    string[] owned = new string[0]
-    ; Each rating read waits for a frame; seen 2026-11-19 at 5 x 24 settlements a minute
-    ; (minute ticks of 1.3 s, worst 8.5 s): defense, settlers, happiness, and artillery
-    ; change slowly, so a third of the settlements are sampled each minute after initial boot.
     bool guns = QuestDone(ctl, ctl.MIN03_OLD_GUNS)
-    bool seedArtillery = guns && !ctl.PArtillerySeeded
-    int turn = ((Utility.GetCurrentGameTime() * 1440.0) as int) % 3
-    ; The rating actor values come from the game's WorkshopParent quest script, one of the
-    ; busiest scripts in the game: every property read there is a call that may wait for
-    ; it (seen 2026-11-20: minute ticks of 0.8-1.6 s). Read once, not per settlement.
-    WorkshopParentScript wp = None
-    ActorValue avSafety = None
-    ActorValue avSettlers = None
-    ActorValue avHappy = None
-    ActorValue avGuns = None
-    ActorValue avGunsDamaged = None
-    int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
-    int i = 0
-    while i < count
-        string node = DPLC:Plugin.DestinationAt("", i)
-        WorkshopScript ws = NodeRef(ctl, node) as WorkshopScript
-        if ws && ws.OwnedByPlayer
-            owned.Add(node)
-            if !wp
-                wp = ws.WorkshopParent
-                if wp
-                    WorkshopDataScript:WorkshopRatingKeyword[] ratings = wp.WorkshopRatings
-                    avSafety = ratings[wp.WorkshopRatingSafety].resourceValue
-                    avSettlers = ratings[wp.WorkshopRatingPopulation].resourceValue
-                    avHappy = ratings[wp.WorkshopRatingHappiness].resourceValue
-                    avGuns = ratings[wp.WorkshopRatingArtillery].resourceValue
-                    avGunsDamaged = ratings[wp.WorkshopRatingDamageArtillery].resourceValue
-                endif
-            endif
-            if avSafety
-                if i % 3 == turn
-                    DPLC:Plugin.SetSettlementDefense(node, ws.GetValue(avSafety), ws.GetValue(avSettlers))
-                    DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(avHappy))
-                endif
-                if guns && (seedArtillery || i % 3 == turn)
-                    DPLC:Plugin.SetSettlementArtillery(node, ws.GetValue(avGuns) - ws.GetValue(avGunsDamaged) > 0.0)
-                endif
-            endif
+    int ownedCount = DPLC:Plugin.SyncWorkshopsNative(guns)
+    if ownedCount >= 0
+        if !guns
+            DPLC:Plugin.SetArtilleryBatteries(new string[0])
+            ctl.PArtillerySeeded = false
+        else
+            ctl.PArtillerySeeded = true
         endif
-        i += 1
-    endwhile
-    DPLC:Plugin.SetOwnedSettlements(owned)
-    if !guns
-        DPLC:Plugin.SetArtilleryBatteries(new string[0])
-        ctl.PArtillerySeeded = false
-    elseif seedArtillery
-        ctl.PArtillerySeeded = true
+    else
+        string[] owned = new string[0]
+        ; Each rating read waits for a frame; seen 2026-11-19 at 5 x 24 settlements a minute
+        ; (minute ticks of 1.3 s, worst 8.5 s): defense, settlers, happiness, and artillery
+        ; change slowly, so a third of the settlements are sampled each minute after initial boot.
+        bool seedArtillery = guns && !ctl.PArtillerySeeded
+        int turn = ((Utility.GetCurrentGameTime() * 1440.0) as int) % 3
+        ; The rating actor values come from the game's WorkshopParent quest script, one of the
+        ; busiest scripts in the game: every property read there is a call that may wait for
+        ; it (seen 2026-11-20: minute ticks of 0.8-1.6 s). Read once, not per settlement.
+        WorkshopParentScript wp = None
+        ActorValue avSafety = None
+        ActorValue avSettlers = None
+        ActorValue avHappy = None
+        ActorValue avGuns = None
+        ActorValue avGunsDamaged = None
+        int count = DPLC:Plugin.DestinationCount("")  ; "" = every settlement node
+        int i = 0
+        while i < count
+            string node = DPLC:Plugin.DestinationAt("", i)
+            WorkshopScript ws = NodeRef(ctl, node) as WorkshopScript
+            if ws && ws.OwnedByPlayer
+                owned.Add(node)
+                if !wp
+                    wp = ws.WorkshopParent
+                    if wp
+                        WorkshopDataScript:WorkshopRatingKeyword[] ratings = wp.WorkshopRatings
+                        avSafety = ratings[wp.WorkshopRatingSafety].resourceValue
+                        avSettlers = ratings[wp.WorkshopRatingPopulation].resourceValue
+                        avHappy = ratings[wp.WorkshopRatingHappiness].resourceValue
+                        avGuns = ratings[wp.WorkshopRatingArtillery].resourceValue
+                        avGunsDamaged = ratings[wp.WorkshopRatingDamageArtillery].resourceValue
+                    endif
+                endif
+                if avSafety
+                    if i % 3 == turn
+                        DPLC:Plugin.SetSettlementDefense(node, ws.GetValue(avSafety), ws.GetValue(avSettlers))
+                        DPLC:Plugin.SetSettlementHappiness(node, ws.GetValue(avHappy))
+                    endif
+                    if guns && (seedArtillery || i % 3 == turn)
+                        DPLC:Plugin.SetSettlementArtillery(node, ws.GetValue(avGuns) - ws.GetValue(avGunsDamaged) > 0.0)
+                    endif
+                endif
+            endif
+            i += 1
+        endwhile
+        DPLC:Plugin.SetOwnedSettlements(owned)
+        ownedCount = owned.Length
+        if !guns
+            DPLC:Plugin.SetArtilleryBatteries(new string[0])
+            ctl.PArtillerySeeded = false
+        elseif seedArtillery
+            ctl.PArtillerySeeded = true
+        endif
     endif
 
     int settlements = 0
     float bonus = 0.0
     if IsGeneral(ctl)
-        settlements = owned.Length
+        settlements = ownedCount
         if guns  ; Old Guns done (read above)
             bonus += 0.5
         endif

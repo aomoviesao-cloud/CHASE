@@ -173,6 +173,7 @@ void Advance(std::monostate, float a_gameDaysPassed) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     rt.AdvanceToGameDays(a_gameDaysPassed);
+    if (rt.Loaded()) SyncLyingLowFlag(rt.Sim());
     InvalidateMapCaches();
 }
 

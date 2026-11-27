@@ -10,6 +10,7 @@ Function CheckLyingLow(DPLC:Controller ctl) global
         return
     endif
     if ctl.PLyingLowBattle != 0
+        int sprung = DPLC:Plugin.PollInstantNightRaid()
         float[] s = DPLC:Plugin.BattleState(ctl.PLyingLowBattle)
         if s.Length < 7
             ; settled (the player cleared it: they hold it now, the held camp shows them)
@@ -25,11 +26,14 @@ Function CheckLyingLow(DPLC:Controller ctl) global
             ctl.PLyingLowMen = new Actor[0]
             ctl.PLyingLowBattle = 0
         elseif s[6] < 0.5
-            HandOverLyingLow(ctl)  ; dark: they go in
+            if sprung == ctl.PLyingLowBattle
+                Debug.Notification("The General opened fire. We follow!")
+            endif
+            HandOverLyingLow(ctl)  ; dark, or already sprung: they go in
         elseif !ctl.PTickOutdoors || DPLC:WorldData.PlayerDist(ctl, ctl.PLyingLowX, ctl.PLyingLowY) > ctl.LIE_LOW_HIDE
             HideLyingLow(ctl)
-        elseif DPLC:WorldData.PlayerDist(ctl, ctl.PLyingLowX, ctl.PLyingLowY) <= ctl.LIE_LOW_GO_IN && DPLC:WorldData.Me(ctl).IsInCombat() && DPLC:Plugin.GoInNow(ctl.PLyingLowBattle)
-            Debug.Notification("The General went in. We follow!")
+        elseif (sprung == ctl.PLyingLowBattle || (DPLC:WorldData.PlayerDist(ctl, ctl.PLyingLowX, ctl.PLyingLowY) <= ctl.LIE_LOW_GO_IN && DPLC:WorldData.Me(ctl).IsInCombat())) && DPLC:Plugin.GoInNow(ctl.PLyingLowBattle)
+            Debug.Notification("The General opened fire. We follow!")
             HandOverLyingLow(ctl)
         endif
         return
@@ -1313,6 +1317,7 @@ Function EndBattle3D(DPLC:Controller ctl, bool abNow = false) global
     ctl.PBattle3DId = 0
     ; Our agent who turned on them went with our men: the war brings him home now.
     if ctl.PAgentRevealed
+        DPLC:Plugin.UnregisterAgent3D(ctl.PAgentRevealed)
         ctl.UnregisterForRemoteEvent(ctl.PAgentRevealed, "OnDeath")
         ctl.PAgentRevealed = None
         ctl.PAgentRevealedName = ""

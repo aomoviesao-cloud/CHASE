@@ -533,3 +533,12 @@ float[] Function FlagSwapTransform(int aiIndex) global native  ; [x, y, z, rxDeg
 float[] Function TacticalCoverSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native  ; [x, y, z, ...]
 float[] Function RoadNavWaypoints(float afFromX, float afFromY, float afToX, float afToY, int aiMaxPoints) global native  ; [x, y, z, ...]
 float[] Function InteriorCampAnchorHere() global native  ; [x, y, z, heading, clearRadius]
+
+; ---------------------------------------------------------------- AE 1.11.240 Tier S: batch spawn, native workshops, agent FF & event sinks
+int[] Function SpawnHeldCampBatch(bool abLightsOn) global native
+int[] Function SpawnCheckpointBatch(bool abLightsOn) global native
+int[] Function SpawnRefsBatch(int[] aiForms, float[] afTransforms, bool abLightsOn) global native
+int Function SyncWorkshopsNative(bool abGunsUnlocked) global native  ; owned settlement count, or -1 if unavailable
+Function RegisterAgent3D(Actor akAgent, string asName, string asZone) global native
+Function UnregisterAgent3D(Actor akAgent) global native
+int Function PollInstantNightRaid() global native  ; battle id sprung by player shot, 0 none
