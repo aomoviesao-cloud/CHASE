@@ -91,14 +91,22 @@
   "feintRange": 40000,
   "feintWarning": 0.5,
   // Quartermaster: a supply run to the arsenal every supplyRunHours (sooner when its
-  // supplies fall under supplyRunLow) from up to supplyRunOrigins settlements with
-  // supplyRunEscort soldiers each; it packs the workbench's food, water and aid above
-  // supplyRunKeep of each stack (weapons, armor and ammo are never taken).
+  // supplies fall under supplyRunLow) from up to supplyRunOrigins settlements, each with
+  // an escort sized to its road (autoConvoy* below); it packs the workbench's food, water
+  // and aid above supplyRunKeep of each stack (weapons, armor and ammo are never taken).
   "supplyRunHours": 48,
   "supplyRunLow": 60,
   "supplyRunOrigins": 2,
-  "supplyRunEscort": 4,
   "supplyRunKeep": 0.5,
+  // Convoys sent by the simulation itself (supply runs, shell runs, automatic checkpoint
+  // builds): the escort is the fewest soldiers with whom the convoy wins an ambush on the
+  // worst road of its route with autoConvoyMinWin or more (none on quiet roads), at most
+  // autoConvoyMaxEscort; autoConvoyKeepMen stay in the reserve. Too few men, or a road
+  // too deadly: the convoy waits autoConvoyRetryHours.
+  "autoConvoyMinWin": 0.35,
+  "autoConvoyRetryHours": 6,
+  "autoConvoyMaxEscort": 10,
+  "autoConvoyKeepMen": 2,
   // Difficulty: x enemy troops and x the upkeep of our sites.
   "difficulty": 1.0,
   // Posts anywhere on a road: within roadsideReach of a road, where the player stands; an

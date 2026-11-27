@@ -1177,12 +1177,25 @@ DispatchResult LogisticsSim::dispatchBuild(DispatchOrder order, const std::strin
     order.escortTroops = balance_.checkpointTiers[static_cast<std::size_t>(tier)].troops;
     if (automatic) {  // C.H.A.S.E. sends it by itself: the rule for such convoys
         const auto route = planRoute(order.originId, order.destinationId, CarrierKind::Brahmin);
-        const double men = std::clamp(order.escortTroops, 0.0, manpower_);
-        if (route && !autoConvoyMayGo(*route, men, CarrierKind::Brahmin, std::max<std::uint32_t>(1, order.carrierCount))) {
+        const int need = route ? autoConvoyEscort(*route, CarrierKind::Brahmin,
+                                                  std::max<std::uint32_t>(1, order.carrierCount))
+                               : 0;
+        if (need < 0 || need > autoConvoySpareMen()) {
             refused.error = DispatchError::NoEscort;
             // tried again after autoConvoyRetryHours (nextAutoCheckpoints' cooldown)
             autoCheckpointTried_ = now_ - std::max(0.0, balance_.autoCheckpointCooldownHours - balance_.autoConvoyRetryHours);
             return refused;
+        }
+        // The post's crew walks with it and counts as escort; the road may need more men
+        // (they come back once the post is built, arrive()).
+        const double crew = std::clamp(order.escortTroops, 0.0, manpower_);
+        const double extra = std::max(0.0, static_cast<double>(need) - crew);
+        if (extra > 0.0) {
+            EscortSpec spec;
+            spec.minutemen = extra;
+            spec.progressBonus = recruitBonus_;
+            order.escortPower += escortPower(balance_, spec);
+            order.escortTroops = crew + extra;
         }
     }
     const DispatchResult res = dispatch(order);
@@ -1202,11 +1215,30 @@ double LogisticsSim::routeWinChance(const Route& route, double defense) const {
     return defense / (defense + worst);
 }
 
+int LogisticsSim::autoConvoyEscort(const Route& route, CarrierKind carrier, std::uint32_t carriers) const {
+    const double armor = balance_.carrier(carrier).armor * static_cast<double>(std::max<std::uint32_t>(1, carriers));
+    const int cap = static_cast<int>(std::floor(std::max(0.0, balance_.autoConvoyMaxEscort)));
+    for (int men = 0; men <= cap; ++men) {
+        double power = 0.0;
+        if (men > 0) {  // as the shell run sends them: escortPower x morale, player level 1
+            EscortSpec spec;
+            spec.minutemen = men;
+            spec.progressBonus = recruitBonus_;
+            power = escortPower(balance_, spec) * moraleFactor(escortMorale(balance_, spec));
+        }
+        if (routeWinChance(route, armor + power) >= balance_.autoConvoyMinWin) return men;
+    }
+    return -1;
+}
+
+double LogisticsSim::autoConvoySpareMen() const {
+    return std::max(0.0, std::floor(manpower_) - std::max(0.0, balance_.autoConvoyKeepMen));
+}
+
 bool LogisticsSim::autoConvoyMayGo(const Route& route, double escortMen, CarrierKind carrier,
                                    std::uint32_t carriers) const {
-    if (escortMen >= 1.0) return true;
-    const double armor = balance_.carrier(carrier).armor * static_cast<double>(carriers);
-    return routeWinChance(route, armor) >= balance_.autoConvoyMinWin;
+    const int need = autoConvoyEscort(route, carrier, carriers);
+    return need >= 0 && escortMen + 1e-9 >= static_cast<double>(need);
 }
 
 int LogisticsSim::siteDanger(const std::string& nodeId) const {
@@ -2616,6 +2648,11 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
         cp.id = nextCheckpointId_++;
         cp.node = c.destination;
         cp.strength = c.buildTier < tiers.size() ? tiers[c.buildTier].strength : 1.0;
+        // the tier's crew stays; men sent along only for a dangerous road go back (dispatchBuild)
+        const double crew = c.buildTier < tiers.size() ? std::min(c.escortTroops, std::max(0.0, static_cast<double>(tiers[c.buildTier].troops)))
+                                                       : c.escortTroops;
+        returnTroops(c.escortTroops - crew);
+        c.escortTroops = crew;
         cp.troops = c.escortTroops;
         cp.automatic = c.buildAutomatic;
         cp.mothballed = c.escortTroops < 0.5;
@@ -5209,12 +5246,13 @@ void LogisticsSim::stepV25(double dt) {
                     });
                     if (!inFlight && now_ >= bat.runRetryAt) {
                         auto route = planRoute(balance_.artilleryNode, graph_.node(dest).id, CarrierKind::Brahmin);
-                        // escort men from the reserve, as a quartermaster run (seen 2026-11-27: shell
+                        // escort men from the reserve, sized to the worst road (seen 2026-11-27: shell
                         // runs went with nobody, were raided and sent again at once, one after another)
-                        const double men = std::clamp(std::floor(manpower_), 0.0, std::max(0.0, balance_.supplyRunEscort));
+                        const int escortNeed = route && !route->empty() ? autoConvoyEscort(*route) : 0;
+                        const double men = static_cast<double>(std::max(0, escortNeed));
                         if (!route || route->empty()) {
                             bat.runRetryAt = now_ + 1.0;  // planned again in an hour, not every step
-                        } else if (!autoConvoyMayGo(*route, men)) {
+                        } else if (escortNeed < 0 || men > autoConvoySpareMen()) {
                             bat.runRetryAt = now_ + balance_.autoConvoyRetryHours;
                         } else {
                             const double need = std::ceil(balance_.batteryCap - bat.shells);

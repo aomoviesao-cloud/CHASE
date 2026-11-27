@@ -21,6 +21,7 @@ add_library(dplc_core STATIC
     src/war8.cpp
     src/world.cpp
     src/camp.cpp
+    src/post_search.cpp
 )
 target_compile_features(dplc_core PUBLIC cxx_std_20)
 target_include_directories(dplc_core
@@ -36,7 +37,7 @@ endif()
 option(DPLC_BUILD_TESTS "Build core unit tests" ON)
 if (DPLC_BUILD_TESTS)
     enable_testing()
-    add_executable(dplc_core_tests tests/tests.cpp)
+    add_executable(dplc_core_tests tests/tests.cpp tests/tests_post.cpp)
     target_link_libraries(dplc_core_tests PRIVATE dplc_core)
     add_test(NAME dplc_core_tests COMMAND dplc_core_tests)
 endif()

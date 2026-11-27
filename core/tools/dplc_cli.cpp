@@ -3,6 +3,7 @@
 //   dplc_cli <data-dir>                         validate + print terminal reports
 //   dplc_cli <data-dir> <from> <to> [hours]     also send a test convoy and simulate
 //   dplc_cli <data-dir> --set <node> <tier> [building] > set.svg   draw a checkpoint set
+//   dplc_cli <data-dir> --set2 <node> <tier> > set.svg              the same, by the search on the navmesh's cuts
 //   dplc_cli <data-dir> --camp <zone> [men] [captives] > camp.svg  draw a held sector's camp
 //   dplc_cli <data-dir> --world                                    check world.bin
 
@@ -17,6 +18,7 @@
 #include "dplc/camp.hpp"
 #include "dplc/config.hpp"
 #include "dplc/placement.hpp"
+#include "dplc/post_search.hpp"
 #include "dplc/report.hpp"
 #include "dplc/sim.hpp"
 
@@ -113,7 +115,7 @@ static const char* roleStyle(CampRole role) {
 
 static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& balance,
                    const std::vector<InfluenceZone>& zones, const std::vector<Site>& siteList, const std::string& nodeId,
-                   int tier, bool building) {
+                   int tier, bool building, bool search = false) {
     std::string text;
     std::unordered_map<std::string, SiteRefs> sites;
     ConfigReport rep;
@@ -183,6 +185,11 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
     VignetteLibrary vignettes;
     std::unordered_map<std::string, DoorAnchor> anchors;
     HeroLayoutLibrary heroes;
+    ChokeLibrary chokes;
+    StyleLibrary style;
+    SearchReport searchReport;
+    bool searched = false;
+    Vec2 gate;
     auto lookupShape = [&](std::uint32_t f) {
         const auto it = bounds.find(f);
         return it != bounds.end() ? it->second : shapeOf(f);
@@ -216,7 +223,36 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         if (!vignettes.empty()) po.vignettes = &vignettes;
         if (!building) po.heroLayout = heroes.find(nodeId);
         for (std::size_t i = 0; i < roles.size(); ++i) roles[i] = po.pieces[i].role;
-        const PostPlan pp = planPost(ground, obstacles, site.roads, po, yards);
+        PostPlan pp;
+        if (search) {
+            // the navmesh's cuts (chokes.json) and the game's barrier style (style.json)
+            if (readFile(dir + "/chokes.json", text)) {
+                ConfigReport cr;
+                loadChokes(text, chokes, cr);
+            }
+            if (readFile(dir + "/style.json", text)) {
+                ConfigReport sr;
+                loadStyle(text, style, sr);
+            }
+            SearchOrder so;
+            so.post = po;
+            so.post.heroLayout = nullptr;
+            std::uint64_t seed = 1469598103934665603ull;
+            for (char c : nodeId) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+            so.post.seed = seed;
+            so.chokes = chokes.find(nodeId);
+            so.style = &style;
+            so.lineBudget = 16 + 10 * tier;
+            // walls and wrecks close a line; trees (their crowns' bounds) and furniture do not
+            std::vector<Footprint> solid;
+            for (const auto* o : ground.world->obstaclesNear(node.pos, 3000.0))
+                if (o->kind == ObstacleKind::Thing && !contains(o->shape, spot.pos)) solid.push_back(o->shape);
+            pp = planPostSearch(ground, solid, site.roads, so, yards, &searchReport);
+            searched = true;
+            gate = pp.gatePos;
+        } else {
+            pp = planPost(ground, obstacles, site.roads, po, yards);
+        }
         plan.grounded = true;
         plan.slide = pp.slide;
         plan.passage = pp.passage;
@@ -254,6 +290,11 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         box(o, "fill:#8a6;fill-opacity:0.35;stroke:#575", cx, cy);
     }
     for (const auto& y : yards) box(y, "fill:#f9c;fill-opacity:0.25;stroke:#c36;stroke-dasharray:15 10", cx, cy);
+    if (searched)  // the line the post closes (a navmesh cut, a line across the road, a ring)
+        for (const auto& l : searchReport.lines)
+            std::printf("<line x1='%.0f' y1='%.0f' x2='%.0f' y2='%.0f' stroke='#e23' stroke-width='9' "
+                        "stroke-dasharray='36 24'/>\n",
+                        l.a.x - cx, cy - l.a.y, l.b.x - cx, cy - l.b.y);
     int left = 0;
     std::string leftOut;
     for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
@@ -291,6 +332,32 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
     std::fprintf(stderr, "%s tier %d: slid %.0f, way across %.0f, %d of %zu left out%s:%s\n", nodeId.c_str(), tier, plan.slide,
                  plan.passage, left, plan.pieces.size(), plan.grounded ? ", on the ground" : "", byRole.c_str());
     std::printf("<text x='%.0f' y='%.0f' font-size='50'>left out:%s</text>\n", -r + 30, r - 40, leftOut.c_str());
+    if (searched) {
+        std::printf("<circle cx='%.0f' cy='%.0f' r='40' fill='none' stroke='#0a0' stroke-width='14'/>\n", gate.x - cx, cy - gate.y);
+        std::string terms;
+        char buf[64];
+        for (const auto& t : searchReport.terms) {
+            std::snprintf(buf, sizeof buf, "%s%s %+.1f", terms.empty() ? "" : ", ", t.name.c_str(), t.value);
+            terms += buf;
+        }
+        std::printf("<text x='%.0f' y='%.0f' font-size='50'>new: %s, line %.0f, closed %.0f%%, %d line pieces, score %.1f, "
+                    "%d layouts tried</text>\n",
+                    -r + 30, -r + 150, searchReport.mode.c_str(), searchReport.lineLength, searchReport.closed * 100.0,
+                    searchReport.linePieces, searchReport.score, searchReport.candidates);
+        std::printf("<desc id='terms'>%s</desc>\n", terms.c_str());
+        std::fprintf(stderr, "  new: %s, line %.0f, closed %.0f%%, %d line pieces, score %.1f, %d layouts: %s\n",
+                     searchReport.mode.c_str(), searchReport.lineLength, searchReport.closed * 100.0, searchReport.linePieces,
+                     searchReport.score, searchReport.candidates, terms.c_str());
+        if (std::getenv("DPLC_RANK")) {
+            for (const auto& t : searchReport.ranking) std::fprintf(stderr, "    %6.1f  %s\n", t.value, t.name.c_str());
+            std::fprintf(stderr, "    spot %.0f %.0f z %.0f heading %.0f, %zu roads\n", spot.pos.x, spot.pos.y, planZ, spot.heading,
+                         site.roads.size());
+            for (const auto& s : site.roads)
+                if (distance(s.a, spot.pos) < 1200 || distance(s.b, spot.pos) < 1200)
+                    std::fprintf(stderr, "      road %.0f %.0f -> %.0f %.0f hw %.0f z %.0f..%.0f\n", s.a.x, s.a.y, s.b.x, s.b.y,
+                                 s.halfWidth, s.zMin, s.zMax);
+        }
+    }
     std::printf("</svg>\n");
     return 0;
 }
@@ -625,6 +692,10 @@ int main(int argc, char** argv) {
     // dplc_cli <data-dir> --set <node> <tier> [building] > set.svg: the 3D checkpoint
     // set planned from Fallout4.esm alone (site_refs.json), drawn from above.
     if (argc >= 5 && std::string(argv[2]) == "--set") return drawSet(dir, graph, balance, zones, sites, argv[3], std::atoi(argv[4]), argc >= 6);
+    // dplc_cli <data-dir> --set2 <node> <tier> > set.svg: the same post chosen by the search on
+    // the navmesh's cuts (chokes.json, style.json), the line it closes in red, the gate in green.
+    if (argc >= 5 && std::string(argv[2]) == "--set2")
+        return drawSet(dir, graph, balance, zones, sites, argv[3], std::atoi(argv[4]), false, true);
     std::printf("%zu nodes, %zu roads, %zu zones, %d errors\n\n", graph.nodeCount(), graph.edgeCount(),
                 zones.size(), errors);
 

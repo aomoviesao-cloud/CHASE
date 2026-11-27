@@ -974,6 +974,7 @@ RE::BSFixedString OrderProblem(std::monostate, std::int32_t a_kind, RE::BSFixedS
 // The others wait here for the next ticks (not saved: after a load they come with the
 // next due time).
 std::vector<std::string> g_supplyRunsWaiting;
+std::string g_supplyRunGiven;  // the origin NextSupplyRuns gave last: SupplyRunInfo's escort is its own
 
 std::vector<RE::BSFixedString> NextSupplyRuns(std::monostate) {
     auto& rt = Runtime::Get();
@@ -982,19 +983,22 @@ std::vector<RE::BSFixedString> NextSupplyRuns(std::monostate) {
     if (!rt.Loaded()) return out;
     if (g_supplyRunsWaiting.empty()) g_supplyRunsWaiting = rt.Sim().nextSupplyRuns();
     if (!g_supplyRunsWaiting.empty()) {
-        out.emplace_back(g_supplyRunsWaiting.front().c_str());
+        g_supplyRunGiven = g_supplyRunsWaiting.front();
+        out.emplace_back(g_supplyRunGiven.c_str());
         g_supplyRunsWaiting.erase(g_supplyRunsWaiting.begin());
     }
     return out;
 }
 
+// [escort men for the run NextSupplyRuns gave last (sized to its road), share kept,
+//  hours to the next run, arsenal supplies]
 std::vector<float> SupplyRunInfo(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return {};
     const auto& b = rt.BalanceData();
     const auto& sim = rt.Sim();
-    return {static_cast<float>(b.supplyRunEscort), static_cast<float>(b.supplyRunKeep),
+    return {static_cast<float>(sim.supplyRunEscortFor(g_supplyRunGiven)), static_cast<float>(b.supplyRunKeep),
             static_cast<float>(std::max(0.0, sim.nextSupplyRunAt() - sim.now())), static_cast<float>(sim.supplies())};
 }
 
@@ -1011,7 +1015,10 @@ std::string MapSide(const LogisticsSim& sim, const std::string& faction) {
     return faction;
 }
 
-void ClearSupplyRunsWaiting() { g_supplyRunsWaiting.clear(); }
+void ClearSupplyRunsWaiting() {
+    g_supplyRunsWaiting.clear();
+    g_supplyRunGiven.clear();
+}
 
 void InvalidateMapCaches() {
     g_mapDirty = true;

@@ -636,21 +636,25 @@ struct Balance {
     double feintWarning = 0.5;
     // Quartermaster (war3.cpp): a supply run to the arsenal every supplyRunHours (or
     // sooner when the arsenal's supplies fall under supplyRunLow), from up to
-    // supplyRunOrigins settlements, supplyRunEscort soldiers each; the game layer
-    // packs the origin workbench's food, water and aid above supplyRunKeep of it.
+    // supplyRunOrigins settlements, each with an escort sized to its road (autoConvoy*
+    // below); the game layer packs the origin workbench's food, water and aid above
+    // supplyRunKeep of it.
     double supplyRunHours = 48.0;
     double supplyRunLow = 60.0;
     int supplyRunOrigins = 2;
-    double supplyRunEscort = 4.0;
     double supplyRunKeep = 0.5;
     // Convoys the simulation sends by itself (quartermaster supply runs, artillery shell
-    // runs, C.H.A.S.E. construction convoys) take escort men from the reserve (shell runs
-    // supplyRunEscort, as supply runs). With not one man to go along, such a convoy does
-    // not set out on a route where its carriers alone would win an ambush on the worst
-    // road with less than autoConvoyMinWin; it is tried again autoConvoyRetryHours later.
-    // Convoys the player sends go as he sends them.
+    // runs, C.H.A.S.E. construction convoys) take escort men from the reserve, sized to the
+    // danger of the worst road of their route: the fewest men with whom they win an ambush
+    // there with autoConvoyMinWin or more (none where the carriers alone do), at most
+    // autoConvoyMaxEscort; autoConvoyKeepMen stay in the reserve at home. A convoy the
+    // reserve cannot man (or whose road not even autoConvoyMaxEscort men would win) waits
+    // and is tried again autoConvoyRetryHours later. Convoys the player sends go as he
+    // sends them.
     double autoConvoyMinWin = 0.35;
     double autoConvoyRetryHours = 6.0;
+    double autoConvoyMaxEscort = 10.0;
+    double autoConvoyKeepMen = 2.0;
     // Difficulty: x enemy troops and x the upkeep of our sites.
     double difficulty = 1.0;
     // Posts anywhere on a road: within roadsideReach of a road, and not within

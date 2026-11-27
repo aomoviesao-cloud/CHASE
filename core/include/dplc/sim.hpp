@@ -408,17 +408,27 @@ public:
     // Sends the construction convoy: origin = the paying settlement, cargo = the tier's
     // scrap, escort = the tier's soldiers from the pool. Refused if the site is taken.
     // tier < 0: the one the site's danger recommends (siteTier); any tier may be chosen
-    // (advice and a warning, no minimum). An automatic one follows autoConvoyMayGo
-    // (NoEscort: tried again after Balance::autoConvoyRetryHours).
+    // (advice and a warning, no minimum). An automatic one takes autoConvoyEscort men
+    // (the tier's soldiers count among them; men beyond the post's crew come back once it
+    // is built) and waits (NoEscort, tried again after Balance::autoConvoyRetryHours)
+    // when the reserve cannot spare them (autoConvoySpareMen).
     DispatchResult dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic, int tier = -1);
     // The chance a convoy with this defense (escort power + carriers' armor) would win an
     // ambush on the worst road of the route, as startAmbush rolls it; 1 if no road on it
     // can be ambushed.
     double routeWinChance(const Route& route, double defense) const;
     // The one rule for convoys the simulation sends by itself (quartermaster runs, shell
-    // runs, automatic construction convoys; not the player's, not armies): it may go with
-    // at least one escort man, or when its carriers alone would win an ambush on the worst
-    // road with Balance::autoConvoyMinWin or more. Else it waits (autoConvoyRetryHours).
+    // runs, automatic construction convoys; not the player's, not armies): the escort is
+    // sized to the danger of the worst road of the route. autoConvoyEscort = the fewest
+    // Minutemen (escortPower at player level 1, x their morale) with whom the convoy wins
+    // an ambush there with Balance::autoConvoyMinWin or more: 0 where the carriers alone
+    // do, -1 where not even Balance::autoConvoyMaxEscort men would. autoConvoySpareMen =
+    // the reserve less Balance::autoConvoyKeepMen kept at home. autoConvoyMayGo: these
+    // men are enough. A convoy whose men the reserve cannot spare (or -1) waits
+    // (autoConvoyRetryHours).
+    int autoConvoyEscort(const Route& route, CarrierKind carrier = CarrierKind::Brahmin,
+                         std::uint32_t carriers = 1) const;
+    double autoConvoySpareMen() const;
     bool autoConvoyMayGo(const Route& route, double escortMen, CarrierKind carrier = CarrierKind::Brahmin,
                          std::uint32_t carriers = 1) const;
     // The 3D set: the checkpoint nearest to p within radius (nullptr if none), and the
@@ -690,10 +700,13 @@ public:
     bool quartermaster() const { return quartermaster_; }
     // Origins (settlement node ids) whose run is due now, safest road first; the game
     // layer packs and dispatches each (Dispatch to Balance::artilleryNode). Empty
-    // most of the time; at most once per run interval. An origin whose run would go with no
-    // escort man on a dangerous road is left out (autoConvoyMayGo); none left: tried again
-    // after Balance::autoConvoyRetryHours.
+    // most of the time; at most once per run interval. Each run takes autoConvoyEscort men
+    // for its route (supplyRunEscortFor), one run after another out of autoConvoySpareMen;
+    // a run the reserve cannot man is left out; none left: tried again after
+    // Balance::autoConvoyRetryHours.
     std::vector<std::string> nextSupplyRuns();
+    // The escort men the last nextSupplyRuns gave this origin's run (0 if none).
+    double supplyRunEscortFor(const std::string& originId) const;
     GameHours nextSupplyRunAt() const { return nextSupplyRun_; }
     GameHours supplyRetryAt() const { return supplyRetryAt_; }
 
@@ -1432,6 +1445,7 @@ private:
     bool quartermaster_ = false;
     GameHours nextSupplyRun_ = 0.0;
     GameHours supplyRetryAt_ = -1.0;  // due but no settlement could reach the arsenal: try again then (not saved)
+    std::vector<std::pair<std::string, double>> supplyRunMen_;  // last nextSupplyRuns: origin, escort men (not saved)
     bool feintsOff_ = false;  // while the real strike after a feint starts (not saved)
     // v20 (war4.cpp)
     std::size_t baseNodes_ = 0, baseEdges_ = 0;  // the network from roads.json

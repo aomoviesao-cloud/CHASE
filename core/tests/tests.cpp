@@ -8208,7 +8208,8 @@ TEST(auto_convoys_wait_for_an_escort_on_dangerous_roads) {
     CHECK(risky && risky->steps.size() == 4);  // over the bridge
     CHECK(sim.routeWinChance(*risky, b.carrier(CarrierKind::Brahmin).armor) < b.autoConvoyMinWin);
     CHECK(!sim.autoConvoyMayGo(*risky, 0.0));
-    CHECK(sim.autoConvoyMayGo(*risky, 1.0));  // one man is an escort
+    const int need = sim.autoConvoyEscort(*risky);  // sized to the road (its own test below)
+    CHECK(need >= 1 && sim.autoConvoyMayGo(*risky, need));
     const auto quiet = sim.planRoute("n1", "n2", CarrierKind::Brahmin);
     CHECK(quiet && sim.routeWinChance(*quiet, 1.0) == 1.0 && sim.autoConvoyMayGo(*quiet, 0.0));
 
@@ -8231,9 +8232,9 @@ TEST(auto_convoys_wait_for_an_escort_on_dangerous_roads) {
     const Caravan* run = shellRun();
     CHECK(run != nullptr);
     if (run) {
-        CHECK_NEAR(run->escortTroops, b.supplyRunEscort, 1e-9);  // as a quartermaster run
+        CHECK_NEAR(run->escortTroops, need, 1e-9);  // what its road needs
         CHECK(run->escortPower > 0.0);
-        CHECK_NEAR(sim.manpower(), 10.0 - b.supplyRunEscort, 1e-9);
+        CHECK_NEAR(sim.manpower(), 10.0 - need, 1e-9);
     }
 
     // Quartermaster runs: the same.
@@ -8256,8 +8257,17 @@ TEST(auto_convoys_wait_for_an_escort_on_dangerous_roads) {
     two.threat().rebuild();
     two.setOwnedSettlements({"sanctuary", "depot", "farm"});
     two.setQuartermaster(true);
-    two.returnTroops(b.supplyRunEscort);
-    CHECK(two.nextSupplyRuns().size() == 1);
+    const auto fromDepot = two.planRoute("depot", "sanctuary", CarrierKind::Brahmin);
+    const auto fromFarm = two.planRoute("farm", "sanctuary", CarrierKind::Brahmin);
+    CHECK(fromDepot && fromFarm);
+    const int needDepot = fromDepot ? two.autoConvoyEscort(*fromDepot) : 0;
+    const int needFarm = fromFarm ? two.autoConvoyEscort(*fromFarm) : 0;
+    CHECK(needDepot >= 1 && needFarm >= 1);
+    two.returnTroops(b.autoConvoyKeepMen + std::max(needDepot, needFarm));
+    const auto one = two.nextSupplyRuns();
+    CHECK(one.size() == 1);
+    if (one.size() == 1)  // the game layer sends it with the men its road needs
+        CHECK_NEAR(two.supplyRunEscortFor(one[0]), one[0] == "depot" ? needDepot : needFarm, 1e-9);
 
     // C.H.A.S.E.'s construction convoys: the same; the player's own go as he sends them.
     LogisticsSim cb(g, b, 303);
@@ -8274,6 +8284,123 @@ TEST(auto_convoys_wait_for_an_escort_on_dangerous_roads) {
     CHECK(cb.dispatch(mine));                 // a crate with no escort: it goes
     cb.returnTroops(10.0);
     CHECK(cb.dispatchBuild(o, "bridge", true));  // with men in the reserve it goes
+}
+
+// Convoys the simulation sends by itself take an escort sized to the worst road of their
+// route (was: one man on any road): the fewest men with whom they win an ambush there with
+// autoConvoyMinWin, at most autoConvoyMaxEscort, autoConvoyKeepMen left at home; too few
+// men, or a road too deadly for the most it may take, and the convoy waits.
+TEST(auto_convoy_escort_is_sized_to_the_worst_road) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;  // the straight road, over the raiders' bridge
+    b.artilleryNode = "sanctuary";
+    b.arsenalHoursPerShell = 1e6;
+    b.batterySelfHoursPerShell = 0.0;
+    auto withRaiders = [&](LogisticsSim& s, double strength) {
+        InfluenceZone z = raiderZone();
+        z.strength = strength;
+        s.threat().zones().push_back(z);
+        s.threat().rebuild();
+        s.setOwnedSettlements({"sanctuary", "depot"});
+    };
+    const double armor = b.carrier(CarrierKind::Brahmin).armor;
+    auto defenseOf = [&](int men) {
+        if (men <= 0) return armor;
+        EscortSpec spec;
+        spec.minutemen = men;
+        return armor + escortPower(b, spec) * moraleFactor(escortMorale(b, spec));
+    };
+
+    // The fewest men that win on the worst road; quiet roads need nobody.
+    LogisticsSim sim(g, b, 311);
+    withRaiders(sim, 4.0);
+    const auto risky = sim.planRoute("sanctuary", "depot", CarrierKind::Brahmin);
+    CHECK(risky && risky->steps.size() == 4);
+    if (!risky) return;
+    const int need = sim.autoConvoyEscort(*risky);
+    CHECK(need >= 2);  // more than the one man it used to take
+    CHECK(sim.routeWinChance(*risky, defenseOf(need)) >= b.autoConvoyMinWin);
+    CHECK(sim.routeWinChance(*risky, defenseOf(need - 1)) < b.autoConvoyMinWin);
+    CHECK(!sim.autoConvoyMayGo(*risky, need - 1) && sim.autoConvoyMayGo(*risky, need));
+    const auto quiet = sim.planRoute("n1", "n2", CarrierKind::Brahmin);
+    CHECK(quiet && sim.autoConvoyEscort(*quiet) == 0);
+
+    // A less dangerous road takes fewer men.
+    LogisticsSim weaker(g, b, 312);
+    withRaiders(weaker, 1.5);
+    const auto milder = weaker.planRoute("sanctuary", "depot", CarrierKind::Brahmin);
+    CHECK(milder && milder->steps.size() == 4);
+    if (milder) {
+        const int fewer = weaker.autoConvoyEscort(*milder);
+        CHECK(fewer >= 0 && fewer < need);
+    }
+
+    // A road not even autoConvoyMaxEscort men would win: no run, however many men.
+    Balance capped = b;
+    capped.autoConvoyMaxEscort = need - 1;
+    LogisticsSim cap(g, capped, 313);
+    withRaiders(cap, 4.0);
+    CHECK(cap.autoConvoyEscort(*risky) == -1 && !cap.autoConvoyMayGo(*risky, 100.0));
+    cap.setArtillery(true);
+    cap.setArtilleryBatteries({"depot"});
+    CHECK(cap.donateCastleShell(2));
+    cap.returnTroops(20.0);
+    auto shellRun = [](const LogisticsSim& s) -> const Caravan* {
+        for (const auto& c : s.caravans())
+            if (c.ammoRun) return &c;
+        return nullptr;
+    };
+    cap.advance(0.25);
+    CHECK(shellRun(cap) == nullptr);
+    CHECK(cap.artilleryBatteries()[0].runRetryAt >= cap.now() + b.autoConvoyRetryHours - 0.5);
+
+    // The reserve keeps autoConvoyKeepMen at home: one man short, the run waits.
+    sim.setArtillery(true);
+    sim.setArtilleryBatteries({"depot"});
+    CHECK(sim.donateCastleShell(2));
+    sim.returnTroops(need + b.autoConvoyKeepMen - 1.0);
+    CHECK_NEAR(sim.autoConvoySpareMen(), need - 1.0, 1e-9);
+    sim.advance(0.25);
+    CHECK(shellRun(sim) == nullptr);
+    sim.returnTroops(1.0);
+    for (int i = 0; i < 40 && !shellRun(sim); ++i) sim.advance(0.25);
+    const Caravan* run = shellRun(sim);
+    CHECK(run != nullptr);
+    if (run) {
+        CHECK_NEAR(run->escortTroops, need, 1e-9);
+        CHECK_NEAR(sim.manpower(), b.autoConvoyKeepMen, 1e-9);
+    }
+
+    // An automatic construction convoy: the post's crew counts, the road may need more
+    // men; those go back once the post is built, the crew stays.
+    LogisticsSim cb(g, b, 314);
+    withRaiders(cb, 4.0);
+    const int crew = b.checkpointTiers[0].troops;
+    const auto toC = cb.planRoute("sanctuary", "c", CarrierKind::Brahmin);
+    CHECK(toC);
+    if (!toC) return;
+    const int needC = cb.autoConvoyEscort(*toC);
+    CHECK(needC > crew);
+    DispatchOrder o = order("sanctuary", "", someCargo(10, 0));
+    o.escortPower = 0.0;
+    cb.returnTroops(needC + b.autoConvoyKeepMen - 1.0);
+    CHECK(!cb.dispatchBuild(o, "c", true, 0));  // one man short
+    cb.returnTroops(1.0);
+    const double before = cb.manpower();
+    const auto sent = cb.dispatchBuild(o, "c", true, 0);
+    CHECK(sent);
+    CHECK(cb.caravans().size() == 1);
+    if (cb.caravans().size() != 1) return;
+    CHECK_NEAR(cb.caravans()[0].escortTroops, needC, 1e-9);
+    CHECK(cb.caravans()[0].escortPower > 0.0);  // the extra men fight
+    CHECK_NEAR(cb.manpower(), before - needC, 1e-9);
+    cb.threat().zones().clear();  // nobody on the road now: it arrives
+    cb.threat().rebuild();
+    for (int i = 0; i < 400 && cb.threat().checkpoints().empty(); ++i) cb.advance(0.25);
+    CHECK(cb.threat().checkpoints().size() == 1);
+    if (!cb.threat().checkpoints().empty()) CHECK_NEAR(cb.threat().checkpoints()[0].troops, crew, 1e-9);
+    CHECK_NEAR(cb.manpower(), before - crew, 1e-9);
 }
 
 // Walls and turrets take their share of the enemy's fire and are worn down by it (seen

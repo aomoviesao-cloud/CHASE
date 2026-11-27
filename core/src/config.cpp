@@ -738,10 +738,11 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "supplyRunLow", out.supplyRunLow, report);
     if (j.contains("supplyRunOrigins") && j["supplyRunOrigins"].is_number_integer())
         out.supplyRunOrigins = std::clamp(j["supplyRunOrigins"].get<int>(), 1, 8);
-    readNumber(j, "supplyRunEscort", out.supplyRunEscort, report);
     readNumber(j, "supplyRunKeep", out.supplyRunKeep, report);
     readNumber(j, "autoConvoyMinWin", out.autoConvoyMinWin, report);
     readNumber(j, "autoConvoyRetryHours", out.autoConvoyRetryHours, report, 0.1);
+    readNumber(j, "autoConvoyMaxEscort", out.autoConvoyMaxEscort, report);
+    readNumber(j, "autoConvoyKeepMen", out.autoConvoyKeepMen, report);
     out.autoConvoyMinWin = std::clamp(out.autoConvoyMinWin, 0.0, 1.0);
     out.reliefShare = std::clamp(out.reliefShare, 0.0, 0.9);
     out.feintPower = std::clamp(out.feintPower, 0.05, 1.0);

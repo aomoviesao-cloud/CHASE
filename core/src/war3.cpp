@@ -670,7 +670,7 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
     const bool low = supplies_ < balance_.supplyRunLow;
     const GameHours due = low ? nextSupplyRun_ - balance_.supplyRunHours * 0.75 : nextSupplyRun_;
     if (now_ < due || now_ < supplyRetryAt_) return out;
-    struct Option { NodeIndex node; double cost; bool safeAlone; };
+    struct Option { NodeIndex node; double cost; int men; };
     std::vector<Option> options;
     for (const NodeIndex n : ownedSettlements_) {
         if (n == arsenal || n >= graph_.nodeCount() || isOccupied(n) || settlementInBattle(n)) continue;
@@ -683,7 +683,7 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
         if (dup) continue;
         const auto route = planRoute(graph_.node(n).id, balance_.artilleryNode, CarrierKind::Brahmin);
         if (!route || route->empty()) continue;
-        options.push_back({n, route->cost, autoConvoyMayGo(*route, 0.0)});
+        options.push_back({n, route->cost, autoConvoyEscort(*route)});
     }
     // No settlement can reach the arsenal: the run stays due (no cooldown burnt), but the
     // routes are planned again only after a game hour, not on every tick (seen 2026-11-27:
@@ -693,14 +693,16 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
         return out;
     }
     std::sort(options.begin(), options.end(), [](const Option& a, const Option& b) { return a.cost < b.cost; });
-    // The game layer sends each run with supplyRunEscort men, as far as the reserve goes,
-    // one run after another: a run left with nobody on a dangerous road waits (autoConvoyMayGo).
-    double reserve = std::floor(manpower_);
+    // Each run takes the men its worst road needs (autoConvoyEscort), one run after another
+    // out of what the reserve can spare: a run it cannot man waits. The game layer sends
+    // each with supplyRunEscortFor its origin.
+    double reserve = autoConvoySpareMen();
+    supplyRunMen_.clear();
     for (const auto& o : options) {
-        const double men = std::clamp(reserve, 0.0, std::max(0.0, balance_.supplyRunEscort));
-        if (men < 1.0 && !o.safeAlone) continue;
-        reserve -= men;
+        if (o.men < 0 || o.men > reserve) continue;
+        reserve -= o.men;
         out.push_back(graph_.node(o.node).id);
+        supplyRunMen_.emplace_back(out.back(), static_cast<double>(o.men));
     }
     if (out.empty()) {  // every run held for want of an escort: tried again later
         supplyRetryAt_ = now_ + balance_.autoConvoyRetryHours;
@@ -708,6 +710,12 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
     }
     nextSupplyRun_ = now_ + balance_.supplyRunHours;
     return out;
+}
+
+double LogisticsSim::supplyRunEscortFor(const std::string& originId) const {
+    for (const auto& [origin, men] : supplyRunMen_)
+        if (sameId(origin, originId)) return men;
+    return 0.0;
 }
 
 // ---------------------------------------------------------------- the step
