@@ -111,6 +111,7 @@ bool Function StartSession(DPLC:Controller ctl, int[] aiHere) global
         endif
         k += 1
     endwhile
+    DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.PInsideSquad, DPLC:Plugin.BattleZone(battle), DPLC:Plugin.BattlePlace(battle), battle, 2)
     BehindPlayer(ctl, ctl.PInsideSquad, player)
     string note = "Battle #" + battle + ": you go in."
     if ctl.PInsideSquad.Length > 0
@@ -185,15 +186,34 @@ Function NewRoom(DPLC:Controller ctl, Cell akRoom, Actor akPlayer) global
 EndFunction
 
 Function BehindPlayer(DPLC:Controller ctl, Actor[] akMen, Actor akPlayer) global
-    float back = akPlayer.GetAngleZ() + 180.0
+    if !akMen || akMen.Length == 0 || !akPlayer
+        return
+    endif
+    float px = akPlayer.GetPositionX()
+    float py = akPlayer.GetPositionY()
+    float pz = akPlayer.GetPositionZ()
+    float ahead = akPlayer.GetAngleZ()
+    float back = ahead + 180.0
+    float[] cover = DPLC:Plugin.TacticalCoverSpots(px, py, pz, ahead, akMen.Length, 550.0)
+    int ci = 0
     int k = 0
     while k < akMen.Length
         Actor man = akMen[k]
         if man && !man.IsDead()
-            float angle = back + Utility.RandomFloat(-35.0, 35.0)
-            float dist = Utility.RandomFloat(120.0, 260.0)
-            man.MoveTo(akPlayer, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-            man.MoveToNearestNavmeshLocation()  ; indoors: no ground data, the navmesh
+            if cover && ci + 2 < cover.Length
+                float tx = cover[ci]
+                float ty = cover[ci + 1]
+                float tz = cover[ci + 2]
+                man.MoveTo(akPlayer, tx - px, ty - py, tz - pz, false)
+                man.SetAngle(0.0, 0.0, ahead)
+                man.MoveToNearestNavmeshLocation()
+                ci += 3
+            else
+                float angle = back + Utility.RandomFloat(-35.0, 35.0)
+                float dist = Utility.RandomFloat(120.0, 260.0)
+                man.MoveTo(akPlayer, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
+                man.MoveToNearestNavmeshLocation()  ; indoors: no ground data, the navmesh
+            endif
         endif
         k += 1
     endwhile
@@ -325,6 +345,7 @@ Function GiveUp(DPLC:Controller ctl) global
         if a && !a.IsDead()
             a.StopCombat()
             a.SetValue(temper, 0.0)
+            a.SetValue(Game.GetConfidenceAV(), 0.0)
             a.EvaluatePackage()
             DPLC:MoraleAndCrowd.HandsUp(ctl, a)  ; hands up, then kneeling, hands tied
             given += 1

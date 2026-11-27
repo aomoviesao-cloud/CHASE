@@ -79,6 +79,7 @@ void OnMessage(F4SE::MessagingInterface::Message* a_msg) {
             rt.LoadData();
             dplc::plugin::InstallCrashNote();  // late, after the game set its own filter
             RegisterMenuPauseSink();
+            dplc::plugin::RegisterDeathEventSink();
             break;
         }
         case F4SE::MessagingInterface::kPreSaveGame:

@@ -51,9 +51,25 @@ static PieceShape shapeOf(std::uint32_t form) {
         {0x1DF3, -128, -4, 0, 4, 10, 76},           {0x1DED, -128, -4, 0, 5, 6, 76},
         {0x184533, -225, -8, 0, -30, -3, 118},     {0x184538, -227, -8, 0, -29, -4, 164},
         {0x18453C, -240, -35, 0, -7, 5, 172},      {0x184554, -226, -9, 0, -27, -4, 135},
-        {0x1077, -120, -107, 0, 120, 90, 803},     {0x64130, -219, -135, 0, 201, 141, 258},
-        {0x21C948, -112, -40, 0, 112, 40, 88},     {0x1AEF13, -799, -84, 0, 852, 396, 352},
-        {0x192E0, -151, -215, 0, 156, 190, 240},   {0x726D0, -136, -45, 0, 134, 45, 86}};
+        {0x1077, -120, -107, 0, 120, 90, 803},     {0x64130, -219, -135, -33, 201, 141, 225},
+        {0x21C948, -112, -40, -8, 112, 40, 80},    {0x21C962, -112, -40, -8, 112, 40, 80},
+        {0x1AEF13, -799, -84, 0, 852, 396, 352},   {0x192E0, -151, -215, 0, 156, 190, 240},
+        {0x726D0, -136, -45, 0, 134, 45, 86},      {0xC3885, -62, -64, 0, 66, 64, 18},
+        {0x211F5, -25, -28, 0, 25, 27, 51},        {0x211F6, -25, -36, 0, 25, 36, 38},
+        {0x211F7, -25, -52, 0, 25, 52, 29},        {0x211F4, -27, -26, 0, 27, 26, 66},
+        {0x18CD4, -26, -25, 0, 26, 25, 77},        {0x18CD9, -27, -26, 0, 27, 26, 77},
+        {0x1820C, -52, -24, 0, 52, 24, 56},        {0xBD53C, -66, -33, 0, 66, 34, 56},
+        {0x18C1D8, -27, -12, 0, 27, 10, 21},       {0x1F93B, -15, -17, 0, 15, 17, 54},
+        {0x8E7C5, -14, -8, -13, 14, 10, 37},       {0x15A0A7, -14, -8, -13, 14, 8, 45},
+        {0x1D2C7, -6, -6, 0, 6, 6, 26},            {0x60CB4, -8, -20, 0, 8, 19, 28},
+        {0x106F6D, -7, -7, 0, 7, 7, 34},           {0x10C3B6, -46, -46, -4, 0, 136, 153},
+        {0x1865B9, -13, 20, 0, 73, 93, 147},       {0xC79B4, -15, 20, -11, 45, 80, 35},
+        {0x1E04, -39, -24, 0, 54, 24, 64},         {0x226CB, -40, -18, 0, 40, 18, 94},
+        {0x24843, -15, -15, -1, 15, 15, 44},       {0x18AF95, -65, -45, 0, 65, 47, 200},
+        {0x10FCB2, -65, -45, 0, 65, 47, 200},      {0x6462B, -65, -45, 0, 65, 47, 200},
+        {0x19B595, -90, -44, 0, 88, 44, 64},       {0x19B605, -56, -28, 0, 52, 25, 62},
+        {0xD75BC, -40, -67, 0, 29, 68, 14},        {0x16BD71, -96, -15, -54, 95, 0, 50},
+        {0xF15C4, -23, -17, 0, 24, 26, 217}};
     for (const auto& k : known)
         if (k.form == form)
             return {(k.x1 - k.x0) / 2.0, (k.y1 - k.y0) / 2.0, (k.x0 + k.x1) / 2.0, (k.y0 + k.y1) / 2.0,
@@ -160,8 +176,29 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
     // as the DLL: by roles with the whole map (DPLC_OLD=1: the stretched layout, to compare)
     std::vector<Footprint> yards;
     std::vector<CampRole> roles(layout.size(), CampRole::Decor);
+    std::vector<std::uint32_t> forms;
+    for (const auto& p : layout) forms.push_back(p.form);
     SetPlan plan;
     double facing = spot.heading;
+    VignetteLibrary vignettes;
+    std::unordered_map<std::string, DoorAnchor> anchors;
+    HeroLayoutLibrary heroes;
+    auto lookupShape = [&](std::uint32_t f) {
+        const auto it = bounds.find(f);
+        return it != bounds.end() ? it->second : shapeOf(f);
+    };
+    if (readFile(dir + "/vignettes.json", text)) {
+        ConfigReport vr;
+        if (loadVignettes(text, vignettes, vr)) populateVignetteShapes(vignettes, lookupShape);
+    }
+    if (readFile(dir + "/anchors.json", text)) {
+        ConfigReport ar;
+        loadSiteAnchors(text, anchors, ar);
+    }
+    if (readFile(dir + "/hero_layouts.json", text)) {
+        ConfigReport hr;
+        if (loadHeroLayouts(text, heroes, hr)) populateHeroShapes(heroes, lookupShape);
+    }
     if (!ground.empty() && ground.world && !std::getenv("DPLC_OLD")) {
         for (const auto* o : ground.world->obstaclesNear(node.pos, 3000.0))
             if (o->kind == ObstacleKind::Furniture || o->kind == ObstacleKind::Container) yards.push_back(o->shape);
@@ -172,10 +209,12 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         po.road = spot;
         po.z = planZ;
         po.enemyHeading = sim.frontHeadingOf(spot.pos);
-        po.pieces = postItemsOf(balance, layout, [&](std::uint32_t f) {
-            const auto it = bounds.find(f);
-            return it != bounds.end() ? it->second : shapeOf(f);
-        });
+        po.pieces = postItemsOf(balance, layout, lookupShape);
+        po.biome = biomeName(node.biome);
+        po.stage = static_cast<double>(tier);
+        if (const auto it = anchors.find(nodeId); it != anchors.end()) po.entrance = it->second;
+        if (!vignettes.empty()) po.vignettes = &vignettes;
+        if (!building) po.heroLayout = heroes.find(nodeId);
         for (std::size_t i = 0; i < roles.size(); ++i) roles[i] = po.pieces[i].role;
         const PostPlan pp = planPost(ground, obstacles, site.roads, po, yards);
         plan.grounded = true;
@@ -184,6 +223,16 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         plan.pieces = pp.pieces;
         plan.guards = pp.guards;
         facing = pp.facing;
+        if (pp.pieceForms.size() == pp.pieces.size() && !pp.pieceForms.empty()) {
+            forms = pp.pieceForms;
+            shapes.clear();
+            roles.clear();
+            for (std::uint32_t f : forms) {
+                const PieceShape s = lookupShape(f);
+                shapes.push_back(s);
+                roles.push_back(postRoleOf(balance, f, s));
+            }
+        }
     } else {
         const bool flat = std::getenv("DPLC_FLAT") != nullptr;  // compare: without the ground
         plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, balance.checkpointLayoutHalfWidth,
@@ -212,7 +261,7 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         if (!p.placed) {
             ++left;
             char id[16];
-            std::snprintf(id, sizeof id, " %X", layout[i].form);
+            std::snprintf(id, sizeof id, " %X", i < forms.size() ? forms[i] : 0u);
             leftOut += id;
             continue;
         }
@@ -295,11 +344,30 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
     for (const auto* o : world->obstaclesNear(c, order.reach + 1600.0)) obstacles.push_back(o->shape);
     const auto roads = world->roadsNear(c, order.reach + 1600.0);
     const auto bounds = readBounds(dir);
-    const auto* kit = balance.campKit("minutemen");
-    const auto items = kit ? campItemsOf(*kit, [&](std::uint32_t f) {
+    auto lookupShape = [&](std::uint32_t f) {
         const auto it = bounds.find(f);
-        return it == bounds.end() ? PieceShape{} : it->second;
-    }) : std::vector<CampItem>{};
+        return it != bounds.end() ? it->second : shapeOf(f);
+    };
+    VignetteLibrary vignettes;
+    if (readFile(dir + "/vignettes.json", text)) {
+        ConfigReport vr;
+        if (loadVignettes(text, vignettes, vr)) populateVignetteShapes(vignettes, lookupShape);
+    }
+    std::unordered_map<std::string, DoorAnchor> anchors;
+    if (readFile(dir + "/anchors.json", text)) {
+        ConfigReport ar;
+        loadSiteAnchors(text, anchors, ar);
+    }
+    HeroLayoutLibrary heroes;
+    if (readFile(dir + "/hero_layouts.json", text)) {
+        ConfigReport hr;
+        if (loadHeroLayouts(text, heroes, hr)) populateHeroShapes(heroes, lookupShape);
+    }
+    if (const auto it = anchors.find(zoneId); it != anchors.end()) order.entrance = it->second;
+    if (!vignettes.empty()) order.vignettes = &vignettes;
+    order.heroLayout = heroes.find(zoneId);
+    const auto* kit = balance.campKit("minutemen");
+    const auto items = kit ? campItemsOf(*kit, lookupShape) : std::vector<CampItem>{};
     const auto t0 = std::chrono::steady_clock::now();
     const CampPlan plan = planCamp(ground, obstacles, roads, items, order);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -340,10 +408,8 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
     std::printf("<circle cx='0' cy='0' r='%.0f' fill='none' stroke='#000' stroke-dasharray='40 40' stroke-width='6'/>\n",
                 order.reach);
     for (const auto& p : plan.pieces) {
-        const auto it = std::find_if(items.begin(), items.end(), [&](const CampItem& k) { return k.form == p.form; });
-        if (it == items.end()) continue;
         Footprint f;
-        const PieceShape& s = it->shape;
+        const PieceShape s = lookupShape(p.form);
         f.center = {p.at.pos.x + headingRight(p.at.heading).x * s.offX + headingForward(p.at.heading).x * s.offY,
                     p.at.pos.y + headingRight(p.at.heading).y * s.offX + headingForward(p.at.heading).y * s.offY};
         f.halfX = s.halfX;
@@ -411,6 +477,36 @@ int main(int argc, char** argv) {
         ConfigReport wr;
         loadWild(text, wild, wr);
         errors += printReport("wild.json", wr);
+    }
+    if (readFile(dir + "/vignettes.json", text)) {
+        VignetteLibrary vl;
+        ConfigReport vr;
+        loadVignettes(text, vl, vr);
+        errors += printReport("vignettes.json", vr);
+    }
+    if (readFile(dir + "/anchors.json", text)) {
+        std::unordered_map<std::string, DoorAnchor> al;
+        ConfigReport ar;
+        loadSiteAnchors(text, al, ar);
+        errors += printReport("anchors.json", ar);
+    }
+    if (readFile(dir + "/hero_layouts.json", text)) {
+        HeroLayoutLibrary hl;
+        ConfigReport hr;
+        loadHeroLayouts(text, hl, hr);
+        errors += printReport("hero_layouts.json", hr);
+    }
+    if (readFile(dir + "/flags.json", text)) {
+        std::vector<FlagSwapEntry> fl;
+        ConfigReport fr;
+        loadFlags(text, fl, fr);
+        errors += printReport("flags.json", fr);
+    }
+    if (readFile(dir + "/interior_anchors.json", text)) {
+        std::vector<InteriorCampAnchor> ial;
+        ConfigReport iar;
+        loadInteriorAnchors(text, ial, iar);
+        errors += printReport("interior_anchors.json", iar);
     }
     if (argc >= 4 && std::string(argv[2]) == "--camp")
         return drawCamp(dir, graph, balance, zones, argv[3], argc >= 5 ? std::atoi(argv[4]) : 10,

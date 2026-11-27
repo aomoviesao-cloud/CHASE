@@ -498,8 +498,8 @@ Function RevealSite(string asId) global native
 Function RevealDisguisedSite(string asId) global native
 string Function LairWithLootInLocation(Location akLoc) global native
 bool Function IsSupplyFood(Form akForm) global native
-Form[] Function FilterSupplyFoods(Form[] akForms) global native
-Form[] Function ScanSupplyFoods(ObjectReference akBench, float afKeep, int aiScanMax, int aiKindsMax) global native
+int[] Function FilterSupplyFoods(Form[] akForms) global native
+int[] Function ScanSupplyFoods(ObjectReference akBench, float afKeep, int aiScanMax, int aiKindsMax) global native
 int[] Function LastSupplyCounts() global native
 Function PlaceRefTransform(ObjectReference akRef, float afX, float afY, float afZ, float afAngleX, float afAngleY, float afAngleZ) global native
 Function SetArtilleryBatteries(string[] asNodes) global native
@@ -515,3 +515,21 @@ Function RecordNerveRoute(string asFaction) global native
 float Function Mercy() global native
 float Function FearOf(string asFaction) global native
 string[] Function SpyTargets() global native
+int Function ExportLayout(string asId, float afRadius = 1500.0) global native
+
+; ---------------------------------------------------------------- AE 1.11.240 3D / tactical / environment systems
+float[] Function BattleSpotsEx() global native  ; [x, y, kind, factionCode] (1 gunners, 2 raiders/forged, 3 bos, 4 institute, 5 supermutants, 6 other)
+float[] Function BattleVolleyVector(float afBx, float afBy, float afBz, float afSpread, float afMinElev, float afMaxElev) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg, tx, ty, tz]
+float[] Function FlareAimVector(float afX, float afY, float afZ) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg]
+float[] Function ArtillerySkyArc(int aiBattle, float afTx, float afTy, float afTz) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg, batDist]
+int[] Function SoldiersForContext(int aiZone, string asNode, int aiBattle, int aiMax) global native
+bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native
+Function UnregisterSoldier3D(Actor akActor) global native
+float[] Function SyncEnvironment() global native  ; [weatherCode 0..4, radioFreedomOn 0/1, lightsWanted 0/1, gameHour]
+bool Function IsCampLightForm(int aiFormId) global native
+int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior) global native
+int[] Function FlagSwapIds(int aiIndex) global native  ; [entryKey, origRefId, cleanFormId, isSwap 0/1, heldByUs 0/1]
+float[] Function FlagSwapTransform(int aiIndex) global native  ; [x, y, z, rxDeg, ryDeg, rzDeg, scale]
+float[] Function TacticalCoverSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native  ; [x, y, z, ...]
+float[] Function RoadNavWaypoints(float afFromX, float afFromY, float afToX, float afToY, int aiMaxPoints) global native  ; [x, y, z, ...]
+float[] Function InteriorCampAnchorHere() global native  ; [x, y, z, heading, clearRadius]

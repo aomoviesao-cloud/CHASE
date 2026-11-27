@@ -207,6 +207,21 @@ Function CheckCheckpointSet(DPLC:Controller ctl) global
             endif
         endif
         if !far && DPLC:Plugin.CheckpointStage(ctl.PSetNode) == ctl.PSetStage && DPLC:Plugin.CheckpointFaction(ctl.PSetNode) == ctl.PSetFaction
+            if ctl.PSetFaction == "" && ctl.PSetSoldiers && ctl.PSetSoldiers.Length > 0
+                float now = Utility.GetCurrentRealTime()
+                if ctl.PLastPostFlareTime < -50.0 || now < ctl.PLastPostFlareTime || now - ctl.PLastPostFlareTime >= 45.0
+                    int fs = 0
+                    while fs < ctl.PSetSoldiers.Length
+                        Actor g0 = ctl.PSetSoldiers[fs]
+                        if g0 && !g0.IsDead() && g0.IsInCombat()
+                            ctl.PLastPostFlareTime = now
+                            DPLC:DistantFX.FireDistressFlare(ctl, g0.GetPositionX(), g0.GetPositionY(), g0.GetPositionZ())
+                            fs = ctl.PSetSoldiers.Length
+                        endif
+                        fs += 1
+                    endwhile
+                endif
+            endif
             return
         endif
         ClearCheckpointSet(ctl, !far)
@@ -277,7 +292,9 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
                 piece = ctl.PSetAnchor.PlaceAtMe(base, 1, false, true, true)  ; out of sight until set
                 if piece
                     DPLC:Plugin.PlaceRefTransform(piece, pc[1], pc[2], pc[5], pc[6], pc[7], pc[3])
-                    piece.EnableNoWait()
+                    if ctl.PCampLightsOn || !DPLC:Plugin.IsCampLightForm(formId)
+                        piece.EnableNoWait()
+                    endif
                 endif
             else
                 MoveCursor(ctl, pc[1], pc[2], z, false)
@@ -285,6 +302,9 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
                 piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
                 if piece
                     piece.SetAngle(0.0, 0.0, pc[3])
+                    if !ctl.PCampLightsOn && DPLC:Plugin.IsCampLightForm(formId)
+                        piece.DisableNoWait()
+                    endif
                 endif
             endif
             if piece
@@ -320,6 +340,9 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
             endif
             k += 1
         endwhile
+        if owner == "" && ctl.PSetSoldiers.Length > 0
+            DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.PSetSoldiers, -1, asNode, 0, 2)
+        endif
         ; Someone always on watch (2026-11-22): a set with no guard post or tower gets an
         ; invisible place to stand watch at the first guard spot, facing the road.
         if watchPosts.Length == 0 && ctl.PSetSoldiers.Length > 0 && spots > 1
@@ -364,6 +387,9 @@ Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global
                 ctl.PSetCorpses.Add(body)
             elseif ctl.PSetRefs[i]
                 if body
+                    if !body.IsDead()
+                        DPLC:Plugin.UnregisterSoldier3D(body)
+                    endif
                     DPLC:MoraleAndCrowd.Sandbox(ctl, body, false)  ; out of the collection, or it stays in the save
                 endif
                 ctl.PSetRefs[i].DisableNoWait()

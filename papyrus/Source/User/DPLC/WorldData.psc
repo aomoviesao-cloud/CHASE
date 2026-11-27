@@ -143,9 +143,12 @@ Function Boot(DPLC:Controller ctl) global
     endif
     DPLC:Checkpoints3D.ClearCheckpointSet(ctl)  ; a set left from before the save; the next tick places it again
     DPLC:DistantFX.ClearDistantBattle(ctl)
+    DPLC:DistantFX.ClearBallisticMarkers(ctl)
     DPLC:Battle3D.EndBattle3D(ctl, true)  ; a 3D battle ends with the load (the simulation fights on)
     DPLC:Battle3D.ClearFallBackGoals(ctl)
     DPLC:AmbientWorld3D.HideHeld(ctl)
+    DPLC:AmbientWorld3D.RestoreAllFlags(ctl)
+    DPLC:AmbientWorld3D.HideInteriorPost(ctl)
     DPLC:Battle3D.HideLyingLow(ctl)
     DPLC:AmbientWorld3D.HideCamp(ctl)
     if ctl.PAgentActor
@@ -158,11 +161,16 @@ Function Boot(DPLC:Controller ctl) global
     int h = 0
     while ctl.PHandOver && h < ctl.PHandOver.Length
         if ctl.PHandOver[h]
+            if !ctl.PHandOver[h].IsDead()
+                DPLC:Plugin.UnregisterSoldier3D(ctl.PHandOver[h])
+            endif
             ctl.PHandOver[h].Delete()
         endif
         h += 1
     endwhile
     ctl.PHandOver = new Actor[0]
+    ctl.PLastRadioCueTime = -100.0
+    ctl.PLastPostFlareTime = -100.0
     DPLC:Battle3D.ClearDead3D(ctl, Me(ctl))
     ctl.PArtillerySeeded = false
     UpdateRecruitment(ctl)  ; owned settlements are not saved: known before any holotape order
@@ -300,9 +308,17 @@ Function ReadPlayerSpot(DPLC:Controller ctl) global
         ctl.PTickX = spot[0]
         ctl.PTickY = spot[1]
         ctl.PTickZ = spot[2]
-        ctl.PTickOutdoors = spot[3] > 0.5
+        bool nowOut = spot[3] > 0.5
+        if nowOut != ctl.PTickOutdoors
+            ctl.PZoneSweepTicks = 0
+        endif
+        ctl.PTickOutdoors = nowOut
         if spot.Length >= 5
-            ctl.PTickLocSeq = spot[4] as int
+            int seq = spot[4] as int
+            if seq != ctl.PTickLocSeq
+                ctl.PZoneSweepTicks = 0
+            endif
+            ctl.PTickLocSeq = seq
         endif
     endif
 EndFunction

@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "dplc/balance.hpp"
+#include "dplc/camp.hpp"
 #include "dplc/placement.hpp"
 #include "dplc/road_graph.hpp"
 #include "dplc/sites.hpp"
@@ -43,5 +44,16 @@ bool loadRoadPieces(const std::string& jsonText, std::vector<std::uint32_t>& out
 bool loadSiteRefs(const std::string& jsonText, std::unordered_map<std::string, SiteRefs>& out, ConfigReport& report);
 // ground.json (tools/esm/pads.py): the landscape, floors and pads round nodes and places.
 bool loadGround(const std::string& jsonText, GroundMap& out, ConfigReport& report);
+// vignettes.json: reusable handcrafted micro-vignette prop compositions.
+bool loadVignettes(const std::string& jsonText, VignetteLibrary& out, ConfigReport& report);
+// anchors.json (tools/esm/anchors.py): primary exterior load doors per site/zone.
+bool loadSiteAnchors(const std::string& jsonText, std::unordered_map<std::string, DoorAnchor>& out,
+                     ConfigReport& report);
+// hero_layouts.json: curated site-specific handcrafted layout overrides.
+bool loadHeroLayouts(const std::string& jsonText, HeroLayoutLibrary& out, ConfigReport& report);
+// flags.json: vanilla flag swaps and clean flagpole hoist positions.
+bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, ConfigReport& report);
+// interior_anchors.json: safe interior cell camp placement anchors.
+bool loadInteriorAnchors(const std::string& jsonText, std::vector<InteriorCampAnchor>& out, ConfigReport& report);
 
 }  // namespace dplc

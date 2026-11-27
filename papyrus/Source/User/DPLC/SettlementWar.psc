@@ -1415,18 +1415,30 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
     float loaded = ctl.ZONE_SWEEP_LOADED
     float nearBy = ctl.ZONE_SWEEP_NEAR
     float doneDays = ctl.SWEEP_DONE_DAYS
+    bool outdoors = ctl.PTickOutdoors
+    Location hereLoc = None
+    if !outdoors
+        hereLoc = DPLC:WorldData.Me(ctl).GetCurrentLocation()
+    endif
     int totalKilled = 0
     int i = 0
     while i < zones.Length
         int zone = zones[i]
         float[] area = DPLC:Plugin.ZoneArea(zone)
+        Location loc = DPLC:HolotapeUI.ZoneLocation(ctl, zone)
         float away = 1000000000.0
-        if area.Length >= 3
-            away = DPLC:WorldData.PlayerDist(ctl, area[0], area[1]) - area[2]
+        bool inReach = false
+        if outdoors
+            if area.Length >= 3
+                away = DPLC:WorldData.PlayerDist(ctl, area[0], area[1]) - area[2]
+                inReach = away <= loaded
+            endif
+        elseif hereLoc && loc && DPLC:Plugin.LocationWithin(hereLoc, loc)
+            away = 0.0
+            inReach = true
         endif
-        if area.Length >= 3 && zone < 128 && away <= loaded
+        if area.Length >= 3 && zone < 128 && inReach
             ; Single-pass union of faction around centre plus hostiles/turrets in Location.
-            Location loc = DPLC:HolotapeUI.ZoneLocation(ctl, zone)
             string facName = DPLC:Plugin.ZoneFaction(zone)
             Faction who = Game.GetFormFromFile(FactionFormOf(ctl, facName), "Fallout4.esm") as Faction
             int[] ids = DPLC:Plugin.SweepTargetsZone(area[0], area[1], area[2] * 1.5 + 1500.0, loc, who)
@@ -1500,13 +1512,15 @@ int Function KillAll(DPLC:Controller ctl, Actor[] targets, bool abTakeAway = fal
     int killed = 0
     int k = 0
     ActorValue temper = Game.GetAggressionAV()
+    ActorValue nerve = Game.GetConfidenceAV()
     while k < targets.Length
         Actor a = targets[k]
         bool asleep = a && a.IsDisabled()  ; lying in wait for a trigger: it wakes up dead
+        bool calmed = a && !a.IsInCombat() && a.GetValue(temper) <= 0.0 && a.GetValue(nerve) <= 0.0
         if asleep && !a.IsDead()
             a.Kill()
             killed += 1
-        elseif a && !a.IsDead() && a.GetValue(temper) > 0.0  ; captives and workers stay
+        elseif a && !a.IsDead() && !calmed  ; captives and workers stay (Aggression=0 and Confidence=0)
             ; Seen 2026-11-11 and 2026-11-12: the game crashed while a sweep killed feral
             ; ghouls at Lexington and Kendall (DPLC.log stopped before "Sweep killed"),
             ; never with raiders. Ghouls there lie in ambush furniture; one using

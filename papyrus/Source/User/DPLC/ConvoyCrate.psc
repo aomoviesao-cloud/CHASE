@@ -203,6 +203,9 @@ EndFunction
 ; Gear power of what a settler has equipped (weapon damage + armor rating).
 float Function SettlerGear(Actor akSettler)
     Form[] items = akSettler.GetInventoryItems()
+    if !items || items.Length == 0
+        return 0.0
+    endif
     Form[] worn = new Form[0]
     int[] counts = new int[0]
     int i = 0
@@ -213,6 +216,9 @@ float Function SettlerGear(Actor akSettler)
         endif
         i += 1
     endwhile
+    if worn.Length == 0
+        return 0.0
+    endif
     return DPLC:Plugin.GearPower(worn, counts)
 EndFunction
 
@@ -221,6 +227,9 @@ float Function KitGear()
         return 0.0
     endif
     Form[] items = EscortKit.GetInventoryItems()
+    if !items || items.Length == 0
+        return 0.0
+    endif
     int[] counts = new int[items.Length]
     int i = 0
     while i < items.Length

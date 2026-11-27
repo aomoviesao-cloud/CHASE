@@ -105,6 +105,9 @@ Function HideLyingLow(DPLC:Controller ctl) global
     int k = 0
     while ctl.PLyingLowMen && k < ctl.PLyingLowMen.Length
         if ctl.PLyingLowMen[k]
+            if !ctl.PLyingLowMen[k].IsDead()
+                DPLC:Plugin.UnregisterSoldier3D(ctl.PLyingLowMen[k])
+            endif
             ctl.PLyingLowMen[k].Disable()
             ctl.PLyingLowMen[k].Delete()
         endif
@@ -640,6 +643,7 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     elseif ctl.PBattle3DPlan == ctl.PLAN_FEINT
         ctl.PReserve3D = SpawnOurs(ctl, held, fromPlayer, 20.0, 2800.0, 3300.0)
     endif
+    DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.POur3D, DPLC:Plugin.BattleZone(aiBattle), DPLC:Plugin.BattlePlace(aiBattle), aiBattle, 3)
 
     ; How each side defends (2026-11-22): the share of its men down before it breaks; their
     ; ambush when we attack: a third of them were waiting at our flank; their sally: they
@@ -778,7 +782,19 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     float cx = ctl.PBattle3DMarker.GetPositionX()
     float cy = ctl.PBattle3DMarker.GetPositionY()
+    float cz = ctl.PBattle3DMarker.GetPositionZ()
     bool allRound = afSpread >= 180.0
+    float[] cover = new float[0]
+    if aiCount > 0
+        float midDist = (afMin + afMax) * 0.5
+        float sx = cx
+        float sy = cy
+        if !allRound
+            sx = cx + midDist * Math.Sin(afSide)
+            sy = cy + midDist * Math.Cos(afSide)
+        endif
+        cover = DPLC:Plugin.TacticalCoverSpots(sx, sy, cz, afSide + 180.0, aiCount, 900.0)
+    endif
     int maxTries = 3
     if allRound
         maxTries = 2
@@ -789,7 +805,17 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
         if !man
             return out
         endif
-        if !allRound && anchors.Length >= ctl.SPAWN_CAREFUL
+        int ci = k * 3
+        if cover && ci + 2 < cover.Length
+            float tx = cover[ci]
+            float ty = cover[ci + 1]
+            float tz = cover[ci + 2]
+            float face = DPLC:DistantFX.HeadingOf(ctl, cx - tx, cy - ty)
+            man.MoveTo(ctl.PBattle3DMarker, tx - cx, ty - cy, tz - cz, false)
+            DPLC:Plugin.PlaceRefTransform(man, tx, ty, tz, 0.0, 0.0, face)
+            man.MoveToNearestNavmeshLocation()
+            anchors.Add(man)
+        elseif !allRound && anchors.Length >= ctl.SPAWN_CAREFUL
             ; next to one of the men already standing well
             Actor beside = anchors[Utility.RandomInt(0, anchors.Length - 1)]
             man.MoveTo(beside, Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
@@ -946,14 +972,40 @@ bool Function RunPlan3D(DPLC:Controller ctl, Actor akPlayer) global
                     Debug.Notification("Smoke on the target. The guns at " + battery + " fire (" + aimed + "). Keep clear!")
                 endif
             elseif since >= ctl.PBarrageLandAt
-                Form shell = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion
                 ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
-                if shell && ctl.PDistantCursor
+                if ctl.PDistantCursor
                     float r = ctl.PBarrageSpread * Math.Sqrt(Utility.RandomFloat(0.0, 1.0))
                     float a = Utility.RandomFloat(0.0, 360.0)
-                    ctl.PDistantCursor.SetPosition(ctl.PBarrageX + r * Math.Sin(a), ctl.PBarrageY + r * Math.Cos(a), ctl.PBarrageZ)
+                    float tx = ctl.PBarrageX + r * Math.Sin(a)
+                    float ty = ctl.PBarrageY + r * Math.Cos(a)
+                    ctl.PDistantCursor.SetPosition(tx, ty, ctl.PBarrageZ)
                     DPLC:Ground.Settle(ctl.PDistantCursor)
-                    ctl.PDistantCursor.PlaceAtMe(shell)
+                    tx = ctl.PDistantCursor.GetPositionX()
+                    ty = ctl.PDistantCursor.GetPositionY()
+                    float tz = ctl.PDistantCursor.GetPositionZ()
+                    Sound whistle = Game.GetFormFromFile(0x000629DD, "Fallout4.esm") as Sound  ; FXProjectileArtilleryMinutemen
+                    if whistle
+                        whistle.Play(ctl.PDistantCursor)
+                    endif
+                    bool fired = false
+                    float[] arc = DPLC:Plugin.ArtillerySkyArc(ctl.PBattle3DId, tx, ty, tz)
+                    Weapon artyWep = Game.GetFormFromFile(0x0005DE31, "Fallout4.esm") as Weapon  ; WorkshopArtilleryWeapon
+                    Ammo artyAmmo = Game.GetFormFromFile(0x0005DE33, "Fallout4.esm") as Ammo
+                    if arc && arc.Length >= 6 && artyWep && artyAmmo
+                        ctl.PArtillerySkyMarker = DPLC:WorldData.SetMarker(ctl, ctl.PArtillerySkyMarker)
+                        if ctl.PArtillerySkyMarker
+                            ctl.PArtillerySkyMarker.SetPosition(arc[0], arc[1], arc[2])
+                            DPLC:Plugin.PlaceRefTransform(ctl.PArtillerySkyMarker, arc[0], arc[1], arc[2], arc[3], arc[4], arc[5])
+                            artyWep.Fire(ctl.PArtillerySkyMarker, artyAmmo)
+                            fired = true
+                        endif
+                    endif
+                    if !fired
+                        Form shell = Game.GetFormFromFile(0x000AE812, "Fallout4.esm")  ; MinArtilleryExplosion fallback
+                        if shell
+                            ctl.PDistantCursor.PlaceAtMe(shell)
+                        endif
+                    endif
                 endif
                 ctl.PBattle3DShells -= 1
             endif
@@ -1278,6 +1330,7 @@ Function KeepOrDelete(DPLC:Controller ctl, Actor akWho, bool abNow = false, bool
         endif
         ctl.PDead3D.Add(akWho)
     elseif abNow
+        DPLC:Plugin.UnregisterSoldier3D(akWho)
         akWho.DisableNoWait()
         akWho.Delete()
     else
@@ -1299,6 +1352,7 @@ Function Linger(DPLC:Controller ctl, Actor akWho, bool abStopCombat = true) glob
     endif
     DPLC:MoraleAndCrowd.Sandbox(ctl, akWho, false)  ; deleted later: out of the collection now
     if ctl.PLingering.Length >= 120  ; never grows without end
+        DPLC:Plugin.UnregisterSoldier3D(akWho)
         akWho.DisableNoWait()
         akWho.Delete()
         return
@@ -1347,6 +1401,9 @@ Function CheckLingering(DPLC:Controller ctl, Actor akPlayer) global
             KeepOrDelete(ctl, a)
             go = true
         elseif go && a
+            if !a.IsDead()
+                DPLC:Plugin.UnregisterSoldier3D(a)
+            endif
             DPLC:MoraleAndCrowd.StopRunning(ctl, a)  ; the alias would keep it
             a.Disable()
             a.Delete()

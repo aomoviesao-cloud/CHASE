@@ -42,7 +42,7 @@ float Function HeadingOf(DPLC:Controller ctl, float afDx, float afDy) global
 EndFunction
 
 float[] Function NearestDistantBattle(DPLC:Controller ctl, Actor akPlayer) global
-    float[] spots = DPLC:Plugin.BattleSpots()
+    float[] spots = DPLC:Plugin.BattleSpotsEx()
     float[] best = new float[0]
     float bestDist = ctl.DISTANT_MAX as float
     int i = 0
@@ -211,7 +211,16 @@ Function StartGunfire(DPLC:Controller ctl, Actor akPlayer, float[] afBattle, flo
         return
     endif
     ctl.PGunfireSpot.SetPosition(at[0], at[1], ctl.PTickZ + 100.0)
-    ctl.PGunfireGunners = afBattle[2] == 1.0
+    int fcode = afBattle[2] as int
+    ctl.PGunfireFactionCode = fcode
+    ctl.PGunfireGunners = fcode == 1
+    ctl.PGunfireBattleX = afBattle[0]
+    ctl.PGunfireBattleY = afBattle[1]
+    float bz = ctl.PTickZ
+    if ctl.PGroundCount > 0 && ctl.PGroundZ && ctl.PGroundZ.Length > 0
+        bz = ctl.PGroundZ[0]
+    endif
+    ctl.PGunfireBattleZ = bz
     ctl.PGunfireLeft = Utility.RandomInt(4, 10)
     ctl.StartTimer(Utility.RandomFloat(0.1, 1.5), ctl.GUNFIRE_TIMER)
 EndFunction
@@ -245,12 +254,105 @@ Function FireDistantShot(DPLC:Controller ctl) global
     if shot
         shot.Play(ctl.PGunfireSpot)
     endif
+    if ctl.PTickOutdoors && ctl.PBattle3DId == 0
+        float bdist = DPLC:WorldData.PlayerDist(ctl, ctl.PGunfireBattleX, ctl.PGunfireBattleY)
+        if bdist >= 2000.0 && bdist <= 8000.0
+            FireBallisticTracer(ctl, roll >= 0.55)
+        endif
+    endif
     if ctl.PGunfireLeft > 0
         float gap = Utility.RandomFloat(0.12, 0.25)  ; rapid shots: a burst
         if Utility.RandomFloat() < 0.3
             gap = Utility.RandomFloat(0.6, 2.0)  ; a pause between bursts
         endif
         ctl.StartTimer(gap, ctl.GUNFIRE_TIMER)
+    endif
+EndFunction
+
+Function FireBallisticTracer(DPLC:Controller ctl, bool abOurs) global
+    float[] vec = DPLC:Plugin.BattleVolleyVector(ctl.PGunfireBattleX, ctl.PGunfireBattleY, ctl.PGunfireBattleZ, 900.0, 140.0, 360.0)
+    if !vec || vec.Length < 6
+        return
+    endif
+    if !ctl.PDistantShooter || ctl.PDistantShooter.IsDeleted()
+        ctl.PDistantShooter = DPLC:WorldData.SetMarker(ctl, ctl.PDistantShooter)
+    endif
+    ObjectReference shooter = ctl.PDistantShooter
+    if !shooter
+        return
+    endif
+    int weapId = 0x0001DACF  ; LaserMusket (Minutemen)
+    int ammoId = 0x000C1897  ; AmmoFusionCell
+    if !abOurs
+        int fc = ctl.PGunfireFactionCode
+        if fc == 1
+            if Utility.RandomFloat() < 0.15
+                weapId = 0x00100AE9  ; PlasmaGun
+                ammoId = 0x0001DBB7  ; AmmoPlasmaCartridge
+            else
+                weapId = 0x000DF42E  ; CombatRifle
+                ammoId = 0x0001F66A  ; Ammo45Caliber
+            endif
+        elseif fc == 2
+            weapId = 0x00024F55  ; PipeGun
+            ammoId = 0x0004CE87  ; Ammo38Caliber
+        elseif fc == 3
+            weapId = 0x0009983B  ; LaserGun
+            ammoId = 0x000C1897  ; AmmoFusionCell
+        elseif fc == 4
+            weapId = 0x001633CC  ; InstituteLaserGun
+            ammoId = 0x000C1897  ; AmmoFusionCell
+        else
+            weapId = 0x0000463F  ; AssaultRifle (Super Mutants / other)
+            ammoId = 0x0001F278  ; Ammo556
+        endif
+    endif
+    Weapon weap = Game.GetFormFromFile(weapId, "Fallout4.esm") as Weapon
+    Ammo shotAmmo = Game.GetFormFromFile(ammoId, "Fallout4.esm") as Ammo
+    if weap && shotAmmo
+        shooter.SetPosition(vec[0], vec[1], vec[2])
+        DPLC:Plugin.PlaceRefTransform(shooter, vec[0], vec[1], vec[2], vec[3], vec[4], vec[5])
+        weap.Fire(shooter, shotAmmo)
+    endif
+EndFunction
+
+Function FireDistressFlare(DPLC:Controller ctl, float afX, float afY, float afZ) global
+    if !ctl.PTickOutdoors
+        return
+    endif
+    if DPLC:WorldData.PlayerDist(ctl, afX, afY) > ctl.FlareVisibleDistance
+        return
+    endif
+    float[] vec = DPLC:Plugin.FlareAimVector(afX, afY, afZ)
+    if !vec || vec.Length < 6
+        return
+    endif
+    ctl.PFlareMarker = DPLC:WorldData.SetMarker(ctl, ctl.PFlareMarker)
+    ObjectReference marker = ctl.PFlareMarker
+    Weapon flareWep = Game.GetFormFromFile(0x001025AC, "Fallout4.esm") as Weapon
+    Ammo flareAmmo = Game.GetFormFromFile(0x001025AE, "Fallout4.esm") as Ammo
+    if marker && flareWep && flareAmmo
+        marker.SetPosition(vec[0], vec[1], vec[2])
+        DPLC:Plugin.PlaceRefTransform(marker, vec[0], vec[1], vec[2], vec[3], vec[4], vec[5])
+        flareWep.Fire(marker, flareAmmo)
+    endif
+EndFunction
+
+Function ClearBallisticMarkers(DPLC:Controller ctl) global
+    if ctl.PDistantShooter
+        ctl.PDistantShooter.DisableNoWait()
+        ctl.PDistantShooter.Delete()
+        ctl.PDistantShooter = None
+    endif
+    if ctl.PArtillerySkyMarker
+        ctl.PArtillerySkyMarker.DisableNoWait()
+        ctl.PArtillerySkyMarker.Delete()
+        ctl.PArtillerySkyMarker = None
+    endif
+    if ctl.PFlareMarker
+        ctl.PFlareMarker.DisableNoWait()
+        ctl.PFlareMarker.Delete()
+        ctl.PFlareMarker = None
     endif
 EndFunction
 

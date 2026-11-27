@@ -242,6 +242,51 @@ bool Runtime::LoadData() {
         }
         ground_ = std::move(ground);  // read only by the placing code; not part of the sim
 
+        VignetteLibrary vignettes;
+        if (ReadFile(DataDir() / "vignettes.json", text)) {
+            ConfigReport vigRep;
+            if (loadVignettes(text, vignettes, vigRep)) {
+                Log("Vignettes: " + std::to_string(vignettes.vignettes.size()) + " loaded");
+            }
+            LogReport("vignettes.json", vigRep);
+        }
+
+        std::unordered_map<std::string, DoorAnchor> anchors;
+        if (ReadFile(DataDir() / "anchors.json", text)) {
+            ConfigReport ancRep;
+            if (loadSiteAnchors(text, anchors, ancRep)) {
+                Log("Anchors: " + std::to_string(anchors.size()) + " loaded");
+            }
+            LogReport("anchors.json", ancRep);
+        }
+
+        HeroLayoutLibrary heroLayouts;
+        if (ReadFile(DataDir() / "hero_layouts.json", text)) {
+            ConfigReport heroRep;
+            if (loadHeroLayouts(text, heroLayouts, heroRep)) {
+                Log("Hero layouts: " + std::to_string(heroLayouts.layouts.size()) + " loaded");
+            }
+            LogReport("hero_layouts.json", heroRep);
+        }
+
+        std::vector<FlagSwapEntry> flags;
+        if (ReadFile(DataDir() / "flags.json", text)) {
+            ConfigReport flagsRep;
+            if (loadFlags(text, flags, flagsRep)) {
+                Log("Flags: " + std::to_string(flags.size()) + " loaded");
+            }
+            LogReport("flags.json", flagsRep);
+        }
+
+        std::vector<InteriorCampAnchor> interiorAnchors;
+        if (ReadFile(DataDir() / "interior_anchors.json", text)) {
+            ConfigReport intRep;
+            if (loadInteriorAnchors(text, interiorAnchors, intRep)) {
+                Log("Interior anchors: " + std::to_string(interiorAnchors.size()) + " loaded");
+            }
+            LogReport("interior_anchors.json", intRep);
+        }
+
         // Preserve the running state across a data reload by round-tripping a save.
         std::vector<std::uint8_t> snapshot;
         if (sim_) Save(snapshot);
@@ -253,6 +298,12 @@ bool Runtime::LoadData() {
         auto oldRoadPieces = std::move(roadPieces_);
         auto oldSafeClutter = std::move(safeClutter_);
         auto oldSiteRefs = std::move(siteRefs_);
+        auto oldVignettes = std::move(vignettes_);
+        auto oldAnchors = std::move(anchors_);
+        auto oldHeroLayouts = std::move(heroLayouts_);
+        auto oldFlags = std::move(flags_);
+        auto oldInteriorAnchors = std::move(interiorAnchors_);
+        const bool oldShapesPopulated = shapesPopulated_;
         auto oldSim = std::move(sim_);
         auto oldPending = std::move(pending_);
         auto oldLastLoot = std::move(lastLoot_);
@@ -263,6 +314,12 @@ bool Runtime::LoadData() {
             roadPieces_ = std::move(roadPieces);
             safeClutter_ = std::move(safeClutter);
             siteRefs_ = std::move(siteRefs);
+            vignettes_ = std::move(vignettes);
+            anchors_ = std::move(anchors);
+            heroLayouts_ = std::move(heroLayouts);
+            flags_ = std::move(flags);
+            interiorAnchors_ = std::move(interiorAnchors);
+            shapesPopulated_ = false;
             const auto seed = static_cast<std::uint64_t>(
                 std::chrono::steady_clock::now().time_since_epoch().count());
             sim_ = std::make_unique<LogisticsSim>(graph_, balance_, seed);
@@ -288,6 +345,12 @@ bool Runtime::LoadData() {
             roadPieces_ = std::move(oldRoadPieces);
             safeClutter_ = std::move(oldSafeClutter);
             siteRefs_ = std::move(oldSiteRefs);
+            vignettes_ = std::move(oldVignettes);
+            anchors_ = std::move(oldAnchors);
+            heroLayouts_ = std::move(oldHeroLayouts);
+            flags_ = std::move(oldFlags);
+            interiorAnchors_ = std::move(oldInteriorAnchors);
+            shapesPopulated_ = oldShapesPopulated;
             sim_ = std::move(oldSim);
             pending_ = std::move(oldPending);
             lastLoot_ = std::move(oldLastLoot);

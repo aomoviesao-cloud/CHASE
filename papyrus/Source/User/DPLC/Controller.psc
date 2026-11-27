@@ -1271,6 +1271,31 @@ ObjectReference[] TransitLockers
 int[] TransitConvoyIds
 bool DefendCastleDone = false
 
+; ---------------------------------------------------------------- AE 1.11.240 3D / tactical / environment fields (pure script vars, zero VMAD change)
+int GunfireFactionCode = 0
+float GunfireBattleX = 0.0
+float GunfireBattleY = 0.0
+float GunfireBattleZ = 0.0
+ObjectReference DistantShooter
+ObjectReference ArtillerySkyMarker
+ObjectReference FlareMarker
+float LastPostFlareTime = -100.0
+int EnvWeather = 0
+bool RadioFreedomOn = false
+bool CampLightsOn = true
+float LastRadioCueTime = -100.0
+int[] FlagSwapKeys
+ObjectReference[] FlagSwapOrig
+ObjectReference[] FlagSwapClean
+bool[] FlagSwapIsSwap
+bool FlagSwapInterior = false
+Cell FlagSwapCell
+float[] MarchWaypoints
+int MarchWaypointIndex = 0
+Cell IntPostCell
+ObjectReference[] IntPostPieces
+Actor[] IntPostMen
+
 ; ---------------------------------------------------------------- Full Property wrappers for bare save-state fields (zero VMAD change)
 int Property PTicksToRecruit
     int Function Get()
@@ -3136,6 +3161,211 @@ int[] Property PTransitConvoyIds
         TransitConvoyIds = v
     EndFunction
 EndProperty
+int Property PGunfireFactionCode
+    int Function Get()
+        return GunfireFactionCode
+    EndFunction
+    Function Set(int v)
+        GunfireFactionCode = v
+    EndFunction
+EndProperty
+float Property PGunfireBattleX
+    float Function Get()
+        return GunfireBattleX
+    EndFunction
+    Function Set(float v)
+        GunfireBattleX = v
+    EndFunction
+EndProperty
+float Property PGunfireBattleY
+    float Function Get()
+        return GunfireBattleY
+    EndFunction
+    Function Set(float v)
+        GunfireBattleY = v
+    EndFunction
+EndProperty
+float Property PGunfireBattleZ
+    float Function Get()
+        return GunfireBattleZ
+    EndFunction
+    Function Set(float v)
+        GunfireBattleZ = v
+    EndFunction
+EndProperty
+ObjectReference Property PDistantShooter
+    ObjectReference Function Get()
+        return DistantShooter
+    EndFunction
+    Function Set(ObjectReference v)
+        DistantShooter = v
+    EndFunction
+EndProperty
+ObjectReference Property PArtillerySkyMarker
+    ObjectReference Function Get()
+        return ArtillerySkyMarker
+    EndFunction
+    Function Set(ObjectReference v)
+        ArtillerySkyMarker = v
+    EndFunction
+EndProperty
+ObjectReference Property PFlareMarker
+    ObjectReference Function Get()
+        return FlareMarker
+    EndFunction
+    Function Set(ObjectReference v)
+        FlareMarker = v
+    EndFunction
+EndProperty
+float Property PLastPostFlareTime
+    float Function Get()
+        return LastPostFlareTime
+    EndFunction
+    Function Set(float v)
+        LastPostFlareTime = v
+    EndFunction
+EndProperty
+int Property PEnvWeather
+    int Function Get()
+        return EnvWeather
+    EndFunction
+    Function Set(int v)
+        EnvWeather = v
+    EndFunction
+EndProperty
+bool Property PRadioFreedomOn
+    bool Function Get()
+        return RadioFreedomOn
+    EndFunction
+    Function Set(bool v)
+        RadioFreedomOn = v
+    EndFunction
+EndProperty
+bool Property PCampLightsOn
+    bool Function Get()
+        return CampLightsOn
+    EndFunction
+    Function Set(bool v)
+        CampLightsOn = v
+    EndFunction
+EndProperty
+float Property PLastRadioCueTime
+    float Function Get()
+        return LastRadioCueTime
+    EndFunction
+    Function Set(float v)
+        LastRadioCueTime = v
+    EndFunction
+EndProperty
+int[] Property PFlagSwapKeys
+    int[] Function Get()
+        if !FlagSwapKeys
+            FlagSwapKeys = new int[0]
+        endif
+        return FlagSwapKeys
+    EndFunction
+    Function Set(int[] v)
+        FlagSwapKeys = v
+    EndFunction
+EndProperty
+ObjectReference[] Property PFlagSwapOrig
+    ObjectReference[] Function Get()
+        if !FlagSwapOrig
+            FlagSwapOrig = new ObjectReference[0]
+        endif
+        return FlagSwapOrig
+    EndFunction
+    Function Set(ObjectReference[] v)
+        FlagSwapOrig = v
+    EndFunction
+EndProperty
+ObjectReference[] Property PFlagSwapClean
+    ObjectReference[] Function Get()
+        if !FlagSwapClean
+            FlagSwapClean = new ObjectReference[0]
+        endif
+        return FlagSwapClean
+    EndFunction
+    Function Set(ObjectReference[] v)
+        FlagSwapClean = v
+    EndFunction
+EndProperty
+bool[] Property PFlagSwapIsSwap
+    bool[] Function Get()
+        if !FlagSwapIsSwap
+            FlagSwapIsSwap = new bool[0]
+        endif
+        return FlagSwapIsSwap
+    EndFunction
+    Function Set(bool[] v)
+        FlagSwapIsSwap = v
+    EndFunction
+EndProperty
+bool Property PFlagSwapInterior
+    bool Function Get()
+        return FlagSwapInterior
+    EndFunction
+    Function Set(bool v)
+        FlagSwapInterior = v
+    EndFunction
+EndProperty
+Cell Property PFlagSwapCell
+    Cell Function Get()
+        return FlagSwapCell
+    EndFunction
+    Function Set(Cell v)
+        FlagSwapCell = v
+    EndFunction
+EndProperty
+float[] Property PMarchWaypoints
+    float[] Function Get()
+        if !MarchWaypoints
+            MarchWaypoints = new float[0]
+        endif
+        return MarchWaypoints
+    EndFunction
+    Function Set(float[] v)
+        MarchWaypoints = v
+    EndFunction
+EndProperty
+int Property PMarchWaypointIndex
+    int Function Get()
+        return MarchWaypointIndex
+    EndFunction
+    Function Set(int v)
+        MarchWaypointIndex = v
+    EndFunction
+EndProperty
+Cell Property PIntPostCell
+    Cell Function Get()
+        return IntPostCell
+    EndFunction
+    Function Set(Cell v)
+        IntPostCell = v
+    EndFunction
+EndProperty
+ObjectReference[] Property PIntPostPieces
+    ObjectReference[] Function Get()
+        if !IntPostPieces
+            IntPostPieces = new ObjectReference[0]
+        endif
+        return IntPostPieces
+    EndFunction
+    Function Set(ObjectReference[] v)
+        IntPostPieces = v
+    EndFunction
+EndProperty
+Actor[] Property PIntPostMen
+    Actor[] Function Get()
+        if !IntPostMen
+            IntPostMen = new Actor[0]
+        endif
+        return IntPostMen
+    EndFunction
+    Function Set(Actor[] v)
+        IntPostMen = v
+    EndFunction
+EndProperty
 
 Event OnQuestInit()
     RunningVersion = QUEST_VERSION
@@ -3186,6 +3416,8 @@ Event OnTimer(int aiTimerID)
     ; Each part is timed (DPLC.log "Perf": a slow tick at once, a summary each minute).
     DPLC:Plugin.PerfStart()
     DPLC:WorldData.ReadPlayerSpot(self)
+    DPLC:AmbientWorld3D.SyncEnvironmentTick(self)
+    DPLC:Plugin.PerfMark("Env")
     float gameTime = Utility.GetCurrentGameTime()
     TicksToRecruit -= 1
     if TicksToRecruit <= 0 || (gameTime - LastTickGameTime) * 24.0 > 0.5
@@ -3234,6 +3466,9 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.PerfMark("ArmyMarkers")
     DPLC:AmbientWorld3D.CheckHeldSectors(self)
     DPLC:Plugin.PerfMark("HeldSectors")
+    DPLC:AmbientWorld3D.CheckCapturedFlags(self)
+    DPLC:AmbientWorld3D.CheckInteriorPost(self)
+    DPLC:Plugin.PerfMark("FlagsAndIntPost")
     DPLC:AmbientWorld3D.CheckRearCamps(self)
     DPLC:Plugin.PerfMark("RearCamps")
     DPLC:AmbientWorld3D.CheckPlaces(self)

@@ -11,11 +11,13 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 #include "dplc/balance.hpp"
+#include "dplc/camp.hpp"
 #include "dplc/placement.hpp"
 #include "dplc/road_graph.hpp"
 #include "dplc/sim.hpp"
@@ -80,6 +82,24 @@ public:
         const auto it = siteRefs_.find(node);
         return it == siteRefs_.end() ? nullptr : &it->second;
     }
+    VignetteLibrary& Vignettes() { return vignettes_; }
+    const VignetteLibrary& Vignettes() const { return vignettes_; }
+    const DoorAnchor* AnchorOf(std::string_view id) const {
+        if (id.empty() || anchors_.empty()) return nullptr;
+        std::string low;
+        low.reserve(id.size());
+        for (char c : id) low.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+        const auto it = anchors_.find(low);
+        return it == anchors_.end() ? nullptr : &it->second;
+    }
+    HeroLayoutLibrary& HeroLayouts() { return heroLayouts_; }
+    const HeroLayoutLibrary& HeroLayouts() const { return heroLayouts_; }
+    const HeroLayout* HeroLayoutOf(std::string_view id) const {
+        return id.empty() ? nullptr : heroLayouts_.find(id);
+    }
+    const std::vector<FlagSwapEntry>& Flags() const { return flags_; }
+    const std::vector<InteriorCampAnchor>& InteriorAnchors() const { return interiorAnchors_; }
+    bool& PlacementShapesReady() { return shapesPopulated_; }
     LogisticsSim& Sim() { return *sim_; }
 
     // Papyrus sends GameDaysPassed; the sim advances to that time.
@@ -111,6 +131,12 @@ private:
     std::unordered_set<std::uint32_t> safeClutter_;
     std::unordered_map<std::string, SiteRefs> siteRefs_;
     GroundMap ground_;
+    VignetteLibrary vignettes_;
+    std::unordered_map<std::string, DoorAnchor> anchors_;
+    HeroLayoutLibrary heroLayouts_;
+    std::vector<FlagSwapEntry> flags_;
+    std::vector<InteriorCampAnchor> interiorAnchors_;
+    bool shapesPopulated_ = false;
     std::unique_ptr<LogisticsSim> sim_;
     std::vector<SimEvent> pending_;
     Cargo lastLoot_;

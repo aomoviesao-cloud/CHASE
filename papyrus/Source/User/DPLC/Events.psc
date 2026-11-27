@@ -8,6 +8,12 @@ Function ProcessEvents(DPLC:Controller ctl) global
     while i < count
         int type = DPLC:Plugin.EventType(i)
         int convoy = DPLC:Plugin.EventCaravan(i)
+        if type == ctl.EVENT_AMBUSH || type == ctl.EVENT_ZONE_ATTACKED || type == ctl.EVENT_SETTLEMENT_ATTACKED || type == ctl.EVENT_BATTLE_STARTED || type == ctl.EVENT_ENEMY_RELIEF || type == ctl.EVENT_SOLDIER_FELL
+            RadioCue(ctl)
+        endif
+        if type == ctl.EVENT_ZONE_ATTACKED || type == ctl.EVENT_SETTLEMENT_ATTACKED || type == ctl.EVENT_OUR_RELIEF
+            TryEventFlare(ctl, i, type)
+        endif
         if type == ctl.EVENT_AMBUSH
             if EndsInBatch(ctl, i, convoy, count)
                 ; Started and over within this tick (sleeping, waiting, catching up
@@ -109,6 +115,8 @@ Function ProcessEvents(DPLC:Controller ctl) global
                 ctl.PHandOver = ctl.PMarchers
                 ctl.PMarchers = new Actor[0]
                 ctl.PVisibleMarch = 0
+                ctl.PMarchWaypoints = new float[0]
+                ctl.PMarchWaypointIndex = 0
             endif
         endif
         i += 1
@@ -201,6 +209,54 @@ Function OnAmbush(DPLC:Controller ctl, int i, int aiConvoy) global
     endif
 
     FireFlare(ctl, ctl.RedFlareExplosion)
+    DPLC:DistantFX.FireDistressFlare(ctl, pos[0], pos[1], z)
+EndFunction
+
+Function RadioCue(DPLC:Controller ctl) global
+    if !ctl.PRadioFreedomOn
+        return
+    endif
+    float now = Utility.GetCurrentRealTime()
+    if ctl.PLastRadioCueTime > -50.0 && now >= ctl.PLastRadioCueTime && now - ctl.PLastRadioCueTime < 12.0
+        return
+    endif
+    Sound cue = Game.GetFormFromFile(0x002408BD, "Fallout4.esm") as Sound  ; UIRadioStatic
+    if cue
+        cue.Play(DPLC:WorldData.Me(ctl))
+        ctl.PLastRadioCueTime = now
+    endif
+EndFunction
+
+Function TryEventFlare(DPLC:Controller ctl, int i, int aiType) global
+    if !ctl.PTickOutdoors
+        return
+    endif
+    float[] fpos = DPLC:Plugin.EventPosition(i)
+    if !fpos || fpos.Length < 2
+        if aiType == ctl.EVENT_ZONE_ATTACKED
+            int fz = DPLC:Plugin.EventZone(i)
+            if fz >= 0
+                fpos = DPLC:Plugin.ZonePosition(fz)
+            endif
+        else
+            string fnode = DPLC:Plugin.EventNodeId(i)
+            if fnode != ""
+                fpos = DPLC:Plugin.NodePosition(fnode)
+            endif
+        endif
+    endif
+    if !fpos || fpos.Length < 2
+        return
+    endif
+    float fzPos = ctl.PTickZ
+    if fpos.Length >= 3 && fpos[2] != 0.0
+        fzPos = fpos[2]
+    endif
+    float fg = DPLC:Plugin.GroundAt(fpos[0], fpos[1], fzPos + 300.0)
+    if fg > -999998.0
+        fzPos = fg
+    endif
+    DPLC:DistantFX.FireDistressFlare(ctl, fpos[0], fpos[1], fzPos)
 EndFunction
 
 Function FireFlare(DPLC:Controller ctl, Explosion akFlare) global

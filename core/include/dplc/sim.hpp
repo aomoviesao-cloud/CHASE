@@ -291,6 +291,8 @@ struct SimEvent {
 
 enum class FieldCommander : std::uint8_t { None, Preston, Ronnie };
 
+enum class WeatherKind : std::uint8_t { Clear = 0, Overcast = 1, Rain = 2, Fog = 3, Radstorm = 4 };
+
 // Game hours for the player to run `distance` world units at the given timescale
 // (game seconds per real second). distance < 0 means unknown (another worldspace).
 GameHours sosTravelHours(const Balance& b, double distance, double timescale);
@@ -552,6 +554,11 @@ public:
     void clearPendingOfficers() { pendingOfficers_.clear(); }
     // The stance the front commander follows: Off while no one is appointed.
     FrontStance activeFront() const { return frontCommander() ? frontStance_ : FrontStance::Off; }
+    // Named soldiers' 3D combat deeds and casualties (war6.cpp).
+    bool recordSoldierKill3D(std::uint32_t soldierId, const std::string& victimName, const std::string& locationName);
+    bool recordSoldierDeath3D(std::uint32_t soldierId, const std::string& killerName, const std::string& locationName);
+    std::vector<std::uint32_t> soldiersForContext(int zone, const std::string& nodeId, std::uint32_t battleId,
+                                                  int maxCount) const;
 
     // ----- spies (war2.cpp) -----
     // Sends a free agent on a mission (zone: an enemy sector; node: an occupied
@@ -895,6 +902,17 @@ public:
         playerSpot_ = p;
         playerOutdoors_ = outdoors;
     }
+
+    // Live weather and Radio Freedom tactical modifiers (runtime only, not saved).
+    void setWeather(WeatherKind w) { weather_ = w; }
+    WeatherKind weather() const { return weather_; }
+    double weatherVisibilityFactor() const;
+    double effectiveAerialReconChance() const;
+    double weatherStealthPlanBonus(BattlePlan plan) const;
+    double weatherSpyBonus(SpyMission mission) const;
+    void setRadioFreedom(bool tuned) { radioFreedom_ = tuned; }
+    bool radioFreedom() const { return radioFreedom_; }
+    double effectiveCommandDelayHours() const;
 
     double recruitBonus() const { return recruitBonus_; }
     double recruitmentMultiplier() const;
@@ -1513,6 +1531,8 @@ private:
     std::map<std::string, GameHours> raidCooldownUntil_;
     std::set<std::string> knownSites_;
     std::set<std::string> revealedDisguised_;
+    WeatherKind weather_ = WeatherKind::Clear;  // runtime only, not saved
+    bool radioFreedom_ = false;                 // runtime only, not saved
 };
 
 }  // namespace dplc

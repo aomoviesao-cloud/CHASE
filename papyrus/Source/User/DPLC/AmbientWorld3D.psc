@@ -14,6 +14,20 @@ Function CheckMarchers(DPLC:Controller ctl) global
             HideMarchers(ctl)
         elseif at[3] != ctl.PMarchGoalX || at[4] != ctl.PMarchGoalY
             MarchOn(ctl, at)  ; the next crossroads on its route
+        elseif ctl.PMarchWaypoints && ctl.PMarchWaypointIndex * 3 + 2 < ctl.PMarchWaypoints.Length && ctl.PMarchGoal
+            bool reached = false
+            int m = 0
+            while !reached && ctl.PMarchers && m < ctl.PMarchers.Length
+                Actor walker = ctl.PMarchers[m]
+                if walker && !walker.IsDead() && walker.GetDistance(ctl.PMarchGoal) <= 350.0
+                    reached = true
+                endif
+                m += 1
+            endwhile
+            if reached
+                ctl.PMarchWaypointIndex += 1
+                WalkMarchersToLeg(ctl, at)
+            endif
         endif
         return
     endif
@@ -54,6 +68,7 @@ Function ShowMarchers(DPLC:Controller ctl, int aiMarch, float[] afAt) global
         endif
         k += 1
     endwhile
+    AssignNamedSoldiers(ctl.PMarchers, -1, DPLC:Plugin.ConvoyDestination(aiMarch), 0, 2)
     ctl.PVisibleMarch = aiMarch
     ctl.PMarchGoalX = 0.0
     ctl.PMarchGoalY = 0.0
@@ -61,19 +76,35 @@ Function ShowMarchers(DPLC:Controller ctl, int aiMarch, float[] afAt) global
 EndFunction
 
 Function MarchOn(DPLC:Controller ctl, float[] afAt) global
+    ctl.PMarchGoalX = afAt[3]
+    ctl.PMarchGoalY = afAt[4]
+    ctl.PMarchWaypoints = DPLC:Plugin.RoadNavWaypoints(afAt[0], afAt[1], afAt[3], afAt[4], 4)
+    ctl.PMarchWaypointIndex = 0
+    WalkMarchersToLeg(ctl, afAt)
+EndFunction
+
+Function WalkMarchersToLeg(DPLC:Controller ctl, float[] afAt) global
     ctl.PMarchGoal = DPLC:WorldData.SetMarker(ctl, ctl.PMarchGoal)
     if !ctl.PMarchGoal
         return
     endif
-    ctl.PMarchGoalX = afAt[3]
-    ctl.PMarchGoalY = afAt[4]
-    ctl.PMarchGoal.SetPosition(ctl.PMarchGoalX, ctl.PMarchGoalY, afAt[2])
+    float gx = ctl.PMarchGoalX
+    float gy = ctl.PMarchGoalY
+    float gz = afAt[2]
+    float[] wps = ctl.PMarchWaypoints
+    int wi = ctl.PMarchWaypointIndex * 3
+    if wps && wi >= 0 && wi + 2 < wps.Length
+        gx = wps[wi]
+        gy = wps[wi + 1]
+        gz = wps[wi + 2]
+    endif
+    ctl.PMarchGoal.SetPosition(gx, gy, gz)
     DPLC:Ground.Settle(ctl.PMarchGoal)
     Var[] args = new Var[2]
     args[0] = ctl.PMarchGoal
     args[1] = 1.0
     int k = 0
-    while k < ctl.PMarchers.Length
+    while ctl.PMarchers && k < ctl.PMarchers.Length
         if ctl.PMarchers[k] && !ctl.PMarchers[k].IsDead() && !ctl.PMarchers[k].IsInCombat()
             ctl.PMarchers[k].CallFunctionNoWait("PathToReference", args)
         endif
@@ -85,6 +116,9 @@ Function HideMarchers(DPLC:Controller ctl) global
     int k = 0
     while ctl.PMarchers && k < ctl.PMarchers.Length
         if ctl.PMarchers[k]
+            if !ctl.PMarchers[k].IsDead()
+                DPLC:Plugin.UnregisterSoldier3D(ctl.PMarchers[k])
+            endif
             ctl.PMarchers[k].Disable()
             ctl.PMarchers[k].Delete()
         endif
@@ -92,6 +126,8 @@ Function HideMarchers(DPLC:Controller ctl) global
     endwhile
     ctl.PMarchers = new Actor[0]
     ctl.PVisibleMarch = 0
+    ctl.PMarchWaypoints = new float[0]
+    ctl.PMarchWaypointIndex = 0
 EndFunction
 
 ; Toggles precombine-safe vanilla enemy camp clutter (gore bags, cages, trophies) around
@@ -216,6 +252,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
         endif
         m += 1
     endwhile
+    AssignNamedSoldiers(heldMen, aiZone, "", 0, 3)
     float[] area = DPLC:Plugin.ZoneArea(aiZone)
     if area.Length >= 3 && posts > 1
         float reach = area[2] * 0.45
@@ -366,7 +403,7 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
     ctl.PHeldY = plan[2]
     ObjectReference[] watchPosts = new ObjectReference[0]
     ObjectReference[] workSpots = new ObjectReference[0]
-    PlacePlanned(anchor, forms, pieces, camp, watchPosts, workSpots)
+    PlacePlanned(anchor, forms, pieces, camp, watchPosts, workSpots, ctl.PCampLightsOn)
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     int men = Math.Ceiling(DPLC:Plugin.ZoneGarrison(aiZone))
     if men > ctl.HELD_MAX
@@ -382,6 +419,7 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
         endif
         m += 1
     endwhile
+    AssignNamedSoldiers(heldMen, aiZone, "", 0, 3)
     DPLC:Watch.Settle(ctl, anchor, heldMen, watchPosts)
     ; captives at work, one at each work spot the camp has
     ActorBase prisoner = DPLC:MoraleAndCrowd.EnemyBase(ctl, DPLC:Plugin.ZoneFaction(aiZone))
@@ -405,7 +443,7 @@ EndFunction
 
 ; The last camp the DLL planned (PlanHeldCamp / PlanRearCamp): each piece at its spot, height
 ; and lean; watch posts (role 5) and work spots (role 7) handed back.
-Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, ObjectReference[] akCamp, ObjectReference[] akWatch, ObjectReference[] akWork) global
+Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, ObjectReference[] akCamp, ObjectReference[] akWatch, ObjectReference[] akWork, bool abLightsOn = true) global
     int i = 0
     while i < aiPieces && i < aiForms.Length
         float[] p = DPLC:Plugin.HeldCampPiece(i)
@@ -415,7 +453,9 @@ Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, Obj
             ObjectReference piece = akAnchor.PlaceAtMe(base, 1, false, true, true)
             if piece
                 DPLC:Plugin.PlaceRefTransform(piece, p[1], p[2], p[3], p[5], p[6], p[4])
-                piece.EnableNoWait()
+                if abLightsOn || !DPLC:Plugin.IsCampLightForm(aiForms[i])
+                    piece.EnableNoWait()
+                endif
                 akCamp.Add(piece)
                 int role = p[0] as int
                 if role == 5
@@ -462,6 +502,9 @@ Function HideHeld(DPLC:Controller ctl) global
     int k = 0
     while ctl.PHeldMen && k < ctl.PHeldMen.Length
         if ctl.PHeldMen[k]
+            if !ctl.PHeldMen[k].IsDead()
+                DPLC:Plugin.UnregisterSoldier3D(ctl.PHeldMen[k])
+            endif
             DPLC:MoraleAndCrowd.Sandbox(ctl, ctl.PHeldMen[k], false)  ; out of the collection, or it stays in the save
             ctl.PHeldMen[k].DisableNoWait()
             ctl.PHeldMen[k].Delete()
@@ -530,7 +573,7 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
         ObjectReference[] posts = new ObjectReference[0]
         ObjectReference[] work = new ObjectReference[0]
         ObjectReference[] laid = ctl.PCampPieces
-        PlacePlanned(ctl.PCampAnchor, DPLC:Plugin.HeldCampForms(), plan[5] as int, laid, posts, work)
+        PlacePlanned(ctl.PCampAnchor, DPLC:Plugin.HeldCampForms(), plan[5] as int, laid, posts, work, ctl.PCampLightsOn)
         Actor[] men = ctl.PCampMen
         if abEnemy
             Actor[] guards = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PCampAnchor, "gunners", 2, 300.0, 150.0, 500.0, None, 2)
@@ -547,6 +590,7 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
                 endif
                 m += 1
             endwhile
+            AssignNamedSoldiers(men, -1, asNode, 0, 1)
         endif
         DPLC:Watch.Settle(ctl, ctl.PCampAnchor, men, posts)
         DPLC:Plugin.NoteDiagnostic("Rear camp shown at " + asNode + ", enemy " + abEnemy + ", " + laid.Length + " pieces (planned)")
@@ -578,6 +622,7 @@ Function ShowCamp(DPLC:Controller ctl, string asNode, float[] afAt, bool abEnemy
             endif
             k += 1
         endwhile
+        AssignNamedSoldiers(ctl.PCampMen, -1, asNode, 0, 1)
     endif
     ; They live at the camp, ours or theirs (2026-11-22): one on watch facing the
     ; crossroads (the camp stands 700, 300 off it), a bedroll by the tents for the other.
@@ -803,6 +848,9 @@ Function PlacePiece(DPLC:Controller ctl, int aiForm, float afX, float afY, float
         piece.MoveTo(ctl.PPlaceAnchor, afX, afY, 0.0)
         DPLC:Ground.Settle(piece, false)  ; on the ground, never on water
         piece.SetAngle(0.0, 0.0, afRot)
+        if !ctl.PCampLightsOn && DPLC:Plugin.IsCampLightForm(aiForm)
+            piece.DisableNoWait()
+        endif
         ctl.PPlacePieces.Add(piece)
     endif
 EndFunction
@@ -1103,4 +1151,358 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
         endif
         i += 1
     endwhile
+EndFunction
+
+; ---------------------------------------------------------------- named soldiers in 3D
+
+Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax) global
+    if !akMen || akMen.Length == 0 || aiMax <= 0
+        return
+    endif
+    int[] ids = DPLC:Plugin.SoldiersForContext(aiZone, asNode, aiBattle, aiMax)
+    if !ids || ids.Length == 0
+        return
+    endif
+    int n = ids.Length
+    if akMen.Length < n
+        n = akMen.Length
+    endif
+    int k = 0
+    while k < n
+        Actor man = akMen[k]
+        if man && !man.IsDead() && ids[k] > 0
+            DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+; ---------------------------------------------------------------- live environment sync & smart camp lights
+
+Function SyncEnvironmentTick(DPLC:Controller ctl) global
+    float[] env = DPLC:Plugin.SyncEnvironment()
+    if !env || env.Length < 4
+        return
+    endif
+    ctl.PEnvWeather = env[0] as int
+    ctl.PRadioFreedomOn = env[1] > 0.5
+    bool wantLights = env[2] > 0.5
+    if wantLights != ctl.PCampLightsOn
+        ctl.PCampLightsOn = wantLights
+        SyncCampLights(ctl, wantLights)
+    endif
+EndFunction
+
+Function ToggleLightsInArray(ObjectReference[] akRefs, bool abOn) global
+    if !akRefs
+        return
+    endif
+    int k = 0
+    while k < akRefs.Length
+        ObjectReference r = akRefs[k]
+        if r && !r.IsDeleted()
+            Form base = r.GetBaseObject()
+            if base && DPLC:Plugin.IsCampLightForm(base.GetFormID())
+                if abOn
+                    r.EnableNoWait()
+                else
+                    r.DisableNoWait()
+                endif
+            endif
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+Function SyncCampLights(DPLC:Controller ctl, bool abOn) global
+    ToggleLightsInArray(ctl.PSetRefs, abOn)
+    ToggleLightsInArray(ctl.PHeldCamp, abOn)
+    ToggleLightsInArray(ctl.PCampPieces, abOn)
+    ToggleLightsInArray(ctl.PPlacePieces, abOn)
+EndFunction
+
+; ---------------------------------------------------------------- clean captured American flags
+
+Function CheckCapturedFlags(DPLC:Controller ctl) global
+    bool interior = !ctl.PTickOutdoors
+    Actor player = DPLC:WorldData.Me(ctl)
+    Cell curCell = None
+    if player
+        curCell = player.GetParentCell()
+    endif
+    int[] keys = ctl.PFlagSwapKeys
+    ObjectReference[] origs = ctl.PFlagSwapOrig
+    ObjectReference[] cleans = ctl.PFlagSwapClean
+    bool[] swaps = ctl.PFlagSwapIsSwap
+    if !keys || !origs || !cleans || !swaps || keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
+        RestoreAllFlags(ctl)
+        keys = ctl.PFlagSwapKeys
+        origs = ctl.PFlagSwapOrig
+        cleans = ctl.PFlagSwapClean
+        swaps = ctl.PFlagSwapIsSwap
+    endif
+    if keys.Length > 0 && (interior != ctl.PFlagSwapInterior || (interior && curCell != ctl.PFlagSwapCell))
+        RestoreAllFlags(ctl)
+        keys = ctl.PFlagSwapKeys
+        origs = ctl.PFlagSwapOrig
+        cleans = ctl.PFlagSwapClean
+        swaps = ctl.PFlagSwapIsSwap
+    endif
+    ctl.PFlagSwapInterior = interior
+    ctl.PFlagSwapCell = curCell
+    int p = keys.Length - 1
+    while p >= 0
+        ObjectReference c = cleans[p]
+        bool drop = !c || c.IsDeleted()
+        if !drop && !interior
+            drop = DPLC:WorldData.PlayerDist(ctl, c.GetPositionX(), c.GetPositionY()) > 6500.0
+        endif
+        if drop
+            if swaps[p] && origs[p]
+                origs[p].EnableNoWait()
+            endif
+            if c && !c.IsDeleted()
+                c.DisableNoWait()
+                c.Delete()
+            endif
+            keys.Remove(p)
+            origs.Remove(p)
+            cleans.Remove(p)
+            swaps.Remove(p)
+        endif
+        p -= 1
+    endwhile
+    int n = DPLC:Plugin.PrepareFlagSwaps(ctl.PTickX, ctl.PTickY, 5500.0, interior)
+    int i = 0
+    while i < n
+        int[] ids = DPLC:Plugin.FlagSwapIds(i)
+        if ids && ids.Length >= 5
+            int entryKey = ids[0]
+            int origRefId = ids[1]
+            int cleanFormId = ids[2]
+            bool isSwap = ids[3] != 0
+            bool heldByUs = ids[4] != 0
+            int idx = keys.Find(entryKey)
+            if heldByUs && idx < 0 && keys.Length < 100
+                float[] tf = DPLC:Plugin.FlagSwapTransform(i)
+                Form cleanBase = Game.GetFormFromFile(cleanFormId, "Fallout4.esm")
+                if tf && tf.Length >= 7 && cleanBase
+                    if isSwap
+                        ObjectReference orig = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
+                        if orig && !orig.IsDeleted()
+                            orig.DisableNoWait()
+                            ObjectReference clean = orig.PlaceAtMe(cleanBase, 1, false, true, true)
+                            if clean
+                                DPLC:Plugin.PlaceRefTransform(clean, tf[0], tf[1], tf[2], tf[3], tf[4], tf[5])
+                                if tf[6] > 0.05 && Math.Abs(tf[6] - 1.0) > 0.01
+                                    clean.SetScale(tf[6])
+                                endif
+                                clean.EnableNoWait()
+                                keys.Add(entryKey)
+                                origs.Add(orig)
+                                cleans.Add(clean)
+                                swaps.Add(true)
+                            else
+                                orig.EnableNoWait()
+                            endif
+                        endif
+                    else
+                        ObjectReference spawnFrom = None
+                        if interior
+                            spawnFrom = player
+                        else
+                            ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
+                            if ctl.PDistantCursor
+                                ctl.PDistantCursor.SetPosition(tf[0], tf[1], tf[2])
+                                spawnFrom = ctl.PDistantCursor
+                            endif
+                        endif
+                        if spawnFrom
+                            ObjectReference clean2 = spawnFrom.PlaceAtMe(cleanBase, 1, false, true, true)
+                            if clean2
+                                DPLC:Plugin.PlaceRefTransform(clean2, tf[0], tf[1], tf[2], tf[3], tf[4], tf[5])
+                                if tf[6] > 0.05 && Math.Abs(tf[6] - 1.0) > 0.01
+                                    clean2.SetScale(tf[6])
+                                endif
+                                clean2.EnableNoWait()
+                                keys.Add(entryKey)
+                                origs.Add(None)
+                                cleans.Add(clean2)
+                                swaps.Add(false)
+                            endif
+                        endif
+                    endif
+                endif
+            elseif !heldByUs && idx >= 0
+                if swaps[idx] && origs[idx]
+                    origs[idx].EnableNoWait()
+                endif
+                if cleans[idx] && !cleans[idx].IsDeleted()
+                    cleans[idx].DisableNoWait()
+                    cleans[idx].Delete()
+                endif
+                keys.Remove(idx)
+                origs.Remove(idx)
+                cleans.Remove(idx)
+                swaps.Remove(idx)
+            endif
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+Function RestoreAllFlags(DPLC:Controller ctl) global
+    ObjectReference[] origs = ctl.PFlagSwapOrig
+    ObjectReference[] cleans = ctl.PFlagSwapClean
+    bool[] swaps = ctl.PFlagSwapIsSwap
+    int n = 0
+    if cleans && cleans.Length > n
+        n = cleans.Length
+    endif
+    if origs && origs.Length > n
+        n = origs.Length
+    endif
+    int k = 0
+    while k < n
+        if swaps && k < swaps.Length && swaps[k] && origs && k < origs.Length && origs[k]
+            origs[k].EnableNoWait()
+        endif
+        if cleans && k < cleans.Length && cleans[k] && !cleans[k].IsDeleted()
+            cleans[k].DisableNoWait()
+            cleans[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PFlagSwapKeys = new int[0]
+    ctl.PFlagSwapOrig = new ObjectReference[0]
+    ctl.PFlagSwapClean = new ObjectReference[0]
+    ctl.PFlagSwapIsSwap = new bool[0]
+    ctl.PFlagSwapCell = None
+EndFunction
+
+; ---------------------------------------------------------------- compact interior held lobby post
+
+Function CheckInteriorPost(DPLC:Controller ctl) global
+    if ctl.PTickOutdoors || ctl.PInsideBattle != 0
+        if ctl.PIntPostCell != None
+            HideInteriorPost(ctl)
+        endif
+        return
+    endif
+    Actor player = DPLC:WorldData.Me(ctl)
+    if !player
+        return
+    endif
+    Cell curCell = player.GetParentCell()
+    if !curCell
+        return
+    endif
+    if ctl.PIntPostCell != None && ctl.PIntPostCell == curCell
+        return
+    endif
+    if ctl.PIntPostCell != None
+        HideInteriorPost(ctl)
+    endif
+    float[] anc = DPLC:Plugin.InteriorCampAnchorHere()
+    if !anc || anc.Length < 5
+        return
+    endif
+    float ax = anc[0]
+    float ay = anc[1]
+    float az = anc[2]
+    float heading = anc[3]
+    float r = anc[4] * 0.55
+    if r > 95.0
+        r = 95.0
+    elseif r < 30.0
+        r = 30.0
+    endif
+    float fx = Math.Sin(heading)
+    float fy = Math.Cos(heading)
+    float rx = fy
+    float ry = -fx
+
+    ObjectReference[] pieces = new ObjectReference[0]
+    ctl.PIntPostPieces = pieces
+    Actor[] men = new Actor[0]
+    ctl.PIntPostMen = men
+
+    ; 1 Minutemen flag behind anchor
+    PlaceInteriorPiece(player, pieces, 0x0016BD74, ax - fx * (r * 0.7), ay - fy * (r * 0.7), az, heading)
+    ; 1 sandbag barricade forward facing heading
+    PlaceInteriorPiece(player, pieces, 0x00072A0C, ax + fx * (r * 0.8), ay + fy * (r * 0.8), az, heading)
+    ; 1 supply crate (0x000211F6) and 1 lit OilLampOn (0x0008E7C5) to the side
+    PlaceInteriorPiece(player, pieces, 0x000211F6, ax + rx * (r * 0.65) + fx * (r * 0.25), ay + ry * (r * 0.65) + fy * (r * 0.25), az, heading + 15.0)
+    PlaceInteriorPiece(player, pieces, 0x0008E7C5, ax + rx * (r * 0.65) - fx * (r * 0.25), ay + ry * (r * 0.65) - fy * (r * 0.25), az, heading)
+    ; 1 bedroll behind and to the other side
+    PlaceInteriorPiece(player, pieces, ctl.BEDROLL_FORM, ax - fx * (r * 0.55) - rx * (r * 0.6), ay - fy * (r * 0.55) - ry * (r * 0.6), az, heading + 90.0)
+
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    float px = player.GetPositionX()
+    float py = player.GetPositionY()
+    float pz = player.GetPositionZ()
+    int m = 0
+    while soldier && m < 2
+        Actor man = player.PlaceActorAtMe(soldier)
+        if man
+            float sideSign = 1.0
+            if m == 1
+                sideSign = -1.0
+            endif
+            float gx = ax + rx * (r * 0.45 * sideSign)
+            float gy = ay + ry * (r * 0.45 * sideSign)
+            man.MoveTo(player, gx - px, gy - py, az - pz, false)
+            man.SetAngle(0.0, 0.0, heading)
+            man.MoveToNearestNavmeshLocation()
+            men.Add(man)
+        endif
+        m += 1
+    endwhile
+    AssignNamedSoldiers(men, -1, "", 0, 2)
+    ctl.PIntPostCell = curCell
+    DPLC:Plugin.NoteDiagnostic("Interior post shown: " + pieces.Length + " pieces, " + men.Length + " guards, radius " + (r as int))
+EndFunction
+
+Function PlaceInteriorPiece(Actor akPlayer, ObjectReference[] akPieces, int aiForm, float afX, float afY, float afZ, float afRot) global
+    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
+    if !base || !akPlayer
+        return
+    endif
+    ObjectReference piece = akPlayer.PlaceAtMe(base, 1, false, true, true)
+    if piece
+        DPLC:Plugin.PlaceRefTransform(piece, afX, afY, afZ, 0.0, 0.0, afRot)
+        piece.EnableNoWait()
+        akPieces.Add(piece)
+    endif
+EndFunction
+
+Function HideInteriorPost(DPLC:Controller ctl) global
+    Actor[] men = ctl.PIntPostMen
+    int k = 0
+    while men && k < men.Length
+        Actor m = men[k]
+        if m
+            if !m.IsDead()
+                DPLC:Plugin.UnregisterSoldier3D(m)
+            endif
+            if !m.IsDeleted()
+                m.DisableNoWait()
+                m.Delete()
+            endif
+        endif
+        k += 1
+    endwhile
+    ObjectReference[] pieces = ctl.PIntPostPieces
+    k = 0
+    while pieces && k < pieces.Length
+        ObjectReference p = pieces[k]
+        if p && !p.IsDeleted()
+            p.DisableNoWait()
+            p.Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PIntPostMen = new Actor[0]
+    ctl.PIntPostPieces = new ObjectReference[0]
+    ctl.PIntPostCell = None
 EndFunction

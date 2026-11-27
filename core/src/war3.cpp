@@ -363,8 +363,9 @@ void LogisticsSim::stepRelief(double dt) {
         });
         if (alreadyComing) continue;
         const bool detected =
-            (d.aerialRecon && rng_.chance(Rng::hazard(balance_.aerialReconChance * 0.5, dt))) ||
-            (d.spies && enemySpies_ > 0.0 && rng_.chance(Rng::hazard(std::min(0.5, enemySpies_), dt)));
+            (d.aerialRecon && rng_.chance(Rng::hazard(effectiveAerialReconChance() * 0.5, dt))) ||
+            (d.spies && enemySpies_ > 0.0 &&
+             rng_.chance(Rng::hazard(std::min(0.5, enemySpies_) * weatherVisibilityFactor(), dt)));
         if (!detected) continue;
         const bool airOrRelay = d.reliefTeleport || d.reliefSpeedMult > 1.5;
         if (!airOrRelay && cutOff(zi)) continue;
@@ -534,7 +535,7 @@ double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone
     std::size_t pick = static_cast<std::size_t>(rng_.uniform() * targets.size()) % targets.size();
     // Their spies show them our weakest place, or (the Brotherhood) their vertibirds do.
     if ((d.spies && rng_.chance(std::min(0.9, enemySpies_ * 2.0))) ||
-        (d.aerialRecon && !factionDestroyed(faction) && rng_.chance(balance_.aerialReconChance)))
+        (d.aerialRecon && !factionDestroyed(faction) && rng_.chance(effectiveAerialReconChance())))
         pick = static_cast<std::size_t>(std::min_element(targets.begin(), targets.end(),
                                                          [](const Target& a, const Target& b) {
                                                              return a.defense < b.defense;

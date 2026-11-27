@@ -1,3 +1,4 @@
+#include "papyrus.hpp"
 #include "papyrus_internal.hpp"
 
 #include <algorithm>
@@ -612,6 +613,27 @@ std::vector<float> BattleSpots(std::monostate) {
         if (b.outcome != BattleOutcome::Ongoing || rt.Sim().waitingForDark(b)) continue;  // no gunfire while they lie low
         out.insert(out.end(), {static_cast<float>(b.pos.x), static_cast<float>(b.pos.y),
                                static_cast<float>(static_cast<int>(b.kind)), sameId(b.faction, "gunners") ? 1.0f : 2.0f});
+    }
+    return out;
+}
+
+// Extended distant-battle spots: [x, y, kind, factionCode] each.
+// factionCode: 1 gunners, 2 raiders/forged, 3 brotherhood, 4 institute/synths, 5 supermutants, 6 other.
+std::vector<float> BattleSpotsEx(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<float> out;
+    if (!rt.Loaded()) return out;
+    for (const auto& b : rt.Sim().battles()) {
+        if (b.outcome != BattleOutcome::Ongoing || rt.Sim().waitingForDark(b)) continue;
+        float code = 6.0f;
+        if (sameId(b.faction, "gunners")) code = 1.0f;
+        else if (sameId(b.faction, "raiders") || sameId(b.faction, "forged")) code = 2.0f;
+        else if (sameId(b.faction, "brotherhood")) code = 3.0f;
+        else if (sameId(b.faction, "institute") || sameId(b.faction, "synths")) code = 4.0f;
+        else if (sameId(b.faction, "supermutants")) code = 5.0f;
+        out.insert(out.end(), {static_cast<float>(b.pos.x), static_cast<float>(b.pos.y),
+                               static_cast<float>(static_cast<int>(b.kind)), code});
     }
     return out;
 }
@@ -2385,9 +2407,23 @@ void ForLoadedActors(F&& a_fn) {
 
 bool OfFaction(RE::Actor* a_actor, const RE::TESFaction* a_faction) {
     if (!a_faction) return false;
-    if (a_actor->IsInFaction(a_faction)) return true;
-    auto* npc = a_actor->GetNPC();
-    return npc && npc->IsInFaction(a_faction);
+    auto hasFac = [&](const RE::TESFaction* f) {
+        if (!f) return false;
+        if (a_actor->IsInFaction(f)) return true;
+        auto* npc = a_actor->GetNPC();
+        return npc && npc->IsInFaction(f);
+    };
+    if (hasFac(a_faction)) return true;
+    // Faction companion creatures belong to their own creature factions rather than the main
+    // humanoid faction (e.g. Mutant Hounds at Super Mutant sites, attack dogs at Raider camps).
+    const RE::TESFormID fid = a_faction->GetFormID();
+    if (fid == 0x00058305) {  // SuperMutantFaction -> MutantHoundFaction
+        return hasFac(RE::TESForm::GetFormByID<RE::TESFaction>(0x000948B4));
+    }
+    if (fid == 0x0001CBED) {  // RaiderFaction -> ViciousDogFaction
+        return hasFac(RE::TESForm::GetFormByID<RE::TESFaction>(0x0001D15B));
+    }
+    return false;
 }
 
 // Player allies, companions, Minutemen, and revealed undercover agents: never sweep or treat as hostile foes.
@@ -2413,12 +2449,14 @@ bool IsTurret(RE::Actor* a_actor) {
     return a_actor->race && a_actor->race->HasKeywordID(kActorTypeTurret);
 }
 
+// Surrendered captives and camp workers have both Aggression == 0 and Confidence == 0 and are
+// not in combat. Vanilla Aggro-radius enemies (247 Lvl*Aggro* templates, e.g. rooftop Super
+// Mutants) also have Aggression == 0 until approached, but keep Confidence >= 2 (Average..Foolhardy).
 bool Calmed(RE::Actor* a_actor) {
-    static RE::ActorValueInfo* const aggression = [] {
-        auto* av = RE::ActorValue::GetSingleton();
-        return av ? av->aggression : nullptr;
-    }();
-    return aggression && a_actor->GetActorValue(*aggression) <= 0.0f;
+    if (a_actor->IsInCombat()) return false;
+    auto* av = RE::ActorValue::GetSingleton();
+    if (!av || !av->aggression || !av->confidence) return false;
+    return a_actor->GetActorValue(*av->aggression) <= 0.0f && a_actor->GetActorValue(*av->confidence) <= 0.0f;
 }
 
 bool Gone(RE::Actor* a_actor) {
@@ -2557,23 +2595,39 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
 }
 
 // Single-pass union of SweepTargetsNear(a_x, a_y, a_radius, a_faction) and
-// SweepTargets(a_lair, a_faction). Runs on the main thread (bound false).
+// SweepTargets(a_lair, a_faction). Indoors, matches purely by interior Location without
+// comparing interior cell coordinates to exterior zone coordinates. Runs on the main thread.
 std::vector<std::int32_t> SweepTargetsZone(std::monostate, float a_x, float a_y, float a_radius,
                                            RE::BGSLocation* a_lair, RE::TESFaction* a_faction) {
     std::vector<RE::Actor*> out;
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!player || (!a_faction && !a_lair)) return {};
+    const RE::TESObjectCELL* hereCell = player->GetParentCell();
+    const bool outdoors = hereCell && hereCell->IsExterior();
+    const bool playerInLoc = a_lair && Within(player->GetCurrentLocation(), a_lair);
+    if (!outdoors && !playerInLoc) return {};
     const float r2 = a_radius * a_radius;
+    int seen = 0, named = 0, quest = 0, skipped = 0;
     ForLoadedActors([&](RE::Actor* a) {
-        if (IsOurAlly(a)) return;
-        const auto* npc = a->GetNPC();
-        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
-        if (a->IsDeleted() || Calmed(a)) return;
         const bool mine = a_faction && OfFaction(a, a_faction);
-        const bool inLoc = a_lair && Within(a->GetCurrentLocation(), a_lair);
+        const bool inLoc = a_lair && (Within(a->GetCurrentLocation(), a_lair) || (!outdoors && playerInLoc));
         const float dx = a->data.location.x - a_x, dy = a->data.location.y - a_y;
-        const bool inArea = a_faction && a_radius > 0.0f && (dx * dx + dy * dy <= r2);
+        const bool inArea = outdoors && a_faction && a_radius > 0.0f && (dx * dx + dy * dy <= r2);
         if (!inLoc && !inArea) return;
+        ++seen;
+        if (IsOurAlly(a)) {
+            ++skipped;
+            return;
+        }
+        const auto* npc = a->GetNPC();
+        if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) {
+            ++named;
+            return;
+        }
+        if (a->IsDeleted() || Calmed(a)) {
+            ++skipped;
+            return;
+        }
         const bool hostile = a->GetHostileToActor(player);
         bool match = false;
         if (inLoc) {
@@ -2582,10 +2636,31 @@ std::vector<std::int32_t> SweepTargetsZone(std::monostate, float a_x, float a_y,
         if (!match && inArea) {
             if (mine || (IsTurret(a) && hostile)) match = true;
         }
-        if (!match) return;
-        if (InQuest(a) && (a->IsDisabled() || (!mine && !hostile))) return;
+        if (!match) {
+            ++skipped;
+            return;
+        }
+        if (InQuest(a)) {
+            if (a->IsDisabled() || (!mine && !hostile)) {
+                ++skipped;
+                return;
+            }
+            ++quest;
+        }
         out.push_back(a);
     });
+    if (seen > 0) {
+        const std::string label = a_lair ? std::string(RE::TESFullName::GetFullName(*a_lair))
+                                         : (std::to_string(static_cast<int>(a_x)) + ", " +
+                                            std::to_string(static_cast<int>(a_y)));
+        const std::string line = "Sweep zone " + label + (outdoors ? " (out)" : " (in)") + ": " +
+                                 std::to_string(seen) + " alive, " + std::to_string(out.size()) + " to kill (" +
+                                 std::to_string(quest) + " in quests), skipped " + std::to_string(named) +
+                                 " named, " + std::to_string(skipped) + " calmed/other";
+        static std::string last;
+        if (line != last) Log(line);
+        last = line;
+    }
     return IdsOf(out);
 }
 
@@ -2946,10 +3021,325 @@ std::vector<float> PlayerSpot(std::monostate) {
     return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f, static_cast<float>(g_playerLocSeq & 0xFFFFu)};
 }
 
+std::mutex g_namedSoldiersMutex;
+std::unordered_map<std::uint32_t, std::uint32_t> g_namedSoldiers3D;
+
+std::string SafeRefDisplayName(RE::TESObjectREFR* a_ref, const char* a_fallback) {
+    if (a_ref) {
+        if (const char* name = a_ref->GetDisplayFullName(); name && *name) {
+            return std::string(name);
+        }
+        if (const auto* base = a_ref->GetObjectReference()) {
+            const auto full = RE::TESFullName::GetFullName(*base);
+            if (!full.empty()) return std::string(full);
+        }
+    }
+    return std::string(a_fallback);
+}
+
+std::string SafeRefLocationName(RE::TESObjectREFR* a_ref) {
+    if (a_ref) {
+        if (const auto* loc = a_ref->GetCurrentLocation()) {
+            if (const char* name = loc->GetFullName(); name && *name) {
+                return std::string(name);
+            }
+        }
+    }
+    return {};
+}
+
+class NamedSoldierDeathSink final : public RE::BSTEventSink<RE::TESDeathEvent> {
+public:
+    RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent& a_event,
+                                          RE::BSTEventSource<RE::TESDeathEvent>*) override {
+        if (!a_event.dead) return RE::BSEventNotifyControl::kContinue;
+
+        RE::TESObjectREFR* dyingRef = a_event.actorDying.get();
+        RE::TESObjectREFR* killerRef = a_event.actorKiller.get();
+        const std::uint32_t dyingId = dyingRef ? dyingRef->GetFormID() : 0u;
+        const std::uint32_t killerId = killerRef ? killerRef->GetFormID() : 0u;
+
+        std::uint32_t dyingSoldierId = 0u;
+        std::uint32_t killerSoldierId = 0u;
+        {
+            std::scoped_lock slock(g_namedSoldiersMutex);
+            if (dyingId != 0u) {
+                if (const auto it = g_namedSoldiers3D.find(dyingId); it != g_namedSoldiers3D.end()) {
+                    dyingSoldierId = it->second;
+                    g_namedSoldiers3D.erase(it);
+                }
+            }
+            if (killerId != 0u) {
+                if (const auto it = g_namedSoldiers3D.find(killerId); it != g_namedSoldiers3D.end()) {
+                    killerSoldierId = it->second;
+                }
+            }
+        }
+        if (dyingSoldierId == 0u && killerSoldierId == 0u) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+
+        const std::string victimName = SafeRefDisplayName(dyingRef, "enemy");
+        const std::string killerName = SafeRefDisplayName(killerRef, "hostile");
+        std::string locName = SafeRefLocationName(dyingRef);
+        if (locName.empty()) locName = SafeRefLocationName(killerRef);
+
+        bool hasExtPos = false;
+        Vec2 refPos{};
+        if (dyingRef) {
+            if (const auto* cell = dyingRef->GetParentCell(); cell && cell->IsExterior()) {
+                refPos = {static_cast<double>(dyingRef->data.location.x),
+                          static_cast<double>(dyingRef->data.location.y)};
+                hasExtPos = true;
+            }
+        }
+
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return RE::BSEventNotifyControl::kContinue;
+
+        if (locName.empty() && hasExtPos) {
+            const auto& zones = rt.Sim().threat().zones();
+            double bestDist = 4000.0;
+            for (std::size_t i = 0; i < zones.size(); ++i) {
+                const double d = distance(zones[i].center, refPos);
+                if (d <= zones[i].radius && d < bestDist) {
+                    bestDist = d;
+                    locName = rt.Sim().zoneName(static_cast<int>(i));
+                }
+            }
+            if (locName.empty()) {
+                const NodeIndex n = rt.Graph().nearestNode(refPos);
+                if (n != kInvalidNode && distance(rt.Graph().node(n).pos, refPos) <= 4000.0) {
+                    locName = rt.Graph().node(n).name;
+                }
+            }
+        }
+
+        bool changed = false;
+        if (killerSoldierId != 0u && dyingRef && dyingId != killerId) {
+            changed |= rt.Sim().recordSoldierKill3D(killerSoldierId, victimName, locName);
+        }
+        if (dyingSoldierId != 0u) {
+            changed |= rt.Sim().recordSoldierDeath3D(dyingSoldierId, killerName, locName);
+        }
+        if (changed) {
+            FlushEvents(rt);
+            InvalidateMapCaches();
+        }
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+std::vector<std::int32_t> SoldiersForContext(std::monostate, std::int32_t a_zone, RE::BSFixedString a_node,
+                                             std::int32_t a_battle, std::int32_t a_max) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded() || a_max <= 0) return out;
+    const auto ids = rt.Sim().soldiersForContext(a_zone, a_node.c_str() ? a_node.c_str() : "",
+                                                 static_cast<std::uint32_t>(std::max(0, a_battle)), a_max);
+    out.reserve(ids.size());
+    for (const std::uint32_t id : ids) out.push_back(static_cast<std::int32_t>(id));
+    return out;
+}
+
+bool IsModLoaded(RE::TESDataHandler* a_dh, std::string_view a_modName) {
+    if (!a_dh) return false;
+    if (a_dh->LookupLoadedModByName(a_modName) != nullptr ||
+        a_dh->LookupLoadedLightModByName(a_modName) != nullptr) {
+        return true;
+    }
+    const auto* mod = a_dh->LookupModByName(a_modName);
+    return mod != nullptr && mod->compileIndex != 0xFF;
+}
+
+bool IsWATMInstalled(RE::TESDataHandler* a_dh) {
+    return IsModLoaded(a_dh, "WeAreTheMinutemen.esp") || IsModLoaded(a_dh, "W.A.T.Minutemen.esp");
+}
+
+// Main thread (bound non-threadsafe): overrides crosshair/HUD name, applies rank/XP
+// health, stat, and perk scaling, equips vanilla rank kit ONLY when WATM is not active
+// (so WATM custom uniforms/weapons stay intact), and registers TESDeathEvent tracking.
+bool ApplySoldierIdentity(std::monostate, RE::Actor* a_actor, std::int32_t a_soldierId) {
+    if (!a_actor || a_actor->IsDeleted() || a_actor->IsDead(false) || a_soldierId <= 0) return false;
+
+    std::string displayName;
+    Rank rank = Rank::Private;
+    double xp = 0.0;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return false;
+        const Soldier* s = rt.Sim().soldier(static_cast<std::uint32_t>(a_soldierId));
+        if (!s || s->status != 0) return false;
+        displayName = soldierLabel(*s);
+        rank = s->rank;
+        xp = s->xp;
+    }
+
+    if (!a_actor->extraList) {
+        a_actor->extraList = RE::make_smart<RE::ExtraDataList>();
+    }
+    if (a_actor->extraList) {
+        a_actor->extraList->SetOverrideName(displayName.c_str());
+    }
+
+    const std::uint32_t actorId = a_actor->GetFormID();
+    bool alreadyApplied = false;
+    {
+        std::scoped_lock slock(g_namedSoldiersMutex);
+        const auto [it, inserted] = g_namedSoldiers3D.emplace(actorId, static_cast<std::uint32_t>(a_soldierId));
+        if (!inserted) {
+            it->second = static_cast<std::uint32_t>(a_soldierId);
+            alreadyApplied = true;
+        }
+    }
+
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    const int r = static_cast<int>(rank);
+
+    // Apply rank/veterancy health, stat, and perk scaling once per spawned actor.
+    // Works both with WATM (preserving custom outfits/weapons) and vanilla load orders.
+    if (!alreadyApplied) {
+        if (auto* av = RE::ActorValue::GetSingleton()) {
+            const float hpBonus = 20.0f * static_cast<float>(std::max(0, r)) +
+                                  std::min(40.0f, static_cast<float>(std::max(0.0, xp)) * 4.0f);
+            if (av->health && hpBonus > 0.5f) {
+                a_actor->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, *av->health, hpBonus);
+                a_actor->RestoreActorValue(*av->health, hpBonus);
+            }
+            const float resBonus = 8.0f * static_cast<float>(std::max(0, r));
+            if (resBonus > 0.5f) {
+                if (av->damageResistance) {
+                    a_actor->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, *av->damageResistance, resBonus);
+                }
+                if (av->energyResistance) {
+                    a_actor->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, *av->energyResistance, resBonus);
+                }
+            }
+            const float dmgBonus = 0.08f * static_cast<float>(std::max(0, r));
+            if (av->attackDamageMult && dmgBonus > 0.01f) {
+                a_actor->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, *av->attackDamageMult, dmgBonus);
+            }
+            if (r >= 2 && av->confidence && a_actor->GetActorValue(*av->confidence) < 3.0f) {
+                a_actor->SetBaseActorValue(*av->confidence, 3.0f);
+            }
+        }
+
+        if (dh) {
+            auto grantPerk = [&](RE::TESFormID a_perkId) {
+                auto* perk = dh->LookupForm<RE::BGSPerk>(a_perkId, "Fallout4.esm");
+                if (perk && a_actor->GetPerkRank(perk) == 0u) {
+                    a_actor->AddPerk(perk, 0u);
+                }
+            };
+            if (r >= 1) grantPerk(0x0004A0ABu);  // Toughness01
+            if (r >= 2) {
+                grantPerk(0x0004A0B6u);          // Rifleman01
+                grantPerk(0x0004A0C5u);          // Commando01
+            }
+            if (r >= 3) grantPerk(0x0004A0AEu);  // Toughness02
+        }
+    }
+
+    // WATM compatibility: if We Are The Minutemen is active, NEVER overwrite its
+    // custom Minutemen uniform, armor, or weapon with vanilla gear.
+    const bool watmActive = IsWATMInstalled(dh);
+    if (watmActive) {
+        static bool s_loggedWatm = false;
+        if (!s_loggedWatm) {
+            s_loggedWatm = true;
+            Log("Compatibility: WATM active; keeping WATM outfits/weapons on named soldiers (HUD name + rank scaling only)");
+        }
+        return true;
+    }
+
+    auto* eqMgr = RE::ActorEquipManager::GetSingleton();
+    if (dh) {
+        auto giveAndEquip = [&](RE::TESFormID a_formId) {
+            auto* form = dh->LookupForm(a_formId, "Fallout4.esm");
+            auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+            if (!obj) return;
+            const std::uint32_t have = a_actor->inventoryList ? a_actor->GetInventoryObjectCount(obj) : 0u;
+            if (have == 0u) {
+                a_actor->AddObjectToContainer(obj, nullptr, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
+            }
+            if (eqMgr) {
+                const RE::BGSObjectInstance inst(obj, nullptr);
+                eqMgr->EquipObject(a_actor, inst, 0u, 1u, nullptr, true, true, false, false, false);
+            }
+        };
+        auto giveAmmo = [&](RE::TESFormID a_formId, std::uint32_t a_targetCount) {
+            auto* form = dh->LookupForm(a_formId, "Fallout4.esm");
+            auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+            if (!obj) return;
+            const std::uint32_t have = a_actor->inventoryList ? a_actor->GetInventoryObjectCount(obj) : 0u;
+            if (have < a_targetCount) {
+                a_actor->AddObjectToContainer(obj, nullptr, static_cast<std::int32_t>(a_targetCount - have), nullptr,
+                                              RE::ITEM_REMOVE_REASON::kNone);
+            }
+        };
+
+        if (r <= 0) {
+            // Private: Minutemen outfit, hat, laser musket, fusion cells
+            giveAndEquip(0x000E517Bu);
+            giveAndEquip(0x000E517Du);
+            giveAndEquip(0x0001DACFu);
+            giveAmmo(0x000C1897u, 30u);
+        } else if (r == 1) {
+            // Corporal: Minutemen outfit, leather chest, hat, laser musket, fusion cells
+            giveAndEquip(0x000E517Bu);
+            giveAndEquip(0x0007B9C6u);
+            giveAndEquip(0x000E517Du);
+            giveAndEquip(0x0001DACFu);
+            giveAmmo(0x000C1897u, 40u);
+        } else if (r == 2) {
+            // Sergeant: Military fatigues, combat chest, army helmet, combat rifle, .45 ammo
+            giveAndEquip(0x0016892Cu);
+            giveAndEquip(0x0011D3C3u);
+            giveAndEquip(0x00023432u);
+            giveAndEquip(0x000DF42Eu);
+            giveAmmo(0x0001F66Au, 60u);
+        } else {
+            // Officer (Lt./Capt.): Military fatigues, combat chest/arms/helmet, laser rifle, fusion cells
+            giveAndEquip(0x0016892Cu);
+            giveAndEquip(0x0011D3C3u);
+            giveAndEquip(0x0011D3C7u);
+            giveAndEquip(0x0011D3C6u);
+            giveAndEquip(0x0011E2C8u);
+            giveAndEquip(0x0009983Bu);
+            giveAmmo(0x000C1897u, 60u);
+        }
+    }
+
+    return true;
+}
+
+// Main thread (bound non-threadsafe): removes an actor from native TESDeathEvent tracking.
+void UnregisterSoldier3D(std::monostate, RE::Actor* a_actor) {
+    if (!a_actor) return;
+    std::scoped_lock slock(g_namedSoldiersMutex);
+    g_namedSoldiers3D.erase(a_actor->GetFormID());
+}
+
 }  // namespace
+
+void RegisterDeathEventSink() {
+    static bool s_registered = false;
+    static NamedSoldierDeathSink s_sink;
+    if (s_registered) return;
+    if (auto* src = RE::TESDeathEvent::GetEventSource()) {
+        src->RegisterSink(&s_sink);
+        s_registered = true;
+        Log("Registered TESDeathEvent sink for named soldiers");
+    }
+}
 
 void ClearWarTransientCaches() {
     g_lastPlayerLocId = 0;
+    std::scoped_lock slock(g_namedSoldiersMutex);
+    g_namedSoldiers3D.clear();
 }
 
 void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
@@ -3005,6 +3395,10 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(WarTight);
     BIND(OwnCheckpoints);
     BIND(BattleSpots);
+    BIND(BattleSpotsEx);
+    BIND(SoldiersForContext);
+    BIND_MAIN(ApplySoldierIdentity);
+    BIND_MAIN(UnregisterSoldier3D);
     BIND(SetArtilleryShells);
     BIND(ArtilleryNodeId);
     BIND(GunsLine);

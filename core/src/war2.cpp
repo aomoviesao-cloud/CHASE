@@ -184,13 +184,13 @@ void LogisticsSim::battleStartedV18(Battle& b) {
     }
     if (ourAttackKind(b.kind) && factionHasSpies(b.faction, balance_) && !factionDestroyed(b.faction)) {
         // Their spies among our settlers: sometimes they knew we were coming.
-        if (rng_.chance(enemySpies_ * 0.5)) {
+        if (rng_.chance(enemySpies_ * 0.5 * weatherVisibilityFactor())) {
             b.planFactor *= 0.85;
             b.note = "They knew we were coming.";
         }
     } else if (ourAttackKind(b.kind) && balance_.doctrine(b.faction).aerialRecon && !factionDestroyed(b.faction)) {
         // No spies among us: their vertibirds and recon squads may see us on the way.
-        if (rng_.chance(balance_.aerialReconChance)) {
+        if (rng_.chance(effectiveAerialReconChance())) {
             b.planFactor *= 0.85;
             b.note = "Their vertibirds saw us coming.";
         }
@@ -441,7 +441,8 @@ double LogisticsSim::spyChance(SpyMission mission, std::uint32_t agent) const {
     const Soldier* s = soldier(agent);
     const auto m = static_cast<std::size_t>(mission);
     const double base = m < balance_.spyBase.size() ? balance_.spyBase[m] : 0.5;
-    return std::clamp(base + (s ? static_cast<double>(s->rank) * balance_.spyPerRank : 0.0), 0.05, 0.95);
+    return std::clamp(base + (s ? static_cast<double>(s->rank) * balance_.spyPerRank : 0.0) + weatherSpyBonus(mission),
+                      0.05, 0.95);
 }
 
 std::vector<std::string> LogisticsSim::spyTargets() const {

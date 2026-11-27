@@ -176,9 +176,13 @@ int Function SendSupplyRun(DPLC:Controller ctl, string asOrigin, string asArsena
     if !bench
         return 0
     endif
-    Form[] items = DPLC:Plugin.ScanSupplyFoods(bench, afKeep, ctl.SUPPLY_SCAN_MAX, ctl.SUPPLY_KINDS_MAX)
+    int[] ids = DPLC:Plugin.ScanSupplyFoods(bench, afKeep, ctl.SUPPLY_SCAN_MAX, ctl.SUPPLY_KINDS_MAX)
     int[] counts = DPLC:Plugin.LastSupplyCounts()
-    if !items || items.Length == 0 || !counts || counts.Length == 0
+    if !ids || ids.Length == 0 || !counts || counts.Length == 0
+        return 0
+    endif
+    Form[] items = DPLC:WorldData.FormsOf(ctl, ids)
+    if !items || items.Length == 0
         return 0
     endif
     int i = 0

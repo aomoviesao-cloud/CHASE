@@ -1,8 +1,11 @@
 #include "dplc/camp.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace dplc {
 
@@ -11,6 +14,57 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMaxBump = 8.0;    // a piece across a kerb or a step's edge is seen at once
 constexpr double kYardGap = 150.0;  // kept from what other people use
+constexpr int kMaxCampPieces = 32;  // keep camp footprint lean for high FPS and tight composition
+
+std::string toLowerAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+    }
+    return out;
+}
+
+std::uint64_t hashStr(std::string_view s) {
+    std::uint64_t h = 14695981039346656037ull;
+    for (char c : s) {
+        const unsigned char lc = static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        h ^= static_cast<std::uint64_t>(lc);
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+bool listMatches(const std::vector<std::string>& allowed, std::string_view value, bool allowEmptyValue,
+                 bool* exactMatch = nullptr) {
+    if (exactMatch) *exactMatch = false;
+    if (allowed.empty()) return true;
+    const std::string low = toLowerAscii(value);
+    bool hasAny = false;
+    for (const auto& entry : allowed) {
+        const std::string e = toLowerAscii(entry);
+        if (e == "any") {
+            hasAny = true;
+        } else if (!low.empty() && e == low) {
+            if (exactMatch) *exactMatch = true;
+            return true;
+        }
+    }
+    if (low.empty() && allowEmptyValue) return true;
+    return hasAny;
+}
+
+bool noAdjDuplicateRole(CampRole r) {
+    switch (r) {
+        case CampRole::Crate:
+        case CampRole::Table:
+        case CampRole::Light:
+        case CampRole::Dressing:
+        case CampRole::Fire:
+        case CampRole::Decor: return true;
+        default: return false;
+    }
+}
 
 double wrap(double deg) {
     deg = std::fmod(deg, 360.0);
@@ -125,7 +179,7 @@ public:
     // post: the kit is a checkpoint's own pieces, each placed once (by role, in order).
     Planner(const GroundMap& g, const std::vector<Footprint>& obstacles, const std::vector<RoadSegment>& roads,
             const std::vector<CampItem>& kit, const CampOrder& o, const std::vector<Footprint>& yards, bool post)
-        : g_(g), roads_(roads), kit_(kit), o_(o), post_(post), used_(kit.size(), false) {
+        : g_(g), roads_(roads), kit_(kit), o_(o), post_(post), used_(kit.size(), false), suppressed_(kit.size(), false) {
         // only what stands near the camp's ground
         const double reach = o.reach * 1.8 + 1600.0;
         for (const auto& f : obstacles)
@@ -135,19 +189,26 @@ public:
     }
 
     CampPlan runCamp() {
+        if (o_.heroLayout != nullptr && !o_.heroLayout->pieces.empty()) {
+            CampPlan heroPlan = runHeroCamp(*o_.heroLayout);
+            if (heroPlan.ok) return heroPlan;
+            plan_ = CampPlan{};
+            planned_.clear();
+            plannedGroup_.clear();
+        }
         if (!pickCore()) return plan_;
         watchDressing_ = (o_.watches > 0 && o_.dressing >= 2 && hasKitRole(CampRole::Dressing)) ? 1 : 0;
         layCamp(o_.fire ? 1 : 0, o_.tents, o_.beds, o_.crates, o_.workers, o_.seats, o_.lights, 0, o_.tables,
                 std::max(0, o_.dressing - watchDressing_));
         if (o_.flag) placeFlag(plan_.core, plan_.facing);
-        if (hasKitRole(CampRole::WallFlag)) placeWallFlags(plan_.core, plan_.core, 2);
+        if (hasKitRole(CampRole::WallFlag) && !campBudgetFull()) placeWallFlags(plan_.core, plan_.core, 2);
         for (int i = 0; i < o_.watches; ++i) placeWatchOut(i);
         // Any reserved watch dressing not used behind sandbags is placed back in camp.
-        while (watchDressing_ > 0 && hasKitRole(CampRole::Dressing)) {
+        while (watchDressing_ > 0 && hasKitRole(CampRole::Dressing) && !campBudgetFull()) {
             if (!placeRemainingDressing()) break;
             --watchDressing_;
         }
-        frontLine();
+        if (!o_.safeRear) frontLine();
         plan_.ok = true;
         return plan_;
     }
@@ -155,6 +216,8 @@ public:
     PostPlan runPost(const PostOrder& po) {
         PostPlan out;
         out.pieces.resize(kit_.size());
+        out.pieceForms.resize(kit_.size(), 0);
+        for (std::size_t i = 0; i < kit_.size(); ++i) out.pieceForms[i] = kit_[i].form;
         const RoadSpot& road = po.road;
         // 1. the gate: the narrowest clear way across near the asked point
         double bestCost = 1e18;
@@ -185,11 +248,62 @@ public:
         const double half = road.halfWidth;
         const double openR = openSide(gate, dir, half, 1.0), openL = openSide(gate, dir, half, -1.0);
         const double wR = half + std::min(openR, 60.0), wL = half + std::min(openL, 60.0);
+
+        // Tier 3: hybrid handcrafted hero site override for this checkpoint.
+        if (po.heroLayout != nullptr && !po.heroLayout->pieces.empty()) {
+            const HeroLayout& hero = *po.heroLayout;
+            const std::string mode = toLowerAscii(hero.anchorMode);
+            Vec2 origin = gate;
+            double baseHeading = dir;
+            double baseZ = gateZ_;
+            if (mode == "door" && o_.entrance) {
+                origin = o_.entrance->pos;
+                baseHeading = o_.entrance->facing;
+                baseZ = o_.entrance->z;
+            } else if (mode == "world") {
+                origin = o_.center;
+                baseHeading = dir;
+                baseZ = gateZ_;
+            }
+            applyHeroLayout(hero, origin, baseHeading, baseZ);
+            out.pieces.clear();
+            out.pieceForms.clear();
+            out.pieces.reserve(plan_.pieces.size());
+            out.pieceForms.reserve(plan_.pieces.size());
+            out.core = offset(gate, dir, wR + 250.0, -350.0);
+            for (const auto& p : plan_.pieces) {
+                out.pieces.push_back(p.at);
+                out.pieceForms.push_back(p.form);
+                if (p.role == CampRole::Fire && p.at.placed) out.core = p.at.pos;
+            }
+            out.watches = plan_.watches;
+            for (const auto& w : out.watches) out.guards.push_back(w.pos);
+            for (const auto& gs : hero.guards) {
+                const Vec2 wp = (mode == "world") ? gs : offset(origin, baseHeading, gs.x, gs.y);
+                out.guards.push_back(wp);
+            }
+            out.guards.push_back(offset(gate, dir, wR + 90.0, -60.0));
+            out.guards.push_back(offset(gate, dir, -(wL + 90.0), -60.0));
+            if (hero.guards.empty()) out.guards.push_back(along(out.core, wrap(dir + 90.0), 220.0));
+            out.guards.push_back(along(out.core, wrap(dir + 180.0), 420.0));
+            out.missing = plan_.missing;
+            out.ok = true;
+            return out;
+        }
+
         // 3. the block across the road
-        layBlock(gate, dir, half, wL, wR, po.gate);
+        const double gateGap = o_.safeRear ? std::max(po.gate, 360.0) : po.gate;
+        if (o_.safeRear) {
+            const int totalBlocks = count(CampRole::Block);
+            const int keepBlocks = totalBlocks / 2;
+            layBlock(gate, dir, half, wL, wR, gateGap, keepBlocks);
+            suppressKitRole(CampRole::Block, count(CampRole::Block));
+        } else {
+            layBlock(gate, dir, half, wL, wR, gateGap);
+        }
         // 4. the watch posts at the road's edge, curved sandbag bunkers round them
         const int watches = count(CampRole::Watch);
-        const int walls = count(CampRole::Barrier);
+        const int walls = o_.safeRear ? (count(CampRole::Barrier) / 2) : count(CampRole::Barrier);
         const int wallsEach = watches > 0 ? std::min(4, (walls + watches - 1) / watches) : 0;
         const bool postHasSurfaces = count(CampRole::Table) > 0 || count(CampRole::Crate) > 0;
         int side = 0;
@@ -226,28 +340,78 @@ public:
                 count(CampRole::Table), count(CampRole::Dressing));
         for (int i = count(CampRole::Flag); i > 0; --i) placeFlag(plan_.core, dir);  // a second pole
         placeWallFlags(gate, plan_.core, count(CampRole::WallFlag));
-        wings(gate, dir, wL, wR);
-        frontLine();
-        // still walls left: round the men's camp, facing out
-        for (int k = 0; k < 16 && count(CampRole::Barrier) > 0; ++k)
-            place(CampRole::Barrier, ringAround(plan_.core, {520.0, 600.0, 680.0, 760.0}, 16, dir, 180.0, false));
-        // what is left of the block: a line further out toward the enemy, a gap in the middle
-        if (count(CampRole::Block) > 0) layBlock(along(gate, dir, 420.0), dir, half, wL, wR, po.gate);
-        wings(gate, dir, wL, wR, CampRole::Block);
+        if (o_.safeRear) {
+            suppressKitRole(CampRole::Barrier, count(CampRole::Barrier));
+        } else {
+            wings(gate, dir, wL, wR);
+            frontLine();
+            // still walls left: round the men's camp, facing out
+            for (int k = 0; k < 16 && count(CampRole::Barrier) > 0; ++k)
+                place(CampRole::Barrier, ringAround(plan_.core, {520.0, 600.0, 680.0, 760.0}, 16, dir, 180.0, false));
+            // what is left of the block: a line further out toward the enemy, a gap in the middle
+            if (count(CampRole::Block) > 0) layBlock(along(gate, dir, 420.0), dir, half, wL, wR, gateGap);
+            wings(gate, dir, wL, wR, CampRole::Block);
+        }
         // 7. men: the watch posts, both sides of the gate, the fire; the Brahmin by the camp
         for (const auto& w : out.watches) out.guards.push_back(w.pos);
         out.guards.push_back(offset(gate, dir, wR + 90.0, -60.0));
         out.guards.push_back(offset(gate, dir, -(wL + 90.0), -60.0));
         out.guards.push_back(along(plan_.core, wrap(dir + 90.0), 220.0));
         out.guards.push_back(along(plan_.core, wrap(dir + 180.0), 420.0));
-        for (const auto& p : plan_.pieces)
-            if (p.index >= 0) out.pieces[static_cast<std::size_t>(p.index)] = p.at;
-        out.missing = static_cast<int>(std::count_if(out.pieces.begin(), out.pieces.end(), [](const PlannedPiece& p) { return !p.placed; }));
+        for (const auto& p : plan_.pieces) {
+            if (p.index >= 0) {
+                const std::size_t idx = static_cast<std::size_t>(p.index);
+                out.pieces[idx] = p.at;
+                out.pieceForms[idx] = p.form;
+            } else if (p.at.placed) {
+                out.pieces.push_back(p.at);
+                out.pieceForms.push_back(p.form);
+            }
+        }
+        int missing = 0;
+        for (std::size_t i = 0; i < kit_.size(); ++i) {
+            if (!out.pieces[i].placed && !suppressed_[i]) ++missing;
+        }
+        out.missing = missing;
         out.ok = true;
         return out;
     }
 
 private:
+    struct RoleDeck {
+        std::vector<std::size_t> indices;
+        std::size_t cursor = 0;
+        std::uint64_t round = 0;
+    };
+
+    struct VignetteOutcome {
+        bool ok = false;
+        int placed = 0;
+        CampPiece rootPiece;
+        bool hasRoot = false;
+        std::array<int, 16> roleCounts{};
+        std::vector<CampPost> watches;
+    };
+
+    int effectiveBarriers() const { return o_.safeRear ? (o_.barriers / 2) : o_.barriers; }
+
+    bool campBudgetFull(int reserve = 0) const {
+        return !post_ && static_cast<int>(plan_.pieces.size()) + reserve >= kMaxCampPieces;
+    }
+
+    bool hasVignettes() const { return o_.vignettes != nullptr && !o_.vignettes->empty(); }
+
+    void suppressKitRole(CampRole role, int n) {
+        if (!post_ || n <= 0) return;
+        for (std::size_t i = 0; i < kit_.size() && n > 0; ++i) {
+            if (!used_[i] && kit_[i].role == role) {
+                used_[i] = true;
+                suppressed_[i] = true;
+                --n;
+            }
+        }
+    }
+
     int count(CampRole role) const {
         int n = 0;
         for (std::size_t i = 0; i < kit_.size(); ++i) n += (!used_[i] && kit_[i].role == role) ? 1 : 0;
@@ -267,9 +431,29 @@ private:
         return {};
     }
 
-    // A camp: the next item of the role (any of the kit's, the same each time); a post: its
-    // next unused piece of that role, used up whether it finds ground or not.
+    void shuffleDeck(RoleDeck& deck, CampRole role, std::uint32_t avoidFirstForm) {
+        if (deck.indices.size() <= 1) return;
+        const std::uint64_t roleKey = static_cast<std::uint64_t>(role) * 1009ull + deck.round * 65537ull + 77ull;
+        for (std::size_t i = deck.indices.size() - 1; i > 0; --i) {
+            const std::size_t j =
+                static_cast<std::size_t>(hash01(o_.seed, roleKey, static_cast<std::uint64_t>(i)) *
+                                         static_cast<double>(i + 1)) % (i + 1);
+            std::swap(deck.indices[i], deck.indices[j]);
+        }
+        if (avoidFirstForm != 0 && kit_[deck.indices[0]].form == avoidFirstForm) {
+            for (std::size_t k = 1; k < deck.indices.size(); ++k) {
+                if (kit_[deck.indices[k]].form != avoidFirstForm) {
+                    std::swap(deck.indices[0], deck.indices[k]);
+                    break;
+                }
+            }
+        }
+    }
+
+    // A camp: Shuffle-Bag draw per role (every distinct kit variant before repeating); a post:
+    // its next unused piece of that role, used up whether it finds ground or not.
     const CampItem* item(CampRole role, std::uint64_t n, int* index) {
+        (void)n;
         *index = -1;
         if (post_) {
             for (std::size_t i = 0; i < kit_.size(); ++i)
@@ -280,15 +464,395 @@ private:
                 }
             return nullptr;
         }
-        std::vector<const CampItem*> all;
-        for (const auto& k : kit_)
-            if (k.role == role && k.form != 0) all.push_back(&k);
-        if (all.empty()) return nullptr;
-        return all[static_cast<std::size_t>(hash01(o_.seed, static_cast<std::uint64_t>(role) + 77, n) * all.size()) % all.size()];
+        auto& deck = decks_[role];
+        if (deck.indices.empty()) {
+            for (std::size_t i = 0; i < kit_.size(); ++i)
+                if (kit_[i].role == role && kit_[i].form != 0) deck.indices.push_back(i);
+            if (deck.indices.empty()) return nullptr;
+            shuffleDeck(deck, role, 0);
+        } else if (deck.cursor >= deck.indices.size()) {
+            const std::uint32_t lastForm = kit_[deck.indices.back()].form;
+            deck.cursor = 0;
+            ++deck.round;
+            shuffleDeck(deck, role, lastForm);
+        }
+        return &kit_[deck.indices[deck.cursor++]];
+    }
+
+    bool hasSameFormNear(std::uint32_t form, Vec2 pos, double radius) const {
+        if (form == 0) return false;
+        for (const auto& p : plan_.pieces) {
+            if (p.form == form && p.at.placed && distance(p.at.pos, pos) < radius) return true;
+        }
+        return false;
+    }
+
+    // Clean 130-unit doorway exclusion zone directly in front of a building's exterior load door
+    // (radius 125 around offset(pos, facing, 0, +75)) so no camp piece ever blocks entry.
+    bool inDoorExclusion(const Footprint& f) const {
+        if (!o_.entrance) return false;
+        if (f.zMax < o_.entrance->z - 120.0 || f.zMin > o_.entrance->z + 240.0) return false;
+        const Vec2 zoneCenter = offset(o_.entrance->pos, o_.entrance->facing, 0.0, 75.0);
+        if (distance(f.center, zoneCenter) < 130.0) return true;
+        const Vec2 r = headingRight(f.heading), u = headingForward(f.heading);
+        const Vec2 d{zoneCenter.x - f.center.x, zoneCenter.y - f.center.y};
+        const double lx = std::clamp(d.x * r.x + d.y * r.y, -f.halfX, f.halfX);
+        const double ly = std::clamp(d.x * u.x + d.y * u.y, -f.halfY, f.halfY);
+        const Vec2 closest{f.center.x + r.x * lx + u.x * ly, f.center.y + r.y * lx + u.y * ly};
+        return distance(closest, zoneCenter) < 125.0;
+    }
+
+    bool pointInDoorExclusion(Vec2 p, double z) const {
+        if (!o_.entrance) return false;
+        if (z < o_.entrance->z - 120.0 || z > o_.entrance->z + 240.0) return false;
+        const Vec2 zoneCenter = offset(o_.entrance->pos, o_.entrance->facing, 0.0, 75.0);
+        return distance(p, zoneCenter) < 130.0;
+    }
+
+    bool blockedByTallObstacle(const Footprint& f, bool wallFlag = false) const {
+        const double margin = wallFlag ? 0.0 : 4.0;
+        for (const auto& o : obstacles_) {
+            if (!tall(o, f.zMin)) continue;
+            if (distance(o.center, f.center) > reachOf(o) + reachOf(f) + 16.0) continue;
+            if (overlaps(f, o, margin)) return true;
+        }
+        return false;
+    }
+
+    CampPlan runHeroCamp(const HeroLayout& hero) {
+        if (o_.enemyHeading) {
+            plan_.facing = *o_.enemyHeading;
+        } else if (o_.entrance) {
+            plan_.facing = o_.entrance->facing;
+        } else {
+            plan_.facing = wrap(hash01(o_.seed, 1, 2) * 360.0);
+        }
+        const std::string mode = toLowerAscii(hero.anchorMode);
+        Vec2 origin = o_.center;
+        double baseHeading = plan_.facing;
+        double baseZ = o_.z;
+        if (mode == "door" && o_.entrance) {
+            origin = o_.entrance->pos;
+            baseHeading = o_.entrance->facing;
+            baseZ = o_.entrance->z;
+        } else {
+            if (const auto gz = g_.at(origin, zRefAt(origin, baseZ + 100.0))) baseZ = *gz;
+        }
+        plan_.core = origin;
+        plan_.coreZ = baseZ;
+        applyHeroLayout(hero, origin, baseHeading, baseZ);
+        for (const auto& p : plan_.pieces) {
+            if (p.role == CampRole::Fire && p.at.placed) {
+                plan_.core = p.at.pos;
+                plan_.coreZ = p.at.z;
+                break;
+            }
+        }
+        plan_.ok = !plan_.pieces.empty();
+        if (!plan_.ok) plan_.why = "hero layout had no clear ground";
+        return plan_;
+    }
+
+    void applyHeroLayout(const HeroLayout& hero, Vec2 origin, double baseHeading, double baseZ) {
+        struct StagedPiece {
+            bool ok = false;
+            CampPiece piece;
+            PieceShape shape;
+        };
+        std::vector<StagedPiece> staged(hero.pieces.size());
+        const int heroGroup = ++nextGroup_;
+        for (std::size_t i = 0; i < hero.pieces.size(); ++i) {
+            const HeroPiece& hp = hero.pieces[i];
+            if (hp.form == 0) continue;
+            ++plan_.wanted;
+            if (hp.onParent >= 0) {
+                if (hp.onParent >= static_cast<int>(i) || !staged[static_cast<std::size_t>(hp.onParent)].ok) {
+                    ++plan_.missing;
+                    continue;
+                }
+                const auto& par = staged[static_cast<std::size_t>(hp.onParent)];
+                constexpr double kSurfaceRecess = 2.0;
+                constexpr double kDegToRad = kPi / 180.0;
+                const double baseMinZ = std::max(0.0, hp.shape.minZ);
+                const double dzTilt = (par.shape.offX + hp.dx) * std::tan(par.piece.at.roll * kDegToRad) +
+                                      (par.shape.offY + hp.dy) * std::tan(par.piece.at.pitch * kDegToRad);
+                const double z = par.piece.at.z + par.shape.maxZ - kSurfaceRecess + dzTilt - baseMinZ + hp.dz;
+                const Vec2 pos =
+                    offset(par.piece.at.pos, par.piece.at.heading, par.shape.offX + hp.dx, par.shape.offY + hp.dy);
+                const double heading = wrap(par.piece.at.heading + hp.yaw);
+                Footprint f;
+                const Vec2 r = headingRight(heading), u = headingForward(heading);
+                f.center = {pos.x + r.x * hp.shape.offX + u.x * hp.shape.offY,
+                            pos.y + r.y * hp.shape.offX + u.y * hp.shape.offY};
+                f.halfX = hp.shape.halfX;
+                f.halfY = hp.shape.halfY;
+                f.heading = heading;
+                f.zMin = z + baseMinZ + 1.0;
+                f.zMax = z + baseMinZ + std::max(8.0, hp.shape.height);
+                if (blockedByTallObstacle(f, hp.role == CampRole::WallFlag)) {
+                    ++plan_.missing;
+                    continue;
+                }
+                CampPiece piece{hp.role, hp.form, {true, pos, heading, z, par.piece.at.pitch, par.piece.at.roll}, -1};
+                staged[i] = {true, piece, hp.shape};
+                plan_.pieces.push_back(piece);
+                planned_.push_back(f);
+                plannedGroup_.push_back(heroGroup);
+                if (hp.role == CampRole::Watch) plan_.watches.push_back({pos, z, heading});
+                continue;
+            }
+            const Vec2 pos = hp.worldCoords ? Vec2{hp.dx, hp.dy} : offset(origin, baseHeading, hp.dx, hp.dy);
+            const double heading = hp.worldCoords ? wrap(hp.yaw) : wrap(baseHeading + hp.yaw);
+            double z = hp.worldCoords ? hp.dz : (baseZ + hp.dz);
+            double pitch = 0.0, roll = 0.0;
+            if (hp.fitGround) {
+                const double zRef = hp.worldCoords ? zRefAt(pos, hp.dz + 100.0) : zRefAt(pos, baseZ + 100.0);
+                const double bump = std::max(kMaxBump, 0.04 * std::max(hp.shape.halfX, hp.shape.halfY) * 2.0);
+                const double tilt = roleTilt(hp.role);
+                GroundFit fit = fitToGround(g_, pos, heading, zRef, hp.shape, tilt, bump, levelTolerance(hp.shape));
+                if (!fit.ok && post_ && gateZ_ > -1e8 && !fit.wet) {
+                    fit = GroundFit{};
+                    fit.ok = true;
+                    fit.z = gateZ_;
+                }
+                if (!fit.ok) {
+                    ++plan_.missing;
+                    continue;
+                }
+                z = fit.z - roleSink(hp.role) + hp.dz;
+                pitch = fit.pitch;
+                roll = fit.roll;
+            }
+            const Footprint f = footAt(pos, heading, z, hp.shape);
+            if (blockedByTallObstacle(f, hp.role == CampRole::WallFlag)) {
+                ++plan_.missing;
+                continue;
+            }
+            CampPiece piece{hp.role, hp.form, {true, pos, heading, z, pitch, roll}, -1};
+            staged[i] = {true, piece, hp.shape};
+            plan_.pieces.push_back(piece);
+            planned_.push_back(f);
+            plannedGroup_.push_back(heroGroup);
+            if (hp.role == CampRole::Watch) plan_.watches.push_back({pos, z, heading});
+        }
+    }
+
+    std::vector<const VignetteDef*> candidateVignettes(std::string_view slot,
+                                                       const std::unordered_set<std::string>& usedIds) const {
+        std::vector<const VignetteDef*> exactUnused;
+        std::vector<const VignetteDef*> genericUnused;
+        if (!o_.vignettes || o_.vignettes->empty()) return {};
+        const std::string slotLow = toLowerAscii(slot);
+        const int stageInt = static_cast<int>(o_.stage + 0.01);
+        for (const auto& v : o_.vignettes->vignettes) {
+            if (v.pieces.empty()) continue;
+            if (toLowerAscii(v.slot) != slotLow) continue;
+            if (v.minStage > stageInt) continue;
+            if (v.safeRearOnly && !o_.safeRear) continue;
+            if (v.frontlineOnly && o_.safeRear) continue;
+            if (!listMatches(v.biomes, o_.biome, true)) continue;
+            if (!listMatches(v.factions, o_.faction, false)) continue;
+            bool exactSiteRole = false;
+            if (!listMatches(v.siteRoles, o_.siteRole, false, &exactSiteRole)) continue;
+            if (usedIds.find(v.id) != usedIds.end()) continue;
+            if (exactSiteRole) {
+                exactUnused.push_back(&v);
+            } else {
+                genericUnused.push_back(&v);
+            }
+        }
+        const std::uint64_t slotKey = hashStr(slotLow) ^ (static_cast<std::uint64_t>(usedIds.size()) * 1315423911ull);
+        auto shuffleVec = [&](std::vector<const VignetteDef*>& vec, std::uint64_t tierSalt) {
+            if (vec.size() <= 1) return;
+            for (std::size_t i = vec.size() - 1; i > 0; --i) {
+                const std::size_t j =
+                    static_cast<std::size_t>(hash01(o_.seed, slotKey ^ tierSalt, static_cast<std::uint64_t>(i)) *
+                                             static_cast<double>(i + 1)) % (i + 1);
+                std::swap(vec[i], vec[j]);
+            }
+        };
+        shuffleVec(exactUnused, 0xA5A5A5A5ull);
+        shuffleVec(genericUnused, 0x5A5A5A5Aull);
+        exactUnused.insert(exactUnused.end(), genericUnused.begin(), genericUnused.end());
+        return exactUnused;
+    }
+
+    const VignetteDef* pickVignette(std::string_view slot, const std::unordered_set<std::string>& usedIds) const {
+        const auto list = candidateVignettes(slot, usedIds);
+        return list.empty() ? nullptr : list.front();
+    }
+
+    bool placeVignette(const VignetteDef& def, const std::vector<Candidate>& spots, int& placedOut,
+                       VignetteOutcome* detail = nullptr) {
+        placedOut = 0;
+        if (detail) *detail = VignetteOutcome{};
+        if (def.pieces.empty()) return false;
+        if (campBudgetFull()) return false;
+
+        const PieceShape vigShape{def.halfX, def.halfY, 0.0, 0.0, 120.0, 0.0, 120.0};
+        const double vigBump = std::max(kMaxBump, 0.04 * std::max(def.halfX, def.halfY) * 2.0);
+        const std::uint64_t idHash = hashStr(def.id);
+
+        struct LocalPiece {
+            bool ok = false;
+            CampPiece piece;
+            PieceShape shape;
+            Footprint foot;
+        };
+
+        for (const auto& spot : spots) {
+            const double anchorZRef = zRefAt(spot.pos, plan_.coreZ + 100.0);
+            const GroundFit anchorFit =
+                fitToGround(g_, spot.pos, spot.heading, anchorZRef, vigShape, 5.0, vigBump, levelTolerance(vigShape));
+            if (!anchorFit.ok) continue;
+            const Footprint vigFoot = footAt(spot.pos, spot.heading, anchorFit.z, vigShape);
+            if (!clear(vigFoot, false, false, 6.0)) continue;
+
+            std::vector<LocalPiece> local(def.pieces.size());
+            int localPlaced = 0;
+            for (std::size_t pi = 0; pi < def.pieces.size(); ++pi) {
+                if (!post_ && static_cast<int>(plan_.pieces.size()) + localPlaced >= kMaxCampPieces) {
+                    if (pi == 0) break;
+                    continue;
+                }
+                const VignettePiece& vp = def.pieces[pi];
+                if (vp.form == 0) {
+                    if (pi == 0) break;
+                    continue;
+                }
+                const double yawJit =
+                    vp.jitter > 0.0
+                        ? (hash01(o_.seed, idHash ^ 0x517CC1B727220A95ull,
+                                  static_cast<std::uint64_t>(pi) * 31ull + static_cast<std::uint64_t>(plan_.pieces.size())) *
+                               2.0 -
+                           1.0) *
+                              vp.jitter
+                        : 0.0;
+
+                if (vp.onParent >= 0) {
+                    if (vp.onParent >= static_cast<int>(pi) || !local[static_cast<std::size_t>(vp.onParent)].ok) continue;
+                    const auto& par = local[static_cast<std::size_t>(vp.onParent)];
+                    constexpr double kSurfaceRecess = 2.0;
+                    constexpr double kDegToRad = kPi / 180.0;
+                    const double baseMinZ = std::max(0.0, vp.shape.minZ);
+                    const double dzTilt = (par.shape.offX + vp.dx) * std::tan(par.piece.at.roll * kDegToRad) +
+                                          (par.shape.offY + vp.dy) * std::tan(par.piece.at.pitch * kDegToRad);
+                    const double z = par.piece.at.z + par.shape.maxZ - kSurfaceRecess + dzTilt - baseMinZ + vp.dz;
+                    const Vec2 pos =
+                        offset(par.piece.at.pos, par.piece.at.heading, par.shape.offX + vp.dx, par.shape.offY + vp.dy);
+                    const double heading = wrap(par.piece.at.heading + vp.yaw + yawJit);
+                    Footprint f;
+                    const Vec2 r = headingRight(heading), u = headingForward(heading);
+                    f.center = {pos.x + r.x * vp.shape.offX + u.x * vp.shape.offY,
+                                pos.y + r.y * vp.shape.offX + u.y * vp.shape.offY};
+                    f.halfX = vp.shape.halfX;
+                    f.halfY = vp.shape.halfY;
+                    f.heading = heading;
+                    f.zMin = z + baseMinZ + 1.0;
+                    f.zMax = z + baseMinZ + std::max(8.0, vp.shape.height);
+                    bool ok = true;
+                    for (const auto& o : obstacles_) {
+                        if (distance(o.center, f.center) > reachOf(o) + reachOf(f) + 8.0) continue;
+                        if (overlaps(f, o, 2.0)) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    for (std::size_t j = 0; ok && j < planned_.size(); ++j)
+                        if (overlaps(f, planned_[j], 2.0)) ok = false;
+                    for (std::size_t j = 0; ok && j < pi; ++j) {
+                        if (!local[j].ok || static_cast<int>(j) == vp.onParent) continue;
+                        if (overlaps(f, local[j].foot, 1.0)) ok = false;
+                    }
+                    if (!ok) continue;
+                    local[pi] = {true, CampPiece{vp.role, vp.form, {true, pos, heading, z, par.piece.at.pitch, par.piece.at.roll}, -1},
+                                 vp.shape, f};
+                    ++localPlaced;
+                    continue;
+                }
+
+                const Vec2 pos = offset(spot.pos, spot.heading, vp.dx, vp.dy);
+                const double heading = wrap(spot.heading + vp.yaw + yawJit);
+                const double pZRef = zRefAt(pos, anchorFit.z + 100.0);
+                const double pBump = std::max(kMaxBump, 0.04 * std::max(vp.shape.halfX, vp.shape.halfY) * 2.0);
+                const double pTilt = roleTilt(vp.role);
+                GroundFit fit = fitToGround(g_, pos, heading, pZRef, vp.shape, pTilt, pBump, levelTolerance(vp.shape));
+                if (!fit.ok) {
+                    constexpr double kDegToRad = kPi / 180.0;
+                    const double dzAnchor = vp.dx * std::tan(anchorFit.roll * kDegToRad) +
+                                            vp.dy * std::tan(anchorFit.pitch * kDegToRad);
+                    const auto land = g_.landAt(pos);
+                    const auto water = g_.waterAt(pos);
+                    const bool wet =
+                        land && water && *land < *water && !g_.onSurface(pos, anchorFit.z + dzAnchor, 60.0).value_or(false);
+                    if (!wet) {
+                        fit.ok = true;
+                        fit.z = anchorFit.z + dzAnchor;
+                        fit.pitch = std::clamp(anchorFit.pitch, -pTilt, pTilt);
+                        fit.roll = std::clamp(anchorFit.roll, -pTilt, pTilt);
+                    }
+                }
+                if (!fit.ok) {
+                    if (pi == 0) break;
+                    continue;
+                }
+                const double zFinal = fit.z - roleSink(vp.role) + vp.dz;
+                const Footprint f = footAt(pos, heading, zFinal, vp.shape);
+                if (!clear(f, false, false, 4.0)) {
+                    if (pi == 0) break;
+                    continue;
+                }
+                bool sibOk = true;
+                for (std::size_t j = 0; j < pi; ++j) {
+                    if (!local[j].ok) continue;
+                    const double sibMargin =
+                        (vp.role == CampRole::Barrier && local[j].piece.role == CampRole::Barrier) ? -10.0 : -2.0;
+                    if (overlaps(f, local[j].foot, sibMargin)) {
+                        sibOk = false;
+                        break;
+                    }
+                }
+                if (!sibOk) {
+                    if (pi == 0) break;
+                    continue;
+                }
+                local[pi] = {true, CampPiece{vp.role, vp.form, {true, pos, heading, zFinal, fit.pitch, fit.roll}, -1},
+                             vp.shape, f};
+                ++localPlaced;
+            }
+
+            if (!local[0].ok) continue;
+
+            const int vigGroup = ++nextGroup_;
+            VignetteOutcome outcome;
+            outcome.ok = true;
+            outcome.hasRoot = true;
+            outcome.rootPiece = local[0].piece;
+            for (const auto& lp : local) {
+                if (!lp.ok) continue;
+                ++plan_.wanted;
+                plan_.pieces.push_back(lp.piece);
+                planned_.push_back(lp.foot);
+                plannedGroup_.push_back(vigGroup);
+                ++placedOut;
+                ++outcome.placed;
+                const std::size_t rIdx = static_cast<std::size_t>(lp.piece.role);
+                if (rIdx < outcome.roleCounts.size()) ++outcome.roleCounts[rIdx];
+                if (lp.piece.role == CampRole::Watch) {
+                    const CampPost wp{lp.piece.at.pos, lp.piece.at.z, lp.piece.at.heading};
+                    plan_.watches.push_back(wp);
+                    outcome.watches.push_back(wp);
+                }
+            }
+            if (detail) *detail = outcome;
+            return true;
+        }
+        return false;
     }
 
     bool clear(const Footprint& f, bool roadOk, bool yardOk, double pieceMargin = 6.0, int siblingGroup = 0,
                double siblingMargin = 6.0) const {
+        if (inDoorExclusion(f)) return false;
         const double margin = roadOk ? 4.0 : 12.0;  // a block may stand close by a kerb or a hydrant
         for (const auto& o : obstacles_) {
             if (distance(o.center, f.center) > reachOf(o) + reachOf(f) + 16.0) continue;
@@ -376,8 +940,14 @@ private:
         const double heading = wrap(parent.at.heading + yawOffset);
         // Tabletop props have their origin at the base; negative OBND minZ (e.g., light glow
         // radii on OilLampOn) extends below the base and must not lift the prop off the surface.
+        // Vanilla tables/crates (MetalTable01, WoodCrate01/02, FootLocker01) have outer rims/cleats
+        // ~2 units above the actual flat tabletop/lid, and sloped parents change height across (lx, ly).
+        constexpr double kSurfaceRecess = 2.0;
+        constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
         const double baseMinZ = std::max(0.0, it->shape.minZ);
-        const double z = parent.at.z + parentShape.maxZ - baseMinZ;
+        const double dzTilt = (parentShape.offX + lx) * std::tan(parent.at.roll * kDegToRad) +
+                              (parentShape.offY + ly) * std::tan(parent.at.pitch * kDegToRad);
+        const double z = parent.at.z + parentShape.maxZ - kSurfaceRecess + dzTilt - baseMinZ;
         Footprint f;
         const Vec2 r = headingRight(heading), u = headingForward(heading);
         f.center = {pos.x + r.x * it->shape.offX + u.x * it->shape.offY,
@@ -435,6 +1005,20 @@ private:
         return out;
     }
 
+    void commitPlaced(CampRole role, const CampItem& it, int index, const Candidate& c, const GroundFit& fit,
+                      double zFinal, const Footprint& f, int siblingGroup, CampPiece* placed, PieceShape* placedShape,
+                      int* placedIdx) {
+        CampPiece piece{role, it.form, {true, c.pos, c.heading, zFinal, fit.pitch, fit.roll}, index};
+        plan_.pieces.push_back(piece);
+        planned_.push_back(f);
+        plannedGroup_.push_back(siblingGroup);
+        const int pid = static_cast<int>(planned_.size() - 1);
+        if (role == CampRole::Tent) tents_.push_back({planned_.size() - 1, c.pos, c.heading, it.shape, 0});
+        if (placed) *placed = piece;
+        if (placedShape) *placedShape = it.shape;
+        if (placedIdx) *placedIdx = pid;
+    }
+
     bool place(CampRole role, const std::vector<Candidate>& spots, bool roadOk = false, CampPiece* placed = nullptr,
                bool yardOk = false, double pieceMargin = 6.0, int siblingGroup = 0, double siblingMargin = 6.0,
                PieceShape* placedShape = nullptr, int* placedIdx = nullptr) {
@@ -446,6 +1030,15 @@ private:
             return false;
         }
         const double sink = roleSink(role);
+        const bool avoidAdjDup = noAdjDuplicateRole(role);
+        struct DeferredHit {
+            bool valid = false;
+            Candidate c;
+            GroundFit fit;
+            double zFinal = 0.0;
+            Footprint foot;
+        } deferred;
+
         for (const auto& c : spots) {
             const double zRef = roadOk ? std::max(gateZ_, zRefAt(c.pos, gateZ_ + 100.0)) : zRefAt(c.pos, plan_.coreZ + 100.0);
             // a big piece (a tower on its legs, a tent) spans more uneven ground than a sandbag
@@ -462,15 +1055,16 @@ private:
             const double zFinal = fit.z + it->raise - sink;
             const Footprint f = footAt(c.pos, c.heading, zFinal, it->shape);
             if (!clear(f, roadOk, yardOk, pieceMargin, siblingGroup, siblingMargin)) continue;
-            CampPiece piece{role, it->form, {true, c.pos, c.heading, zFinal, fit.pitch, fit.roll}, index};
-            plan_.pieces.push_back(piece);
-            planned_.push_back(f);
-            plannedGroup_.push_back(siblingGroup);
-            const int pid = static_cast<int>(planned_.size() - 1);
-            if (role == CampRole::Tent) tents_.push_back({planned_.size() - 1, c.pos, c.heading, it->shape, 0});
-            if (placed) *placed = piece;
-            if (placedShape) *placedShape = it->shape;
-            if (placedIdx) *placedIdx = pid;
+            if (avoidAdjDup && hasSameFormNear(it->form, c.pos, 140.0)) {
+                if (!deferred.valid) deferred = {true, c, fit, zFinal, f};
+                continue;
+            }
+            commitPlaced(role, *it, index, c, fit, zFinal, f, siblingGroup, placed, placedShape, placedIdx);
+            return true;
+        }
+        if (deferred.valid) {
+            commitPlaced(role, *it, index, deferred.c, deferred.fit, deferred.zFinal, deferred.foot, siblingGroup, placed,
+                         placedShape, placedIdx);
             return true;
         }
         ++plan_.missing;
@@ -501,21 +1095,26 @@ private:
 
     // Pieces side by side from u0 to u1 across the road (u: to the right of dir), at ahead,
     // with slight deterministic micro-jitter and tight sibling seams for a solid chicane.
-    void lineAcross(Vec2 at, double dir, double u0, double u1, double ahead) {
+    int lineAcross(Vec2 at, double dir, double u0, double u1, double ahead, int maxCount = -1, bool fromRight = false) {
         const int lineGroup = ++nextGroup_;
-        double u = u0;
+        double u = fromRight ? u1 : u0;
         int slot = 0;
-        while (u < u1 - 20.0) {
+        int placedHere = 0;
+        while ((fromRight ? (u > u0 + 20.0) : (u < u1 - 20.0)) && (maxCount < 0 || placedHere < maxCount)) {
             int next = -1;
             for (std::size_t i = 0; i < kit_.size(); ++i)
                 if (!used_[i] && kit_[i].role == CampRole::Block) {
                     next = static_cast<int>(i);
                     break;
                 }
-            if (next < 0) return;
+            if (next < 0) return placedHere;
             const double w = std::max(40.0, 2.0 * kit_[static_cast<std::size_t>(next)].shape.halfX);
-            if (u + w > u1 + 40.0) return;  // the gap stays open
-            const double mid = u + w / 2.0;
+            if (fromRight) {
+                if (u - w < u0 - 40.0) return placedHere;
+            } else {
+                if (u + w > u1 + 40.0) return placedHere;  // the gap stays open
+            }
+            const double mid = fromRight ? (u - w / 2.0) : (u + w / 2.0);
             const std::uint64_t salt = static_cast<std::uint64_t>(next) * 37 + static_cast<std::uint64_t>(slot) * 13 +
                                        static_cast<std::uint64_t>(lineGroup) * 97;
             const double yawJitter = (hash01(o_.seed, 811, salt) * 2.0 - 1.0) * 4.5;
@@ -526,25 +1125,46 @@ private:
             for (double across : {0.0, 24.0, -24.0})
                 for (double nudge : {0.0, 40.0, -40.0, 80.0, -80.0, 120.0, -120.0, 180.0, -180.0})
                     spots.push_back({offset(at, dir, mid + across, ahead + foreJitter + nudge), h, 0.0});
-            place(CampRole::Block, spots, true, nullptr, true, 6.0, lineGroup, -8.0);
-            u += std::max(32.0, w - 4.0);
+            if (place(CampRole::Block, spots, true, nullptr, true, 6.0, lineGroup, -8.0)) ++placedHere;
+            u += (fromRight ? -1.0 : 1.0) * std::max(32.0, w - 4.0);
             ++slot;
         }
+        return placedHere;
     }
 
-    // Two staggered lines with the gap at opposite ends (a chicane): the lane is gap wide on
-    // the asphalt (half: the road's half width; wL, wR: out to the walls on each side); a
-    // single line with the gap in the middle when there are few pieces.
-    void layBlock(Vec2 at, double dir, double half, double wL, double wR, double gap) {
-        const int n = count(CampRole::Block);
-        if (n == 0) return;
-        if (n < 4) {
-            lineAcross(at, dir, -wL, -gap / 2.0, 0.0);
-            lineAcross(at, dir, gap / 2.0, wR, 0.0);
+    // Two staggered lines with the gap at opposite ends (S-curve chicane) whenever n >= 3,
+    // alternating left-vs-right entry deterministically by seed; single open-shoulder check
+    // for safe rear checkpoints; single centered gap when fewer than 3 blocks remain.
+    void layBlock(Vec2 at, double dir, double half, double wL, double wR, double gap, int maxBlocks = -1) {
+        const int avail = count(CampRole::Block);
+        const int n = (maxBlocks >= 0) ? std::min(avail, maxBlocks) : avail;
+        if (n <= 0) return;
+        const bool flipSide = hash01(o_.seed, 853, 19) < 0.5;
+        if (o_.safeRear) {
+            if (flipSide) {
+                lineAcross(at, dir, -half + gap, wR, 0.0, n, false);
+            } else {
+                lineAcross(at, dir, -wL, half - gap, 0.0, n, false);
+            }
             return;
         }
-        lineAcross(at, dir, -wL, half - gap, 140.0);   // toward the enemy, open at the right
-        lineAcross(at, dir, -half + gap, wR, -140.0);  // behind it, open at the left
+        if (n < 3) {
+            int rem = n;
+            rem -= lineAcross(at, dir, -wL, -gap / 2.0, 0.0, rem, false);
+            if (rem > 0) lineAcross(at, dir, gap / 2.0, wR, 0.0, rem, false);
+            return;
+        }
+        const int firstCap = (n <= 5) ? ((n + 1) / 2) : n;
+        const bool anchorGap = (n < 4);
+        if (flipSide) {
+            const int placed1 = lineAcross(at, dir, -half + gap, wR, 130.0, firstCap, false);
+            const int rem = std::max(0, n - placed1);
+            if (rem > 0) lineAcross(at, dir, -wL, half - gap, -130.0, rem, anchorGap);
+        } else {
+            const int placed1 = lineAcross(at, dir, -wL, half - gap, 130.0, firstCap, anchorGap);
+            const int rem = std::max(0, n - placed1);
+            if (rem > 0) lineAcross(at, dir, -half + gap, wR, -130.0, rem, false);
+        }
     }
 
     // A watch post at the road's edge: both sides tried, the higher and covered side first
@@ -616,9 +1236,11 @@ private:
                 } sides[] = {{u, h.halfY, h.halfX}, {{-u.x, -u.y}, h.halfY, h.halfX}, {r, h.halfX, h.halfY}, {{-r.x, -r.y}, h.halfX, h.halfY}};
                 for (const auto& s : sides) {
                     if (s.length < it->shape.halfX + 10.0) continue;
-                    const double out = s.depth + it->shape.halfY + 3.0;
+                    // Wall banners (FlagWallMinutemen01, FlagWallBOS, FlagWallInstitute) face -Y locally,
+                    // so +Y points into the host wall; backLocalY is how far the mesh extends toward the wall.
+                    const double backLocalY = std::max(0.0, it->shape.offY + it->shape.halfY);
+                    const double out = s.depth + backLocalY + 1.5;
                     const Vec2 p{h.center.x + s.n.x * out, h.center.y + s.n.y * out};
-                    // Wall banners (FlagWallMinutemen01, FlagWallBOS, FlagWallInstitute) face -Y locally.
                     spots.push_back({std::min(distance(p, nearA), distance(p, nearB)), p, wrap(bearing({0, 0}, s.n) + 180.0), &h});
                 }
             };
@@ -631,6 +1253,7 @@ private:
                 if (!ground) continue;
                 const double z = *ground + 60.0;  // hung, its foot off the ground (no ground sink)
                 const Footprint f = footAt(s.pos, s.heading, z, it->shape);
+                if (inDoorExclusion(f)) continue;
                 bool ok = true;
                 for (const auto& o : obstacles_)
                     if (&o != s.host && distance(o.center, f.center) <= reachOf(o) + reachOf(f) + 8.0 && overlaps(f, o, 4.0)) {
@@ -706,7 +1329,8 @@ private:
         int placedBarriers = 0;
         for (const auto& s : slots) {
             if (placedBarriers >= wantBarriers) break;
-            if (post_ ? count(CampRole::Barrier) <= 0 : barriersUsed_ >= o_.barriers) break;
+            if (campBudgetFull()) break;
+            if (post_ ? count(CampRole::Barrier) <= 0 : barriersUsed_ >= effectiveBarriers()) break;
             std::vector<Candidate> tries;
             for (double nudge : {0.0, -24.0, 24.0, -48.0, 48.0})
                 tries.push_back({along(s.pos, s.heading, nudge), s.heading, 0.0});
@@ -809,7 +1433,7 @@ private:
                     continue;
                 }
                 const Footprint f = footAt(p, 0.0, fit.z, core);
-                if (!clearOfBig(f)) {
+                if (!clearOfBig(f) || pointInDoorExclusion(p, fit.z)) {
                     ++blocked;
                     continue;
                 }
@@ -826,9 +1450,22 @@ private:
                     if (o_.enemyHeading && turnBetween(bearing(p, o.center), *o_.enemyHeading) <= 60.0)
                         front = std::max(front, 1.0 - std::max(0.0, gap) / 900.0);
                 }
+                double doorBonus = 0.0;
+                if (o_.entrance) {
+                    const double dd = distance(o_.entrance->pos, p);
+                    const double dt = turnBetween(bearing(o_.entrance->pos, p), o_.entrance->facing);
+                    if (dd >= 180.0 && dd <= 650.0 && dt <= 75.0) {
+                        const double distFactor = 1.0 - std::abs(dd - 360.0) / 400.0;
+                        const double angFactor = 1.0 - dt / 100.0;
+                        doorBonus = 1.1 + 0.9 * std::clamp(distFactor, 0.0, 1.0) * std::clamp(angFactor, 0.0, 1.0);
+                    } else if (dd > 650.0 && dd <= 900.0 && dt <= 75.0) {
+                        doorBonus = 0.5 * (1.0 - (dd - 650.0) / 250.0) * (1.0 - dt / 100.0);
+                    }
+                }
                 const double score = -1.4 * d / reach - 0.04 * std::max(std::abs(fit.pitch), std::abs(fit.roll)) +
-                                     0.8 * front + 0.3 * shelter + 0.15 * hash01(o_.seed, static_cast<std::uint64_t>(i + 1000),
-                                                                                  static_cast<std::uint64_t>(j + 1000));
+                                     0.8 * front + 0.3 * shelter + doorBonus +
+                                     0.15 * hash01(o_.seed, static_cast<std::uint64_t>(i + 1000),
+                                                   static_cast<std::uint64_t>(j + 1000));
                 if (!found || score > best.score) {
                     best = {p, 0.0, score};
                     plan_.coreZ = fit.z;
@@ -847,7 +1484,7 @@ private:
         if (o_.enemyHeading) {
             plan_.facing = *o_.enemyHeading;
         } else {
-            plan_.facing = wrap(hash01(o_.seed, 1, 2) * 360.0);
+            plan_.facing = o_.entrance ? o_.entrance->facing : wrap(hash01(o_.seed, 1, 2) * 360.0);
             // with no front, the camp looks down the nearest road
             double gap = 1e18;
             for (const auto& r : roads_) {
@@ -888,15 +1525,84 @@ private:
     void layCamp(int fires, int tents, int beds, int crates, int workers, int seats, int lights, int decor, int tables,
                  int dressing) {
         const double back = wrap(plan_.facing + 180.0);
+        const bool useVigs = hasVignettes();
+        const int perimeterReserve = post_ ? 0 : ((o_.flag ? 1 : 0) + o_.watches * 2);
+        int remFires = fires;
+        int remTables = tables;
+        int remSeats = seats;
         int remCrates = crates;
         int remLights = lights;
         int remDressing = dressing;
         int lightsPlaced = 0;
 
-        // 1. Campfire Hub: fire at core + cozy arc of seats (105..150 units away, +-12 deg jitter).
+        auto deductVignette = [&](const VignetteOutcome& vo, bool deductFire, bool deductTable, int minCrates) {
+            const auto rc = [&](CampRole r) { return vo.roleCounts[static_cast<std::size_t>(r)]; };
+            if (deductFire) {
+                const int fUsed = std::max(1, rc(CampRole::Fire));
+                remFires = std::max(0, remFires - fUsed);
+                suppressKitRole(CampRole::Fire, fUsed);
+            }
+            if (deductTable) {
+                const int tUsed = std::max(1, rc(CampRole::Table));
+                remTables = std::max(0, remTables - tUsed);
+                suppressKitRole(CampRole::Table, tUsed);
+            } else if (rc(CampRole::Table) > 0) {
+                remTables = std::max(0, remTables - rc(CampRole::Table));
+                suppressKitRole(CampRole::Table, rc(CampRole::Table));
+            }
+            if (rc(CampRole::Seat) > 0) {
+                remSeats = std::max(0, remSeats - rc(CampRole::Seat));
+                suppressKitRole(CampRole::Seat, rc(CampRole::Seat));
+            }
+            const int cUsed = std::max(minCrates, rc(CampRole::Crate));
+            if (cUsed > 0) {
+                remCrates = std::max(0, remCrates - cUsed);
+                suppressKitRole(CampRole::Crate, cUsed);
+            }
+            if (rc(CampRole::Light) > 0) {
+                remLights = std::max(0, remLights - rc(CampRole::Light));
+                lightsPlaced += rc(CampRole::Light);
+                suppressKitRole(CampRole::Light, rc(CampRole::Light));
+            }
+            if (rc(CampRole::Dressing) > 0) {
+                remDressing = std::max(0, remDressing - rc(CampRole::Dressing));
+                suppressKitRole(CampRole::Dressing, rc(CampRole::Dressing));
+            }
+        };
+
+        auto vignetteSpotsFor = [&](const VignetteDef& def, Vec2 anchor, std::vector<double> dists,
+                                    double ringMid) -> std::vector<Candidate> {
+            std::vector<Candidate> spots;
+            const PieceShape vShape{def.halfX, def.halfY, 0.0, 0.0, 120.0, 0.0, 120.0};
+            if (def.wallSnap) {
+                spots = wallBackedSpots(anchor, 700.0, vShape, plan_.facing);
+            }
+            for (const auto& c : ringAround(anchor, std::move(dists), 14, ringMid, 180.0, true)) spots.push_back(c);
+            if (!def.wallSnap) {
+                for (const auto& c : wallBackedSpots(anchor, 700.0, vShape, plan_.facing)) spots.push_back(c);
+            }
+            return spots;
+        };
+
+        // 1. Campfire Hub: fire at core (micro-vignette first when loaded) + cozy arc of seats.
         CampPiece firePiece;
         bool hasFire = false;
-        for (int i = 0; i < fires; ++i) {
+        if (remFires > 0 && useVigs) {
+            const auto vigs = candidateVignettes("campfire", usedVignettes_);
+            const auto fireSpots = ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0, 260.0}, 8, 0.0, 360.0, true);
+            for (const VignetteDef* v : vigs) {
+                int placedCnt = 0;
+                VignetteOutcome vo;
+                if (placeVignette(*v, fireSpots, placedCnt, &vo)) {
+                    usedVignettes_.insert(v->id);
+                    firePiece = vo.rootPiece;
+                    hasFire = vo.hasRoot;
+                    deductVignette(vo, true, false, 0);
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < remFires; ++i) {
             CampPiece p;
             if (place(CampRole::Fire, ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0, 260.0}, 8, 0.0, 360.0, true), false, &p) &&
                 !hasFire) {
@@ -906,8 +1612,9 @@ private:
         }
         hub_ = hasFire ? firePiece.at.pos : plan_.core;
 
-        if (seats > 0 && hasKitRole(CampRole::Seat)) {
-            for (int i = 0; i < seats; ++i) {
+        if (remSeats > 0 && hasKitRole(CampRole::Seat)) {
+            for (int i = 0; i < remSeats; ++i) {
+                if (useVigs && campBudgetFull(perimeterReserve)) break;
                 auto spots = ringAround(hub_, {115.0, 130.0, 145.0, 105.0, 170.0, 210.0}, 12, back, 140.0, true);
                 for (const auto& c : ringAround(hub_, {125.0, 150.0, 195.0}, 14, plan_.facing, 180.0, true)) spots.push_back(c);
                 for (std::size_t k = 0; k < spots.size(); ++k) {
@@ -960,9 +1667,90 @@ private:
             if (!under) place(CampRole::Bed, ringAround(plan_.core, {200.0, 260.0, 320.0, 380.0}, 16, back, 150.0, true));
         }
 
+        // 3. Handcrafted micro-vignettes when loaded: Command Desk, Safe Rear Civilian, and Supply Pallets.
+        if (useVigs) {
+            // 3a. Command Desk vignette.
+            while (remTables > 0 && !campBudgetFull(perimeterReserve)) {
+                const auto vigs = candidateVignettes("command", usedVignettes_);
+                if (vigs.empty()) break;
+                bool placedAny = false;
+                for (const VignetteDef* v : vigs) {
+                    const auto spots = vignetteSpotsFor(*v, hub_, {210.0, 260.0, 320.0, 380.0}, wrap(plan_.facing + 90.0));
+                    int placedCnt = 0;
+                    VignetteOutcome vo;
+                    if (placeVignette(*v, spots, placedCnt, &vo)) {
+                        usedVignettes_.insert(v->id);
+                        deductVignette(vo, false, true, 0);
+                        placedAny = true;
+                        break;
+                    }
+                }
+                if (!placedAny) break;
+            }
+
+            // 3b. Safe Rear Civilian vignettes (1-2 distinct prefabs matching siteRole when available).
+            if (o_.safeRear) {
+                for (int cv = 0; cv < 2 && !campBudgetFull(perimeterReserve); ++cv) {
+                    const auto vigs = candidateVignettes("civilian", usedVignettes_);
+                    if (vigs.empty()) break;
+                    bool placedAny = false;
+                    for (const VignetteDef* v : vigs) {
+                        const auto spots =
+                            vignetteSpotsFor(*v, hub_, {220.0, 290.0, 360.0, 440.0}, wrap(plan_.facing + (cv == 0 ? 90.0 : 270.0)));
+                        int placedCnt = 0;
+                        VignetteOutcome vo;
+                        if (placeVignette(*v, spots, placedCnt, &vo)) {
+                            usedVignettes_.insert(v->id);
+                            deductVignette(vo, false, false, 0);
+                            placedAny = true;
+                            break;
+                        }
+                    }
+                    if (!placedAny) break;
+                }
+            }
+
+            // 3c. Supply Pallet vignettes (1-2 distinct prefabs when remCrates >= 2).
+            for (int sv = 0; sv < 2 && remCrates >= 2 && !campBudgetFull(perimeterReserve); ++sv) {
+                const auto vigs = candidateVignettes("supply", usedVignettes_);
+                if (vigs.empty()) break;
+                bool placedAny = false;
+                for (const VignetteDef* v : vigs) {
+                    std::vector<Candidate> spots;
+                    const PieceShape vShape{v->halfX, v->halfY, 0.0, 0.0, 120.0, 0.0, 120.0};
+                    if (v->wallSnap) {
+                        spots = wallBackedSpots(hub_, 700.0, vShape, plan_.facing);
+                    }
+                    for (const auto& t : tents_) {
+                        for (double side : {1.0, -1.0}) {
+                            spots.push_back({offset(t.pos, t.heading, t.shape.offX + side * (t.shape.halfX + v->halfX + 36.0),
+                                                    t.shape.offY + t.shape.halfY * 0.25),
+                                             t.heading, 0.0});
+                        }
+                    }
+                    for (const auto& c : ringAround(hub_, {200.0, 265.0, 330.0, 400.0}, 14,
+                                                    wrap(plan_.facing + (sv == 0 ? 270.0 : 90.0)), 180.0, true))
+                        spots.push_back(c);
+                    if (!v->wallSnap) {
+                        for (const auto& c : wallBackedSpots(hub_, 700.0, vShape, plan_.facing)) spots.push_back(c);
+                    }
+                    int placedCnt = 0;
+                    VignetteOutcome vo;
+                    if (placeVignette(*v, spots, placedCnt, &vo)) {
+                        usedVignettes_.insert(v->id);
+                        deductVignette(vo, false, false, 2);
+                        placedAny = true;
+                        break;
+                    }
+                }
+                if (!placedAny) break;
+            }
+        }
+
         // Entrance crate/footlocker tucked tight beside each tent entrance + Light or Dressing on top.
         if (remCrates > 0 && hasKitRole(CampRole::Crate)) {
             for (std::size_t ti = 0; ti < tents_.size() && remCrates > 0; ++ti) {
+                if (useVigs && campBudgetFull(perimeterReserve)) break;
                 const auto& t = tents_[ti];
                 const double s0 = hash01(o_.seed, 401, ti) < 0.5 ? 1.0 : -1.0;
                 const double jitter = (hash01(o_.seed, 409, ti) * 2.0 - 1.0) * 8.0;
@@ -1000,10 +1788,11 @@ private:
             }
         }
 
-        // 3. Field Command Table: wall-snapped first, else 190..340 from hub; stack 1..2 surface items on top.
-        if (tables > 0 && hasKitRole(CampRole::Table)) {
+        // 4. Field Command Table fallback: wall-snapped first, else 190..340 from hub; stack 1..2 surface items on top.
+        if (remTables > 0 && hasKitRole(CampRole::Table)) {
             const PieceShape tableShape = peekShape(CampRole::Table);
-            for (int i = 0; i < tables; ++i) {
+            for (int i = 0; i < remTables; ++i) {
+                if (useVigs && campBudgetFull(perimeterReserve)) break;
                 auto spots = wallBackedSpots(hub_, 650.0, tableShape, plan_.facing);
                 for (const auto& c : ringAround(hub_, {210.0, 250.0, 290.0, 340.0, 190.0}, 14, wrap(plan_.facing + 90.0), 180.0, true))
                     spots.push_back(c);
@@ -1038,7 +1827,8 @@ private:
         }
 
         // Campfire side crate (135..175 units from fire) with a Light on top if none placed yet.
-        if (remCrates > 0 && lightsPlaced == 0 && remLights > 0 && hasKitRole(CampRole::Crate) && hasKitRole(CampRole::Light)) {
+        if (remCrates > 0 && lightsPlaced == 0 && remLights > 0 && hasKitRole(CampRole::Crate) && hasKitRole(CampRole::Light) &&
+            !(useVigs && campBudgetFull(perimeterReserve))) {
             auto spots = ringAround(hub_, {145.0, 160.0, 175.0, 135.0}, 12, wrap(plan_.facing + 90.0), 150.0, true);
             CampPiece cr;
             PieceShape crShape;
@@ -1061,15 +1851,17 @@ private:
             }
         }
 
-        // 4. Supply Crate Clusters: pack remaining crates tightly (45..95 units apart, 12..26 deg yaw, margin 2.0).
+        // 5. Supply Crate Clusters: pack remaining crates tightly (45..95 units apart, 12..26 deg yaw, margin 2.0).
         int crateSeq = 0;
         while (remCrates > 0 && hasKitRole(CampRole::Crate)) {
+            if (useVigs && campBudgetFull(perimeterReserve)) break;
             placeCrateInCluster(crateSeq++, remLights, remDressing, lightsPlaced);
             --remCrates;
         }
 
-        // 5. Remaining Lights (prefer open surfaces first, else around the fire).
+        // 6. Remaining Lights (prefer open surfaces first, else around the fire).
         while (remLights > 0 && hasKitRole(CampRole::Light)) {
+            if (useVigs && campBudgetFull(perimeterReserve)) break;
             bool stacked = false;
             for (auto& tbl : tables_) {
                 if (tbl.itemsOnTop >= 2) continue;
@@ -1103,15 +1895,19 @@ private:
             --remLights;
         }
 
-        // 6. Remaining Dressing props.
+        // 7. Remaining Dressing props.
         while (remDressing > 0 && hasKitRole(CampRole::Dressing)) {
+            if (useVigs && campBudgetFull(perimeterReserve)) break;
             placeRemainingDressing();
             --remDressing;
         }
 
-        for (int i = 0; i < decor; ++i)
+        for (int i = 0; i < decor; ++i) {
+            if (useVigs && campBudgetFull(perimeterReserve)) break;
             place(CampRole::Decor, ringAround(plan_.core, {450.0, 550.0, 650.0}, 12, back, 180.0, false));
+        }
         for (int i = 0; i < workers; ++i) {
+            if (useVigs && campBudgetFull(perimeterReserve)) break;
             const double side = (i % 2 == 0) ? 90.0 : 270.0;
             place(CampRole::Work, ringAround(plan_.core, {320.0, 400.0, 480.0, 560.0}, 8, wrap(plan_.facing + side), 60.0, true));
         }
@@ -1152,7 +1948,9 @@ private:
     // A camp's watch post: high ground out toward the enemy (or spread round the camp with
     // no front), a clear view ahead, apart from the other posts; curved horseshoe sandbags in front.
     void placeWatchOut(int index) {
-        if (!hasKitRole(CampRole::Watch)) return;
+        const bool tryNestVig = !o_.safeRear && hasVignettes();
+        const auto nestVigs = tryNestVig ? candidateVignettes("watch_nest", usedVignettes_) : std::vector<const VignetteDef*>{};
+        if (!hasKitRole(CampRole::Watch) && nestVigs.empty()) return;
         std::vector<Candidate> spots;
         const int totalWatches = std::max(1, o_.watches);
         const double mid = o_.enemyHeading ? plan_.facing : wrap(plan_.facing + index * 360.0 / totalWatches);
@@ -1179,6 +1977,24 @@ private:
             }
         }
         byScore(spots);
+        if (!nestVigs.empty()) {
+            for (const VignetteDef* v : nestVigs) {
+                int placedCnt = 0;
+                VignetteOutcome vo;
+                if (placeVignette(*v, spots, placedCnt, &vo)) {
+                    usedVignettes_.insert(v->id);
+                    if (vo.watches.empty() && vo.hasRoot) {
+                        plan_.watches.push_back({vo.rootPiece.at.pos, vo.rootPiece.at.z, vo.rootPiece.at.heading});
+                    }
+                    barriersUsed_ += vo.roleCounts[static_cast<std::size_t>(CampRole::Barrier)];
+                    if (watchDressing_ > 0 && vo.roleCounts[static_cast<std::size_t>(CampRole::Dressing)] > 0) {
+                        watchDressing_ = std::max(0, watchDressing_ - vo.roleCounts[static_cast<std::size_t>(CampRole::Dressing)]);
+                    }
+                    return;
+                }
+            }
+        }
+        if (!hasKitRole(CampRole::Watch)) return;
         CampPiece post;
         bool ok = place(CampRole::Watch, spots, false, &post);
         if (!ok) {
@@ -1189,7 +2005,7 @@ private:
         }
         if (!ok) return;
         plan_.watches.push_back({post.at.pos, post.at.z, post.at.heading});
-        const int remBarriers = std::max(0, o_.barriers - barriersUsed_);
+        const int remBarriers = std::max(0, effectiveBarriers() - barriersUsed_);
         const int remWatches = std::max(1, o_.watches - index);
         const int want = remBarriers >= remWatches * 2 ? std::min(3, remBarriers / remWatches) : std::min(3, remBarriers);
         placeBunkerArc(post, want, watchDressing_ > 0);
@@ -1204,7 +2020,8 @@ private:
                 if (tall(o, plan_.coreZ) && crosses(plan_.core, ahead, o)) return;
         const Vec2 r = headingRight(plan_.facing);
         int k = 0;
-        while ((post_ ? count(CampRole::Barrier) > 0 : barriersUsed_ < o_.barriers) && k < 12) {
+        while ((post_ ? count(CampRole::Barrier) > 0 : barriersUsed_ < effectiveBarriers()) && k < 12) {
+            if (campBudgetFull()) break;
             const double side = ((k % 2 == 0) ? 1.0 : -1.0) * ((k + 1) / 2) * 150.0;
             ++k;
             ++barriersUsed_;
@@ -1298,6 +2115,9 @@ private:
     const CampOrder& o_;
     bool post_ = false;
     std::vector<bool> used_;
+    std::vector<bool> suppressed_;
+    std::unordered_map<CampRole, RoleDeck> decks_;
+    std::unordered_set<std::string> usedVignettes_;
     std::vector<Footprint> obstacles_;
     std::vector<Footprint> yards_;
     std::vector<Footprint> planned_;
@@ -1434,6 +2254,13 @@ PostPlan planPost(const GroundMap& ground, const std::vector<Footprint>& obstacl
     camp.reach = 900.0;
     camp.enemyHeading = order.enemyHeading;
     camp.seed = order.seed;
+    camp.biome = order.biome;
+    camp.faction = order.faction;
+    camp.stage = order.stage;
+    camp.safeRear = order.safeRear;
+    camp.entrance = order.entrance;
+    camp.vignettes = order.vignettes;
+    camp.heroLayout = order.heroLayout;
     return Planner(ground, obstacles, roads, order.pieces, camp, yards, true).runPost(order);
 }
 

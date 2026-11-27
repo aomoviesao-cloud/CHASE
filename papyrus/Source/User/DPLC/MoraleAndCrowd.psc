@@ -371,7 +371,7 @@ Function CheckCaptives(DPLC:Controller ctl, Actor akPlayer) global
         Actor a = ctl.PCaptivesVanilla[v]
         if a && !a.IsDisabled() && !a.IsDead()
             stepped = true
-            if a.GetValue(Game.GetAggressionAV()) > 0.0  ; not yet given up
+            if a.GetValue(Game.GetAggressionAV()) > 0.0 || a.GetValue(Game.GetConfidenceAV()) > 0.0  ; not yet given up
                 DPLC:Plugin.NoteDiagnostic("Captive calm: " + a.GetFormID())
                 a.SetValue(Game.GetAggressionAV(), 0.0)
                 a.SetValue(Game.GetConfidenceAV(), 0.0)

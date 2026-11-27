@@ -69,6 +69,12 @@ task("dplc-package")
         for _, f in ipairs({ "roads.json", "zones.json", "balance.json", "road_pieces.json", "site_refs.json", "names.json", "sites.json", "footholds.json", "road_paths.json", "wild.json", "ground.json", "clutter.json" }) do
             os.cp(path.join(repo, "data", "DPLC", f), path.join(stage, "DPLC") .. "/")
         end
+        for _, f in ipairs({ "vignettes.json", "anchors.json", "hero_layouts.json", "flags.json", "interior_anchors.json" }) do
+            local p = path.join(repo, "data", "DPLC", f)
+            if os.isfile(p) then
+                os.cp(p, path.join(stage, "DPLC") .. "/")
+            end
+        end
         -- The whole map's ground and obstacles (built from the game's Fallout4.esm, not in git).
         local world = path.join(repo, "data", "DPLC", "world.bin")
         if os.isfile(world) then

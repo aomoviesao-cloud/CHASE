@@ -210,6 +210,114 @@ void LogisticsSim::appointDefaultFront() {
     if (best) appoint(best->id, Duty::Front);
 }
 
+bool LogisticsSim::recordSoldierKill3D(std::uint32_t soldierId, const std::string& victimName,
+                                       const std::string& locationName) {
+    Soldier* s = soldierMut(soldierId);
+    if (!s || s->status != 0) return false;
+    s->xp += 0.35;
+    std::string note = "Eliminated " + (victimName.empty() ? std::string("an enemy") : victimName);
+    if (!locationName.empty()) note += " at " + locationName;
+    note += ".";
+    noteSoldier(*s, std::move(note));
+    promote(*s, s->role == 0 ? s->posting : 0u);
+    return true;
+}
+
+bool LogisticsSim::recordSoldierDeath3D(std::uint32_t soldierId, const std::string& killerName,
+                                        const std::string& locationName) {
+    Soldier* s = soldierMut(soldierId);
+    if (!s || s->status != 0) return false;
+    s->status = 1;
+    s->posting = 0;
+    s->duty = Duty::None;
+    s->dutyRef.clear();
+    std::erase(orderPicks_, soldierId);
+    std::erase(pendingOfficers_, soldierId);
+    spyJobs_.erase(std::remove_if(spyJobs_.begin(), spyJobs_.end(),
+                                  [&](const SpyJob& j) { return j.agent == soldierId; }),
+                   spyJobs_.end());
+    std::string note = "Fell in action";
+    if (!killerName.empty()) note += " against " + killerName;
+    if (!locationName.empty()) note += " at " + locationName;
+    note += ".";
+    noteSoldier(*s, std::move(note));
+    SimEvent e;
+    e.type = EventType::SoldierFell;
+    e.time = now_;
+    e.note = std::string(rankName(s->rank)) + " " + s->name;
+    emit(std::move(e));
+    return true;
+}
+
+std::vector<std::uint32_t> LogisticsSim::soldiersForContext(int zone, const std::string& nodeId,
+                                                            std::uint32_t battleId, int maxCount) const {
+    std::vector<std::uint32_t> out;
+    if (maxCount <= 0) return out;
+    const std::size_t cap = static_cast<std::size_t>(maxCount);
+    out.reserve(cap);
+    auto addIfNew = [&](std::uint32_t id) {
+        if (out.size() >= cap || id == 0) return;
+        if (std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+    };
+
+    const auto& zones = threat_.zones();
+    const bool validZone = zone >= 0 && static_cast<std::size_t>(zone) < zones.size();
+    const std::string zoneId = validZone ? zones[static_cast<std::size_t>(zone)].id : std::string();
+
+    // 1. Soldiers actively posted to this battle (highest rank first, then lowest id).
+    if (battleId > 0) {
+        std::vector<const Soldier*> battleSoldiers;
+        for (const auto& s : roster_) {
+            if (s.status == 0 && s.role == 0 && s.posting == battleId) battleSoldiers.push_back(&s);
+        }
+        std::sort(battleSoldiers.begin(), battleSoldiers.end(), [](const Soldier* a, const Soldier* b) {
+            if (a->rank != b->rank) return a->rank > b->rank;
+            if (a->xp != b->xp) return a->xp > b->xp;
+            return a->id < b->id;
+        });
+        for (const Soldier* s : battleSoldiers) addIfNew(s->id);
+    }
+
+    // 2. Garrison commander of the sector.
+    if (out.size() < cap && validZone) {
+        if (const Soldier* g = onDuty(Duty::Garrison, zoneId)) addIfNew(g->id);
+    }
+
+    // 3. Post commander of the checkpoint node.
+    if (out.size() < cap && !nodeId.empty()) {
+        if (const Soldier* p = onDuty(Duty::Post, nodeId)) addIfNew(p->id);
+    }
+
+    // 4. Remaining active line soldiers (prefer matching duty, then free, then others; highest rank, lowest id).
+    if (out.size() < cap) {
+        std::vector<const Soldier*> rest;
+        for (const auto& s : roster_) {
+            if (s.status == 0 && s.role == 0) rest.push_back(&s);
+        }
+        auto priorityOf = [&](const Soldier* s) -> int {
+            if ((validZone && s->duty == Duty::Garrison && sameId(s->dutyRef, zoneId)) ||
+                (!nodeId.empty() && s->duty == Duty::Post && sameId(s->dutyRef, nodeId)))
+                return 0;
+            if (soldierFree(*s)) return 1;
+            return 2;
+        };
+        std::sort(rest.begin(), rest.end(), [&](const Soldier* a, const Soldier* b) {
+            const int pa = priorityOf(a);
+            const int pb = priorityOf(b);
+            if (pa != pb) return pa < pb;
+            if (a->rank != b->rank) return a->rank > b->rank;
+            if (a->xp != b->xp) return a->xp > b->xp;
+            return a->id < b->id;
+        });
+        for (const Soldier* s : rest) {
+            addIfNew(s->id);
+            if (out.size() >= cap) break;
+        }
+    }
+
+    return out;
+}
+
 // ---------------------------------------------------------------- save v31
 
 void LogisticsSim::saveV31(ByteWriter& w) const {

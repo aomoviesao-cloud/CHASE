@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -151,6 +153,44 @@ PieceShape ShapeOfForm(std::uint32_t a_form) {
         shape.maxZ = static_cast<double>(bd.boundMax.z);
     }
     return shape;
+}
+
+// Lazily fills OBND shapes for vignettes and hero layouts once game data is loaded (main thread).
+void EnsurePlacementShapes(Runtime& a_rt) {
+    if (a_rt.PlacementShapesReady() || !RE::TESDataHandler::GetSingleton()) return;
+    populateVignetteShapes(a_rt.Vignettes(), ShapeOfForm);
+    populateHeroShapes(a_rt.HeroLayouts(), ShapeOfForm);
+    a_rt.PlacementShapesReady() = true;
+}
+
+// True if any active hostile sector reaches within frontlineGap of a_pos.
+bool IsPointFrontline(Runtime& a_rt, Vec2 a_pos) {
+    const double gap = a_rt.BalanceData().frontlineGap;
+    for (const auto& z : a_rt.Sim().threat().zones()) {
+        if (z.playerHeld || z.vacant || z.skipped || z.activity <= 0.0) continue;
+        if (distance(z.center, a_pos) - z.radius <= gap) return true;
+    }
+    return false;
+}
+
+// Resolves the site at a sector or node: direct id match, LCTN match, or nearest within a_maxDist.
+const Site* SiteForLocationOrPos(Runtime& a_rt, std::string_view a_id, std::string_view a_location, Vec2 a_pos,
+                                 double a_maxDist) {
+    if (!a_id.empty()) {
+        if (const Site* direct = a_rt.Sim().site(std::string(a_id))) return direct;
+    }
+    const Site* best = nullptr;
+    double bestDist = a_maxDist;
+    for (const auto& s : a_rt.Sim().sites()) {
+        if (s.skipped) continue;
+        if (!a_location.empty() && !s.location.empty() && sameId(s.location, a_location)) return &s;
+        const double d = distance(s.pos, a_pos);
+        if (d <= bestDist) {
+            bestDist = d;
+            best = &s;
+        }
+    }
+    return best;
 }
 
 struct PlannedCheckpointResult {
@@ -299,17 +339,28 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
     res.z = planZ;
     res.heading = spot.heading;
     if (world) {
+        EnsurePlacementShapes(a_rt);
         // Laid out by roles from the tier's own pieces (camp.hpp): the block at the choke, the
         // watch posts at the road's edge, the men's camp off other people's yards.
         PostOrder po;
         po.road = spot;
         po.z = planZ;
-        po.enemyHeading = owner && !owner->faction.empty() ? a_rt.Sim().ourHeadingOf(spot.pos)
-                                                           : a_rt.Sim().frontHeadingOf(spot.pos);
+        const bool isEnemy = owner && !owner->faction.empty();
+        po.enemyHeading = isEnemy ? a_rt.Sim().ourHeadingOf(spot.pos) : a_rt.Sim().frontHeadingOf(spot.pos);
         po.pieces = postItemsOf(b, layout, [](std::uint32_t f) { return ShapeOfForm(f); });
         std::uint64_t seed = 1469598103934665603ull;
         for (char c : node.id) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
         po.seed = seed ^ (static_cast<std::uint64_t>(a_tier) << 8) ^ (a_building ? 1ull : 0ull);
+        po.biome = std::string(biomeKey);
+        po.faction = isEnemy ? owner->faction : "minutemen";
+        po.stage = static_cast<double>(a_tier);
+        po.safeRear = !isEnemy && !a_building && !IsPointFrontline(a_rt, node.pos) &&
+                      a_rt.Sim().threat().samplePoint(node.pos).value < 0.15;
+        if (const auto* anc = a_rt.AnchorOf(node.id)) po.entrance = *anc;
+        if (!a_rt.Vignettes().empty()) po.vignettes = &a_rt.Vignettes();
+        if (!isEnemy && !a_building) {
+            if (const auto* hl = a_rt.HeroLayoutOf(node.id)) po.heroLayout = hl;
+        }
         const auto friendly = a_rt.Sim().yardsNear(spot.pos, 3000.0);
         yards.insert(yards.end(), friendly.begin(), friendly.end());
         const PostPlan pp = planPost(a_rt.Ground(), obstacles, roads, po, yards);
@@ -322,11 +373,16 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
         res.plan.passage = pp.passage;
         res.plan.pieces = pp.pieces;
         res.plan.guards = pp.guards;
+        if (!pp.pieceForms.empty() && pp.pieceForms.size() == pp.pieces.size()) {
+            res.forms = pp.pieceForms;
+        }
     } else {
         res.plan = planCheckpointSet(spot, planZ, layout, shapes, obstacles, spots, layoutHalfWidth, nullptr);
     }
-    res.forms.reserve(layout.size());
-    for (const auto& p : layout) res.forms.push_back(p.form);
+    if (res.forms.empty()) {
+        res.forms.reserve(layout.size());
+        for (const auto& p : layout) res.forms.push_back(p.form);
+    }
 
     if (a_log) {
         int left = 0;
@@ -984,13 +1040,37 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     g_camp.reset();
+    if (!rt.Loaded()) return {};
     const auto& zones = rt.Sim().threat().zones();
-    if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
+    if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
+    const auto& z = zones[static_cast<std::size_t>(a_zone)];
     CampOrder order = rt.Sim().campOrderFor(a_zone, a_maxMen);
     order.center = {static_cast<double>(a_x), static_cast<double>(a_y)};
     order.z = a_z;
-    return PlanCampFor(rt, order, rt.BalanceData().campKit("minutemen"), zones[static_cast<std::size_t>(a_zone)].id,
-                       true);
+    const Site* site = SiteForLocationOrPos(rt, z.id, z.location, order.center, 2500.0);
+    if (site) {
+        order.biome = biomeName(site->biome);
+        if (site->role != SiteRole::None) order.siteRole = siteRoleName(site->role);
+    } else if (const NodeIndex nn = rt.Graph().nearestNode(order.center); nn != kInvalidNode) {
+        order.biome = biomeName(rt.Graph().node(nn).biome);
+    } else {
+        order.biome = "rural";
+    }
+    order.faction = "minutemen";
+    order.safeRear = order.stage >= 2.0 && !z.underAttack && !rt.Sim().isFrontline(a_zone) &&
+                     rt.Sim().threat().samplePoint(order.center).value < 0.15;
+    if (const auto* anc = rt.AnchorOf(z.id)) {
+        order.entrance = *anc;
+    } else if (site) {
+        if (const auto* siteAnc = rt.AnchorOf(site->id)) order.entrance = *siteAnc;
+    }
+    if (!rt.Vignettes().empty()) order.vignettes = &rt.Vignettes();
+    if (const auto* hl = rt.HeroLayoutOf(z.id)) {
+        order.heroLayout = hl;
+    } else if (site) {
+        if (const auto* siteHl = rt.HeroLayoutOf(site->id)) order.heroLayout = siteHl;
+    }
+    return PlanCampFor(rt, order, rt.BalanceData().campKit("minutemen"), z.id, true);
 }
 
 // A rear camp behind a front (ours or theirs) at a crossroads: two men, one on watch, the
@@ -1016,6 +1096,12 @@ std::vector<float> PlanRearCamp(std::monostate, RE::BSFixedString a_node, bool a
     order.barriers = 2;
     order.flag = !a_enemy;
     order.fire = true;
+    order.biome = biomeName(node.biome);
+    const Site* site = SiteForLocationOrPos(rt, node.id, node.location, node.pos, 1500.0);
+    if (site && site->role != SiteRole::None) {
+        order.siteRole = siteRoleName(site->role);
+        order.stage = site->stage;
+    }
     std::string faction = "gunners";
     if (a_enemy) {
         double best = 1e18;
@@ -1025,8 +1111,25 @@ std::vector<float> PlanRearCamp(std::monostate, RE::BSFixedString a_node, bool a
                 faction = z.faction;
             }
         order.enemyHeading = rt.Sim().ourHeadingOf(node.pos);
+        order.faction = faction;
     } else {
         order.enemyHeading = rt.Sim().frontHeadingOf(node.pos);
+        order.faction = "minutemen";
+        order.safeRear = order.stage >= 2.0 && !IsPointFrontline(rt, node.pos) &&
+                         rt.Sim().threat().samplePoint(node.pos).value < 0.15;
+    }
+    if (const auto* anc = rt.AnchorOf(node.id)) {
+        order.entrance = *anc;
+    } else if (site) {
+        if (const auto* siteAnc = rt.AnchorOf(site->id)) order.entrance = *siteAnc;
+    }
+    if (!rt.Vignettes().empty()) order.vignettes = &rt.Vignettes();
+    if (!a_enemy) {
+        if (const auto* hl = rt.HeroLayoutOf(node.id)) {
+            order.heroLayout = hl;
+        } else if (site) {
+            if (const auto* siteHl = rt.HeroLayoutOf(site->id)) order.heroLayout = siteHl;
+        }
     }
     std::uint64_t seed = 1469598103934665603ull;
     for (char c : node.id) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
@@ -1041,6 +1144,8 @@ std::vector<float> PlanRearCamp(std::monostate, RE::BSFixedString a_node, bool a
 std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::CampKit* kit, const std::string& label,
                                bool a_skipClutter) {
     const auto t0 = std::chrono::steady_clock::now();
+    EnsurePlacementShapes(rt);
+    if (!order.vignettes && !rt.Vignettes().empty()) order.vignettes = &rt.Vignettes();
     const double radius = order.reach * 1.8 + 1600.0;
     std::vector<RoadSegment> roads;
     std::vector<Footprint> obstacles;
@@ -1687,11 +1792,14 @@ std::vector<std::int32_t> LastLootCounts(std::monostate) {
 bool IsSupplyFood(std::monostate, RE::TESForm* a_form) { return IsSupplyFoodForm(a_form); }
 
 // Main thread (bound non-threadsafe): filters live RE::TESForm* array through IsSupplyFoodForm.
-std::vector<RE::TESForm*> FilterSupplyFoods(std::monostate, std::vector<RE::TESForm*> a_forms) {
-    std::vector<RE::TESForm*> out;
+// Returns FormIDs (never vector<TESForm*>: CommonLibF4 PackVariable crashes on unbound forms).
+std::vector<std::int32_t> FilterSupplyFoods(std::monostate, std::vector<RE::TESForm*> a_forms) {
+    std::vector<std::int32_t> out;
     out.reserve(a_forms.size());
     for (RE::TESForm* f : a_forms) {
-        if (IsSupplyFoodForm(f)) out.push_back(f);
+        if (IsSupplyFoodForm(f) && f->GetFormID() != 0) {
+            out.push_back(static_cast<std::int32_t>(f->GetFormID()));
+        }
     }
     return out;
 }
@@ -1700,9 +1808,10 @@ std::vector<std::int32_t> g_lastSupplyCounts;
 
 // Main thread (bound non-threadsafe): reads workbench BGSInventoryList directly under its
 // read lock, filters supply foods, and computes take counts in one call.
-std::vector<RE::TESForm*> ScanSupplyFoods(std::monostate, RE::TESObjectREFR* a_bench, float a_keep,
+// Returns FormIDs (resolved via Game.GetForm in Papyrus) to avoid PackVariable<vector<TESForm*>> CTD.
+std::vector<std::int32_t> ScanSupplyFoods(std::monostate, RE::TESObjectREFR* a_bench, float a_keep,
                                           std::int32_t a_scanMax, std::int32_t a_kindsMax) {
-    std::vector<RE::TESForm*> out;
+    std::vector<std::int32_t> out;
     std::vector<std::int32_t> counts;
     if (a_bench && a_bench->inventoryList && a_scanMax > 0 && a_kindsMax > 0) {
         auto* inv = a_bench->inventoryList;
@@ -1712,7 +1821,7 @@ std::vector<RE::TESForm*> ScanSupplyFoods(std::monostate, RE::TESObjectREFR* a_b
         for (const auto& elem : inv->data) {
             if (scanned >= a_scanMax || static_cast<std::int32_t>(out.size()) >= a_kindsMax) break;
             RE::TESBoundObject* obj = elem.object;
-            if (!IsSupplyFoodForm(obj)) continue;
+            if (!IsSupplyFoodForm(obj) || obj->GetFormID() == 0) continue;
             ++scanned;
             std::int64_t have = 0;
             for (const auto* stack = elem.stackData.get(); stack; stack = stack->nextStack.get()) {
@@ -1722,7 +1831,7 @@ std::vector<RE::TESForm*> ScanSupplyFoods(std::monostate, RE::TESObjectREFR* a_b
             const std::int64_t keepCount = static_cast<std::int64_t>(std::ceil(static_cast<double>(have) * keep));
             const std::int64_t take = have - keepCount;
             if (take > 0) {
-                out.push_back(obj);
+                out.push_back(static_cast<std::int32_t>(obj->GetFormID()));
                 counts.push_back(static_cast<std::int32_t>(std::min<std::int64_t>(take, 0x7FFFFFFF)));
             }
         }
@@ -1862,11 +1971,774 @@ void NoteDiagnostic(std::monostate, RE::BSFixedString a_line) {
     Log(std::string("Diag: ") + a_line.c_str());
 }
 
+// Main thread (bound non-threadsafe): scans dynamically created references near the player
+// (read-only) and logs a hero_layouts.json entry (world coordinates + local offsets) to DPLC.log.
+std::int32_t ExportLayout(std::monostate, RE::BSFixedString a_id, float a_radius) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* tes = RE::TES::GetSingleton();
+    if (!player || !tes) return 0;
+    const auto* cell = player->GetParentCell();
+    if (!cell || !cell->IsExterior()) return 0;
+
+    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+    const double px = static_cast<double>(player->data.location.x);
+    const double py = static_cast<double>(player->data.location.y);
+    const double pz = static_cast<double>(player->data.location.z);
+    double ph = std::fmod(static_cast<double>(player->data.angle.z) * kRadToDeg, 360.0);
+    if (ph < 0.0) ph += 360.0;
+    const float radius = a_radius > 0.0f ? a_radius : 1500.0f;
+
+    struct ExportPiece {
+        std::uint32_t form = 0;
+        std::string role;
+        double x = 0.0;
+        double y = 0.0;
+        double z = 0.0;
+        double yaw = 0.0;
+    };
+
+    std::vector<ExportPiece> pieces;
+    const RE::NiPoint3 origin{static_cast<float>(px), static_cast<float>(py), static_cast<float>(pz)};
+    tes->ForEachReferenceInRange(origin, radius, [&](RE::TESObjectREFR* a_ref) {
+        if (!a_ref || a_ref->IsDeleted() || a_ref->IsDisabled() || a_ref->predestroyed ||
+            a_ref->Is(RE::ENUM_FORM_ID::kACHR)) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        if ((a_ref->GetFormID() >> 24) != 0xFF) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        auto* base = a_ref->GetObjectReference();
+        constexpr RE::ENUM_FORM_ID kExportTypes[] = {
+            RE::ENUM_FORM_ID::kSTAT, RE::ENUM_FORM_ID::kMSTT, RE::ENUM_FORM_ID::kFURN,
+            RE::ENUM_FORM_ID::kCONT, RE::ENUM_FORM_ID::kSCOL, RE::ENUM_FORM_ID::kACTI};
+        if (!base || base->GetFormID() < 0x800 || base->IsMarker() || base->IsOcclusionMarker() ||
+            base->IsHeadingMarker() || base->IsHeadtrackMarker() ||
+            std::ranges::none_of(kExportTypes, [&](RE::ENUM_FORM_ID t) { return base->Is(t); })) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        const auto& bd = base->boundData;
+        if (bd.boundMax.x <= bd.boundMin.x || bd.boundMax.y <= bd.boundMin.y || bd.boundMax.z <= bd.boundMin.z) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        double yaw = std::fmod(static_cast<double>(a_ref->data.angle.z) * kRadToDeg, 360.0);
+        if (yaw < 0.0) yaw += 360.0;
+        pieces.push_back({base->GetFormID(), {}, static_cast<double>(a_ref->data.location.x),
+                          static_cast<double>(a_ref->data.location.y),
+                          static_cast<double>(a_ref->data.location.z), yaw});
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& bal = rt.BalanceData();
+    for (auto& pc : pieces) {
+        pc.role = campRoleName(postRoleOf(bal, pc.form, ShapeOfForm(pc.form)));
+    }
+    std::sort(pieces.begin(), pieces.end(), [](const ExportPiece& lhs, const ExportPiece& rhs) {
+        if (lhs.form != rhs.form) return lhs.form < rhs.form;
+        if (lhs.x != rhs.x) return lhs.x < rhs.x;
+        return lhs.y < rhs.y;
+    });
+
+    std::string rawId = a_id.c_str();
+    if (rawId.empty()) rawId = "exported_layout";
+    std::string idEsc;
+    idEsc.reserve(rawId.size());
+    for (char c : rawId) {
+        if (c == '"' || c == '\\') idEsc.push_back('\\');
+        if (static_cast<unsigned char>(c) >= 0x20 && static_cast<unsigned char>(c) < 0x7F) {
+            idEsc.push_back(c);
+        }
+    }
+    if (idEsc.empty()) idEsc = "exported_layout";
+
+    Vec2 refPos{px, py};
+    double refZ = pz;
+    double refHeading = ph;
+    std::string refLabel = "player";
+    if (rt.Loaded()) {
+        const NodeIndex near = rt.Graph().nearestNode({px, py});
+        if (near != kInvalidNode) {
+            const auto& rn = rt.Graph().node(near);
+            if (distance(rn.pos, {px, py}) <= static_cast<double>(radius) * 2.0) {
+                refPos = rn.pos;
+                refZ = rn.z;
+                refHeading = rt.Sim().siteHeading(near);
+                refLabel = "node " + rn.id;
+            }
+        }
+    }
+
+    char hdr[320];
+    std::snprintf(hdr, sizeof hdr,
+                  "ExportLayout '%s': %zu pieces within %.0f of player (%.1f, %.1f, %.1f, heading %.1f); local ref %s (%.1f, %.1f, %.1f, heading %.1f)",
+                  idEsc.c_str(), pieces.size(), static_cast<double>(radius), px, py, pz, ph, refLabel.c_str(),
+                  refPos.x, refPos.y, refZ, refHeading);
+    Log(hdr);
+
+    if (!pieces.empty()) {
+        std::string worldJson = "\"" + idEsc + "\": {\n  \"anchor\": \"world\",\n  \"pieces\": [\n";
+        std::string localJson = "\"" + idEsc + "\": {\n  \"anchor\": \"gate\",\n  \"pieces\": [\n";
+        const Vec2 right = headingRight(refHeading);
+        const Vec2 forward = headingForward(refHeading);
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            const auto& pc = pieces[i];
+            const char* comma = (i + 1 < pieces.size()) ? "," : "";
+            char line[256];
+            std::snprintf(line, sizeof line,
+                          "    {\"role\": \"%s\", \"form\": \"0x%08X\", \"dx\": %.1f, \"dy\": %.1f, \"dz\": %.1f, \"yaw\": %.1f, \"fitGround\": false}%s\n",
+                          pc.role.c_str(), pc.form, pc.x, pc.y, pc.z, pc.yaw, comma);
+            worldJson += line;
+
+            const double wx = pc.x - refPos.x;
+            const double wy = pc.y - refPos.y;
+            const double lx = wx * right.x + wy * right.y;
+            const double ly = wx * forward.x + wy * forward.y;
+            const double lz = pc.z - refZ;
+            double lyaw = std::fmod(pc.yaw - refHeading, 360.0);
+            if (lyaw < 0.0) lyaw += 360.0;
+            std::snprintf(line, sizeof line,
+                          "    {\"role\": \"%s\", \"form\": \"0x%08X\", \"dx\": %.1f, \"dy\": %.1f, \"dz\": %.1f, \"yaw\": %.1f, \"fitGround\": true}%s\n",
+                          pc.role.c_str(), pc.form, lx, ly, lz, lyaw, comma);
+            localJson += line;
+        }
+        worldJson += "  ]\n}";
+        localJson += "  ]\n}";
+        Log("HeroLayout JSON (world):\n" + worldJson);
+        Log("HeroLayout JSON (local to " + refLabel + "):\n" + localJson);
+    }
+
+    return static_cast<std::int32_t>(pieces.size());
+}
+
+// ------------------------------------------------------------- ballistic FX, environment, flags, navmesh, interior anchors
+
+std::atomic<std::uint64_t> g_fxRngSeq{1};
+
+std::mt19937_64 MakeFxRng(std::uint64_t a_salt) {
+    const auto now = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::uint64_t seq = g_fxRngSeq.fetch_add(1u, std::memory_order_relaxed);
+    return std::mt19937_64(now ^ (seq * 0x9E3779B97F4A7C15ull) ^ (a_salt * 0xBF58476D1CE4E5B9ull));
+}
+
+// Computes Fallout 4 SetAngle / PlaceRefTransform Euler angles (degrees) so an XMarkerHeading
+// firing along its local +Y axis aims from (a_ox, a_oy, a_oz) directly to (a_tx, a_ty, a_tz).
+// Creation Engine rotates local +Y by R_z(-yaw) * R_x(-pitch) -> (sin(yaw)*cos(pitch), cos(yaw)*cos(pitch), -sin(pitch)),
+// matching balance.hpp pieceTiltSignX = -1.0 (negative angle.x pitches UP toward +Z).
+void ComputeAimEulerDeg(double a_ox, double a_oy, double a_oz, double a_tx, double a_ty, double a_tz,
+                        float& a_pitchDeg, float& a_yawDeg) {
+    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+    const double dx = a_tx - a_ox;
+    const double dy = a_ty - a_oy;
+    const double dz = a_tz - a_oz;
+    const double horiz = std::hypot(dx, dy);
+    double yaw = std::atan2(dx, dy) * kRadToDeg;
+    if (yaw < 0.0) yaw += 360.0;
+    const double pitch = -std::atan2(dz, std::max(1e-6, horiz)) * kRadToDeg;
+    a_pitchDeg = static_cast<float>(pitch);
+    a_yawDeg = static_cast<float>(yaw);
+}
+
+// Returns 9 floats: [ox, oy, oz, pitchDeg, 0.0, yawDeg, tx, ty, tz].
+std::vector<float> BattleVolleyVector(std::monostate, float a_bx, float a_by, float a_bz, float a_spread,
+                                      float a_minElev, float a_maxElev) {
+    constexpr double kTwoPi = 2.0 * 3.14159265358979323846;
+    auto rng = MakeFxRng(static_cast<std::uint64_t>(std::llround(a_bx)) ^
+                         (static_cast<std::uint64_t>(std::llround(a_by)) << 16));
+    const double halfSpan = std::clamp(static_cast<double>(a_spread), 250.0, 1400.0) * 0.5;
+    const double phi = std::uniform_real_distribution<double>(0.0, kTwoPi)(rng);
+    const double dirX = std::sin(phi);
+    const double dirY = std::cos(phi);
+    const double perpX = dirY;
+    const double perpY = -dirX;
+    std::uniform_real_distribution<double> latDist(-halfSpan * 0.25, halfSpan * 0.25);
+
+    const double ox = static_cast<double>(a_bx) - dirX * halfSpan + perpX * latDist(rng);
+    const double oy = static_cast<double>(a_by) - dirY * halfSpan + perpY * latDist(rng);
+    const double tx = static_cast<double>(a_bx) + dirX * halfSpan + perpX * latDist(rng);
+    const double ty = static_cast<double>(a_by) + dirY * halfSpan + perpY * latDist(rng);
+
+    double oGround = static_cast<double>(a_bz);
+    double tGround = static_cast<double>(a_bz);
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        oGround = rt.Ground().at({ox, oy}, static_cast<double>(a_bz) + 600.0).value_or(a_bz);
+        tGround = rt.Ground().at({tx, ty}, static_cast<double>(a_bz) + 600.0).value_or(a_bz);
+    }
+
+    const double minEl = std::max(40.0, static_cast<double>(a_minElev));
+    const double maxEl = std::max(minEl + 40.0, static_cast<double>(a_maxElev));
+    const double oz = oGround + std::uniform_real_distribution<double>(minEl, maxEl)(rng);
+    const double tz = tGround + std::uniform_real_distribution<double>(60.0, 220.0)(rng);
+
+    float pitchDeg = 0.0f;
+    float yawDeg = 0.0f;
+    ComputeAimEulerDeg(ox, oy, oz, tx, ty, tz, pitchDeg, yawDeg);
+    return {static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(oz),
+            pitchDeg, 0.0f, yawDeg,
+            static_cast<float>(tx), static_cast<float>(ty), static_cast<float>(tz)};
+}
+
+// Returns 6 floats: [ox, oy, oz, pitchDeg, 0.0, yawDeg] aiming steeply skyward (74..83 deg up).
+std::vector<float> FlareAimVector(std::monostate, float a_x, float a_y, float a_z) {
+    double groundZ = static_cast<double>(a_z);
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        groundZ = rt.Ground().at({static_cast<double>(a_x), static_cast<double>(a_y)},
+                                 static_cast<double>(a_z) + 500.0).value_or(a_z);
+    }
+    auto rng = MakeFxRng(static_cast<std::uint64_t>(std::llround(a_x)) ^
+                         (static_cast<std::uint64_t>(std::llround(a_y)) << 12));
+    const double oz = groundZ + 110.0;
+    const float yawDeg = static_cast<float>(std::uniform_real_distribution<double>(0.0, 360.0)(rng));
+    // Negative angle.x pitches local +Y UP toward +Z.
+    const float pitchDeg = -static_cast<float>(std::uniform_real_distribution<double>(74.0, 83.0)(rng));
+    return {a_x, a_y, static_cast<float>(oz), pitchDeg, 0.0f, yawDeg};
+}
+
+// Returns 7 floats: [ox, oy, oz, pitchDeg, 0.0, yawDeg, batDist] from sky entry pointing down to target.
+std::vector<float> ArtillerySkyArc(std::monostate, std::int32_t a_battle, float a_tx, float a_ty, float a_tz) {
+    double tz = static_cast<double>(a_tz);
+    bool hasBattery = false;
+    Vec2 batPos{};
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        tz = rt.Ground().at({static_cast<double>(a_tx), static_cast<double>(a_ty)},
+                            static_cast<double>(a_tz) + 400.0).value_or(a_tz);
+        if (rt.Loaded()) {
+            std::string batId = rt.Sim().firingBattery({static_cast<double>(a_tx), static_cast<double>(a_ty)});
+            if (batId.empty() && a_battle > 0) {
+                if (const Battle* b = rt.Sim().battle(static_cast<std::uint32_t>(a_battle))) {
+                    batId = rt.Sim().firingBattery(b->pos);
+                }
+            }
+            if (batId.empty()) batId = rt.Sim().balance().artilleryNode;
+            if (!batId.empty()) {
+                const NodeIndex bn = rt.Graph().find(batId);
+                if (bn != kInvalidNode) {
+                    batPos = rt.Graph().node(bn).pos;
+                    hasBattery = true;
+                }
+            }
+        }
+    }
+
+    double ux = 0.7071067811865475;
+    double uy = -0.7071067811865475;  // south-east fallback (toward The Castle)
+    double batDist = 18000.0;
+    if (hasBattery) {
+        const double dx = batPos.x - static_cast<double>(a_tx);
+        const double dy = batPos.y - static_cast<double>(a_ty);
+        const double d = std::hypot(dx, dy);
+        if (d >= 1.0) {
+            ux = dx / d;
+            uy = dy / d;
+            batDist = d;
+        }
+    }
+
+    const double ox = static_cast<double>(a_tx) + ux * 1800.0;
+    const double oy = static_cast<double>(a_ty) + uy * 1800.0;
+    const double oz = tz + 2400.0;
+    float pitchDeg = 0.0f;
+    float yawDeg = 0.0f;
+    ComputeAimEulerDeg(ox, oy, oz, static_cast<double>(a_tx), static_cast<double>(a_ty), tz, pitchDeg, yawDeg);
+    return {static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(oz),
+            pitchDeg, 0.0f, yawDeg, static_cast<float>(batDist)};
+}
+
+// Main thread (bound non-threadsafe): reads live Sky weather, game hour, and Radio Freedom state,
+// pushes them to LogisticsSim, and returns [weatherKind, radioOn, lightsWanted, gameHour].
+std::vector<float> SyncEnvironment(std::monostate) {
+    float gameHour = 12.0f;
+    WeatherKind kind = WeatherKind::Clear;
+    if (const auto* sky = RE::Sky::GetSingleton()) {
+        gameHour = sky->currentGameHour;
+        if (const auto* w = sky->currentWeather) {
+            const std::uint32_t fid = w->GetFormID() & 0x00FFFFFFu;
+            const auto flags = static_cast<std::uint8_t>(w->weatherData[11]);
+            if (fid == 0x001C3D5Eu || fid == 0x00222394u || (flags & 0x18u) == 0x18u ||
+                w->weatherSpellData[0].spell != nullptr || w->weatherSpellData[1].spell != nullptr) {
+                kind = WeatherKind::Radstorm;
+            } else if ((flags & 0xC4u) != 0u) {
+                kind = WeatherKind::Rain;
+            } else if (fid == 0x001C3473u || fid == 0x001BD481u || fid == 0x001CC186u ||
+                       (w->fogData[1] > 1.0f && w->fogData[1] < 12000.0f) ||
+                       (w->visibilityMult > 0.0f && w->visibilityMult < 0.7f)) {
+                kind = WeatherKind::Fog;
+            } else if ((flags & 0x02u) != 0u) {
+                kind = WeatherKind::Overcast;
+            }
+        }
+    }
+
+    const bool radioEnabled = RE::RadioManager::QPlayerRadioEnabled();
+    const float radioFreq = radioEnabled ? RE::RadioManager::QCurrentPlayerFreq() : 0.0f;
+    const bool radioOn = radioEnabled && std::fabs(radioFreq - 105.0f) <= 0.5f;
+    const bool lightsWanted = gameHour >= 18.5f || gameHour < 6.5f ||
+                              static_cast<int>(kind) >= static_cast<int>(WeatherKind::Rain);
+
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (rt.Loaded()) {
+            rt.Sim().setWeather(kind);
+            rt.Sim().setRadioFreedom(radioOn);
+        }
+    }
+    return {static_cast<float>(static_cast<int>(kind)), radioOn ? 1.0f : 0.0f,
+            lightsWanted ? 1.0f : 0.0f, gameHour};
+}
+
+bool IsCampLightForm(std::monostate, std::int32_t a_formId) {
+    const std::uint32_t id = static_cast<std::uint32_t>(a_formId) & 0x00FFFFFFu;
+    switch (id) {
+        case 0x0008E7C5u:
+        case 0x0015A0A7u:
+        case 0x0001D2C7u:
+        case 0x000211EDu:
+        case 0x000B3919u:
+        case 0x000C5371u:
+            return true;
+        default:
+            return false;
+    }
+}
+
+struct CachedFlagSwap {
+    std::int32_t entryKeyId = 0;
+    std::uint32_t origRef = 0u;
+    std::uint32_t cleanBase = 0u;
+    bool isSwap = true;
+    bool heldByUs = false;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float rx = 0.0f;
+    float ry = 0.0f;
+    float rz = 0.0f;
+    float scale = 1.0f;
+};
+std::vector<CachedFlagSwap> g_flagSwapCache;
+
+// Main thread (bound non-threadsafe): filters loaded flags.json entries near (a_x, a_y) or
+// inside the active interior cell and caches them for FlagSwapIds / FlagSwapTransform.
+std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radius, bool a_interior) {
+    RE::TESFormID interiorCellId = 0u;
+    if (a_interior) {
+        auto* tes = RE::TES::GetSingleton();
+        if (!tes || !tes->interiorCell) {
+            std::scoped_lock lock(Runtime::Get().Mutex());
+            g_flagSwapCache.clear();
+            return 0;
+        }
+        interiorCellId = tes->interiorCell->GetFormID();
+    }
+
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    g_flagSwapCache.clear();
+    if (!rt.Loaded()) return 0;
+
+    const auto& sim = rt.Sim();
+    const auto& zones = sim.threat().zones();
+    const auto& flags = rt.Flags();
+    const double rad = static_cast<double>(std::max(0.0f, a_radius));
+
+    for (std::size_t i = 0; i < flags.size(); ++i) {
+        const auto& e = flags[i];
+        if (a_interior) {
+            if (!e.interior || e.cellForm != interiorCellId) continue;
+        } else {
+            if (e.interior || distance({e.x, e.y}, {static_cast<double>(a_x), static_cast<double>(a_y)}) > rad) {
+                continue;
+            }
+        }
+        bool heldByUs = false;
+        if (!e.siteId.empty()) {
+            if (const Site* s = sim.site(e.siteId); s && s->owner == "us") heldByUs = true;
+            if (!heldByUs && sim.ourPostAt(e.siteId) != nullptr) heldByUs = true;
+        }
+        if (!heldByUs && !e.zoneId.empty()) {
+            const int zi = sim.findZone(e.zoneId);
+            if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() &&
+                zones[static_cast<std::size_t>(zi)].playerHeld) {
+                heldByUs = true;
+            }
+            if (!heldByUs && sim.ourPostAt(e.zoneId) != nullptr) heldByUs = true;
+        }
+        g_flagSwapCache.push_back({static_cast<std::int32_t>(i + 1), e.ref, e.cleanForm, e.swap, heldByUs,
+                                   static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
+                                   static_cast<float>(e.rx), static_cast<float>(e.ry), static_cast<float>(e.rz),
+                                   static_cast<float>(e.scale)});
+    }
+    return static_cast<std::int32_t>(g_flagSwapCache.size());
+}
+
+std::vector<std::int32_t> FlagSwapIds(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= g_flagSwapCache.size()) return {};
+    const auto& c = g_flagSwapCache[static_cast<std::size_t>(a_index)];
+    return {c.entryKeyId, static_cast<std::int32_t>(c.origRef), static_cast<std::int32_t>(c.cleanBase),
+            c.isSwap ? 1 : 0, c.heldByUs ? 1 : 0};
+}
+
+std::vector<float> FlagSwapTransform(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= g_flagSwapCache.size()) return {};
+    const auto& c = g_flagSwapCache[static_cast<std::size_t>(a_index)];
+    return {c.x, c.y, c.z, c.rx, c.ry, c.rz, c.scale};
+}
+
+// Read-only collection of loaded RE::NavMesh forms matching the current cell and exterior AABB.
+void GatherLoadedNavMeshes(RE::TES* a_tes, float a_minX, float a_maxX, float a_minY, float a_maxY,
+                           std::vector<const RE::NavMesh*>& a_out) {
+    a_out.clear();
+    if (!a_tes) return;
+    const RE::TESObjectCELL* wantInterior = a_tes->interiorCell;
+
+    auto consider = [&](RE::NavMesh* a_nm) {
+        if (!a_nm || a_nm->IsDeleted() || !a_nm->Is(RE::ENUM_FORM_ID::kNAVM) || a_nm->vertices.empty()) return;
+        const RE::TESObjectCELL* cell = a_nm->GetSaveParentCell();
+        if (wantInterior) {
+            if (cell != wantInterior) return;
+        } else {
+            if (cell && cell->IsInterior()) return;
+            if (cell && !cell->IsAttached()) return;
+            const auto& bmin = a_nm->meshGrid.gridBoundsMin;
+            const auto& bmax = a_nm->meshGrid.gridBoundsMax;
+            if (bmax.x <= bmin.x || bmax.y <= bmin.y) return;
+            if (bmax.x < a_minX || bmin.x > a_maxX || bmax.y < a_minY || bmin.y > a_maxY) return;
+        }
+        a_out.push_back(a_nm);
+    };
+
+    bool usedFormArray = false;
+    if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+        auto& arr = dh->GetFormArray<RE::NavMesh>();
+        if (!arr.empty()) {
+            usedFormArray = true;
+            for (RE::NavMesh* nm : arr) consider(nm);
+        }
+    }
+    if (!usedFormArray && a_tes->navMeshInfoMap) {
+        auto* imap = a_tes->navMeshInfoMap;
+        RE::BSAutoReadLock rlock{imap->mapLock};
+        for (const auto& [navId, info] : imap->infoMap) {
+            (void)info;
+            if (auto* nm = RE::TESForm::GetFormByID<RE::NavMesh>(navId)) {
+                consider(nm);
+            }
+        }
+    }
+}
+
+// Main thread (bound non-threadsafe): read-only BSNavmesh::coverArray tactical cover query.
+// Returns flat [x0, y0, z0, ...] standing spots offset behind cover edges facing a_enemyHeading (deg).
+std::vector<float> TacticalCoverSpots(std::monostate, float a_x, float a_y, float a_z, float a_enemyHeading,
+                                      std::int32_t a_count, float a_radius) {
+    const std::size_t want = static_cast<std::size_t>(std::clamp(a_count, 1, 24));
+    const float radius = std::clamp(a_radius, 180.0f, 4000.0f);
+    const Vec2 enemyDir = headingForward(static_cast<double>(a_enemyHeading));
+
+    struct CoverCandidate {
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+        double score = 0.0;
+    };
+    std::vector<CoverCandidate> candidates;
+
+    auto* tes = RE::TES::GetSingleton();
+    const bool outdoors = !tes || !tes->interiorCell;
+    if (tes) {
+        std::vector<const RE::NavMesh*> meshes;
+        GatherLoadedNavMeshes(tes, a_x - radius, a_x + radius, a_y - radius, a_y + radius, meshes);
+        for (const RE::NavMesh* nm : meshes) {
+            const std::size_t nVerts = nm->vertices.size();
+            for (const auto& edge : nm->coverArray) {
+                if ((edge.data & 0x00000003u) != 0u) continue;  // skip interpolated/sub-edge entries
+                const std::uint16_t iL = edge.vertexArray[0];
+                const std::uint16_t iR = edge.vertexArray[1];
+                if (iL >= nVerts || iR >= nVerts) continue;
+                const std::uint32_t h5 = (edge.data >> 3) & 0x1Fu;
+                if (h5 < 6u) continue;  // rejects h5 == 2 (LEDGE/DROPOFF) and non-cover
+
+                const RE::NiPoint3& vL = nm->vertices[iL].location;
+                const RE::NiPoint3& vR = nm->vertices[iR].location;
+                const double edx = static_cast<double>(vR.x) - static_cast<double>(vL.x);
+                const double edy = static_cast<double>(vR.y) - static_cast<double>(vL.y);
+                const double len = std::hypot(edx, edy);
+                if (len < 48.0) continue;
+
+                const double mx = 0.5 * (static_cast<double>(vL.x) + static_cast<double>(vR.x));
+                const double my = 0.5 * (static_cast<double>(vL.y) + static_cast<double>(vR.y));
+                const double mz = 0.5 * (static_cast<double>(vL.z) + static_cast<double>(vR.z));
+                if (std::fabs(mz - static_cast<double>(a_z)) > 450.0) continue;
+
+                const double dist = std::hypot(mx - static_cast<double>(a_x), my - static_cast<double>(a_y));
+                if (dist > static_cast<double>(radius)) continue;
+
+                const double perpX = -edy / len;
+                const double perpY = edx / len;
+                const double align = std::fabs(perpX * enemyDir.x + perpY * enemyDir.y);
+                if (align < 0.45) continue;
+
+                double score = (h5 >= 16u) ? 4.5 : 3.0;
+                score += 3.0 * align;
+                const double prefDist = static_cast<double>(radius) * 0.45;
+                score += 1.0 - std::min(1.0, std::fabs(dist - prefDist) / std::max(1.0, static_cast<double>(radius)));
+
+                const float sx = static_cast<float>(mx - enemyDir.x * 32.0);
+                const float sy = static_cast<float>(my - enemyDir.y * 32.0);
+                candidates.push_back({sx, sy, static_cast<float>(mz), score});
+            }
+        }
+    }
+
+    std::sort(candidates.begin(), candidates.end(),
+              [](const CoverCandidate& a, const CoverCandidate& b) { return a.score > b.score; });
+
+    struct Spot3 {
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+    };
+    std::vector<Spot3> picked;
+    picked.reserve(want);
+    auto spacedEnough = [&](float px, float py) {
+        for (const auto& s : picked) {
+            const float dx = px - s.x;
+            const float dy = py - s.y;
+            if (dx * dx + dy * dy < 140.0f * 140.0f) return false;
+        }
+        return true;
+    };
+
+    for (const auto& c : candidates) {
+        if (picked.size() >= want) break;
+        if (!spacedEnough(c.x, c.y)) continue;
+        picked.push_back({c.x, c.y, c.z});
+    }
+
+    // Outdoor fallback: fill remaining slots using GroundMap clear-spot sampling.
+    if (outdoors && picked.size() < want) {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        const auto& ground = rt.Ground();
+        if (ground.world && !ground.world->empty()) {
+            auto rng = MakeFxRng(static_cast<std::uint64_t>(std::llround(a_x)) ^
+                                 (static_cast<std::uint64_t>(std::llround(a_y)) << 20));
+            std::uniform_real_distribution<double> angDist(0.0, 360.0);
+            std::uniform_real_distribution<double> radDist(180.0, std::max(180.0, static_cast<double>(radius)));
+            const std::size_t need = want - picked.size();
+            for (std::size_t k = 0; k < need; ++k) {
+                bool found = false;
+                Spot3 fallbackDry{};
+                bool hasDry = false;
+                for (int tries = 0; tries < 24; ++tries) {
+                    const Vec2 dir = headingForward(angDist(rng));
+                    const double d = radDist(rng);
+                    const Vec2 cand{static_cast<double>(a_x) + dir.x * d, static_cast<double>(a_y) + dir.y * d};
+                    if (!spacedEnough(static_cast<float>(cand.x), static_cast<float>(cand.y))) continue;
+                    if (const auto clearZ = ground.world->clearSpot(cand, static_cast<double>(a_z))) {
+                        picked.push_back({static_cast<float>(cand.x), static_cast<float>(cand.y),
+                                          static_cast<float>(*clearZ)});
+                        found = true;
+                        break;
+                    }
+                    if (!hasDry) {
+                        if (const auto g = ground.world->groundAt(cand, static_cast<double>(a_z))) {
+                            const auto w = ground.world->waterAt(cand);
+                            if (!w || *g >= *w + 10.0) {
+                                hasDry = true;
+                                fallbackDry = {static_cast<float>(cand.x), static_cast<float>(cand.y),
+                                               static_cast<float>(*g)};
+                            }
+                        }
+                    }
+                }
+                if (!found && hasDry) {
+                    picked.push_back(fallbackDry);
+                }
+            }
+        }
+    }
+
+    std::vector<float> out;
+    out.reserve(picked.size() * 3);
+    for (const auto& s : picked) {
+        out.push_back(s.x);
+        out.push_back(s.y);
+        out.push_back(s.z);
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): read-only exterior BSNavmesh preferred-pathing road waypoints
+// along From -> To, with WorldMap::roadsNear fallback. Returns flat [x0, y0, z0, ...].
+std::vector<float> RoadNavWaypoints(std::monostate, float a_fromX, float a_fromY, float a_toX, float a_toY,
+                                    std::int32_t a_maxPoints) {
+    const int maxPts = std::clamp(a_maxPoints, 1, 6);
+    const double sdx = static_cast<double>(a_toX) - static_cast<double>(a_fromX);
+    const double sdy = static_cast<double>(a_toY) - static_cast<double>(a_fromY);
+    const double segLen = std::hypot(sdx, sdy);
+    if (segLen < 300.0) return {};
+
+    const double ux = sdx / segLen;
+    const double uy = sdy / segLen;
+    constexpr double kTMin = 0.08;
+    constexpr double kTMax = 0.94;
+
+    struct BinBest {
+        bool has = false;
+        double latDist = 1e18;
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+    };
+    std::vector<BinBest> bins(static_cast<std::size_t>(maxPts));
+
+    auto offer = [&](double a_cx, double a_cy, double a_cz) {
+        const double vx = a_cx - static_cast<double>(a_fromX);
+        const double vy = a_cy - static_cast<double>(a_fromY);
+        const double t = (vx * ux + vy * uy) / segLen;
+        if (t < kTMin || t > kTMax) return;
+        const double lat = std::fabs(vx * (-uy) + vy * ux);
+        if (lat > 900.0) return;
+        int bi = static_cast<int>(((t - kTMin) / (kTMax - kTMin)) * static_cast<double>(maxPts));
+        bi = std::clamp(bi, 0, maxPts - 1);
+        auto& slot = bins[static_cast<std::size_t>(bi)];
+        if (!slot.has || lat < slot.latDist) {
+            slot.has = true;
+            slot.latDist = lat;
+            slot.x = static_cast<float>(a_cx);
+            slot.y = static_cast<float>(a_cy);
+            slot.z = static_cast<float>(a_cz);
+        }
+    };
+
+    auto* tes = RE::TES::GetSingleton();
+    if (tes && !tes->interiorCell) {
+        const float minX = std::min(a_fromX, a_toX) - 800.0f;
+        const float maxX = std::max(a_fromX, a_toX) + 800.0f;
+        const float minY = std::min(a_fromY, a_toY) - 800.0f;
+        const float maxY = std::max(a_fromY, a_toY) + 800.0f;
+        std::vector<const RE::NavMesh*> meshes;
+        GatherLoadedNavMeshes(tes, minX, maxX, minY, maxY, meshes);
+        for (const RE::NavMesh* nm : meshes) {
+            const std::size_t nVerts = nm->vertices.size();
+            for (const auto& tri : nm->triangles) {
+                if ((tri.triangleFlags & 0x00000002u) == 0u) continue;  // PREFERRED_PATHING
+                if ((tri.triangleFlags & 0x00000004u) != 0u) continue;  // WATER
+                if ((tri.triangleFlags & 0x00040000u) != 0u) continue;  // DOOR_TRIANGLE
+                if (tri.vertices[0] >= nVerts || tri.vertices[1] >= nVerts || tri.vertices[2] >= nVerts) continue;
+                const auto& v0 = nm->vertices[tri.vertices[0]].location;
+                const auto& v1 = nm->vertices[tri.vertices[1]].location;
+                const auto& v2 = nm->vertices[tri.vertices[2]].location;
+                const double cx = (static_cast<double>(v0.x) + static_cast<double>(v1.x) + static_cast<double>(v2.x)) / 3.0;
+                const double cy = (static_cast<double>(v0.y) + static_cast<double>(v1.y) + static_cast<double>(v2.y)) / 3.0;
+                const double cz = (static_cast<double>(v0.z) + static_cast<double>(v1.z) + static_cast<double>(v2.z)) / 3.0;
+                offer(cx, cy, cz);
+            }
+        }
+    }
+
+    bool anyFound = false;
+    for (const auto& b : bins) {
+        if (b.has) {
+            anyFound = true;
+            break;
+        }
+    }
+
+    if (!anyFound) {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (rt.Ground().world) {
+            const Vec2 mid{0.5 * (static_cast<double>(a_fromX) + static_cast<double>(a_toX)),
+                           0.5 * (static_cast<double>(a_fromY) + static_cast<double>(a_toY))};
+            const auto segs = rt.Ground().world->roadsNear(mid, segLen * 0.5 + 600.0);
+            for (const auto& seg : segs) {
+                const Vec2 mp{0.5 * (seg.a.x + seg.b.x), 0.5 * (seg.a.y + seg.b.y)};
+                const double mz = rt.Ground().at(mp, seg.zMax + 100.0).value_or(seg.zMax);
+                offer(mp.x, mp.y, mz);
+            }
+        }
+    }
+
+    std::vector<float> out;
+    out.reserve(static_cast<std::size_t>(maxPts) * 3);
+    for (const auto& b : bins) {
+        if (!b.has) continue;
+        out.push_back(b.x);
+        out.push_back(b.y);
+        out.push_back(b.z);
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): returns [x, y, z, heading, clearRadius] for a player-held
+// interior cell matching interior_anchors.json, or empty if none applies.
+std::vector<float> InteriorCampAnchorHere(std::monostate) {
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes || !tes->interiorCell) return {};
+    if (InteriorSectorState(std::monostate{}) != 1) return {};
+
+    const RE::TESFormID cellId = tes->interiorCell->GetFormID();
+    const RE::BGSLocation* cellLoc = tes->interiorCell->GetLocation();
+    if (!cellLoc) {
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            cellLoc = player->GetCurrentLocation();
+        }
+    }
+
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& zones = rt.Sim().threat().zones();
+    const auto& anchors = rt.InteriorAnchors();
+
+    auto zoneHeld = [&](const std::string& a_zoneId) -> bool {
+        if (a_zoneId.empty()) return true;
+        const int zi = rt.Sim().findZone(a_zoneId);
+        return zi >= 0 && static_cast<std::size_t>(zi) < zones.size() &&
+               zones[static_cast<std::size_t>(zi)].playerHeld;
+    };
+
+    const InteriorCampAnchor* match = nullptr;
+    for (const auto& e : anchors) {
+        if (e.cellForm == cellId && zoneHeld(e.zoneId)) {
+            match = &e;
+            break;
+        }
+    }
+    if (!match && cellLoc) {
+        for (const auto& e : anchors) {
+            if (e.locationForm == 0u || !zoneHeld(e.zoneId)) continue;
+            const auto* targetLoc = RE::TESForm::GetFormByID<RE::BGSLocation>(e.locationForm);
+            if (targetLoc && Within(cellLoc, targetLoc)) {
+                match = &e;
+                break;
+            }
+        }
+    }
+    if (!match) return {};
+    return {static_cast<float>(match->x), static_cast<float>(match->y), static_cast<float>(match->z),
+            static_cast<float>(match->heading), static_cast<float>(match->clearRadius)};
+}
+
 }  // namespace
 
 void ClearFootholdsRead() {
     g_footholdsRead = false;
     g_lastSupplyCounts.clear();
+    g_flagSwapCache.clear();
 }
 
 void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
@@ -1979,6 +2851,18 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(LastSupplyCounts);
     BIND_MAIN(PlaceRefTransform);
     BIND_TASK(NoteDiagnostic);
+    BIND_MAIN(ExportLayout);
+    BIND_TASK(BattleVolleyVector);
+    BIND_TASK(FlareAimVector);
+    BIND_TASK(ArtillerySkyArc);
+    BIND_MAIN(SyncEnvironment);
+    BIND_TASK(IsCampLightForm);
+    BIND_MAIN(PrepareFlagSwaps);
+    BIND_TASK(FlagSwapIds);
+    BIND_TASK(FlagSwapTransform);
+    BIND_MAIN(TacticalCoverSpots);
+    BIND_MAIN(RoadNavWaypoints);
+    BIND_MAIN(InteriorCampAnchorHere);
 #undef BIND_MAIN
 #undef BIND_TASK
 }

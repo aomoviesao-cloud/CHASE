@@ -2811,6 +2811,57 @@ double LogisticsSim::routeMemory(EdgeIndex e) const {
     return e < routeMemory_.size() ? routeMemory_[e] : 0.0;
 }
 
+double LogisticsSim::weatherVisibilityFactor() const {
+    switch (weather_) {
+        case WeatherKind::Clear: return 1.0;
+        case WeatherKind::Overcast: return 0.90;
+        case WeatherKind::Rain: return 0.72;
+        case WeatherKind::Fog: return 0.50;
+        case WeatherKind::Radstorm: return 0.40;
+    }
+    return 1.0;
+}
+
+double LogisticsSim::effectiveAerialReconChance() const {
+    return std::clamp(balance_.aerialReconChance * weatherVisibilityFactor(), 0.0, 1.0);
+}
+
+double LogisticsSim::weatherStealthPlanBonus(BattlePlan plan) const {
+    if (plan != BattlePlan::NightRaid && plan != BattlePlan::Ambush) return 0.0;
+    switch (weather_) {
+        case WeatherKind::Clear: return 0.0;
+        case WeatherKind::Overcast: return 0.03;
+        case WeatherKind::Rain: return 0.08;
+        case WeatherKind::Fog: return 0.14;
+        case WeatherKind::Radstorm: return 0.18;
+    }
+    return 0.0;
+}
+
+double LogisticsSim::weatherSpyBonus(SpyMission mission) const {
+    switch (mission) {
+        case SpyMission::Recon:
+        case SpyMission::Sabotage:
+        case SpyMission::Agitate:
+        case SpyMission::FindLeader:
+            break;
+        default:
+            return 0.0;
+    }
+    switch (weather_) {
+        case WeatherKind::Clear: return 0.0;
+        case WeatherKind::Overcast: return 0.02;
+        case WeatherKind::Rain: return 0.05;
+        case WeatherKind::Fog: return 0.09;
+        case WeatherKind::Radstorm: return 0.12;
+    }
+    return 0.0;
+}
+
+double LogisticsSim::effectiveCommandDelayHours() const {
+    return radioFreedom_ ? balance_.commandDelayHours * 0.5 : balance_.commandDelayHours;
+}
+
 // A plan starts: how well it works against what the enemy knows, then the enemy
 // learns it a little more. Switching ON Barrage before Round 1 fires one shell.
 void LogisticsSim::usePlan(Battle& b, BattlePlan plan) {
@@ -2835,6 +2886,7 @@ void LogisticsSim::usePlan(Battle& b, BattlePlan plan) {
     }
     b.plan = plan;
     b.planFactor = planEffect(plan, planFamiliarity(b.faction, plan), b.backfire);
+    b.planFactor *= (1.0 + weatherStealthPlanBonus(plan));
     PlanMemory* mem = nullptr;
     for (auto& m : planMemory_)
         if (sameId(m.faction, b.faction)) mem = &m;
@@ -3350,7 +3402,7 @@ bool LogisticsSim::orderPlan(std::uint32_t id, BattlePlan plan) {
             return true;
         }
         b.pendingPlan = plan;
-        b.pendingAt = now_ + (b.playerPresent ? 0.0 : balance_.commandDelayHours);
+        b.pendingAt = now_ + (b.playerPresent ? 0.0 : effectiveCommandDelayHours());
         return true;
     }
     return false;
@@ -3382,7 +3434,7 @@ double LogisticsSim::reinforceBattle(std::uint32_t id, double minutemen) {
 bool LogisticsSim::orderRetreat(std::uint32_t id) {
     for (auto& b : battles_) {
         if (b.id != id || b.outcome != BattleOutcome::Ongoing) continue;
-        b.retreatAt = now_ + (b.playerPresent || b.in3D ? 0.0 : balance_.commandDelayHours);
+        b.retreatAt = now_ + (b.playerPresent || b.in3D ? 0.0 : effectiveCommandDelayHours());
         return true;
     }
     return false;
@@ -3657,6 +3709,7 @@ double LogisticsSim::forecastOrder(OrderKind kind, const std::string& target, do
         base.morale = 100.0;
     }
     base.planFactor = planEffect(base.plan, planFamiliarity(base.faction, base.plan), base.backfire);
+    base.planFactor *= (1.0 + weatherStealthPlanBonus(base.plan));
     if (base.startSynths >= 1.0) {
         const double synthShare = base.startSynths / std::max(1.0, base.startMinutemen + base.startSynths);
         const double counter = synthCounter(base.faction);
@@ -4237,6 +4290,8 @@ void LogisticsSim::reset() {
     lastDelivery_.assign(graph_.nodeCount(), -1.0);
     commander_ = FieldCommander::None;
     commanderWoundedUntil_ = 0.0;
+    weather_ = WeatherKind::Clear;
+    radioFreedom_ = false;
     for (auto& s : settlements_) s = SettlementState{s.node};
     updateZoneActivity();
     rebuildThreat();

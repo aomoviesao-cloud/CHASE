@@ -31,6 +31,8 @@ CLUTTER_EDID = re.compile(
     r"|SuperMutant_Chain.*"
     r"|SuperMutantTotem.*"
     r"|Supermutant[-_]Clutter.*"
+    r"|SupermutantCookingCauldron.*"
+    r"|BonesSkullStatic.*"
     r"|RaiderCampPole.*"
     r"|RaiderCampCage.*"
     r"|RaiderDismembered.*"

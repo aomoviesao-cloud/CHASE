@@ -4584,7 +4584,7 @@ TEST(post_beds_by_men_and_flags_on_walls) {
     // against one of its faces: just outside the house, z off the ground
     const auto& f = hung.pieces[0];
     const double dx = std::abs(f.pos.x - house.center.x), dy = std::abs(f.pos.y - house.center.y);
-    CHECK((std::abs(dx - (200 + 7 + 3)) < 1.0 && dy <= 300) || (std::abs(dy - (300 + 7 + 3)) < 1.0 && dx <= 200));
+    CHECK((std::abs(dx - (200 + 7 + 1.5)) < 1.0 && dy <= 300) || (std::abs(dy - (300 + 7 + 1.5)) < 1.0 && dx <= 200));
     CHECK(std::abs(f.z - 1060.0) < 1.0);
     const PostPlan alone = planPost(g, {}, {}, o);
     CHECK(!alone.pieces[0].placed && alone.missing == 1);
@@ -6262,7 +6262,7 @@ TEST(camp_wall_snap_and_surface_dressing) {
             if (p.role != CampRole::Light && p.role != CampRole::Dressing) continue;
             if (distance(p.at.pos, table->at.pos) > tableShape.halfX + 4.0) continue;
             const PieceShape& cs = p.role == CampRole::Light ? lightShape : dressShape;
-            const double expectedZ = table->at.z + tableShape.maxZ - std::max(0.0, cs.minZ);
+            const double expectedZ = table->at.z + tableShape.maxZ - 2.0 - std::max(0.0, cs.minZ);
             CHECK_NEAR(p.at.z, expectedZ, 1e-3);
             ++onTable;
         }
@@ -6795,13 +6795,17 @@ TEST(camp_oillamp_no_float_and_wall_banner_facing) {
     }
     CHECK(table != nullptr && lamp != nullptr && wallFlag != nullptr);
     if (table && lamp) {
-        // Lamp must sit flush on the tabletop (table.z + table.maxZ), NOT lifted by +13 from -(-13).
-        CHECK_NEAR(lamp->at.z, table->at.z + tableShape.maxZ, 1e-3);
+        // Lamp sits flush on the recessed tabletop (table.z + table.maxZ - 2.0), NOT lifted by -(-13).
+        CHECK_NEAR(lamp->at.z, table->at.z + tableShape.maxZ - 2.0, 1e-3);
     }
     if (wallFlag) {
-        // North face normal has bearing 0 deg; -Y banner faces outward when heading == 180 deg.
+        // North face normal has bearing 0 deg; -Y banner faces outward when heading == 180 deg,
+        // and its back (local Y == 0) sits flush at wall face + 1.5 units (not wall face + halfY + 3.0).
         const bool onNorthFace = wallFlag->at.pos.y > wall.center.y + wall.halfY;
-        if (onNorthFace) CHECK_NEAR(wallFlag->at.heading, 180.0, 1e-3);
+        if (onNorthFace) {
+            CHECK_NEAR(wallFlag->at.heading, 180.0, 1e-3);
+            CHECK_NEAR(wallFlag->at.pos.y, wall.center.y + wall.halfY + 1.5, 1e-3);
+        }
     }
 }
 
@@ -6891,6 +6895,836 @@ TEST(set_settlement_artillery_incremental_update) {
     CHECK(sim.artilleryBatteries().size() == 1);
     sim.setOwnedSettlements({"sanctuary"});
     CHECK(sim.artilleryBatteries().empty());
+}
+
+TEST(camp_vignette_pallet_stacking_and_safe_rear) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+
+    const std::string vJson = R"({
+      "vignettes": [
+        {
+          "id": "supply_pallet_test",
+          "slot": "supply",
+          "biomes": ["any"],
+          "factions": ["minutemen"],
+          "halfX": 90,
+          "halfY": 80,
+          "pieces": [
+            {"role": "crate", "form": "0x000C3885", "dx": 0, "dy": 0, "dz": 0, "yaw": 0, "onParent": -1},
+            {"role": "crate", "form": "0x000211F5", "dx": -20, "dy": 0, "dz": 0, "yaw": 6, "onParent": 0},
+            {"role": "light", "form": "0x0008E7C5", "dx": 0, "dy": 0, "dz": 0, "yaw": 0, "onParent": 1}
+          ]
+        },
+        {
+          "id": "civilian_clinic_test",
+          "slot": "civilian",
+          "biomes": ["any"],
+          "factions": ["minutemen"],
+          "siteRoles": ["hospital"],
+          "safeRearOnly": true,
+          "halfX": 90,
+          "halfY": 70,
+          "pieces": [
+            {"role": "decor", "form": "0x0018AF95", "dx": 0, "dy": 0, "dz": 0, "yaw": 0, "onParent": -1}
+          ]
+        }
+      ]
+    })";
+    VignetteLibrary lib;
+    ConfigReport rep;
+    CHECK(loadVignettes(vJson, lib, rep));
+    CHECK(rep.ok());
+    CHECK(lib.vignettes.size() == 2);
+    auto shapeOf = [](std::uint32_t f) -> PieceShape {
+        if (f == 0xC3885) return {64, 64, 2, 0, 18, 0, 18};
+        if (f == 0x211F5) return {25, 27.5, 0, -0.5, 51, 0, 51};
+        if (f == 0x8E7C5) return {14, 9, 0, 1, 50, -13, 37};
+        if (f == 0x18AF95) return {65, 46, 0, 1, 200, 0, 200};
+        return {32, 32, 0, 0, 64, 0, 64};
+    };
+    populateVignetteShapes(lib, shapeOf);
+
+    std::vector<CampItem> kit{
+        {CampRole::Flag, 0x16BD74, 0.0, {24, 22, 0, 0, 217, 0, 217}},
+        {CampRole::Fire, 0x10C3B6, 0.0, {23, 91, -23, 45, 157, -4, 153}},
+        {CampRole::Crate, 0x211F5, 5.0, shapeOf(0x211F5)},
+        {CampRole::Light, 0x8E7C5, 3.0, shapeOf(0x8E7C5)},
+        {CampRole::Barrier, 0x72A0C, 12.0, {72, 27, -4, 0, 67, -2, 65}},
+    };
+    CampOrder order;
+    order.center = {6144, 6144};
+    order.z = 1000;
+    order.reach = 900;
+    order.crates = 3;
+    order.lights = 1;
+    order.barriers = 4;
+    order.stage = 2.0;
+    order.siteRole = "hospital";
+    order.faction = "minutemen";
+    order.safeRear = true;
+    order.vignettes = &lib;
+    order.seed = 77;
+    const CampPlan plan = planCamp(g, {}, {}, kit, order);
+    CHECK(plan.ok);
+
+    const CampPiece* pallet = nullptr;
+    const CampPiece* crate = nullptr;
+    const CampPiece* lamp = nullptr;
+    bool hasClinic = false;
+    int barriers = 0;
+    for (const auto& p : plan.pieces) {
+        if (p.form == 0xC3885) pallet = &p;
+        if (p.form == 0x211F5 && !crate) crate = &p;
+        if (p.form == 0x8E7C5) lamp = &p;
+        if (p.form == 0x18AF95) hasClinic = true;
+        if (p.role == CampRole::Barrier) ++barriers;
+    }
+    CHECK(pallet != nullptr && crate != nullptr && lamp != nullptr);
+    CHECK(hasClinic);
+    CHECK(barriers < order.barriers);  // safe rear trims military barriers
+    if (pallet && crate && lamp) {
+        // 2-level stacking: crate on pallet (maxZ 18 - 2), lamp on crate (maxZ 51 - 2) without negative minZ lift.
+        CHECK_NEAR(crate->at.z, pallet->at.z + 18.0 - 2.0, 0.5);
+        CHECK_NEAR(lamp->at.z, crate->at.z + 51.0 - 2.0, 0.5);
+    }
+}
+
+TEST(camp_shuffle_bag_avoids_repeats) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+
+    const PieceShape cs{25, 25, 0, 0, 40, 0, 40};
+    std::vector<CampItem> kit{
+        {CampRole::Fire, 0x10C3B6, 0.0, {30, 30, 0, 0, 40, 0, 40}},
+        {CampRole::Crate, 0x211F5, 5.0, cs},
+        {CampRole::Crate, 0x211F6, 5.0, cs},
+        {CampRole::Crate, 0x211F7, 5.0, cs},
+        {CampRole::Crate, 0x18C1D8, 5.0, cs},
+    };
+    CampOrder order;
+    order.center = {6144, 6144};
+    order.z = 1000;
+    order.reach = 900;
+    order.flag = false;
+    order.crates = 4;
+    order.seed = 12345;
+    const CampPlan plan = planCamp(g, {}, {}, kit, order);
+    CHECK(plan.ok);
+    std::vector<std::uint32_t> forms;
+    for (const auto& p : plan.pieces)
+        if (p.role == CampRole::Crate) forms.push_back(p.form);
+    CHECK(forms.size() == 4);
+    std::sort(forms.begin(), forms.end());
+    forms.erase(std::unique(forms.begin(), forms.end()), forms.end());
+    CHECK(forms.size() == 4);  // all 4 distinct crate forms drawn before repeating
+}
+
+TEST(camp_door_anchor_attraction_and_exclusion) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+
+    DoorAnchor door;
+    door.pos = {6144, 6144};
+    door.z = 1000.0;
+    door.facing = 180.0;  // faces south (-Y)
+    std::vector<CampItem> kit{
+        {CampRole::Flag, 0x16BD74, 0.0, {24, 22, 0, 0, 217, 0, 217}},
+        {CampRole::Fire, 0x10C3B6, 0.0, {30, 30, 0, 0, 40, 0, 40}},
+        {CampRole::Table, 0x1820C, 3.0, {52, 24, 0, 0, 56, 0, 56}},
+        {CampRole::Crate, 0x211F5, 5.0, {25, 27, 0, 0, 51, 0, 51}},
+    };
+    CampOrder order;
+    order.center = {6144, 6144};
+    order.z = 1000;
+    order.reach = 900;
+    order.tables = 1;
+    order.crates = 3;
+    order.entrance = door;
+    order.seed = 99;
+    const CampPlan plan = planCamp(g, {}, {}, kit, order);
+    CHECK(plan.ok);
+    // Core should sit in front of the south-facing door (y < door.pos.y) and clear of doorway apron.
+    CHECK(plan.core.y < door.pos.y - 120.0);
+    const Vec2 f = headingForward(door.facing);
+    const Vec2 doorApron{door.pos.x + f.x * 75.0, door.pos.y + f.y * 75.0};
+    for (const auto& p : plan.pieces) {
+        CHECK(distance(p.at.pos, doorApron) >= 120.0);
+    }
+}
+
+TEST(post_chicane_and_safe_rear_widening) {
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+
+    const PieceShape blk{64, 24, 0, 0, 64, 0, 64};
+    PostOrder po;
+    po.road = {true, {6144, 6144}, 0.0, 376.0, {0.0}};
+    po.z = 1000.0;
+    po.enemyHeading = 0.0;
+    po.seed = 7;
+    for (int i = 0; i < 4; ++i) po.pieces.push_back({CampRole::Block, 0x1E02, 10.0, blk});
+    po.pieces.push_back({CampRole::Flag, 0x16BD74, 0.0, {24, 22, 0, 0, 217, 0, 217}});
+    const PostPlan front = planPost(g, {}, {}, po);
+    CHECK(front.ok);
+    CHECK(front.pieceForms.size() == front.pieces.size());
+    bool hasAhead = false, hasBehind = false;
+    int frontBlocks = 0;
+    for (std::size_t i = 0; i < front.pieces.size(); ++i) {
+        if (front.pieceForms[i] == 0x1E02 && front.pieces[i].placed) {
+            ++frontBlocks;
+            if (front.pieces[i].pos.y > 6144.0 + 60.0) hasAhead = true;
+            if (front.pieces[i].pos.y < 6144.0 - 60.0) hasBehind = true;
+        }
+    }
+    CHECK(hasAhead && hasBehind);  // staggered 2-line S-curve chicane
+
+    po.safeRear = true;
+    const PostPlan rear = planPost(g, {}, {}, po);
+    CHECK(rear.ok);
+    int rearBlocks = 0;
+    for (std::size_t i = 0; i < rear.pieces.size(); ++i)
+        if (rear.pieceForms[i] == 0x1E02 && rear.pieces[i].placed) ++rearBlocks;
+    CHECK(rearBlocks <= frontBlocks / 2 + 1);
+}
+
+TEST(hero_layout_override_and_config_loaders) {
+    const std::string aJson = R"({"anchors":{"faneuil_hall":{"x":6144,"y":6144,"z":1000,"facing":180,"kind":"door"}}})";
+    std::unordered_map<std::string, DoorAnchor> anchors;
+    ConfigReport ar;
+    CHECK(loadSiteAnchors(aJson, anchors, ar));
+    CHECK(ar.ok() && anchors.contains("faneuil_hall"));
+
+    const std::string hJson = R"({
+      "layouts": {
+        "faneuil_hall": {
+          "anchor": "door",
+          "pieces": [
+            {"role": "table", "form": "0x0001820C", "dx": 0, "dy": 260, "dz": 0, "yaw": 0, "onParent": -1},
+            {"role": "light", "form": "0x0008E7C5", "dx": 18, "dy": 0, "dz": 0, "yaw": 0, "onParent": 0},
+            {"role": "watch", "form": "0x0005DD9B", "dx": -180, "dy": 320, "dz": 0, "yaw": 0, "onParent": -1},
+            {"role": "crate", "form": "0x000211F5", "dx": 400, "dy": 260, "dz": 0, "yaw": 0, "onParent": -1}
+          ]
+        }
+      }
+    })";
+    HeroLayoutLibrary heroes;
+    ConfigReport hr;
+    CHECK(loadHeroLayouts(hJson, heroes, hr));
+    CHECK(hr.ok());
+    const auto* hl = heroes.find("Faneuil_Hall");  // case-insensitive lookup
+    CHECK(hl != nullptr);
+    populateHeroShapes(heroes, [](std::uint32_t f) -> PieceShape {
+        if (f == 0x1820C) return {52, 24, 0, 0, 56, 0, 56};
+        if (f == 0x8E7C5) return {14, 9, 0, 1, 50, -13, 37};
+        if (f == 0x5DD9B) return {24, 24, 0, 0, 72, 0, 72};
+        return {25, 27, 0, 0, 51, 0, 51};
+    });
+
+    auto world = std::make_shared<WorldMap>();
+    std::array<float, 33 * 33> flat{};
+    flat.fill(1000.0f);
+    for (int cx = 0; cx < 3; ++cx)
+        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
+    GroundMap g;
+    g.world = world;
+
+    // Place a tall mod-added building right on top of the 4th hero piece (dx=400, dy=260 facing 180 -> x=5744, y=5884).
+    const Vec2 dr = headingRight(anchors["faneuil_hall"].facing), df = headingForward(anchors["faneuil_hall"].facing);
+    Footprint blocker;
+    blocker.center = {anchors["faneuil_hall"].pos.x + dr.x * 400.0 + df.x * 260.0,
+                      anchors["faneuil_hall"].pos.y + dr.y * 400.0 + df.y * 260.0};
+    blocker.halfX = 120;
+    blocker.halfY = 120;
+    blocker.zMin = 990;
+    blocker.zMax = 1300;
+
+    CampOrder order;
+    order.center = {6144, 6144};
+    order.z = 1000;
+    order.entrance = anchors["faneuil_hall"];
+    order.heroLayout = hl;
+    const CampPlan plan = planCamp(g, {blocker}, {}, {}, order);
+    CHECK(plan.ok);
+    CHECK(plan.watches.size() == 1);
+    const CampPiece* table = nullptr;
+    const CampPiece* lamp = nullptr;
+    bool cratePlaced = false;
+    for (const auto& p : plan.pieces) {
+        if (p.form == 0x1820C) table = &p;
+        if (p.form == 0x8E7C5) lamp = &p;
+        if (p.form == 0x211F5) cratePlaced = true;
+    }
+    CHECK(table != nullptr && lamp != nullptr);
+    CHECK(!cratePlaced);  // tall obstacle safely blocks the overlapping hero piece
+    if (table && lamp) {
+        CHECK_NEAR(lamp->at.z, table->at.z + 56.0 - 2.0, 0.5);
+    }
+}
+
+TEST(weather_visibility_and_aerial_recon) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.aerialReconChance = 0.60;
+    LogisticsSim sim(g, b, 101);
+
+    CHECK(sim.weather() == WeatherKind::Clear);
+    CHECK_NEAR(sim.weatherVisibilityFactor(), 1.0, 1e-9);
+    CHECK_NEAR(sim.effectiveAerialReconChance(), 0.60, 1e-9);
+
+    sim.setWeather(WeatherKind::Overcast);
+    CHECK(sim.weather() == WeatherKind::Overcast);
+    CHECK_NEAR(sim.weatherVisibilityFactor(), 0.90, 1e-9);
+    CHECK_NEAR(sim.effectiveAerialReconChance(), 0.54, 1e-9);
+
+    sim.setWeather(WeatherKind::Rain);
+    CHECK(sim.weather() == WeatherKind::Rain);
+    CHECK_NEAR(sim.weatherVisibilityFactor(), 0.72, 1e-9);
+    CHECK_NEAR(sim.effectiveAerialReconChance(), 0.432, 1e-9);
+
+    sim.setWeather(WeatherKind::Fog);
+    CHECK(sim.weather() == WeatherKind::Fog);
+    CHECK_NEAR(sim.weatherVisibilityFactor(), 0.50, 1e-9);
+    CHECK_NEAR(sim.effectiveAerialReconChance(), 0.30, 1e-9);
+
+    sim.setWeather(WeatherKind::Radstorm);
+    CHECK(sim.weather() == WeatherKind::Radstorm);
+    CHECK_NEAR(sim.weatherVisibilityFactor(), 0.40, 1e-9);
+    CHECK_NEAR(sim.effectiveAerialReconChance(), 0.24, 1e-9);
+
+    // Effective aerial recon chance stays clamped in [0, 1].
+    Balance highB = quietBalance();
+    highB.aerialReconChance = 1.5;
+    LogisticsSim highSim(g, highB, 7);
+    CHECK_NEAR(highSim.effectiveAerialReconChance(), 1.0, 1e-9);
+    highSim.setWeather(WeatherKind::Fog);
+    CHECK_NEAR(highSim.effectiveAerialReconChance(), 0.75, 1e-9);
+
+    // Brotherhood aerial recon and enemy spy detection both drop in a radstorm.
+    int bosDetectedClear = 0, bosDetectedStorm = 0;
+    int spyDetectedClear = 0, spyDetectedStorm = 0;
+    for (std::uint64_t seed = 1; seed <= 80; ++seed) {
+        auto runCheck = [&](const char* fac, WeatherKind w, const char* expectedNote) -> bool {
+            RoadGraph lg = makeGraph();
+            Balance lb = quietBalance();
+            lb.aerialReconChance = 0.80;
+            LogisticsSim lsim(lg, lb, seed);
+            InfluenceZone z = raiderZone();
+            z.id = "target_zone";
+            z.faction = fac;
+            lsim.threat().zones().push_back(z);
+            lsim.threat().rebuild();
+            lsim.returnTroops(30.0);
+            lsim.setWeather(w);
+            const auto bid = lsim.orderAssault(0, 20.0, 0.0, BattlePlan::Frontal);
+            return bid && lsim.battle(*bid) && lsim.battle(*bid)->note == expectedNote;
+        };
+        if (runCheck("brotherhood", WeatherKind::Clear, "Their vertibirds saw us coming.")) ++bosDetectedClear;
+        if (runCheck("brotherhood", WeatherKind::Radstorm, "Their vertibirds saw us coming.")) ++bosDetectedStorm;
+        if (runCheck("gunners", WeatherKind::Clear, "They knew we were coming.")) ++spyDetectedClear;
+        if (runCheck("gunners", WeatherKind::Radstorm, "They knew we were coming.")) ++spyDetectedStorm;
+    }
+    CHECK(bosDetectedClear > bosDetectedStorm);
+    CHECK(spyDetectedClear > spyDetectedStorm);
+}
+
+TEST(weather_tactical_bonuses_and_spy_chance) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 202);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(120.0);
+
+    // Stealth plan bonus table across all 5 weather states.
+    const WeatherKind states[] = {WeatherKind::Clear, WeatherKind::Overcast, WeatherKind::Rain,
+                                  WeatherKind::Fog, WeatherKind::Radstorm};
+    const double expectedStealth[] = {0.0, 0.03, 0.08, 0.14, 0.18};
+    const double expectedSpy[] = {0.0, 0.02, 0.05, 0.09, 0.12};
+    const auto agent = sim.enlist(Rank::Corporal);
+    const double baseRecon = sim.spyChance(SpyMission::Recon, agent);
+    const double baseSabotage = sim.spyChance(SpyMission::Sabotage, agent);
+    const double baseAgitate = sim.spyChance(SpyMission::Agitate, agent);
+    const double baseFind = sim.spyChance(SpyMission::FindLeader, agent);
+    const double baseCounter = sim.spyChance(SpyMission::CounterIntel, agent);
+
+    for (int i = 0; i < 5; ++i) {
+        sim.setWeather(states[i]);
+        CHECK_NEAR(sim.weatherStealthPlanBonus(BattlePlan::NightRaid), expectedStealth[i], 1e-9);
+        CHECK_NEAR(sim.weatherStealthPlanBonus(BattlePlan::Ambush), expectedStealth[i], 1e-9);
+        CHECK_NEAR(sim.weatherStealthPlanBonus(BattlePlan::Frontal), 0.0, 1e-9);
+        CHECK_NEAR(sim.weatherStealthPlanBonus(BattlePlan::Flank), 0.0, 1e-9);
+        CHECK_NEAR(sim.weatherStealthPlanBonus(BattlePlan::Siege), 0.0, 1e-9);
+        CHECK_NEAR(sim.weatherStealthPlanBonus(BattlePlan::Barrage), 0.0, 1e-9);
+
+        CHECK_NEAR(sim.weatherSpyBonus(SpyMission::Recon), expectedSpy[i], 1e-9);
+        CHECK_NEAR(sim.weatherSpyBonus(SpyMission::Sabotage), expectedSpy[i], 1e-9);
+        CHECK_NEAR(sim.weatherSpyBonus(SpyMission::Agitate), expectedSpy[i], 1e-9);
+        CHECK_NEAR(sim.weatherSpyBonus(SpyMission::FindLeader), expectedSpy[i], 1e-9);
+        CHECK_NEAR(sim.weatherSpyBonus(SpyMission::CounterIntel), 0.0, 1e-9);
+
+        CHECK_NEAR(sim.spyChance(SpyMission::Recon, agent), std::clamp(baseRecon + expectedSpy[i], 0.05, 0.95), 1e-9);
+        CHECK_NEAR(sim.spyChance(SpyMission::Sabotage, agent), std::clamp(baseSabotage + expectedSpy[i], 0.05, 0.95), 1e-9);
+        CHECK_NEAR(sim.spyChance(SpyMission::Agitate, agent), std::clamp(baseAgitate + expectedSpy[i], 0.05, 0.95), 1e-9);
+        CHECK_NEAR(sim.spyChance(SpyMission::FindLeader, agent), std::clamp(baseFind + expectedSpy[i], 0.05, 0.95), 1e-9);
+        CHECK_NEAR(sim.spyChance(SpyMission::CounterIntel, agent), baseCounter, 1e-9);
+    }
+
+    // Live battle planFactor: NightRaid and Ambush get the weather multiplier; Frontal does not.
+    auto startPlanFactor = [&](BattlePlan plan, bool isRaid, WeatherKind w) -> double {
+        RoadGraph lg = makeGraph();
+        Balance lb = quietBalance();
+        LogisticsSim lsim(lg, lb, 55);
+        lsim.threat().zones().push_back(raiderZone());
+        lsim.threat().rebuild();
+        lsim.returnTroops(40.0);
+        lsim.setWeather(w);
+        const auto bid = isRaid ? lsim.orderRaid(0, 12.0, 0.0, plan) : lsim.orderAssault(0, 12.0, 0.0, plan);
+        CHECK(bid.has_value());
+        return (bid && lsim.battle(*bid)) ? lsim.battle(*bid)->planFactor : 0.0;
+    };
+    const double nightClear = startPlanFactor(BattlePlan::NightRaid, false, WeatherKind::Clear);
+    const double nightStorm = startPlanFactor(BattlePlan::NightRaid, false, WeatherKind::Radstorm);
+    CHECK_NEAR(nightStorm, nightClear * 1.18, 1e-9);
+
+    const double ambushClear = startPlanFactor(BattlePlan::Ambush, true, WeatherKind::Clear);
+    const double ambushFog = startPlanFactor(BattlePlan::Ambush, true, WeatherKind::Fog);
+    CHECK_NEAR(ambushFog, ambushClear * 1.14, 1e-9);
+
+    const double frontalClear = startPlanFactor(BattlePlan::Frontal, false, WeatherKind::Clear);
+    const double frontalStorm = startPlanFactor(BattlePlan::Frontal, false, WeatherKind::Radstorm);
+    CHECK_NEAR(frontalStorm, frontalClear, 1e-9);
+
+    // forecastOrder reflects weatherStealthPlanBonus for NightRaid while leaving Frontal unchanged.
+    RoadGraph fg = makeGraph();
+    Balance fb = quietBalance();
+    fb.fogOfWar = 0.5;
+    LogisticsSim fsim(fg, fb, 77);
+    InfluenceZone fz = raiderZone();
+    fz.strength = 6.0;
+    fsim.threat().zones().push_back(fz);
+    fsim.threat().rebuild();
+    fsim.returnTroops(100.0);
+
+    bool foundMarginal = false;
+    for (double mm = 8.0; mm <= 60.0; mm += 2.0) {
+        fsim.setWeather(WeatherKind::Clear);
+        const double fcClear = fsim.forecastOrder(LogisticsSim::OrderKind::Assault, fz.id, mm, 0.0, BattlePlan::NightRaid);
+        const double frClear = fsim.forecastOrder(LogisticsSim::OrderKind::Assault, fz.id, mm, 0.0, BattlePlan::Frontal);
+        fsim.setWeather(WeatherKind::Radstorm);
+        const double fcStorm = fsim.forecastOrder(LogisticsSim::OrderKind::Assault, fz.id, mm, 0.0, BattlePlan::NightRaid);
+        const double frStorm = fsim.forecastOrder(LogisticsSim::OrderKind::Assault, fz.id, mm, 0.0, BattlePlan::Frontal);
+        CHECK_NEAR(frStorm, frClear, 1e-12);
+        CHECK(fcStorm >= fcClear - 1e-12);
+        if (fcClear > 0.0 && fcClear < 1.0 && fcStorm > fcClear) {
+            foundMarginal = true;
+            break;
+        }
+    }
+    CHECK(foundMarginal);
+}
+
+TEST(radio_freedom_halves_command_delay) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.commandDelayHours = 1.5;
+    b.battleLethality = 0.01;
+    for (auto& d : b.doctrines)
+        if (d.faction == "raiders") d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    LogisticsSim sim(g, b, 303);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(50.0);
+
+    CHECK(!sim.radioFreedom());
+    CHECK_NEAR(sim.effectiveCommandDelayHours(), 1.5, 1e-9);
+    sim.setRadioFreedom(true);
+    CHECK(sim.radioFreedom());
+    CHECK_NEAR(sim.effectiveCommandDelayHours(), 0.75, 1e-9);
+
+    // Without Radio Freedom: 1.5h delay misses Round 1 (1.0h) and takes effect on Round 2 (2.0h).
+    sim.setRadioFreedom(false);
+    const auto b1 = sim.orderAssault(0, 20.0, 0.0, BattlePlan::Frontal);
+    CHECK(b1.has_value());
+    CHECK(sim.orderPlan(*b1, BattlePlan::Flank));
+    CHECK(sim.battle(*b1) != nullptr);
+    if (const Battle* bt = sim.battle(*b1)) {
+        CHECK_NEAR(bt->pendingAt, sim.now() + 1.5, 1e-9);
+    }
+    sim.advance(1.0);
+    if (const Battle* bt = sim.battle(*b1)) {
+        CHECK(bt->plan == BattlePlan::Frontal);  // order still in transit at Round 1
+    }
+    sim.advance(1.0);
+    if (const Battle* bt = sim.battle(*b1)) {
+        CHECK(bt->plan == BattlePlan::Flank);  // delivered by Round 2
+    }
+    CHECK(sim.orderRetreat(*b1));
+    if (const Battle* bt = sim.battle(*b1)) {
+        CHECK_NEAR(bt->retreatAt, sim.now() + 1.5, 1e-9);
+    }
+    sim.advance(1.0);
+    CHECK(sim.battle(*b1) != nullptr && sim.battle(*b1)->outcome == BattleOutcome::Ongoing);
+    sim.advance(1.0);
+    CHECK(sim.battle(*b1) == nullptr);  // retreated on the following round
+
+    // With Radio Freedom tuned: 0.75h delay arrives in time for Round 1 (1.0h) for both plan and retreat.
+    RoadGraph g2 = makeGraph();
+    LogisticsSim sim2(g2, b, 303);
+    sim2.threat().zones().push_back(raiderZone());
+    sim2.threat().rebuild();
+    sim2.returnTroops(50.0);
+    sim2.setRadioFreedom(true);
+    const auto b2 = sim2.orderAssault(0, 20.0, 0.0, BattlePlan::Frontal);
+    CHECK(b2.has_value());
+    CHECK(sim2.orderPlan(*b2, BattlePlan::Flank));
+    if (const Battle* bt = sim2.battle(*b2)) {
+        CHECK_NEAR(bt->pendingAt, sim2.now() + 0.75, 1e-9);
+    }
+    sim2.advance(1.0);
+    if (const Battle* bt = sim2.battle(*b2)) {
+        CHECK(bt->plan == BattlePlan::Flank);  // delivered in time for Round 1
+    }
+    CHECK(sim2.orderRetreat(*b2));
+    if (const Battle* bt = sim2.battle(*b2)) {
+        CHECK_NEAR(bt->retreatAt, sim2.now() + 0.75, 1e-9);
+    }
+    // Player physically present still gets 0 delay regardless of Radio Freedom.
+    CHECK(sim2.setPlayerPresent(*b2, true));
+    CHECK(sim2.orderPlan(*b2, BattlePlan::Siege));
+    if (const Battle* bt = sim2.battle(*b2)) {
+        CHECK_NEAR(bt->pendingAt, sim2.now(), 1e-9);
+    }
+    sim2.advance(1.0);
+    CHECK(sim2.battle(*b2) == nullptr);  // retreat executed on the very next round
+}
+
+TEST(named_soldier_3d_kills_deaths_and_context) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.spyHome = "sanctuary";
+    LogisticsSim sim(g, b, 404);
+    InfluenceZone zHeld = raiderZone();
+    zHeld.id = "held_sector";
+    zHeld.playerHeld = true;
+    zHeld.garrison = 10.0;
+    InfluenceZone zEnemy = gunnerZone("enemy_sector", {60000, 0});
+    sim.threat().zones().push_back(zHeld);
+    sim.threat().zones().push_back(zEnemy);
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(80.0);
+    CHECK(sim.addCheckpoint("bridge", 1.0, 5.0).has_value());
+
+    // Invalid IDs fail cleanly.
+    CHECK(!sim.recordSoldierKill3D(99999, "Raider", "Concord"));
+    CHECK(!sim.recordSoldierDeath3D(99999, "Raider", "Concord"));
+
+    // 3D kills award +0.35 XP each, record deeds, and promote when crossing rankXp.
+    const auto pvt = sim.enlist(Rank::Private);
+    sim.drainEvents();
+    CHECK(sim.recordSoldierKill3D(pvt, "Raider Scum", "Lexington"));
+    const Soldier* sp = sim.soldier(pvt);
+    CHECK(sp != nullptr);
+    if (sp) {
+        CHECK_NEAR(sp->xp, 0.35, 1e-9);
+        CHECK(sp->rank == Rank::Private);
+        CHECK(!sp->record.empty() &&
+              sp->record.back().text.find("Eliminated Raider Scum at Lexington.") != std::string::npos);
+    }
+    CHECK(sim.recordSoldierKill3D(pvt, "", ""));
+    if (const Soldier* s = sim.soldier(pvt)) {
+        CHECK_NEAR(s->xp, 0.70, 1e-9);
+        CHECK(s->record.back().text.find("Eliminated an enemy.") != std::string::npos);
+    }
+    // Enough kills to reach Corporal (default rankXp[0] = 2.0, so keep going until promoted).
+    bool promotedEvent = false;
+    for (int k = 0; k < 10 && sim.soldier(pvt)->rank == Rank::Private; ++k) {
+        CHECK(sim.recordSoldierKill3D(pvt, "Gunner", "Quincy"));
+        for (const auto& e : sim.drainEvents()) {
+            if (e.type == EventType::SoldierPromoted) promotedEvent = true;
+        }
+    }
+    CHECK(sim.soldier(pvt)->rank >= Rank::Corporal);
+    CHECK(promotedEvent);
+
+    // 3D death marks fallen, clears standing duty/picks/spy jobs, records deed, emits SoldierFell.
+    const auto garCmd = sim.enlist(Rank::Sergeant);
+    const auto postCmd = sim.enlist(Rank::Corporal);
+    const auto pickedSoldier = sim.enlist(Rank::Lieutenant);
+    const auto spyAgent = sim.enlist(Rank::Private);
+    CHECK(sim.appoint(garCmd, Duty::Garrison, "held_sector").empty());
+    CHECK(sim.appoint(postCmd, Duty::Post, "bridge").empty());
+    CHECK(sim.toggleOrderPick(pickedSoldier));
+    CHECK(sim.sendSpy(SpyMission::Recon, 1, "", spyAgent) == spyAgent);
+    CHECK(sim.spyJobs().size() == 1);
+
+    sim.drainEvents();
+    CHECK(sim.recordSoldierDeath3D(garCmd, "Super Mutant Brute", "Corvega"));
+    CHECK(!sim.recordSoldierDeath3D(garCmd, "Super Mutant Brute", "Corvega"));  // already fallen
+    CHECK(!sim.recordSoldierKill3D(garCmd, "Raider", "Corvega"));               // fallen cannot earn kills
+    const Soldier* deadGar = sim.soldier(garCmd);
+    CHECK(deadGar != nullptr && deadGar->status == 1 && deadGar->posting == 0 &&
+          deadGar->duty == Duty::None && deadGar->dutyRef.empty());
+    CHECK(deadGar && deadGar->record.back().text.find("Fell in action against Super Mutant Brute at Corvega.") !=
+                         std::string::npos);
+    CHECK(sim.onDuty(Duty::Garrison, "held_sector") == nullptr);
+    bool fellEvent = false;
+    for (const auto& e : sim.drainEvents()) {
+        if (e.type == EventType::SoldierFell && e.note.find(deadGar->name) != std::string::npos) fellEvent = true;
+    }
+    CHECK(fellEvent);
+
+    // Dying removes soldier from orderPicks and spyJobs.
+    CHECK(sim.recordSoldierDeath3D(pickedSoldier, "Gunner", "Bridge"));
+    CHECK(sim.orderPicks().empty());
+    CHECK(sim.recordSoldierDeath3D(spyAgent, "Gunner", "Vault"));
+    CHECK(sim.spyJobs().empty());
+
+    // Context selection priority: battle posting -> garrison commander -> post commander -> free veterans.
+    RoadGraph cg = makeGraph();
+    LogisticsSim csim(cg, b, 505);
+    csim.threat().zones().push_back(zHeld);
+    csim.threat().zones().push_back(zEnemy);
+    csim.threat().rebuild();
+    csim.setOwnedSettlements({"sanctuary"});
+    csim.returnTroops(80.0);
+    CHECK(csim.addCheckpoint("bridge", 1.0, 5.0).has_value());
+
+    const auto battleCapt = csim.enlist(Rank::Captain);
+    const auto battlePvt = csim.enlist(Rank::Private);
+    const auto garOfficer = csim.enlist(Rank::Sergeant);
+    const auto postOfficer = csim.enlist(Rank::Corporal);
+    const auto freeVet = csim.enlist(Rank::Lieutenant);
+    const auto freeRookie = csim.enlist(Rank::Private);
+    const auto freeXpVet = csim.enlist(Rank::Private);
+    const auto fallenOne = csim.enlist(Rank::Captain);
+    const auto spyOne = csim.enlist(Rank::Captain);
+
+    CHECK(csim.recordSoldierKill3D(freeXpVet, "Raider", "Concord"));  // higher XP than freeRookie
+    CHECK(csim.recordSoldierDeath3D(fallenOne, "Raider", "Concord"));
+    CHECK(csim.appoint(garOfficer, Duty::Garrison, "held_sector").empty());
+    CHECK(csim.appoint(postOfficer, Duty::Post, "bridge").empty());
+    CHECK(csim.sendSpy(SpyMission::Recon, 1, "", spyOne) == spyOne);
+
+    // Post battleCapt and battlePvt into an assault battle via order picks.
+    CHECK(csim.toggleOrderPick(battlePvt));
+    CHECK(csim.toggleOrderPick(battleCapt));
+    csim.usePickedOfficers();
+    const auto bid = csim.orderAssault(1, 15.0, 0.0, BattlePlan::Frontal);
+    csim.clearPendingOfficers();
+    CHECK(bid.has_value());
+
+    CHECK(csim.soldiersForContext(0, "bridge", *bid, 0).empty());
+    const auto picks = csim.soldiersForContext(0, "bridge", *bid, 7);
+    CHECK(picks.size() == 7);
+    if (picks.size() == 7) {
+        // 1. Battle-posted (highest rank first): battleCapt, then battlePvt.
+        CHECK(picks[0] == battleCapt);
+        CHECK(picks[1] == battlePvt);
+        // 2. Garrison commander of zone 0.
+        CHECK(picks[2] == garOfficer);
+        // 3. Post commander of "bridge".
+        CHECK(picks[3] == postOfficer);
+        // 4. Free line veterans (highest rank, then highest XP, then lowest id).
+        CHECK(picks[4] == freeVet);
+        CHECK(picks[5] == freeXpVet);
+        CHECK(picks[6] == freeRookie);
+    }
+    // Fallen soldiers and spy agents are never included.
+    for (std::uint32_t id : picks) {
+        CHECK(id != fallenOne);
+        CHECK(id != spyOne);
+    }
+    // Cap is respected.
+    CHECK(csim.soldiersForContext(0, "bridge", *bid, 2).size() == 2);
+}
+
+TEST(load_flags_config_validation) {
+    const std::string validJson = R"({
+      "cleanBase": "0x000F15C4",
+      "flags": [
+        {
+          "ref": "0x00012345",
+          "origBase": "0x00023456",
+          "pos": [100.5, -200.25, 300.0],
+          "rot": [1.0, 2.0, 90.0],
+          "scale": 1.25,
+          "siteId": "concord",
+          "zoneId": "concord_zone",
+          "cellEdid": "Wilderness",
+          "cellForm": "0x0000DD00",
+          "interior": false,
+          "swap": true
+        },
+        {
+          "ref": "0x00000000",
+          "cleanForm": "0x0016BD74",
+          "x": 500.0,
+          "y": 600.0,
+          "z": 700.0,
+          "rx": 0.0,
+          "ry": 0.0,
+          "rz": 180.0,
+          "scale": -2.0,
+          "siteId": "castle",
+          "zoneId": "castle_zone",
+          "interior": true,
+          "swap": false
+        }
+      ]
+    })";
+    std::vector<FlagSwapEntry> entries;
+    ConfigReport rep;
+    CHECK(loadFlags(validJson, entries, rep));
+    CHECK(rep.ok());
+    CHECK(entries.size() == 2);
+    if (entries.size() == 2) {
+        CHECK(entries[0].ref == 0x00012345u);
+        CHECK(entries[0].origBase == 0x00023456u);
+        CHECK(entries[0].cleanForm == 0x000F15C4u);
+        CHECK_NEAR(entries[0].x, 100.5, 1e-9);
+        CHECK_NEAR(entries[0].y, -200.25, 1e-9);
+        CHECK_NEAR(entries[0].z, 300.0, 1e-9);
+        CHECK_NEAR(entries[0].rz, 90.0, 1e-9);
+        CHECK_NEAR(entries[0].scale, 1.25, 1e-9);
+        CHECK(entries[0].siteId == "concord" && entries[0].zoneId == "concord_zone");
+        CHECK(entries[0].cellEdid == "Wilderness" && entries[0].cellForm == 0x0000DD00u);
+        CHECK(!entries[0].interior && entries[0].swap);
+
+        CHECK(entries[1].ref == 0u);
+        CHECK(entries[1].cleanForm == 0x0016BD74u);
+        CHECK_NEAR(entries[1].x, 500.0, 1e-9);
+        CHECK_NEAR(entries[1].y, 600.0, 1e-9);
+        CHECK_NEAR(entries[1].z, 700.0, 1e-9);
+        CHECK_NEAR(entries[1].rz, 180.0, 1e-9);
+        CHECK_NEAR(entries[1].scale, 1.0, 1e-9);  // non-positive scale clamped to 1.0
+        CHECK(entries[1].interior && !entries[1].swap);
+    }
+
+    // Rejects all three forbidden BoS logo FormIDs, zero ref on swap, and invalid cleanForm.
+    const std::string badEntriesJson = R"({
+      "flags": [
+        {"ref": "0x00011111", "cleanForm": "0x0017FE26", "swap": true},
+        {"ref": "0x00011112", "cleanForm": "0x0017FE2C", "swap": true},
+        {"ref": "0x00011113", "cleanForm": "0x000E0F8C", "swap": true},
+        {"ref": "0x00000000", "cleanForm": "0x000F15C4", "swap": true},
+        {"ref": "0x00011114", "cleanForm": "0x00000000", "swap": true},
+        {"ref": "0x00011115", "cleanForm": "0x000F15C4", "swap": true}
+      ]
+    })";
+    entries.clear();
+    ConfigReport badRep;
+    CHECK(loadFlags(badEntriesJson, entries, badRep));
+    CHECK(!badRep.ok());
+    CHECK(badRep.errors.size() == 5);
+    CHECK(entries.size() == 1 && entries[0].ref == 0x00011115u);
+
+    // Rejects forbidden BoS FormID in top-level cleanBase too.
+    const std::string badBaseJson = R"({
+      "cleanBase": "0x0017FE26",
+      "flags": [{"ref": "0x00011116", "swap": true}]
+    })";
+    entries.clear();
+    ConfigReport baseRep;
+    CHECK(loadFlags(badBaseJson, entries, baseRep));
+    CHECK(!baseRep.ok());
+    CHECK(entries.empty());
+
+    // Invalid top-level shape returns false.
+    ConfigReport shapeRep;
+    CHECK(!loadFlags(R"({"notFlags": []})", entries, shapeRep));
+    CHECK(!shapeRep.ok());
+}
+
+TEST(load_interior_anchors_config_validation) {
+    const std::string validJson = R"({
+      "anchors": [
+        {
+          "id": "corvega_assembly",
+          "zoneId": "corvega",
+          "cellEdid": "CorvegaAssemblyPlant01",
+          "cellForm": "0x00018E3C",
+          "locationForm": "0x00018E3D",
+          "pos": [120.0, -45.5, 16.0],
+          "heading": 135.0,
+          "clearRadius": 240.0
+        },
+        {
+          "id": "quincy_ruins_int",
+          "zoneId": "quincy",
+          "locationForm": "0x00099999",
+          "x": -300.0,
+          "y": 420.0,
+          "z": 64.0
+        }
+      ]
+    })";
+    std::vector<InteriorCampAnchor> anchors;
+    ConfigReport rep;
+    CHECK(loadInteriorAnchors(validJson, anchors, rep));
+    CHECK(rep.ok());
+    CHECK(anchors.size() == 2);
+    if (anchors.size() == 2) {
+        CHECK(anchors[0].id == "corvega_assembly" && anchors[0].zoneId == "corvega");
+        CHECK(anchors[0].cellEdid == "CorvegaAssemblyPlant01");
+        CHECK(anchors[0].cellForm == 0x00018E3Cu && anchors[0].locationForm == 0x00018E3Du);
+        CHECK_NEAR(anchors[0].x, 120.0, 1e-9);
+        CHECK_NEAR(anchors[0].y, -45.5, 1e-9);
+        CHECK_NEAR(anchors[0].z, 16.0, 1e-9);
+        CHECK_NEAR(anchors[0].heading, 135.0, 1e-9);
+        CHECK_NEAR(anchors[0].clearRadius, 240.0, 1e-9);
+
+        CHECK(anchors[1].id == "quincy_ruins_int" && anchors[1].cellForm == 0u &&
+              anchors[1].locationForm == 0x00099999u);
+        CHECK_NEAR(anchors[1].x, -300.0, 1e-9);
+        CHECK_NEAR(anchors[1].y, 420.0, 1e-9);
+        CHECK_NEAR(anchors[1].z, 64.0, 1e-9);
+        CHECK_NEAR(anchors[1].clearRadius, 180.0, 1e-9);
+    }
+
+    // Bad entries are skipped and reported while valid entries still load.
+    const std::string mixedJson = R"({
+      "anchors": [
+        42,
+        {"id": "", "cellForm": "0x00011111", "x": 0, "y": 0, "z": 0},
+        {"id": "no_forms", "x": 0, "y": 0, "z": 0},
+        {"id": "no_coords", "cellForm": "0x00011111"},
+        {"id": "bad_radius", "cellForm": "0x00011111", "x": 1, "y": 2, "z": 3, "clearRadius": 0},
+        {"id": "good_anchor", "cellForm": "0x00022222", "x": 10, "y": 20, "z": 30}
+      ]
+    })";
+    anchors.clear();
+    ConfigReport badRep;
+    CHECK(loadInteriorAnchors(mixedJson, anchors, badRep));
+    CHECK(!badRep.ok());
+    CHECK(badRep.errors.size() == 5);
+    CHECK(anchors.size() == 1 && anchors[0].id == "good_anchor");
+
+    // Invalid top-level shape returns false.
+    ConfigReport shapeRep;
+    CHECK(!loadInteriorAnchors(R"({"anchors": {}})", anchors, shapeRep));
+    CHECK(!shapeRep.ok());
 }
 
 int main() {

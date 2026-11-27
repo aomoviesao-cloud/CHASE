@@ -1,0 +1,2312 @@
+{
+  "vignettes": [
+    {
+      "id": "command_desk_radio",
+      "slot": "command",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 88,
+      "halfY": 66,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x0001820C",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 0,
+          "dy": -43,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00106F6D",
+          "dx": -24,
+          "dy": 4,
+          "dz": 0,
+          "yaw": 10,
+          "jitter": 8,
+          "onParent": 0
+        },
+        {
+          "role": "light",
+          "form": "0x0008E7C5",
+          "dx": 24,
+          "dy": -2,
+          "dz": 0,
+          "yaw": -14,
+          "jitter": 12,
+          "onParent": 0
+        },
+        {
+          "role": "dressing",
+          "form": "0x00060CB4",
+          "dx": -70,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 8,
+          "jitter": 8,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "command_desk_field",
+      "slot": "command",
+      "biomes": [
+        "rural",
+        "highway",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 104,
+      "halfY": 74,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x000BD53C",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 0,
+          "dy": -53,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0001D2C7",
+          "dx": -30,
+          "dy": 6,
+          "dz": 0,
+          "yaw": 12,
+          "jitter": 12,
+          "onParent": 0
+        },
+        {
+          "role": "dressing",
+          "form": "0x00060CB4",
+          "dx": 30,
+          "dy": -4,
+          "dz": 0,
+          "yaw": -10,
+          "jitter": 10,
+          "onParent": 0
+        },
+        {
+          "role": "crate",
+          "form": "0x0018C1D8",
+          "dx": 84,
+          "dy": 4,
+          "dz": 0,
+          "yaw": 90,
+          "jitter": 5,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "command_desk_urban",
+      "slot": "command",
+      "biomes": [
+        "urban",
+        "town"
+      ],
+      "factions": [
+        "minutemen",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 78,
+      "halfY": 64,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x000211F6",
+          "dx": -22,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 90,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F5",
+          "dx": 44,
+          "dy": 2,
+          "dz": 0,
+          "yaw": 4,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00106F6D",
+          "dx": 0,
+          "dy": 4,
+          "dz": 0,
+          "yaw": -85,
+          "jitter": 8,
+          "onParent": 0
+        },
+        {
+          "role": "light",
+          "form": "0x0015A0A7",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 12,
+          "jitter": 12,
+          "onParent": 1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": -22,
+          "dy": -46,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 5,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "supply_pallet_crates",
+      "slot": "supply",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 136,
+      "halfY": 72,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "crate",
+          "form": "0x000C3885",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F5",
+          "dx": -30,
+          "dy": 14,
+          "dz": 0,
+          "yaw": 8,
+          "jitter": 6,
+          "onParent": 0
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F6",
+          "dx": 32,
+          "dy": -14,
+          "dz": 0,
+          "yaw": -10,
+          "jitter": 6,
+          "onParent": 0
+        },
+        {
+          "role": "crate",
+          "form": "0x00018CD4",
+          "dx": -106,
+          "dy": -10,
+          "dz": 0,
+          "yaw": 18,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00060CB4",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 14,
+          "jitter": 10,
+          "onParent": 1
+        }
+      ]
+    },
+    {
+      "id": "supply_pallet_ammo",
+      "slot": "supply",
+      "biomes": [
+        "rural",
+        "highway",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "depot",
+        "base",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 136,
+      "halfY": 72,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "crate",
+          "form": "0x000C3885",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F7",
+          "dx": -26,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 4,
+          "jitter": 5,
+          "onParent": 0
+        },
+        {
+          "role": "crate",
+          "form": "0x0018C1D8",
+          "dx": 32,
+          "dy": 10,
+          "dz": 0,
+          "yaw": 82,
+          "jitter": 6,
+          "onParent": 0
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F4",
+          "dx": 106,
+          "dy": -14,
+          "dz": 0,
+          "yaw": -12,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0001D2C7",
+          "dx": 0,
+          "dy": 16,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 15,
+          "onParent": 1
+        }
+      ]
+    },
+    {
+      "id": "supply_barrel_depot",
+      "slot": "supply",
+      "biomes": [
+        "highway",
+        "rural",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "depot",
+        "factory",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 138,
+      "halfY": 78,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "crate",
+          "form": "0x000C3885",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F6",
+          "dx": -24,
+          "dy": 4,
+          "dz": 0,
+          "yaw": 6,
+          "jitter": 6,
+          "onParent": 0
+        },
+        {
+          "role": "crate",
+          "form": "0x00018CD4",
+          "dx": 108,
+          "dy": 38,
+          "dz": 0,
+          "yaw": 20,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x00018CD9",
+          "dx": 108,
+          "dy": -38,
+          "dz": 0,
+          "yaw": -35,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0008E7C5",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": -12,
+          "jitter": 12,
+          "onParent": 1
+        }
+      ]
+    },
+    {
+      "id": "supply_wall_lockers",
+      "slot": "supply",
+      "biomes": [
+        "urban",
+        "town"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 106,
+      "halfY": 44,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "crate",
+          "form": "0x000211F6",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 90,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x0018C1D8",
+          "dx": -68,
+          "dy": -8,
+          "dz": 0,
+          "yaw": 4,
+          "jitter": 5,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F4",
+          "dx": 76,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 15,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0015A0A7",
+          "dx": 0,
+          "dy": -10,
+          "dz": 0,
+          "yaw": -85,
+          "jitter": 10,
+          "onParent": 0
+        },
+        {
+          "role": "dressing",
+          "form": "0x00060CB4",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 90,
+          "jitter": 8,
+          "onParent": 1
+        }
+      ]
+    },
+    {
+      "id": "campfire_rural_hearth",
+      "slot": "campfire",
+      "biomes": [
+        "rural",
+        "highway",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 115,
+      "halfY": 135,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "fire",
+          "form": "0x0010C3B6",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 68,
+          "dy": 30,
+          "dz": 0,
+          "yaw": 260,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": -95,
+          "dy": 20,
+          "dz": 0,
+          "yaw": 80,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F6",
+          "dx": 70,
+          "dy": -50,
+          "dz": 0,
+          "yaw": 12,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0008E7C5",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": -15,
+          "jitter": 12,
+          "onParent": 3
+        }
+      ]
+    },
+    {
+      "id": "campfire_town_stove",
+      "slot": "campfire",
+      "biomes": [
+        "urban",
+        "town",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 110,
+      "halfY": 100,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "fire",
+          "form": "0x001865B9",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 30,
+          "dy": -32,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 108,
+          "dy": 42,
+          "dz": 0,
+          "yaw": 280,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F4",
+          "dx": -55,
+          "dy": 45,
+          "dz": 0,
+          "yaw": 18,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x0018C1D8",
+          "dx": -42,
+          "dy": -26,
+          "dz": 0,
+          "yaw": 24,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0001D2C7",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 15,
+          "onParent": 4
+        }
+      ]
+    },
+    {
+      "id": "campfire_field_pot",
+      "slot": "campfire",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 98,
+      "halfY": 96,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "fire",
+          "form": "0x000C79B4",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 15,
+          "dy": -26,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 84,
+          "dy": 52,
+          "dz": 0,
+          "yaw": 270,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x0018C1D8",
+          "dx": -54,
+          "dy": 44,
+          "dz": 0,
+          "yaw": 85,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0015A0A7",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": -80,
+          "jitter": 12,
+          "onParent": 3
+        }
+      ]
+    },
+    {
+      "id": "raider_fire_camp",
+      "slot": "campfire",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "raiders",
+        "forged"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 105,
+      "halfY": 92,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "fire",
+          "form": "0x000C79B4",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x0004424D",
+          "dx": 76,
+          "dy": -20,
+          "dz": 0,
+          "yaw": 22,
+          "jitter": 10,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00038C1E",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 90,
+          "jitter": 12,
+          "onParent": 1
+        },
+        {
+          "role": "light",
+          "form": "0x0008E7C5",
+          "dx": -58,
+          "dy": 30,
+          "dz": 0,
+          "yaw": 15,
+          "jitter": 15,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "watch_nest_military",
+      "slot": "watch_nest",
+      "biomes": [
+        "highway",
+        "rural",
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": true,
+      "halfX": 180,
+      "halfY": 115,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "watch",
+          "form": "0x0005DD9B",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x0021C948",
+          "dx": 0,
+          "dy": 85,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x00072A0C",
+          "dx": -182,
+          "dy": 28,
+          "dz": 0,
+          "yaw": -40,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00060CB4",
+          "dx": 55,
+          "dy": 10,
+          "dz": 0,
+          "yaw": 14,
+          "jitter": 10,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F6",
+          "dx": -62,
+          "dy": -26,
+          "dz": 0,
+          "yaw": 12,
+          "jitter": 6,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0008E7C5",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": -15,
+          "jitter": 12,
+          "onParent": 4
+        }
+      ]
+    },
+    {
+      "id": "watch_nest_sandbag",
+      "slot": "watch_nest",
+      "biomes": [
+        "rural",
+        "town",
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": true,
+      "halfX": 195,
+      "halfY": 135,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "watch",
+          "form": "0x001A90C4",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x0002FC43",
+          "dx": -188,
+          "dy": 45,
+          "dz": 0,
+          "yaw": -25,
+          "jitter": 5,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x0002FC43",
+          "dx": 188,
+          "dy": 45,
+          "dz": 0,
+          "yaw": 25,
+          "jitter": 5,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x00018CD9",
+          "dx": 130,
+          "dy": -128,
+          "dz": 0,
+          "yaw": 20,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00060CB4",
+          "dx": -95,
+          "dy": -112,
+          "dz": 0,
+          "yaw": 18,
+          "jitter": 10,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "watch_nest_urban",
+      "slot": "watch_nest",
+      "biomes": [
+        "urban",
+        "town"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 130,
+      "halfY": 100,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "watch",
+          "form": "0x0005DD9B",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x00001E02",
+          "dx": 0,
+          "dy": 78,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x000226CB",
+          "dx": 104,
+          "dy": 52,
+          "dz": 0,
+          "yaw": 28,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "decor",
+          "form": "0x00024843",
+          "dx": -84,
+          "dy": 65,
+          "dz": 0,
+          "yaw": 15,
+          "jitter": 20,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00060CB4",
+          "dx": -42,
+          "dy": -15,
+          "dz": 0,
+          "yaw": -14,
+          "jitter": 10,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "watch_nest_gunners",
+      "slot": "watch_nest",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "gunners"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 125,
+      "halfY": 115,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "watch",
+          "form": "0x0005DD9B",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x0021C962",
+          "dx": 0,
+          "dy": 85,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x0018C1D8",
+          "dx": 65,
+          "dy": -20,
+          "dz": 0,
+          "yaw": 10,
+          "jitter": 6,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00060CB4",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 90,
+          "jitter": 10,
+          "onParent": 2
+        }
+      ]
+    },
+    {
+      "id": "civilian_clinic_stall",
+      "slot": "civilian",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "hospital",
+        "town",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": true,
+      "frontlineOnly": false,
+      "halfX": 124,
+      "halfY": 96,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "decor",
+          "form": "0x0018AF95",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 15,
+          "dy": -72,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 6,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F6",
+          "dx": 98,
+          "dy": 10,
+          "dz": 0,
+          "yaw": 6,
+          "jitter": 5,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0001D2C7",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 10,
+          "jitter": 12,
+          "onParent": 2
+        }
+      ]
+    },
+    {
+      "id": "civilian_trader_stall",
+      "slot": "civilian",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "town",
+        "depot",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": true,
+      "frontlineOnly": false,
+      "halfX": 136,
+      "halfY": 56,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "decor",
+          "form": "0x0006462B",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F4",
+          "dx": -106,
+          "dy": 12,
+          "dz": 0,
+          "yaw": 12,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F5",
+          "dx": 96,
+          "dy": 6,
+          "dz": 0,
+          "yaw": -8,
+          "jitter": 6,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0008E7C5",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 14,
+          "jitter": 12,
+          "onParent": 2
+        }
+      ]
+    },
+    {
+      "id": "civilian_armorer_stall",
+      "slot": "civilian",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "factory",
+        "base",
+        "depot",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": true,
+      "frontlineOnly": false,
+      "halfX": 136,
+      "halfY": 56,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "decor",
+          "form": "0x0010FCB2",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x0018C1D8",
+          "dx": 98,
+          "dy": 10,
+          "dz": 0,
+          "yaw": 6,
+          "jitter": 5,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x00018CD4",
+          "dx": -106,
+          "dy": 8,
+          "dz": 0,
+          "yaw": -16,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0015A0A7",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": -10,
+          "jitter": 12,
+          "onParent": 1
+        }
+      ]
+    },
+    {
+      "id": "civilian_cafe_rest",
+      "slot": "civilian",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "town",
+        "hospital",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": true,
+      "frontlineOnly": false,
+      "halfX": 154,
+      "halfY": 86,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x0019B595",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": -35,
+          "dy": -66,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F93B",
+          "dx": 35,
+          "dy": 66,
+          "dz": 0,
+          "yaw": 180,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F4",
+          "dx": 130,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 20,
+          "jitter": 15,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "civilian_caravan_depot",
+      "slot": "civilian",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "depot",
+        "factory",
+        "watch",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": true,
+      "frontlineOnly": false,
+      "halfX": 148,
+      "halfY": 74,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "crate",
+          "form": "0x000C3885",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 3,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F7",
+          "dx": -22,
+          "dy": 4,
+          "dz": 0,
+          "yaw": 4,
+          "jitter": 5,
+          "onParent": 0
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F4",
+          "dx": 106,
+          "dy": 18,
+          "dz": 0,
+          "yaw": -18,
+          "jitter": 15,
+          "onParent": -1
+        },
+        {
+          "role": "table",
+          "form": "0x0019B605",
+          "dx": -108,
+          "dy": -6,
+          "dz": 0,
+          "yaw": 90,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0001D2C7",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 12,
+          "jitter": 15,
+          "onParent": 1
+        }
+      ]
+    },
+    {
+      "id": "pkin_command_clutter_shelves_a06",
+      "slot": "command",
+      "biomes": [
+        "urban",
+        "town",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "any"
+      ],
+      "siteRoles": [
+        "base",
+        "town",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 126,
+      "halfY": 56,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x00049DA3",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x00049621",
+          "dx": 97,
+          "dy": 10,
+          "dz": 0,
+          "yaw": -1,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x000862EA",
+          "dx": -47,
+          "dy": 11,
+          "dz": 0,
+          "yaw": 141,
+          "jitter": 10,
+          "onParent": 0
+        }
+      ]
+    },
+    {
+      "id": "pkin_command_clutter_shelves_a07",
+      "slot": "command",
+      "biomes": [
+        "urban",
+        "town",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "any"
+      ],
+      "siteRoles": [
+        "base",
+        "town",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 124,
+      "halfY": 56,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x00049DA3",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x00049622",
+          "dx": 95,
+          "dy": 11,
+          "dz": 0,
+          "yaw": -2,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x000862E7",
+          "dx": -47,
+          "dy": 11,
+          "dz": 0,
+          "yaw": -144,
+          "jitter": 10,
+          "onParent": 0
+        }
+      ]
+    },
+    {
+      "id": "esm_command_cw_021a4b",
+      "slot": "command",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "any"
+      ],
+      "siteRoles": [
+        "base",
+        "watch",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 124,
+      "halfY": 119,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x00049DA3",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F88B",
+          "dx": 1,
+          "dy": -56,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "table",
+          "form": "0x00049DA3",
+          "dx": -19,
+          "dy": 78,
+          "dz": 0,
+          "yaw": 180,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000BD531",
+          "dx": 96,
+          "dy": 16,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000BD531",
+          "dx": 77,
+          "dy": 63,
+          "dz": 0,
+          "yaw": 180,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0008E7C5",
+          "dx": -46,
+          "dy": -12,
+          "dz": 0,
+          "yaw": -36,
+          "jitter": 10,
+          "onParent": 0
+        }
+      ]
+    },
+    {
+      "id": "pkin_supply_genericexteriorclutter36",
+      "slot": "supply",
+      "biomes": [
+        "rural",
+        "highway",
+        "urban",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "depot",
+        "factory",
+        "base",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 168,
+      "halfY": 124,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "crate",
+          "form": "0x00049D9F",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x00018CD4",
+          "dx": 134,
+          "dy": -13,
+          "dz": 0,
+          "yaw": -89,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x00018CD9",
+          "dx": 119,
+          "dy": -79,
+          "dz": 0,
+          "yaw": -148,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x001944B2",
+          "dx": 8,
+          "dy": 10,
+          "dz": 0,
+          "yaw": -179,
+          "jitter": 10,
+          "onParent": 0
+        },
+        {
+          "role": "dressing",
+          "form": "0x001944B5",
+          "dx": -58,
+          "dy": -3,
+          "dz": 0,
+          "yaw": 20,
+          "jitter": 10,
+          "onParent": 0
+        }
+      ]
+    },
+    {
+      "id": "pkin_supply_clutter_j_junk_08",
+      "slot": "supply",
+      "biomes": [
+        "rural",
+        "highway",
+        "urban",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "depot",
+        "factory",
+        "base",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 75,
+      "halfY": 72,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "crate",
+          "form": "0x000C3884",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F5",
+          "dx": 32,
+          "dy": -32,
+          "dz": 0,
+          "yaw": -90,
+          "jitter": 10,
+          "onParent": 0
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F6",
+          "dx": -30,
+          "dy": -3,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 10,
+          "onParent": 0
+        }
+      ]
+    },
+    {
+      "id": "pkin_supply_genericexteriorclutter35",
+      "slot": "supply",
+      "biomes": [
+        "rural",
+        "highway",
+        "urban",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "depot",
+        "factory",
+        "base",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 154,
+      "halfY": 57,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x0001820C",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000BD52E",
+          "dx": 79,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x00049621",
+          "dx": 126,
+          "dy": -1,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 4,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "pkin_supply_clutter_j_junk_05",
+      "slot": "supply",
+      "biomes": [
+        "rural",
+        "highway",
+        "urban",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "depot",
+        "factory",
+        "base",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 119,
+      "halfY": 112,
+      "wallSnap": true,
+      "pieces": [
+        {
+          "role": "crate",
+          "form": "0x000211F5",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F5",
+          "dx": 56,
+          "dy": -4,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F5",
+          "dx": 20,
+          "dy": -65,
+          "dz": 0,
+          "yaw": 90,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00001DFE",
+          "dx": 100,
+          "dy": -15,
+          "dz": 0,
+          "yaw": 91,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x000211F5",
+          "dx": 80,
+          "dy": -75,
+          "dz": 0,
+          "yaw": 2,
+          "jitter": 4,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "esm_campfire_fenssquare_1162cc",
+      "slot": "campfire",
+      "biomes": [
+        "rural",
+        "highway",
+        "any"
+      ],
+      "factions": [
+        "minutemen",
+        "gunners",
+        "any"
+      ],
+      "siteRoles": [
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": false,
+      "halfX": 126,
+      "halfY": 121,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "fire",
+          "form": "0x00048283",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F88B",
+          "dx": -25,
+          "dy": 86,
+          "dz": 0,
+          "yaw": 160,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0001F88B",
+          "dx": -91,
+          "dy": -15,
+          "dz": 0,
+          "yaw": 74,
+          "jitter": 4,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "pkin_watch_nest_clutter_palletcinderblocks_01",
+      "slot": "watch_nest",
+      "biomes": [
+        "rural",
+        "highway",
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "watch",
+        "base",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": true,
+      "halfX": 62,
+      "halfY": 100,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "watch",
+          "form": "0x0005DD9B",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x00001DFB",
+          "dx": 0,
+          "dy": 82,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x00001DFC",
+          "dx": -9,
+          "dy": 35,
+          "dz": 0,
+          "yaw": 176,
+          "jitter": 4,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "esm_watch_nest_cw_0873c2",
+      "slot": "watch_nest",
+      "biomes": [
+        "highway",
+        "rural",
+        "urban",
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "watch",
+        "base",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": true,
+      "halfX": 153,
+      "halfY": 110,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "watch",
+          "form": "0x0005DD9B",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x0002FC43",
+          "dx": 0,
+          "dy": 82,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "light",
+          "form": "0x0008E7C5",
+          "dx": -129,
+          "dy": 61,
+          "dz": 0,
+          "yaw": 21,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x0004B6E9",
+          "dx": -123,
+          "dy": 19,
+          "dz": 0,
+          "yaw": 33,
+          "jitter": 8,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "esm_watch_nest_cw_0ef33d",
+      "slot": "watch_nest",
+      "biomes": [
+        "highway",
+        "rural",
+        "urban",
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "watch",
+        "base",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": false,
+      "frontlineOnly": true,
+      "halfX": 117,
+      "halfY": 116,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "watch",
+          "form": "0x0005DD9B",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 0,
+          "onParent": -1
+        },
+        {
+          "role": "barrier",
+          "form": "0x00001DFC",
+          "dx": 0,
+          "dy": 82,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00001DFD",
+          "dx": 63,
+          "dy": 86,
+          "dz": 0,
+          "yaw": 132,
+          "jitter": 8,
+          "onParent": -1
+        },
+        {
+          "role": "dressing",
+          "form": "0x00001DFF",
+          "dx": 98,
+          "dy": 66,
+          "dz": 0,
+          "yaw": 92,
+          "jitter": 8,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "pkin_civilian_genericexteriorclutter19",
+      "slot": "civilian",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "town",
+        "depot",
+        "factory",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": true,
+      "frontlineOnly": false,
+      "halfX": 105,
+      "halfY": 97,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x0006F9DB",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x00072A3D",
+          "dx": -17,
+          "dy": 57,
+          "dz": 0,
+          "yaw": 172,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x00072A3F",
+          "dx": -16,
+          "dy": -58,
+          "dz": 0,
+          "yaw": -17,
+          "jitter": 4,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "esm_civilian_fensraidercampext_1b8c8f",
+      "slot": "civilian",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "town",
+        "depot",
+        "hospital",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": true,
+      "frontlineOnly": false,
+      "halfX": 157,
+      "halfY": 132,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x0017B3A4",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x00087A65",
+          "dx": -74,
+          "dy": -71,
+          "dz": 0,
+          "yaw": 4,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "crate",
+          "form": "0x0019B603",
+          "dx": 121,
+          "dy": -53,
+          "dz": 0,
+          "yaw": 92,
+          "jitter": 4,
+          "onParent": -1
+        }
+      ]
+    },
+    {
+      "id": "esm_civilian_sanctuaryext02_05c6e9",
+      "slot": "civilian",
+      "biomes": [
+        "any"
+      ],
+      "factions": [
+        "minutemen"
+      ],
+      "siteRoles": [
+        "town",
+        "depot",
+        "hospital",
+        "any"
+      ],
+      "minStage": 0,
+      "safeRearOnly": true,
+      "frontlineOnly": false,
+      "halfX": 157,
+      "halfY": 135,
+      "wallSnap": false,
+      "pieces": [
+        {
+          "role": "table",
+          "form": "0x0006F9DA",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0,
+          "yaw": 0,
+          "jitter": 2,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0006F9DD",
+          "dx": -101,
+          "dy": 12,
+          "dz": 0,
+          "yaw": 161,
+          "jitter": 4,
+          "onParent": -1
+        },
+        {
+          "role": "seat",
+          "form": "0x0006F9DC",
+          "dx": 125,
+          "dy": 96,
+          "dz": 0,
+          "yaw": -165,
+          "jitter": 4,
+          "onParent": -1
+        }
+      ]
+    }
+  ]
+}

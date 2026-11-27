@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "dplc/placement.hpp"
@@ -43,6 +44,123 @@ struct CampItem {
     double raise = 0.0;    // set this far above the ground (a tower on its legs: its tier's z)
 };
 
+// Primary building entrance extracted from Fallout4.esm exterior load doors (anchors.json).
+struct DoorAnchor {
+    Vec2 pos;
+    double z = 0.0;
+    double facing = 0.0;  // outward normal heading (game degrees clockwise from north)
+    std::string kind = "door";
+};
+
+// Vanilla flag swap or hoist entry (flags.json).
+struct FlagSwapEntry {
+    std::uint32_t ref = 0;          // vanilla non-precombine ref FormID (0 if hoist-only)
+    std::uint32_t origBase = 0;     // original tattered flag base FormID
+    std::uint32_t cleanForm = 0x000F15C4;  // PrewarFlagpoleUSA01
+    double x = 0.0, y = 0.0, z = 0.0;
+    double rx = 0.0, ry = 0.0, rz = 0.0;   // degrees
+    double scale = 1.0;
+    std::string siteId;
+    std::string zoneId;
+    std::string cellEdid;
+    std::uint32_t cellForm = 0;
+    bool interior = false;
+    bool swap = true;               // true: disable vanilla ref & place cleanForm; false: hoist-only
+};
+
+// Interior camp placement anchor (interior_anchors.json).
+struct InteriorCampAnchor {
+    std::string id;
+    std::string zoneId;
+    std::string cellEdid;
+    std::uint32_t cellForm = 0;
+    std::uint32_t locationForm = 0;
+    double x = 0.0, y = 0.0, z = 0.0;
+    double heading = 0.0;
+    double clearRadius = 180.0;
+};
+
+// One prop inside a reusable handcrafted micro-vignette (vignettes.json).
+// onParent >= 0 stacks this piece cleanly onto pieces[onParent] using placeOnTop geometry.
+struct VignettePiece {
+    CampRole role = CampRole::Crate;
+    std::uint32_t form = 0;
+    double dx = 0.0, dy = 0.0, dz = 0.0;
+    double yaw = 0.0;
+    double jitter = 0.0;  // deterministic max yaw variation in degrees
+    int onParent = -1;
+    PieceShape shape;
+};
+
+struct VignetteDef {
+    std::string id;
+    std::string slot;  // "command", "supply", "campfire", "watch_nest", "civilian"
+    std::vector<std::string> biomes;
+    std::vector<std::string> factions;
+    std::vector<std::string> siteRoles;
+    int minStage = 0;
+    bool safeRearOnly = false;
+    bool frontlineOnly = false;
+    double halfX = 80.0, halfY = 80.0;
+    bool wallSnap = false;
+    std::vector<VignettePiece> pieces;
+};
+
+struct VignetteLibrary {
+    std::vector<VignetteDef> vignettes;
+    bool empty() const { return vignettes.empty(); }
+};
+
+// Populates PieceShape bounds on every vignette piece from a form-bounds lookup.
+template <class ShapeOf>
+void populateVignetteShapes(VignetteLibrary& lib, ShapeOf&& shapeOf) {
+    for (auto& v : lib.vignettes) {
+        for (auto& p : v.pieces) {
+            if (p.form) p.shape = shapeOf(p.form);
+        }
+    }
+}
+
+// One piece in a curated site-specific layout override (hero_layouts.json).
+struct HeroPiece {
+    CampRole role = CampRole::Decor;
+    std::uint32_t form = 0;
+    double dx = 0.0, dy = 0.0, dz = 0.0;
+    double yaw = 0.0;
+    bool worldCoords = false;  // true: (dx, dy, dz, yaw) are world coordinates
+    bool fitGround = true;     // true: snap to real ground via fitToGround
+    int onParent = -1;         // >= 0: stack onto pieces[onParent]
+    PieceShape shape;
+};
+
+struct HeroLayout {
+    std::string id;
+    std::string anchorMode = "gate";  // "gate", "door", or "world"
+    std::vector<HeroPiece> pieces;
+    std::vector<Vec2> guards;
+};
+
+struct HeroLayoutLibrary {
+    std::unordered_map<std::string, HeroLayout> layouts;
+    bool empty() const { return layouts.empty(); }
+    const HeroLayout* find(std::string_view id) const {
+        std::string low;
+        low.reserve(id.size());
+        for (char c : id) low.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+        const auto it = layouts.find(low);
+        return it == layouts.end() ? nullptr : &it->second;
+    }
+};
+
+template <class ShapeOf>
+void populateHeroShapes(HeroLayoutLibrary& lib, ShapeOf&& shapeOf) {
+    for (auto& [k, lay] : lib.layouts) {
+        for (auto& p : lay.pieces) {
+            if (p.form) p.shape = shapeOf(p.form);
+        }
+    }
+}
+
 // What this camp has (from the sim: men, days held, supplies) and where.
 struct CampOrder {
     Vec2 center;                         // the sector's point
@@ -54,6 +172,13 @@ struct CampOrder {
     std::uint64_t seed = 0;              // the place (and stage): the same camp each visit
     int tables = 0, seats = 0, lights = 0, dressing = 0;
     double stage = 0.0;
+    std::string biome;                   // "rural", "highway", "urban", "town" (optional)
+    std::string siteRole;                // "hospital", "depot", "factory", "town", "watch", "base"
+    std::string faction = "minutemen";   // camp owner faction for vignette selection
+    bool safeRear = false;               // true: demilitarized civilian-forward rear composition
+    std::optional<DoorAnchor> entrance;  // primary exterior load door if known (anchors.json)
+    const VignetteLibrary* vignettes = nullptr;
+    const HeroLayout* heroLayout = nullptr;
 };
 
 struct CampPiece {
@@ -126,6 +251,13 @@ struct PostOrder {
     std::vector<CampItem> pieces;        // the tier's pieces in order, each with its role
     double gate = 280.0;                 // the gap left in the block
     std::uint64_t seed = 0;
+    std::string biome;                   // "rural", "highway", "urban", "town"
+    std::string faction = "minutemen";
+    double stage = 0.0;
+    bool safeRear = false;
+    std::optional<DoorAnchor> entrance;
+    const VignetteLibrary* vignettes = nullptr;
+    const HeroLayout* heroLayout = nullptr;
 };
 
 struct PostPlan {
@@ -133,10 +265,11 @@ struct PostPlan {
     Vec2 gatePos;
     double gateZ = 0.0, slide = 0.0, passage = 0.0, facing = 0.0;
     Vec2 core;
-    std::vector<PlannedPiece> pieces;  // one per order piece, in order
+    std::vector<PlannedPiece> pieces;    // order pieces first, plus any extra vignette/hero pieces
+    std::vector<std::uint32_t> pieceForms;  // parallel form IDs for pieces (same length as pieces)
     std::vector<CampPost> watches;
-    std::vector<Vec2> guards;          // men's spots: the watch posts, both sides of the gate,
-                                       // the fire; then the Brahmin's (by the camp)
+    std::vector<Vec2> guards;            // men's spots: the watch posts, both sides of the gate,
+                                         // the fire; then the Brahmin's (by the camp)
     int missing = 0;
     std::string why;
 };

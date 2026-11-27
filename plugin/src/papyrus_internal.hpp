@@ -10,6 +10,52 @@
 #include "F4SE/F4SE.h"
 #include "RE/Fallout.h"
 
+// CommonLibF4's BSScript::UnpackVariable<detail::array> dereferences get<Array>(a_var)->elements
+// without checking for null. In Fallout 4 Papyrus, an uninitialized or None array (such as an
+// empty container's GetInventoryItems()) has type kArray with a null Array pointer, causing an
+// access violation at offset 0x18. Guard all vector parameter types used by DPLC natives here.
+namespace RE::BSScript {
+
+template <class Elem>
+inline std::vector<Elem> SafeUnpackVector(const Variable& a_var) {
+    std::vector<Elem> out;
+    if (!a_var.is<Array>()) return out;
+    const auto in = get<Array>(a_var);
+    if (!in) return out;
+    out.reserve(in->elements.size());
+    for (const auto& var : in->elements) {
+        out.push_back(detail::UnpackVariable<Elem>(var));
+    }
+    return out;
+}
+
+template <>
+inline std::vector<RE::TESForm*> UnpackVariable<std::vector<RE::TESForm*>>(const Variable& a_var) {
+    return SafeUnpackVector<RE::TESForm*>(a_var);
+}
+template <>
+inline std::vector<RE::Actor*> UnpackVariable<std::vector<RE::Actor*>>(const Variable& a_var) {
+    return SafeUnpackVector<RE::Actor*>(a_var);
+}
+template <>
+inline std::vector<RE::TESObjectREFR*> UnpackVariable<std::vector<RE::TESObjectREFR*>>(const Variable& a_var) {
+    return SafeUnpackVector<RE::TESObjectREFR*>(a_var);
+}
+template <>
+inline std::vector<std::int32_t> UnpackVariable<std::vector<std::int32_t>>(const Variable& a_var) {
+    return SafeUnpackVector<std::int32_t>(a_var);
+}
+template <>
+inline std::vector<float> UnpackVariable<std::vector<float>>(const Variable& a_var) {
+    return SafeUnpackVector<float>(a_var);
+}
+template <>
+inline std::vector<RE::BSFixedString> UnpackVariable<std::vector<RE::BSFixedString>>(const Variable& a_var) {
+    return SafeUnpackVector<RE::BSFixedString>(a_var);
+}
+
+}  // namespace RE::BSScript
+
 #include "dplc/placement.hpp"
 #include "dplc/report.hpp"
 #include "dplc/sim.hpp"

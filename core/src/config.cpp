@@ -1055,4 +1055,276 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     return true;
 }
 
+bool loadVignettes(const std::string& jsonText, VignetteLibrary& out, ConfigReport& report) {
+    json j;
+    if (!parse(jsonText, j, report, "vignettes.json")) return false;
+    if (!j.is_object() || !j.contains("vignettes") || !j["vignettes"].is_array()) {
+        report.errors.push_back("vignettes.json: missing 'vignettes' array");
+        return false;
+    }
+    auto readLowerList = [](const json& obj, const char* key) {
+        std::vector<std::string> list;
+        const auto it = obj.find(key);
+        if (it == obj.end() || !it->is_array()) return list;
+        for (const auto& item : *it) {
+            if (!item.is_string()) continue;
+            std::string s = item.get<std::string>();
+            for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (!s.empty()) list.push_back(std::move(s));
+        }
+        return list;
+    };
+    VignetteLibrary lib;
+    for (const auto& vj : j["vignettes"]) {
+        if (!vj.is_object()) continue;
+        VignetteDef def;
+        def.id = readString(vj, "id");
+        def.slot = readString(vj, "slot");
+        for (char& c : def.slot) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (def.id.empty() || def.slot.empty()) {
+            report.warnings.push_back("vignettes.json: entry missing 'id' or 'slot'; skipped");
+            continue;
+        }
+        def.biomes = readLowerList(vj, "biomes");
+        def.factions = readLowerList(vj, "factions");
+        def.siteRoles = readLowerList(vj, "siteRoles");
+        def.minStage = std::max(0, readInt(vj, "minStage", 0));
+        def.safeRearOnly = readBool(vj, "safeRearOnly", false);
+        def.frontlineOnly = readBool(vj, "frontlineOnly", false);
+        def.halfX = std::max(16.0, readDouble(vj, "halfX", 80.0));
+        def.halfY = std::max(16.0, readDouble(vj, "halfY", 80.0));
+        def.wallSnap = readBool(vj, "wallSnap", false);
+        if (!vj.contains("pieces") || !vj["pieces"].is_array()) continue;
+        for (const auto& pj : vj["pieces"]) {
+            if (!pj.is_object()) continue;
+            const std::uint32_t form = pj.contains("form") ? readFormId(pj["form"]) : 0;
+            if (!form) continue;
+            VignettePiece pc;
+            if (const auto r = parseCampRole(readString(pj, "role", "decor"))) pc.role = *r;
+            pc.form = form;
+            pc.dx = readDouble(pj, "dx", 0.0);
+            pc.dy = readDouble(pj, "dy", 0.0);
+            pc.dz = readDouble(pj, "dz", 0.0);
+            pc.yaw = readDouble(pj, "yaw", 0.0);
+            pc.jitter = std::max(0.0, readDouble(pj, "jitter", 0.0));
+            pc.onParent = readInt(pj, "onParent", -1);
+            def.pieces.push_back(pc);
+        }
+        if (def.pieces.empty()) {
+            report.warnings.push_back("vignettes.json: vignette '" + def.id + "' has no valid pieces; skipped");
+            continue;
+        }
+        lib.vignettes.push_back(std::move(def));
+    }
+    out = std::move(lib);
+    return true;
+}
+
+bool loadSiteAnchors(const std::string& jsonText, std::unordered_map<std::string, DoorAnchor>& out,
+                     ConfigReport& report) {
+    json j;
+    if (!parse(jsonText, j, report, "anchors.json")) return false;
+    if (!j.is_object() || !j.contains("anchors") || !j["anchors"].is_object()) {
+        report.errors.push_back("anchors.json: missing 'anchors' object");
+        return false;
+    }
+    std::unordered_map<std::string, DoorAnchor> map;
+    for (const auto& [rawId, aj] : j["anchors"].items()) {
+        if (!aj.is_object()) continue;
+        DoorAnchor a;
+        a.pos.x = readDouble(aj, "x", 0.0);
+        a.pos.y = readDouble(aj, "y", 0.0);
+        a.z = readDouble(aj, "z", 0.0);
+        a.facing = readDouble(aj, "facing", 0.0);
+        a.kind = readString(aj, "kind", "door");
+        std::string key = rawId;
+        for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        map[std::move(key)] = std::move(a);
+    }
+    out = std::move(map);
+    return true;
+}
+
+bool loadHeroLayouts(const std::string& jsonText, HeroLayoutLibrary& out, ConfigReport& report) {
+    json j;
+    if (!parse(jsonText, j, report, "hero_layouts.json")) return false;
+    if (!j.is_object() || !j.contains("layouts") || !j["layouts"].is_object()) {
+        report.errors.push_back("hero_layouts.json: missing 'layouts' object");
+        return false;
+    }
+    HeroLayoutLibrary lib;
+    for (const auto& [rawId, lj] : j["layouts"].items()) {
+        if (!lj.is_object()) continue;
+        HeroLayout lay;
+        lay.id = rawId;
+        lay.anchorMode = readString(lj, "anchor", "gate");
+        for (char& c : lay.anchorMode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        readVec2Array(lj, "guards", lay.guards);
+        if (lj.contains("pieces") && lj["pieces"].is_array()) {
+            for (const auto& pj : lj["pieces"]) {
+                if (!pj.is_object()) continue;
+                const std::uint32_t form = pj.contains("form") ? readFormId(pj["form"]) : 0;
+                if (!form) continue;
+                HeroPiece hp;
+                if (const auto r = parseCampRole(readString(pj, "role", "decor"))) hp.role = *r;
+                hp.form = form;
+                hp.dx = readDouble(pj, "dx", 0.0);
+                hp.dy = readDouble(pj, "dy", 0.0);
+                hp.dz = readDouble(pj, "dz", 0.0);
+                hp.yaw = readDouble(pj, "yaw", 0.0);
+                hp.worldCoords = readBool(pj, "world", lay.anchorMode == "world");
+                hp.fitGround = readBool(pj, "fitGround", true);
+                hp.onParent = readInt(pj, "onParent", -1);
+                lay.pieces.push_back(hp);
+            }
+        }
+        if (lay.pieces.empty()) {
+            report.warnings.push_back("hero_layouts.json: layout '" + rawId + "' has no pieces; skipped");
+            continue;
+        }
+        std::string key = rawId;
+        for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        lib.layouts[std::move(key)] = std::move(lay);
+    }
+    out = std::move(lib);
+    return true;
+}
+
+bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, ConfigReport& report) {
+    json j;
+    if (!parse(jsonText, j, report, "flags.json")) return false;
+    if (!j.is_object() || !j.contains("flags") || !j["flags"].is_array()) {
+        report.errors.push_back("flags.json: expected an object with a 'flags' array");
+        return false;
+    }
+    auto isForbiddenBosFlag = [](std::uint32_t form) {
+        return form == 0x000E0F8Cu || form == 0x0017FE26u || form == 0x0017FE2Cu;
+    };
+    std::uint32_t defaultClean = 0x000F15C4u;
+    if (j.contains("cleanBase")) {
+        defaultClean = readFormId(j["cleanBase"]);
+        if (isForbiddenBosFlag(defaultClean)) {
+            report.errors.push_back("flags.json: forbidden BoS logo FormID in 'cleanBase'");
+        } else if (defaultClean == 0) {
+            report.errors.push_back("flags.json: invalid top-level 'cleanBase' FormID");
+        }
+    }
+    std::vector<FlagSwapEntry> entries;
+    for (const auto& fj : j["flags"]) {
+        if (!fj.is_object()) {
+            report.errors.push_back("flags.json: flag entry must be an object");
+            continue;
+        }
+        FlagSwapEntry e;
+        e.ref = fj.contains("ref") ? readFormId(fj["ref"]) : 0;
+        e.origBase = fj.contains("origBase") ? readFormId(fj["origBase"]) : 0;
+        e.cleanForm = fj.contains("cleanForm") ? readFormId(fj["cleanForm"]) : defaultClean;
+        if (fj.contains("pos") && fj["pos"].is_array()) {
+            if (fj["pos"].size() >= 2 && fj["pos"][0].is_number() && fj["pos"][1].is_number()) {
+                e.x = fj["pos"][0].get<double>();
+                e.y = fj["pos"][1].get<double>();
+            }
+            if (fj["pos"].size() >= 3 && fj["pos"][2].is_number()) e.z = fj["pos"][2].get<double>();
+        }
+        e.x = readDouble(fj, "x", e.x);
+        e.y = readDouble(fj, "y", e.y);
+        e.z = readDouble(fj, "z", e.z);
+        if (fj.contains("rot") && fj["rot"].is_array()) {
+            if (fj["rot"].size() >= 1 && fj["rot"][0].is_number()) e.rx = fj["rot"][0].get<double>();
+            if (fj["rot"].size() >= 2 && fj["rot"][1].is_number()) e.ry = fj["rot"][1].get<double>();
+            if (fj["rot"].size() >= 3 && fj["rot"][2].is_number()) e.rz = fj["rot"][2].get<double>();
+        }
+        e.rx = readDouble(fj, "rx", e.rx);
+        e.ry = readDouble(fj, "ry", e.ry);
+        e.rz = readDouble(fj, "rz", e.rz);
+        e.scale = readDouble(fj, "scale", 1.0);
+        if (!std::isfinite(e.scale) || e.scale <= 0.0) e.scale = 1.0;
+        e.siteId = readString(fj, "siteId");
+        e.zoneId = readString(fj, "zoneId");
+        e.cellEdid = readString(fj, "cellEdid");
+        e.cellForm = fj.contains("cellForm") ? readFormId(fj["cellForm"]) : 0;
+        e.interior = readBool(fj, "interior", false);
+        e.swap = readBool(fj, "swap", true);
+
+        if (isForbiddenBosFlag(e.cleanForm)) {
+            report.errors.push_back("flags.json: forbidden BoS logo FormID in 'cleanForm'");
+            continue;
+        }
+        if (e.cleanForm == 0) {
+            report.errors.push_back("flags.json: entry has missing or invalid 'cleanForm'");
+            continue;
+        }
+        if (e.swap && e.ref == 0) {
+            report.errors.push_back("flags.json: swap entry requires a non-zero 'ref' FormID");
+            continue;
+        }
+        entries.push_back(std::move(e));
+    }
+    out = std::move(entries);
+    return true;
+}
+
+bool loadInteriorAnchors(const std::string& jsonText, std::vector<InteriorCampAnchor>& out, ConfigReport& report) {
+    json j;
+    if (!parse(jsonText, j, report, "interior_anchors.json")) return false;
+    if (!j.is_object() || !j.contains("anchors") || !j["anchors"].is_array()) {
+        report.errors.push_back("interior_anchors.json: expected an object with an 'anchors' array");
+        return false;
+    }
+    std::vector<InteriorCampAnchor> anchors;
+    for (const auto& aj : j["anchors"]) {
+        if (!aj.is_object()) {
+            report.errors.push_back("interior_anchors.json: anchor entry must be an object");
+            continue;
+        }
+        InteriorCampAnchor a;
+        a.id = readString(aj, "id");
+        if (a.id.empty()) {
+            report.errors.push_back("interior_anchors.json: anchor missing non-empty string 'id'");
+            continue;
+        }
+        a.zoneId = readString(aj, "zoneId");
+        a.cellEdid = readString(aj, "cellEdid");
+        a.cellForm = aj.contains("cellForm") ? readFormId(aj["cellForm"]) : 0;
+        a.locationForm = aj.contains("locationForm") ? readFormId(aj["locationForm"]) : 0;
+        if (a.cellForm == 0 && a.locationForm == 0) {
+            report.errors.push_back("interior_anchors.json: anchor '" + a.id +
+                                    "' requires non-zero 'cellForm' or 'locationForm'");
+            continue;
+        }
+        bool hasCoords = false;
+        if (aj.contains("pos") && aj["pos"].is_array() && aj["pos"].size() >= 3 &&
+            aj["pos"][0].is_number() && aj["pos"][1].is_number() && aj["pos"][2].is_number()) {
+            a.x = aj["pos"][0].get<double>();
+            a.y = aj["pos"][1].get<double>();
+            a.z = aj["pos"][2].get<double>();
+            hasCoords = true;
+        } else if (aj.contains("x") && aj["x"].is_number() &&
+                   aj.contains("y") && aj["y"].is_number() &&
+                   aj.contains("z") && aj["z"].is_number()) {
+            a.x = aj["x"].get<double>();
+            a.y = aj["y"].get<double>();
+            a.z = aj["z"].get<double>();
+            hasCoords = true;
+        }
+        if (!hasCoords || !std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z)) {
+            report.errors.push_back("interior_anchors.json: anchor '" + a.id + "' requires numeric x, y, z coordinates");
+            continue;
+        }
+        a.heading = readDouble(aj, "heading", 0.0);
+        if (!std::isfinite(a.heading)) a.heading = 0.0;
+        if (aj.contains("clearRadius")) {
+            if (!aj["clearRadius"].is_number() || !std::isfinite(aj["clearRadius"].get<double>()) ||
+                aj["clearRadius"].get<double>() <= 0.0) {
+                report.errors.push_back("interior_anchors.json: anchor '" + a.id + "' needs 'clearRadius' > 0");
+                continue;
+            }
+            a.clearRadius = aj["clearRadius"].get<double>();
+        }
+        anchors.push_back(std::move(a));
+    }
+    out = std::move(anchors);
+    return true;
+}
+
 }  // namespace dplc

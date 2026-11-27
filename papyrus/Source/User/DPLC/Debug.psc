@@ -487,3 +487,11 @@ Function Status() global
     Debug.MessageBox(DPLC:Plugin.ConvoyReport())
     Debug.MessageBox(DPLC:Plugin.StatsReport())
 EndFunction
+
+; Exports dynamically placed references near the player as a hero_layouts.json entry
+; written to DPLC.log.
+;     cgf "DPLC:Debug.ExportLayout" "drumlin_diner" 1500
+Function ExportLayout(string asId, float afRadius = 1500.0) global
+    int n = DPLC:Plugin.ExportLayout(asId, afRadius)
+    Debug.Notification("DPLC: exported " + n + " layout pieces for " + asId + " to DPLC.log")
+EndFunction
