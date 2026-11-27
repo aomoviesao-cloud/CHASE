@@ -122,6 +122,7 @@ enum class DispatchError : std::uint8_t {
     NoCarriers,
     EmptyCargo,
     Occupied,  // origin or destination is held by the enemy
+    NoEscort,  // a convoy the simulation sends by itself: dangerous route, no escort man to go
 };
 
 struct DispatchResult {
@@ -239,6 +240,7 @@ struct ArtilleryBattery {
     bool built = false;
     double shells = 0.0;
     GameHours nextReadyAt = 0.0;
+    GameHours runRetryAt = 0.0;  // its shell run waits until then (no route, or no escort): not saved
 };
 
 // Agent missions. Disinform is gone (2026-11-22: lies mean nothing to a band everyone
@@ -406,8 +408,19 @@ public:
     // Sends the construction convoy: origin = the paying settlement, cargo = the tier's
     // scrap, escort = the tier's soldiers from the pool. Refused if the site is taken.
     // tier < 0: the one the site's danger recommends (siteTier); any tier may be chosen
-    // (advice and a warning, no minimum).
+    // (advice and a warning, no minimum). An automatic one follows autoConvoyMayGo
+    // (NoEscort: tried again after Balance::autoConvoyRetryHours).
     DispatchResult dispatchBuild(DispatchOrder order, const std::string& siteId, bool automatic, int tier = -1);
+    // The chance a convoy with this defense (escort power + carriers' armor) would win an
+    // ambush on the worst road of the route, as startAmbush rolls it; 1 if no road on it
+    // can be ambushed.
+    double routeWinChance(const Route& route, double defense) const;
+    // The one rule for convoys the simulation sends by itself (quartermaster runs, shell
+    // runs, automatic construction convoys; not the player's, not armies): it may go with
+    // at least one escort man, or when its carriers alone would win an ambush on the worst
+    // road with Balance::autoConvoyMinWin or more. Else it waits (autoConvoyRetryHours).
+    bool autoConvoyMayGo(const Route& route, double escortMen, CarrierKind carrier = CarrierKind::Brahmin,
+                         std::uint32_t carriers = 1) const;
     // The 3D set: the checkpoint nearest to p within radius (nullptr if none), and the
     // way the road runs there (degrees clockwise from north, along the most dangerous
     // road meeting at the node) so the set stands across it.
@@ -677,7 +690,9 @@ public:
     bool quartermaster() const { return quartermaster_; }
     // Origins (settlement node ids) whose run is due now, safest road first; the game
     // layer packs and dispatches each (Dispatch to Balance::artilleryNode). Empty
-    // most of the time; at most once per run interval.
+    // most of the time; at most once per run interval. An origin whose run would go with no
+    // escort man on a dangerous road is left out (autoConvoyMayGo); none left: tried again
+    // after Balance::autoConvoyRetryHours.
     std::vector<std::string> nextSupplyRuns();
     GameHours nextSupplyRunAt() const { return nextSupplyRun_; }
     GameHours supplyRetryAt() const { return supplyRetryAt_; }

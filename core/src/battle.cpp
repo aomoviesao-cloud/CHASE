@@ -301,7 +301,16 @@ BattleOutcome fightRound(Battle& b, const Balance& bal) {
     if (defending && ourDef == DefensePlan::Sally) b.enemyMorale -= 2.0;               // we go out at them
 
     const double enemyLoss = std::min(b.enemy, ours * bal.battleLethality / unit);
-    const double ourLoss = std::min(b.ours(), theirs * bal.battleLethality * spec.losses);
+    // Walls, turrets and posts (fixedDefense) take their share of the enemy's fire, as
+    // many defenders as they are worth (fixedDefense / troopPower), and are worn down by
+    // it; the people behind them take the rest. With nobody behind them they still fall.
+    // (Seen 2026-11-27: a settlement shown at 55% fell in its first hour, every hit on its
+    // few settlers, none on its turrets.)
+    const double hits = theirs * bal.battleLethality * spec.losses;
+    const double wallMen = b.fixedDefense > 0.0 ? b.fixedDefense / std::max(0.1, bal.troopPower) : 0.0;
+    const double peopleShare = b.ours() + wallMen > 0.0 ? b.ours() / (b.ours() + wallMen) : 1.0;
+    const double ourLoss = std::min(b.ours(), hits * peopleShare);
+    if (wallMen > 0.0) b.fixedDefense = std::max(0.0, b.fixedDefense - hits * (1.0 - peopleShare) * bal.troopPower);
     const double ourTotal = b.ours();
     if (ourTotal > 0.0) {  // losses split between people and synths by their share
         const double synthShare = b.synths / ourTotal;

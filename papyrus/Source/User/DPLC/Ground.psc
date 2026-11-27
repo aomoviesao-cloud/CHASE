@@ -8,6 +8,60 @@ Scriptname DPLC:Ground Hidden
  Each Papyrus call on a reference waits for a frame: where it stands and the ground there
  come in one DLL call (RefSpot), so a man costs about 4 frames, not 11.}
 
+; Men of akBase at each [x, y, z, heading] of afXYZH, placed by the DLL in one call (each man
+; one by one waited about five frames: a battle of 25 took 4 s). On known ground they stand on
+; it; the others are settled here. Where the DLL places none (nativeActorSpawn off, or a man it
+; could not make) they come one by one at akAt, as before. abOnGround false: exactly at z (a
+; roof, a cover spot read from the navmesh).
+Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt, bool abOnGround = true) global
+    Actor[] men = new Actor[0]
+    if !akBase || afXYZH == None
+        return men
+    endif
+    int n = afXYZH.Length / 4
+    if n > 30
+        n = 30
+    endif
+    int[] got = DPLC:Plugin.SpawnActorsBatch(akBase, afXYZH, abOnGround)
+    bool batch = got != None && got.Length >= 2
+    int i = 0
+    while i < n
+        Actor man = None
+        bool known = false
+        if batch && i * 2 + 1 < got.Length && got[i * 2] != 0
+            man = Game.GetForm(got[i * 2]) as Actor
+            known = got[i * 2 + 1] == 1
+        endif
+        if man
+            if !known && abOnGround
+                Settle(man)
+            endif
+        elseif akAt
+            man = akAt.PlaceActorAtMe(akBase)
+            if man
+                man.SetPosition(afXYZH[i * 4], afXYZH[i * 4 + 1], afXYZH[i * 4 + 2])
+                man.SetAngle(0.0, 0.0, afXYZH[i * 4 + 3])
+                if abOnGround
+                    Settle(man)
+                endif
+            endif
+        endif
+        if man
+            men.Add(man)
+        endif
+        i += 1
+    endwhile
+    return men
+EndFunction
+
+; Adds [x, y, z, heading] to afXYZH (not None).
+Function AddSpot(float[] afXYZH, float afX, float afY, float afZ, float afHeading) global
+    afXYZH.Add(afX)
+    afXYZH.Add(afY)
+    afXYZH.Add(afZ)
+    afXYZH.Add(afHeading)
+EndFunction
+
 ; akRef is already set down roughly where it should be (SetPosition / MoveTo).
 ; abMan: an actor or a marker men walk to (onto the navmesh); else a piece (on the ground).
 ; Returns true when the real ground was known.

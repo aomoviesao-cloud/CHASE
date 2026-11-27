@@ -27,6 +27,13 @@ double& entryFactionMap(std::map<std::string, double>& m, const std::string& fac
 void clearPendingPlanKey(std::vector<std::pair<int, std::uint8_t>>& plans, int key) {
     plans.erase(std::remove_if(plans.begin(), plans.end(), [&](const auto& p) { return p.first == key; }), plans.end());
 }
+
+// The chance shown when an attack on a place of ours is announced: its defense against
+// theirs, and none when nobody is there to hold the walls (the battle is lost at once).
+double defenseWinChance(double defense, double attack, double men) {
+    if (men < 0.5) return 0.0;
+    return defense + attack > 0.0 ? defense / (defense + attack) : 0.0;
+}
 }  // namespace
 
 LogisticsSim::LogisticsSim(RoadGraph& graph, const Balance& balance, std::uint64_t seed)
@@ -1168,9 +1175,38 @@ DispatchResult LogisticsSim::dispatchBuild(DispatchOrder order, const std::strin
     order.buildAutomatic = automatic;
     order.buildTier = static_cast<std::uint32_t>(tier);
     order.escortTroops = balance_.checkpointTiers[static_cast<std::size_t>(tier)].troops;
+    if (automatic) {  // C.H.A.S.E. sends it by itself: the rule for such convoys
+        const auto route = planRoute(order.originId, order.destinationId, CarrierKind::Brahmin);
+        const double men = std::clamp(order.escortTroops, 0.0, manpower_);
+        if (route && !autoConvoyMayGo(*route, men, CarrierKind::Brahmin, std::max<std::uint32_t>(1, order.carrierCount))) {
+            refused.error = DispatchError::NoEscort;
+            // tried again after autoConvoyRetryHours (nextAutoCheckpoints' cooldown)
+            autoCheckpointTried_ = now_ - std::max(0.0, balance_.autoCheckpointCooldownHours - balance_.autoConvoyRetryHours);
+            return refused;
+        }
+    }
     const DispatchResult res = dispatch(order);
     if (res && automatic) autoCheckpointTried_ = now_;
     return res;
+}
+
+double LogisticsSim::routeWinChance(const Route& route, double defense) const {
+    defense = std::max(0.0, defense);
+    double worst = 0.0;  // the strongest attack on the way (startAmbush's, without guns or Glowing Ones)
+    for (const auto& step : route.steps) {
+        const double threat = threat_.edgeThreat(step.edge);
+        if (rateAt(balance_.ambushPerHour, threat) <= 0.0) continue;  // nobody ambushes there
+        worst = std::max(worst, std::max(0.1, threat_.edgeSample(step.edge).value * balance_.attackPerStrength));
+    }
+    if (worst <= 0.0) return 1.0;
+    return defense / (defense + worst);
+}
+
+bool LogisticsSim::autoConvoyMayGo(const Route& route, double escortMen, CarrierKind carrier,
+                                   std::uint32_t carriers) const {
+    if (escortMen >= 1.0) return true;
+    const double armor = balance_.carrier(carrier).armor * static_cast<double>(carriers);
+    return routeWinChance(route, armor) >= balance_.autoConvoyMinWin;
 }
 
 int LogisticsSim::siteDanger(const std::string& nodeId) const {
@@ -1470,8 +1506,7 @@ void LogisticsSim::emitZone(EventType type, int zone, bool flag) {
     e.flag = flag;
     if (type == EventType::ZoneAttacked) {
         e.holdHours = z.attackDeadline - now_;
-        const double defense = zoneDefense(zone);
-        e.winChance = defense + z.attackPower > 0.0 ? defense / (defense + z.attackPower) : 0.0;
+        e.winChance = defenseWinChance(zoneDefense(zone), z.attackPower, z.garrison);
         rollEnemyPlan(z.faction, zone, z.center, e.note);  // war2.cpp
         if (feintAt(zone) == 2) e.note = "Scouts: only a few of them. It may be a feint.";  // war3.cpp
         if (flag) e.note = "Nobody saw them coming: they are almost here.";  // late word (flag)
@@ -1860,8 +1895,7 @@ void LogisticsSim::emitSettlement(EventType type, const SettlementState& s, bool
     e.flag = flag;
     if (type == EventType::SettlementAttacked) {
         e.holdHours = s.attackDeadline - now_;
-        const double defense = settlementDefense(s);
-        e.winChance = defense + s.attackPower > 0.0 ? defense / (defense + s.attackPower) : 0.0;
+        e.winChance = defenseWinChance(settlementDefense(s), s.attackPower, s.garrison + s.settlers * balance_.settlerMilitia);
         rollEnemyPlan(s.attacker, 100000 + static_cast<int>(s.node), e.pos, e.note);  // war2.cpp
         if (feintAt(100000 + static_cast<int>(s.node)) == 2)  // war3.cpp
             e.note = "Scouts: only a few of them. It may be a feint.";
@@ -5165,8 +5199,16 @@ void LogisticsSim::stepV25(double dt) {
                     const bool inFlight = std::any_of(caravans_.begin(), caravans_.end(), [&](const Caravan& c) {
                         return c.ammoRun && c.destination == dest;
                     });
-                    if (!inFlight) {
-                        if (auto route = planRoute(balance_.artilleryNode, graph_.node(dest).id, CarrierKind::Brahmin)) {
+                    if (!inFlight && now_ >= bat.runRetryAt) {
+                        auto route = planRoute(balance_.artilleryNode, graph_.node(dest).id, CarrierKind::Brahmin);
+                        // escort men from the reserve, as a quartermaster run (seen 2026-11-27: shell
+                        // runs went with nobody, were raided and sent again at once, one after another)
+                        const double men = std::clamp(std::floor(manpower_), 0.0, std::max(0.0, balance_.supplyRunEscort));
+                        if (!route || route->empty()) {
+                            bat.runRetryAt = now_ + 1.0;  // planned again in an hour, not every step
+                        } else if (!autoConvoyMayGo(*route, men)) {
+                            bat.runRetryAt = now_ + balance_.autoConvoyRetryHours;
+                        } else {
                             const double need = std::ceil(balance_.batteryCap - bat.shells);
                             const double sendShells = std::min(std::floor(arsenalShells_), std::max(1.0, need));
                             if (sendShells >= 1.0) {
@@ -5180,6 +5222,15 @@ void LogisticsSim::stepV25(double dt) {
                                 c.carrier = CarrierKind::Brahmin;
                                 c.carrierCount = 1;
                                 c.morale = 70.0;
+                                if (men >= 1.0) {
+                                    EscortSpec spec;
+                                    spec.minutemen = men;
+                                    spec.progressBonus = recruitBonus_;
+                                    c.escortTroops = men;
+                                    manpower_ -= men;
+                                    c.morale = escortMorale(balance_, spec);
+                                    c.escortPower = escortPower(balance_, spec) * moraleFactor(c.morale);
+                                }
                                 c.departedAt = now_;
                                 c.ammoRun = true;
                                 c.ammoShells = sendShells;

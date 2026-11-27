@@ -299,10 +299,12 @@ bool LogisticsSim::footholdNear(Vec2 p, double reach) const {
 bool LogisticsSim::noMansLand(int cell) const {
     if (cell < 0 || static_cast<std::size_t>(cell) >= provinceSites_.size() || provinceSide_ <= 0) return false;
     const int s = provinceSites_[static_cast<std::size_t>(cell)];
-    if (s < 0 || !siteEmpty(static_cast<std::size_t>(s)) || !siteTakenBy(static_cast<std::size_t>(s)).empty()) return false;
+    if (s < 0) return false;
+    // the cheap test first: most cells lie beyond nativeReach of their place
     const double cw = (provinceMax_.x - provinceMin_.x) / provinceSide_, ch = (provinceMax_.y - provinceMin_.y) / provinceSide_;
     const Vec2 c{provinceMin_.x + (cell % provinceSide_ + 0.5) * cw, provinceMin_.y + (cell / provinceSide_ + 0.5) * ch};
-    return distance(c, sites_[static_cast<std::size_t>(s)].pos) <= balance_.nativeReach;
+    if (distance(c, sites_[static_cast<std::size_t>(s)].pos) > balance_.nativeReach) return false;
+    return siteEmpty(static_cast<std::size_t>(s)) && siteTakenBy(static_cast<std::size_t>(s)).empty();
 }
 
 std::string LogisticsSim::siteTakenBy(std::size_t s) const {

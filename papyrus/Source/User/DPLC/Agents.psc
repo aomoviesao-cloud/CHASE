@@ -719,18 +719,24 @@ Function OnOurRelief(DPLC:Controller ctl, int i) global
             count = 6
         endif
         float side = DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, ctl.PActiveSOSFaction) + 180.0
-        Actor[] men = new Actor[0]
+        float[] spots = new float[0]
+        float sx = ctl.PSOSMarker.GetPositionX()
+        float sy = ctl.PSOSMarker.GetPositionY()
+        float sz = ctl.PSOSMarker.GetPositionZ()
         int k = 0
-        while soldier && k < count
-            Actor man = ctl.PSOSMarker.PlaceActorAtMe(soldier)
-            if man
-                float d = Utility.RandomFloat(1600.0, 2200.0)
-                float a = side + Utility.RandomFloat(-25.0, 25.0)
-                man.MoveTo(ctl.PSOSMarker, d * Math.Sin(a), d * Math.Cos(a), 0.0)
-                DPLC:Ground.Settle(man)
-                men.Add(man)
-                ctl.PSpawnedConvoy.Add(man)  ; taken away with the convoy's people
-            endif
+        while k < count
+            float d = Utility.RandomFloat(1600.0, 2200.0)
+            float a = side + Utility.RandomFloat(-25.0, 25.0)
+            DPLC:Ground.AddSpot(spots, sx + d * Math.Sin(a), sy + d * Math.Cos(a), sz, a + 180.0)
+            k += 1
+        endwhile
+        Actor[] men = DPLC:Ground.SpawnMen(soldier, spots, ctl.PSOSMarker)
+        if ctl.PSpawnedConvoy == None
+            ctl.PSpawnedConvoy = new Actor[0]
+        endif
+        k = 0
+        while k < men.Length
+            ctl.PSpawnedConvoy.Add(men[k])  ; taken away with the convoy's people
             k += 1
         endwhile
         if men.Length > 0
@@ -752,20 +758,26 @@ Function OnOurRelief(DPLC:Controller ctl, int i) global
             endif
             string defEnemy = DPLC:Plugin.SettlementEnemy(node)
             float defSide = DPLC:MoraleAndCrowd.SideOfHome(ctl, workshop, defEnemy) + 180.0
-            Actor[] defMen = new Actor[0]
+            if ctl.PDefendAllies == None
+                ctl.PDefendAllies = new Actor[0]
+            endif
             Actor[] allies = ctl.PDefendAllies
+            float wx = workshop.GetPositionX()
+            float wy = workshop.GetPositionY()
+            float wz = workshop.GetPositionZ()
+            float[] defSpots = new float[0]
             int m = 0
             while m < defCount
-                Actor defMan = workshop.PlaceActorAtMe(defSoldier)
-                if defMan
-                    float dd = Utility.RandomFloat(1600.0, 2200.0)
-                    float da = defSide + Utility.RandomFloat(-25.0, 25.0)
-                    defMan.MoveTo(workshop, dd * Math.Sin(da), dd * Math.Cos(da), 0.0)
-                    DPLC:Ground.Settle(defMan)
-                    defMen.Add(defMan)
-                    if allies.Length < 24
-                        allies.Add(defMan)
-                    endif
+                float dd = Utility.RandomFloat(1600.0, 2200.0)
+                float da = defSide + Utility.RandomFloat(-25.0, 25.0)
+                DPLC:Ground.AddSpot(defSpots, wx + dd * Math.Sin(da), wy + dd * Math.Cos(da), wz, da + 180.0)
+                m += 1
+            endwhile
+            Actor[] defMen = DPLC:Ground.SpawnMen(defSoldier, defSpots, workshop)
+            m = 0
+            while m < defMen.Length
+                if allies.Length < 24
+                    allies.Add(defMen[m])
                 endif
                 m += 1
             endwhile

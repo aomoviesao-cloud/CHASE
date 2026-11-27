@@ -8174,6 +8174,158 @@ TEST(agent_face_by_sex_and_name) {
     CHECK(b.agentFaceFor("gunners", "Walter Nash") == walt);
 }
 
+// Men placed by the DLL in one call per group unless balance.json turns it off.
+TEST(native_actor_spawn_switch) {
+    Balance b;
+    CHECK(b.nativeActorSpawn);
+    ConfigReport rep;
+    CHECK(loadBalance(R"({"nativeActorSpawn": false})", b, rep));
+    CHECK(!b.nativeActorSpawn);
+}
+
+// Convoys the simulation sends by itself (shell runs, quartermaster runs, C.H.A.S.E.
+// construction convoys) do not set out with nobody to guard them on a dangerous road
+// (seen 2026-11-27: shell runs went alone, were raided at 3-16% and sent again at once);
+// they wait autoConvoyRetryHours, and take escort men from the reserve when there are any.
+// The player's own convoys go as he sends them.
+TEST(auto_convoys_wait_for_an_escort_on_dangerous_roads) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.riskAversion = 0.0;  // the straight road, over the raiders' bridge
+    b.artilleryNode = "sanctuary";
+    b.arsenalHoursPerShell = 1e6;  // no shells made meanwhile
+    b.batterySelfHoursPerShell = 0.0;
+    auto withRaiders = [&](LogisticsSim& s) {
+        s.threat().zones().push_back(raiderZone());
+        s.threat().rebuild();
+        s.setOwnedSettlements({"sanctuary", "depot"});
+    };
+
+    // The rule.
+    LogisticsSim sim(g, b, 301);
+    withRaiders(sim);
+    const auto risky = sim.planRoute("sanctuary", "depot", CarrierKind::Brahmin);
+    CHECK(risky && risky->steps.size() == 4);  // over the bridge
+    CHECK(sim.routeWinChance(*risky, b.carrier(CarrierKind::Brahmin).armor) < b.autoConvoyMinWin);
+    CHECK(!sim.autoConvoyMayGo(*risky, 0.0));
+    CHECK(sim.autoConvoyMayGo(*risky, 1.0));  // one man is an escort
+    const auto quiet = sim.planRoute("n1", "n2", CarrierKind::Brahmin);
+    CHECK(quiet && sim.routeWinChance(*quiet, 1.0) == 1.0 && sim.autoConvoyMayGo(*quiet, 0.0));
+
+    // Shell runs: nobody in the reserve, it waits; not tried on every step.
+    sim.setArtillery(true);
+    sim.setArtilleryBatteries({"depot"});
+    CHECK(sim.donateCastleShell(2));
+    auto shellRun = [&]() -> const Caravan* {
+        for (const auto& c : sim.caravans())
+            if (c.ammoRun) return &c;
+        return nullptr;
+    };
+    sim.advance(0.25);
+    CHECK(shellRun() == nullptr);
+    CHECK(sim.artilleryBatteries()[0].runRetryAt >= sim.now() + b.autoConvoyRetryHours - 0.5);
+    sim.returnTroops(10.0);
+    sim.advance(1.0);
+    CHECK(shellRun() == nullptr);  // the men are back, the run waits its hours
+    for (int i = 0; i < 40 && !shellRun(); ++i) sim.advance(0.25);
+    const Caravan* run = shellRun();
+    CHECK(run != nullptr);
+    if (run) {
+        CHECK_NEAR(run->escortTroops, b.supplyRunEscort, 1e-9);  // as a quartermaster run
+        CHECK(run->escortPower > 0.0);
+        CHECK_NEAR(sim.manpower(), 10.0 - b.supplyRunEscort, 1e-9);
+    }
+
+    // Quartermaster runs: the same.
+    LogisticsSim qm(g, b, 302);
+    withRaiders(qm);
+    qm.setQuartermaster(true);
+    CHECK(qm.nextSupplyRuns().empty());
+    CHECK_NEAR(qm.supplyRetryAt(), qm.now() + b.autoConvoyRetryHours, 1e-9);
+    qm.returnTroops(10.0);
+    CHECK(qm.nextSupplyRuns().empty());  // waits its hours
+    qm.advance(b.autoConvoyRetryHours + 0.1);
+    const auto runs = qm.nextSupplyRuns();
+    CHECK(runs.size() == 1 && runs[0] == "depot");
+    // Two runs due, men for one: the second, left with nobody, waits.
+    RoadGraph g2 = makeGraph();
+    g2.addNode({"farm", "Farm", NodeKind::Settlement, {60000, -2000}, 0.0, "", ""});
+    g2.addEdge("farm", "c", RoadKind::Street);
+    LogisticsSim two(g2, b, 305);
+    two.threat().zones().push_back(raiderZone());
+    two.threat().rebuild();
+    two.setOwnedSettlements({"sanctuary", "depot", "farm"});
+    two.setQuartermaster(true);
+    two.returnTroops(b.supplyRunEscort);
+    CHECK(two.nextSupplyRuns().size() == 1);
+
+    // C.H.A.S.E.'s construction convoys: the same; the player's own go as he sends them.
+    LogisticsSim cb(g, b, 303);
+    withRaiders(cb);
+    DispatchOrder o = order("sanctuary", "", someCargo(10, 0));
+    o.escortPower = 0.0;
+    const auto refused = cb.dispatchBuild(o, "c", true);
+    CHECK(!refused && refused.error == DispatchError::NoEscort);
+    CHECK(cb.caravans().empty());
+    CHECK(cb.nextAutoCheckpoints().empty());  // C.H.A.S.E. waits before trying again
+    CHECK(cb.dispatchBuild(o, "c", false));   // chosen by the player: it goes
+    DispatchOrder mine = order("sanctuary", "depot", someCargo());
+    mine.escortPower = 0.0;
+    CHECK(cb.dispatch(mine));                 // a crate with no escort: it goes
+    cb.returnTroops(10.0);
+    CHECK(cb.dispatchBuild(o, "bridge", true));  // with men in the reserve it goes
+}
+
+// Walls and turrets take their share of the enemy's fire and are worn down by it (seen
+// 2026-11-27: Hangman's Alley, shown at 55%, fell in its first hour with nobody left: every
+// hit fell on its few settlers, none on its turrets). A defense shown above even odds
+// holds; with nobody to man the walls the chance shown is nil and the place falls.
+TEST(walls_take_their_share_of_the_fire) {
+    Balance b;
+    // A round: two militia behind 60 points of turrets against 18 raiders.
+    Battle w;
+    w.kind = BattleKind::SettlementDefense;
+    w.faction = "raiders";
+    w.minutemen = w.startMinutemen = 2.0;
+    w.morale = 60.0;
+    w.fixedDefense = 60.0;
+    w.enemy = w.startEnemy = 18.0;
+    CHECK(fightRound(w, b) == BattleOutcome::Ongoing);  // was: overrun in the first hour
+    CHECK(w.fixedDefense < 60.0);                        // the walls took hits
+    CHECK(w.minutemen > 1.5);                            // the people behind them few
+
+    // In the war: walls and four settlers (two militia), shown above even odds: it holds.
+    RoadGraph g = makeGraph();
+    Balance q = noAmbushBalance();
+    InfluenceZone rz = raiderZone();
+    rz.center = {60000, 0};
+    for (const double settlers : {4.0, 0.0}) {
+        LogisticsSim sim(g, q, 304);
+        sim.threat().zones().push_back(rz);
+        sim.threat().rebuild();
+        sim.setOwnedSettlements({"sanctuary", "depot"});
+        CHECK(sim.setSettlementDefense("depot", 80.0, settlers));
+        CHECK(sim.attackSettlement("depot"));
+        double shown = -1.0;
+        for (const auto& e : sim.drainEvents())
+            if (e.type == EventType::SettlementAttacked) shown = e.winChance;
+        sim.advance(q.zoneHoldHours + 16.0);
+        bool held = false, fell = false;
+        for (const auto& e : sim.drainEvents()) {
+            held |= e.type == EventType::SettlementHeld;
+            fell |= e.type == EventType::SettlementOccupied;
+        }
+        if (settlers > 0.0) {
+            CHECK(shown > 0.55);
+            CHECK(held && !fell);
+            CHECK(!sim.isOccupied(g.find("depot")));
+        } else {  // turrets alone: nobody to man them
+            CHECK_NEAR(shown, 0.0, 1e-12);
+            CHECK(fell && !held);
+        }
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the test it was in
     int failedTests = 0;

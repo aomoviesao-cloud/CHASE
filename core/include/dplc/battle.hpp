@@ -77,7 +77,7 @@ struct Battle {
     double minutemen = 0.0;   // Minutemen, garrison or settlers (people)
     double synths = 0.0;
     double morale = 50.0;     // people only; synths do not care
-    double fixedDefense = 0.0;  // checkpoints, walls (defense battles)
+    double fixedDefense = 0.0;  // checkpoints, walls (defense battles); take their share of hits, worn down
     double artillery = 0.0;   // power of a barrage (0 = none in range)
     double supply = 1.0;      // x our power
     double moraleBonus = 0.0; // General or Preston present, added once at the start

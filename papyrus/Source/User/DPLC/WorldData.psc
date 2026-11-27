@@ -131,7 +131,7 @@ Function Boot(DPLC:Controller ctl) global
     ScanMapMarkers(ctl)
     NoteMods(ctl)
     CheckModGates(ctl)
-    DPLC:SettlementWar.RefreshOccupied(ctl)  ; map marker names are not saved by the game
+    DPLC:SettlementWar.RefreshOccupiedEx(ctl, true)  ; map marker names are not saved by the game: all of them
     if ctl.POccupiedNode == ""
         DPLC:SettlementWar.ReleaseSettlement(ctl)  ; settlers or turrets left locked up by a fight cut short
     endif
@@ -141,6 +141,21 @@ Function Boot(DPLC:Controller ctl) global
         string node = ctl.PDefendNode
         DPLC:SettlementWar.StartDefense(ctl, node, NodeLocation(ctl, node))  ; aliases are empty after a quest restart
     endif
+    ClearSpawned(ctl)
+    ctl.PLastRadioCueTime = -100.0
+    ctl.PLastPostFlareTime = -100.0
+    ctl.PArtillerySeeded = false
+    UpdateRecruitmentEx(ctl, true)  ; owned settlements are not saved: known before any holotape order
+    ctl.PTicksToRecruit = ctl.RECRUIT_EVERY_TICKS
+    DPLC:HolotapeUI.GiveHolotape(ctl)
+    DPLC:CommandWindow.WindowSetup(ctl)  ; custom menus and key registrations are not saved
+    ctl.StartTimer(ctl.TickSeconds, ctl.TickTimer)
+EndFunction
+
+; Everything the mod placed in the world, taken away (each comes back on the next tick where
+; it belongs): on every load, and before the quest restarts for an update, while the
+; script still holds the lists of what it placed.
+Function ClearSpawned(DPLC:Controller ctl) global
     DPLC:Checkpoints3D.ClearCheckpointSet(ctl)  ; a set left from before the save; the next tick places it again
     DPLC:DistantFX.ClearDistantBattle(ctl)
     DPLC:DistantFX.ClearBallisticMarkers(ctl)
@@ -176,15 +191,7 @@ Function Boot(DPLC:Controller ctl) global
         h += 1
     endwhile
     ctl.PHandOver = new Actor[0]
-    ctl.PLastRadioCueTime = -100.0
-    ctl.PLastPostFlareTime = -100.0
     DPLC:Battle3D.ClearDead3D(ctl, Me(ctl))
-    ctl.PArtillerySeeded = false
-    UpdateRecruitment(ctl)  ; owned settlements are not saved: known before any holotape order
-    ctl.PTicksToRecruit = ctl.RECRUIT_EVERY_TICKS
-    DPLC:HolotapeUI.GiveHolotape(ctl)
-    DPLC:CommandWindow.WindowSetup(ctl)  ; custom menus and key registrations are not saved
-    ctl.StartTimer(ctl.TickSeconds, ctl.TickTimer)
 EndFunction
 
 Function CheckModGates(DPLC:Controller ctl) global
@@ -355,9 +362,29 @@ ObjectReference Function SetMarker(DPLC:Controller ctl, ObjectReference akMarker
 EndFunction
 
 Function UpdateRecruitment(DPLC:Controller ctl) global
+    UpdateRecruitmentEx(ctl, false)
+EndFunction
+
+; abAll: the quests and factions read at once, before going on (after a load).
+Function UpdateRecruitmentEx(DPLC:Controller ctl, bool abAll) global
     ; Owned settlements also feed troops nearby (supply, round 5), and defend
     ; themselves with their Defense rating and settlers when attacked.
-    bool guns = QuestDone(ctl, ctl.MIN03_OLD_GUNS)
+    ; Seen 2026-11-27: 250-350 ms each minute with the settlements read natively: each
+    ; quest asked (IsCompleted, IsRunning, GetStageDone, a faction's standing) waits for a
+    ; frame, some twenty a call, and the tick waited for all of them. They are read on a
+    ; call of their own now (UpdateQuestStates, started without waiting for it) and kept in
+    ; the DLL; this call uses what the last one found (about a minute old: a quest just
+    ; done counts a minute later than before). At once when not known yet (after a load)
+    ; or when asked (abAll).
+    if abAll || DPLC:Plugin.MemoInt("recruit.general", -1) < 0
+        UpdateQuestStates(ctl)
+        DPLC:Plugin.MemoDue("recruit.quests", 0.0)  ; stamped: the next one in the background
+    elseif DPLC:Plugin.MemoDue("recruit.quests", 30.0)  ; (calls on following ticks while waiting or sleeping: once)
+        Var[] args = new Var[1]
+        args[0] = ctl
+        Utility.CallGlobalFunctionNoWait("DPLC:WorldData", "UpdateQuestStates", args)
+    endif
+    bool guns = DPLC:Plugin.MemoInt("recruit.guns", 0) == 1
     int ownedCount = DPLC:Plugin.SyncWorkshopsNative(guns)
     if ownedCount >= 0
         if !guns
@@ -424,19 +451,30 @@ Function UpdateRecruitment(DPLC:Controller ctl) global
 
     int settlements = 0
     float bonus = 0.0
-    if IsGeneral(ctl)
+    if DPLC:Plugin.MemoInt("recruit.general", 0) == 1
         settlements = ownedCount
         if guns  ; Old Guns done (read above)
             bonus += 0.5
         endif
-        if !ctl.PDefendCastleDone && QuestDone(ctl, ctl.MINDEFENDCASTLE_DEFEND_THE_CASTLE)
-            ctl.PDefendCastleDone = true
-        endif
-        if ctl.PDefendCastleDone
+        if ctl.PDefendCastleDone  ; (set by UpdateQuestStates)
             bonus += 0.5
         endif
     endif
     DPLC:Plugin.SetRecruitment(settlements, bonus)
+EndFunction
+
+; The quests and factions recruiting and the war read from the game (each ask waits for a
+; frame): Old Guns, General, the Castle, the synths, the factions' standings. Kept in the
+; DLL (recruit.guns, recruit.general) for UpdateRecruitment; run on a call of its own once
+; a minute (CallGlobalFunctionNoWait), at once after a load.
+Function UpdateQuestStates(DPLC:Controller ctl) global
+    bool guns = QuestDone(ctl, ctl.MIN03_OLD_GUNS)
+    bool general = IsGeneral(ctl)
+    if general && !ctl.PDefendCastleDone && QuestDone(ctl, ctl.MINDEFENDCASTLE_DEFEND_THE_CASTLE)
+        ctl.PDefendCastleDone = true
+    endif
+    DPLC:Plugin.SetMemoInt("recruit.guns", guns as int)
+    DPLC:Plugin.SetMemoInt("recruit.general", general as int)
     DPLC:Plugin.SetSynthProduction(QuestDone(ctl, ctl.INST308_NUCLEAR_FAMILY) && !InstituteDestroyed(ctl))
     DPLC:Plugin.SetArtillery(guns)
     DPLC:SettlementWar.UpdateShells(ctl)

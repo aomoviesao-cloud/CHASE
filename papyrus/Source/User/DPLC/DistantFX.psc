@@ -45,10 +45,11 @@ float[] Function NearestDistantBattle(DPLC:Controller ctl, Actor akPlayer) globa
     float[] spots = DPLC:Plugin.BattleSpotsEx()
     float[] best = new float[0]
     float bestDist = ctl.DISTANT_MAX as float
+    float minDist = ctl.DISTANT_MIN as float  ; read once (each ctl.X is a call)
     int i = 0
     while i + 3 < spots.Length
         float d = DPLC:WorldData.PlayerDist(ctl, spots[i], spots[i + 1])
-        if d >= ctl.DISTANT_MIN && d <= bestDist
+        if d >= minDist && d <= bestDist
             bestDist = d
             best = new float[3]
             best[0] = spots[i]
@@ -108,8 +109,8 @@ Function CheckDistantBattle(DPLC:Controller ctl) global
     ; on its ground (while that ground is loaded): fires with a tall plume over them,
     ; explosions now and then, and single shots in bursts.
     ; Measured 2026-11-13: ~150 ms a tick, the ground being searched for every effect.
-    ; Now up to GROUND_SPOTS spots are found once per battle (one per tick) and every
-    ; fire, plume and explosion is set on one of them.
+    ; Now up to GROUND_SPOTS spots are found once per battle (from the ground data, see
+    ; FindGroundSpot) and every fire, plume and explosion is set on one of them.
     if dist <= ctl.DISTANT_SMOKE_MAX
         if ctl.PGroundCount == 0 || Math.Abs(ctl.PGroundForX - battle[0]) > 500.0 || Math.Abs(ctl.PGroundForY - battle[1]) > 500.0
             if ctl.PGroundCount > 0
@@ -132,9 +133,7 @@ Function CheckDistantBattle(DPLC:Controller ctl) global
                 ctl.PDistantSmokeTicks = ctl.SMOKE_TICKS
             endif
             if Utility.RandomFloat() < 0.35
-                int spot = Utility.RandomInt(0, ctl.PGroundCount - 1)
-                PlaceOnGround(ctl, spot, BoomForm(ctl))  ; goes by itself
-                DPLC:Plugin.PlayDelayedArtilleryBoom(ctl.PGroundX[spot], ctl.PGroundY[spot], ctl.PGroundZ[spot], dist)
+                BoomAt(ctl, Utility.RandomInt(0, ctl.PGroundCount - 1), dist)  ; goes by itself
             endif
         endif
     endif
@@ -143,14 +142,62 @@ Function CheckDistantBattle(DPLC:Controller ctl) global
     endif
 EndFunction
 
-Function FindGroundSpot(DPLC:Controller ctl, float[] afBattle) global
-    if !ctl.PGroundX || ctl.PGroundX.Length != ctl.GROUND_SPOTS
-        ctl.PGroundX = new float[3]
-        ctl.PGroundY = new float[3]
-        ctl.PGroundZ = new float[3]
+; The distant-battle cursor, placed once in the Commonwealth (SetMarker). Every user of it
+; brings it there first and then only moves it with SetPosition, so it never leaves the
+; worldspace: it is not taken back to the anchor before each use (a frame each time).
+ObjectReference Function Cursor(DPLC:Controller ctl) global
+    ObjectReference c = ctl.PDistantCursor
+    if !c
+        c = DPLC:WorldData.SetMarker(ctl, None)
+        ctl.PDistantCursor = c
     endif
-    ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
-    if !ctl.PDistantCursor
+    return c
+EndFunction
+
+; Seen 2026-11-27: 300-400 ms every tick of a distant battle. A spot was looked for by
+; moving the cursor there and settling it on the navmesh (about ten frames), and a far
+; battle's cells are not loaded, so the navmesh step often failed and it was tried again
+; every tick. Now all the spots come from the ground data in one tick (GroundAt: no frame
+; waits, the same ground Ground.Settle finds first); only where the data does not know the
+; ground (water, off the grids) is one spot settled the old way.
+Function FindGroundSpot(DPLC:Controller ctl, float[] afBattle) global
+    float[] gx = ctl.PGroundX
+    float[] gy = ctl.PGroundY
+    float[] gz = ctl.PGroundZ
+    if gx == None || gx.Length != ctl.GROUND_SPOTS || gy == None || gz == None
+        gx = new float[3]
+        gy = new float[3]
+        gz = new float[3]
+        ctl.PGroundX = gx
+        ctl.PGroundY = gy
+        ctl.PGroundZ = gz
+    endif
+    int want = gx.Length
+    int count = ctl.PGroundCount
+    float pz = ctl.PTickZ
+    int tries = 0
+    while count < want && tries < 8
+        float spread = 200.0 + count * 300.0  ; the first in the middle, the others around
+        float wantX = afBattle[0] + Utility.RandomFloat(-spread, spread)
+        float wantY = afBattle[1] + Utility.RandomFloat(-spread, spread)
+        float g = DPLC:Plugin.GroundAt(wantX, wantY, pz)
+        if g > -999998.0
+            gx[count] = wantX
+            gy[count] = wantY
+            gz[count] = g
+            count += 1
+        endif
+        tries += 1
+    endwhile
+    ctl.PGroundCount = count
+    if count == 0
+        FindGroundSpotSettled(ctl, afBattle)
+    endif
+EndFunction
+
+; The old way, for ground the data does not know: the cursor settled there.
+Function FindGroundSpotSettled(DPLC:Controller ctl, float[] afBattle) global
+    if Cursor(ctl) == None
         return
     endif
     float spread = 200.0 + ctl.PGroundCount * 300.0  ; the first in the middle, the others around
@@ -171,11 +218,41 @@ EndFunction
 
 ObjectReference Function PlaceOnGround(DPLC:Controller ctl, int aiSpot, int aiForm) global
     Form fx = Game.GetFormFromFile(aiForm, "Fallout4.esm")
-    if !fx || !ctl.PDistantCursor || aiSpot >= ctl.PGroundCount
+    ObjectReference c = Cursor(ctl)
+    if !fx || !c || aiSpot >= ctl.PGroundCount
         return None
     endif
-    ctl.PDistantCursor.SetPosition(ctl.PGroundX[aiSpot], ctl.PGroundY[aiSpot], ctl.PGroundZ[aiSpot])
-    return ctl.PDistantCursor.PlaceAtMe(fx, 1, false, false, true)
+    c.SetPosition(ctl.PGroundX[aiSpot], ctl.PGroundY[aiSpot], ctl.PGroundZ[aiSpot])
+    return c.PlaceAtMe(fx, 1, false, false, true)
+EndFunction
+
+; An explosion on one of the ground spots and its boom, delayed by the distance. Nothing
+; is kept of it, so the explosion and the sound are queued without waiting for them
+; (CallFunctionNoWait): one frame (the cursor's move) instead of three. The cursor is not
+; moved again before they run (the next use is a tick later).
+Function BoomAt(DPLC:Controller ctl, int aiSpot, float afDist) global
+    Form fx = Game.GetFormFromFile(BoomForm(ctl), "Fallout4.esm")
+    ObjectReference c = Cursor(ctl)
+    if !fx || !c || aiSpot >= ctl.PGroundCount
+        return
+    endif
+    float x = ctl.PGroundX[aiSpot]
+    float y = ctl.PGroundY[aiSpot]
+    float z = ctl.PGroundZ[aiSpot]
+    c.SetPosition(x, y, z)
+    Var[] place = new Var[5]
+    place[0] = fx
+    place[1] = 1
+    place[2] = false
+    place[3] = false
+    place[4] = true
+    c.CallFunctionNoWait("PlaceAtMe", place)
+    Var[] boom = new Var[4]
+    boom[0] = x
+    boom[1] = y
+    boom[2] = z
+    boom[3] = afDist
+    Utility.CallGlobalFunctionNoWait("DPLC:Plugin", "PlayDelayedArtilleryBoom", boom)
 EndFunction
 
 int Function PlumeForm(DPLC:Controller ctl) global
@@ -208,11 +285,17 @@ Function StartGunfire(DPLC:Controller ctl, Actor akPlayer, float[] afBattle, flo
         out = ctl.GUNFIRE_EARSHOT
     endif
     float[] at = TowardBattle(ctl, akPlayer, afBattle[0], afBattle[1], out, Utility.RandomFloat(-300.0, 300.0))
-    ctl.PGunfireSpot = DPLC:WorldData.SetMarker(ctl, ctl.PGunfireSpot)
-    if !ctl.PGunfireSpot
-        return
+    ; placed once in the Commonwealth, then only moved there (used outdoors only): not taken
+    ; back to the anchor each time (a frame)
+    ObjectReference spot = ctl.PGunfireSpot
+    if !spot
+        spot = DPLC:WorldData.SetMarker(ctl, None)
+        ctl.PGunfireSpot = spot
+        if !spot
+            return
+        endif
     endif
-    ctl.PGunfireSpot.SetPosition(at[0], at[1], ctl.PTickZ + 100.0)
+    spot.SetPosition(at[0], at[1], ctl.PTickZ + 100.0)
     int fcode = afBattle[2] as int
     ctl.PGunfireFactionCode = fcode
     ctl.PGunfireGunners = fcode == 1
@@ -227,8 +310,12 @@ Function StartGunfire(DPLC:Controller ctl, Actor akPlayer, float[] afBattle, flo
     ctl.StartTimer(Utility.RandomFloat(0.1, 1.5), ctl.GUNFIRE_TIMER)
 EndFunction
 
+; One shot of a burst (its own timer). The sound and the tracer's shot are queued without
+; waiting (CallFunctionNoWait): two frames a shot instead of five, as the shots run beside
+; the tick and their waits held it up (2026-11-27).
 Function FireDistantShot(DPLC:Controller ctl) global
-    if ctl.PGunfireLeft <= 0 || !ctl.PGunfireSpot
+    ObjectReference spot = ctl.PGunfireSpot
+    if ctl.PGunfireLeft <= 0 || !spot
         ctl.PGunfireLeft = 0
         return
     endif
@@ -254,7 +341,9 @@ Function FireDistantShot(DPLC:Controller ctl) global
     endif
     Sound shot = Game.GetFormFromFile(id, "Fallout4.esm") as Sound
     if shot
-        shot.Play(ctl.PGunfireSpot)
+        Var[] from = new Var[1]
+        from[0] = spot
+        shot.CallFunctionNoWait("Play", from)
     endif
     if ctl.PTickOutdoors && ctl.PBattle3DId == 0
         float bdist = DPLC:WorldData.PlayerDist(ctl, ctl.PGunfireBattleX, ctl.PGunfireBattleY)
@@ -276,12 +365,15 @@ Function FireBallisticTracer(DPLC:Controller ctl, bool abOurs) global
     if !vec || vec.Length < 6
         return
     endif
-    if !ctl.PDistantShooter || ctl.PDistantShooter.IsDeleted()
-        ctl.PDistantShooter = DPLC:WorldData.SetMarker(ctl, ctl.PDistantShooter)
-    endif
+    ; (no IsDeleted check, a frame each shot: it is only deleted by ClearBallisticMarkers,
+    ; which sets it to None)
     ObjectReference shooter = ctl.PDistantShooter
     if !shooter
-        return
+        shooter = DPLC:WorldData.SetMarker(ctl, None)
+        ctl.PDistantShooter = shooter
+        if !shooter
+            return
+        endif
     endif
     int weapId = 0x0001DACF  ; LaserMusket (Minutemen)
     int ammoId = 0x000C1897  ; AmmoFusionCell
@@ -314,8 +406,16 @@ Function FireBallisticTracer(DPLC:Controller ctl, bool abOurs) global
     if weap && shotAmmo
         shooter.SetPosition(vec[0], vec[1], vec[2])
         DPLC:Plugin.PlaceRefTransform(shooter, vec[0], vec[1], vec[2], vec[3], vec[4], vec[5])
-        weap.Fire(shooter, shotAmmo)
+        FireNoWait(weap, shooter, shotAmmo)  ; the next shot moves the shooter 0.12 s later at the soonest
     endif
+EndFunction
+
+; Weapon.Fire queued without waiting for its frame.
+Function FireNoWait(Weapon akWeapon, ObjectReference akFrom, Ammo akAmmo) global
+    Var[] args = new Var[2]
+    args[0] = akFrom
+    args[1] = akAmmo
+    akWeapon.CallFunctionNoWait("Fire", args)
 EndFunction
 
 Function FireDistressFlare(DPLC:Controller ctl, float afX, float afY, float afZ) global
@@ -329,14 +429,19 @@ Function FireDistressFlare(DPLC:Controller ctl, float afX, float afY, float afZ)
     if !vec || vec.Length < 6
         return
     endif
-    ctl.PFlareMarker = DPLC:WorldData.SetMarker(ctl, ctl.PFlareMarker)
+    ; placed once in the Commonwealth, then only moved there (flares fire outdoors only):
+    ; not taken back to the anchor each time (a frame); the shot itself queued (a frame)
     ObjectReference marker = ctl.PFlareMarker
+    if !marker
+        marker = DPLC:WorldData.SetMarker(ctl, None)
+        ctl.PFlareMarker = marker
+    endif
     Weapon flareWep = Game.GetFormFromFile(0x001025AC, "Fallout4.esm") as Weapon
     Ammo flareAmmo = Game.GetFormFromFile(0x001025AE, "Fallout4.esm") as Ammo
     if marker && flareWep && flareAmmo
         marker.SetPosition(vec[0], vec[1], vec[2])
         DPLC:Plugin.PlaceRefTransform(marker, vec[0], vec[1], vec[2], vec[3], vec[4], vec[5])
-        flareWep.Fire(marker, flareAmmo)
+        FireNoWait(flareWep, marker, flareAmmo)
     endif
 EndFunction
 
@@ -409,7 +514,7 @@ EndFunction
 
 Function RemoveEffect(DPLC:Controller ctl, ObjectReference akRef) global
     if akRef
-        akRef.Disable()
+        akRef.DisableNoWait()  ; (no fade either way; Disable waited for it)
         akRef.Delete()
     endif
 EndFunction

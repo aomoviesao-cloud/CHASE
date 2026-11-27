@@ -636,41 +636,102 @@ EndFunction
 
 Actor[] Function SpawnGroup(DPLC:Controller ctl, ObjectReference akCenter, string asFaction, int aiCount, float afSide, float afMin, float afMax, Actor akTarget, int aiFirstIndex = 0) global
     Actor[] squad = new Actor[0]
+    if !akCenter || aiCount <= 0
+        return squad
+    endif
     ActorBase base = EnemyBase(ctl, asFaction)
     float[] spots = DPLC:Plugin.SpawnSpots(akCenter, aiCount, afSide, afMin, afMax)
+    float cx = akCenter.GetPositionX()
+    float cy = akCenter.GetPositionY()
+    float cz = akCenter.GetPositionZ()
+    ; Each kind of man placed in one DLL call (Gunners: boss, sniper, shotgun, rifle).
+    float[] q0 = new float[0]
+    float[] q1 = new float[0]
+    float[] q2 = new float[0]
+    float[] q3 = new float[0]
     int k = 0
     while k < aiCount
-        ActorBase who = base
-        if asFaction == "gunners"
-            who = GunnerRole(ctl, aiFirstIndex + k)
+        float dx = 0.0
+        float dy = 0.0
+        if k * 2 + 1 < spots.Length
+            dx = spots[k * 2]
+            dy = spots[k * 2 + 1]
+        else
+            float angle = Utility.RandomFloat(0.0, 360.0)
+            if afSide < 360.0
+                angle = afSide + Utility.RandomFloat(-40.0, 40.0)
+            endif
+            float dist = Utility.RandomFloat(afMin, afMax)
+            ; Heading: 0 north (+y), clockwise.
+            dx = dist * Math.Sin(angle)
+            dy = dist * Math.Cos(angle)
         endif
-        Actor a = akCenter.PlaceActorAtMe(who)
-        if a
-            float dx = 0.0
-            float dy = 0.0
-            if k * 2 + 1 < spots.Length
-                dx = spots[k * 2]
-                dy = spots[k * 2 + 1]
-            else
-                float angle = Utility.RandomFloat(0.0, 360.0)
-                if afSide < 360.0
-                    angle = afSide + Utility.RandomFloat(-40.0, 40.0)
-                endif
-                float dist = Utility.RandomFloat(afMin, afMax)
-                ; Heading: 0 north (+y), clockwise; MoveTo offsets are x, y.
-                dx = dist * Math.Sin(angle)
-                dy = dist * Math.Cos(angle)
-            endif
-            a.MoveTo(akCenter, dx, dy, 0.0)
-            DPLC:Ground.Settle(a)
-            if akTarget
-                a.StartCombat(akTarget)
-            endif
-            squad.Add(a)
+        float face = DPLC:DistantFX.HeadingOf(ctl, -dx, -dy)
+        int slot = 0
+        if asFaction == "gunners"
+            slot = GunnerSlot(aiFirstIndex + k)
+        endif
+        if slot == 1
+            DPLC:Ground.AddSpot(q1, cx + dx, cy + dy, cz, face)
+        elseif slot == 2
+            DPLC:Ground.AddSpot(q2, cx + dx, cy + dy, cz, face)
+        elseif slot == 3
+            DPLC:Ground.AddSpot(q3, cx + dx, cy + dy, cz, face)
+        else
+            DPLC:Ground.AddSpot(q0, cx + dx, cy + dy, cz, face)
         endif
         k += 1
     endwhile
+    int s = 0
+    while s < 4
+        float[] q = q0
+        ActorBase who = base
+        if s == 1
+            q = q1
+        elseif s == 2
+            q = q2
+        elseif s == 3
+            q = q3
+        endif
+        if asFaction == "gunners"
+            who = GunnerRole(ctl, GunnerSlotIndex(s))
+        endif
+        if q.Length >= 4
+            Actor[] men = DPLC:Ground.SpawnMen(who, q, akCenter)
+            int m = 0
+            while m < men.Length
+                if akTarget
+                    men[m].StartCombat(akTarget)
+                endif
+                squad.Add(men[m])
+                m += 1
+            endwhile
+        endif
+        s += 1
+    endwhile
     return squad
+EndFunction
+
+; GunnerRole's kinds: 0 boss (the first), 1 sniper (the second), 2 shotgun (every third), 3 rifle.
+int Function GunnerSlot(int aiIndex) global
+    if aiIndex == 0
+        return 0
+    elseif aiIndex == 1
+        return 1
+    elseif aiIndex % 3 == 0
+        return 2
+    endif
+    return 3
+EndFunction
+
+; An index GunnerRole gives that kind for.
+int Function GunnerSlotIndex(int aiSlot) global
+    if aiSlot == 2
+        return 3
+    elseif aiSlot == 3
+        return 2
+    endif
+    return aiSlot
 EndFunction
 
 ActorBase Function EnemyBase(DPLC:Controller ctl, string asFaction) global

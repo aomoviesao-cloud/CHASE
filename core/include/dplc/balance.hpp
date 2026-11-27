@@ -643,6 +643,14 @@ struct Balance {
     int supplyRunOrigins = 2;
     double supplyRunEscort = 4.0;
     double supplyRunKeep = 0.5;
+    // Convoys the simulation sends by itself (quartermaster supply runs, artillery shell
+    // runs, C.H.A.S.E. construction convoys) take escort men from the reserve (shell runs
+    // supplyRunEscort, as supply runs). With not one man to go along, such a convoy does
+    // not set out on a route where its carriers alone would win an ambush on the worst
+    // road with less than autoConvoyMinWin; it is tried again autoConvoyRetryHours later.
+    // Convoys the player sends go as he sends them.
+    double autoConvoyMinWin = 0.35;
+    double autoConvoyRetryHours = 6.0;
     // Difficulty: x enemy troops and x the upkeep of our sites.
     double difficulty = 1.0;
     // Posts anywhere on a road: within roadsideReach of a road, and not within
@@ -952,6 +960,9 @@ struct Balance {
     // losses are scaled to the real numbers). Fallout 4's combat AI is heavy: 12 is
     // safe, up to 25 for strong PCs (clamped 4..25).
     int battle3DMax = 12;
+    // Men for 3D battles, held camps and posts placed by the DLL in one call each group
+    // (false: one by one from the scripts, as before).
+    bool nativeActorSpawn = true;
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

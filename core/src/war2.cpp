@@ -1641,8 +1641,21 @@ void LogisticsSim::stepProvinces(double dt) {
         }
         std::vector<double> best(static_cast<std::size_t>(cellCount), 0.0);
         std::vector<char> cleared(static_cast<std::size_t>(cellCount), 0);  // a place just cleared stays nobody's
-        for (int cell = 0; cell < cellCount; ++cell)
-            cleared[static_cast<std::size_t>(cell)] = ground[static_cast<std::size_t>(cell)] < 0 && noMansLand(cell);
+        // noMansLand(cell) for each cell nobody holds. Whether a place is empty and untaken
+        // depends on the place alone, so it is worked out once per place in this pass, not
+        // once per cell (it was ~20 ms a step on a 120 x 120 grid).
+        std::vector<signed char> placeEmpty(sites_.size(), -1);
+        for (int cell = 0; cell < cellCount; ++cell) {
+            const auto c = static_cast<std::size_t>(cell);
+            if (ground[c] >= 0 || c >= provinceSites_.size()) continue;
+            const int s = provinceSites_[c];
+            if (s < 0) continue;
+            const auto si = static_cast<std::size_t>(s);
+            const Vec2 at{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
+            if (distance(at, sites_[si].pos) > balance_.nativeReach) continue;
+            if (placeEmpty[si] < 0) placeEmpty[si] = siteEmpty(si) && siteTakenBy(si).empty() ? 1 : 0;
+            cleared[c] = placeEmpty[si] != 0;
+        }
         std::vector<std::int16_t> land(static_cast<std::size_t>(cellCount), -1);
         std::vector<int> landFrom(static_cast<std::size_t>(cellCount), -1);
         const double diag = std::sqrt(cw * cw + ch * ch);

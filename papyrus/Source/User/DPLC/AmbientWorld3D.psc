@@ -58,16 +58,16 @@ Function ShowMarchers(DPLC:Controller ctl, int aiMarch, float[] afAt) global
     if men > ctl.MARCH_MAX
         men = ctl.MARCH_MAX
     endif
-    ctl.PMarchers = new Actor[0]
+    float cx = ctl.PDistantCursor.GetPositionX()
+    float cy = ctl.PDistantCursor.GetPositionY()
+    float cz = ctl.PDistantCursor.GetPositionZ()
+    float[] spots = new float[0]
     int k = 0
     while k < men
-        Actor man = ctl.PDistantCursor.PlaceActorAtMe(soldier)
-        if man
-            man.MoveTo(ctl.PDistantCursor, Utility.RandomFloat(-150.0, 150.0), Utility.RandomFloat(-150.0, 150.0), 0.0)
-            ctl.PMarchers.Add(man)
-        endif
+        DPLC:Ground.AddSpot(spots, cx + Utility.RandomFloat(-150.0, 150.0), cy + Utility.RandomFloat(-150.0, 150.0), cz, 0.0)
         k += 1
     endwhile
+    ctl.PMarchers = DPLC:Ground.SpawnMen(soldier, spots, ctl.PDistantCursor)
     AssignNamedSoldiers(ctl.PMarchers, -1, DPLC:Plugin.ConvoyDestination(aiMarch), 0, 2)
     ctl.PVisibleMarch = aiMarch
     ctl.PMarchGoalX = 0.0
@@ -242,14 +242,16 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     if men > maxMen
         men = maxMen
     endif
+    float[] manSpots = new float[0]
     int m = 0
-    while soldier && m < men
-        Actor man = anchor.PlaceActorAtMe(soldier)
-        if man
-            man.MoveTo(anchor, Utility.RandomFloat(-400.0, 400.0), Utility.RandomFloat(-400.0, 400.0), 0.0)
-            DPLC:Ground.Settle(man)
-            heldMen.Add(man)
-        endif
+    while m < men
+        DPLC:Ground.AddSpot(manSpots, at[0] + Utility.RandomFloat(-400.0, 400.0), at[1] + Utility.RandomFloat(-400.0, 400.0), at[2], Utility.RandomFloat(0.0, 360.0))
+        m += 1
+    endwhile
+    Actor[] placed = DPLC:Ground.SpawnMen(soldier, manSpots, anchor)
+    m = 0
+    while m < placed.Length
+        heldMen.Add(placed[m])
         m += 1
     endwhile
     AssignNamedSoldiers(heldMen, aiZone, "", 0, 3)
@@ -410,14 +412,16 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
     if men > ctl.HELD_MAX
         men = ctl.HELD_MAX
     endif
+    float[] spots = new float[0]
     int m = 0
-    while soldier && m < men
-        Actor man = anchor.PlaceActorAtMe(soldier)
-        if man
-            man.MoveTo(anchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
-            DPLC:Ground.Settle(man)
-            heldMen.Add(man)
-        endif
+    while m < men
+        DPLC:Ground.AddSpot(spots, plan[1] + Utility.RandomFloat(-300.0, 300.0), plan[2] + Utility.RandomFloat(-300.0, 300.0), plan[3], Utility.RandomFloat(0.0, 360.0))
+        m += 1
+    endwhile
+    Actor[] placed = DPLC:Ground.SpawnMen(soldier, spots, anchor)
+    m = 0
+    while m < placed.Length
+        heldMen.Add(placed[m])
         m += 1
     endwhile
     AssignNamedSoldiers(heldMen, aiZone, "", 0, 3)

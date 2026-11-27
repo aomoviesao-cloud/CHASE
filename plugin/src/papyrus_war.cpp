@@ -1018,8 +1018,9 @@ void SetFactionPeaceful(std::monostate, RE::BSFixedString a_faction, bool a_peac
 // The once-a-minute look at the game's cleared flags, in one call (seen 2026-11-21: done in
 // Papyrus, a Location lookup and IsCleared per lair and sector, it took 0.5-0.6 s a
 // minute): lairs and sectors the game calls cleared become no man's land, vacant ones it
-// no longer calls cleared go back to their owner. Returns the notes for the player. Runs
-// on the main thread (bound false).
+// no longer calls cleared go back to their owner. Returns the notes for the player. Reads
+// only the Locations' cleared flags (a form lookup under the game's own lock, and a byte
+// each) and the simulation: bound true, no wait for a frame.
 std::vector<RE::BSFixedString> ClearedScan(std::monostate) {
     std::vector<RE::BSFixedString> notes;
     auto cleared = [](const std::string& a_loc) -> int {  // 1 cleared, 0 not, -1 unknown
@@ -2976,13 +2977,15 @@ RE::TESFaction* NativeFaction(const std::string& a_native) {
     return nullptr;
 }
 
+constexpr float kClearedLookRange = 3000.0f;  // LookAtClearedSites / AnyClearedSiteNear
+
 // Places the game calls cleared whose people stood outdoors near the player: are they
 // back? (Seen 2026-11-21: the game kept the Gwinnett Restaurant's Location cleared while
 // super mutants stood in front of it again.) Some of theirs alive where they stand: back;
 // none: cleared again. Only within lookRange of the player outdoors, so their cells are
 // loaded. Returns how many places changed. Runs on the main thread (bound false).
 std::int32_t LookAtClearedSites(std::monostate) {
-    constexpr float kLookRange = 3000.0f;
+    constexpr float kLookRange = kClearedLookRange;
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!player) return 0;
     const auto* cell = player->GetParentCell();
@@ -3017,19 +3020,29 @@ std::int32_t LookAtClearedSites(std::monostate) {
     }
     if (looks.empty()) return 0;
     std::vector<int> alive(looks.size(), 0);
+    std::vector<RE::TESFaction*> factions(looks.size(), nullptr);
+    bool anyFaction = false;
     for (std::size_t i = 0; i < looks.size(); ++i) {
-        auto* faction = NativeFaction(looks[i].native);
-        if (!faction) {
+        factions[i] = NativeFaction(looks[i].native);
+        if (!factions[i]) {
             alive[i] = -1;  // a side the game has no faction for: leave it as it is
             continue;
         }
+        anyFaction = true;
+    }
+    // One pass over the loaded actors for all the places (was one pass a place).
+    if (anyFaction) {
+        const float reach2 = reach * reach;
         ForLoadedActors([&](RE::Actor* a) {
-            if (Gone(a) || Calmed(a) || IsOurAlly(a) || !OfFaction(a, faction)) return;
-            for (const auto& q : looks[i].people) {
-                const float dx = a->data.location.x - static_cast<float>(q.x), dy = a->data.location.y - static_cast<float>(q.y);
-                if (dx * dx + dy * dy <= reach * reach) {
-                    ++alive[i];
-                    return;
+            if (Gone(a) || Calmed(a) || IsOurAlly(a)) return;
+            for (std::size_t i = 0; i < looks.size(); ++i) {
+                if (!factions[i] || !OfFaction(a, factions[i])) continue;
+                for (const auto& q : looks[i].people) {
+                    const float dx = a->data.location.x - static_cast<float>(q.x), dy = a->data.location.y - static_cast<float>(q.y);
+                    if (dx * dx + dy * dy <= reach2) {
+                        ++alive[i];
+                        break;
+                    }
                 }
             }
         });
@@ -3050,6 +3063,84 @@ std::int32_t LookAtClearedSites(std::monostate) {
         InvalidateMapCaches();
     }
     return changed;
+}
+
+// ---- tick cost cuts
+
+// Whether LookAtClearedSites has anything to look at from (a_x, a_y): a cleared place of a
+// hostile side whose people stood outdoors within its look range (the same filter). Reads
+// only the simulation: bound true, no wait for a frame, so the main-thread look (one frame
+// wait each minute) runs only when there is something to look at.
+bool AnyClearedSiteNear(std::monostate, float a_x, float a_y) {
+    const double range2 = static_cast<double>(kClearedLookRange) * static_cast<double>(kClearedLookRange);
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return false;
+    const auto& sim = rt.Sim();
+    for (const auto& site : sim.sites()) {
+        if (site.skipped || site.off() || !site.clearedInGame || site.people.empty() || site.native.empty() ||
+            sim.isFriendlyNative(site.native))
+            continue;
+        for (const auto& q : site.people) {
+            const double dx = q.x - static_cast<double>(a_x), dy = q.y - static_cast<double>(a_y);
+            if (dx * dx + dy * dy <= range2) return true;
+        }
+    }
+    return false;
+}
+
+// A small memory for scripts, by key: a number, or the real time a check last ran. Cleared
+// on every load and new game (ClearWarTransientCaches), so the first call after a load does
+// the full work again. Bound true: no wait for a frame.
+std::mutex g_memoMutex;
+std::unordered_map<std::string, std::int32_t> g_memoInts;
+std::unordered_map<std::string, std::chrono::steady_clock::time_point> g_memoStamps;
+
+// True when a_seconds of real time have passed since it last said true for a_key (or it
+// never did), and then stamps the key with now.
+bool MemoDue(std::monostate, RE::BSFixedString a_key, float a_seconds) {
+    const auto now = std::chrono::steady_clock::now();
+    const std::string key = a_key.c_str();
+    std::scoped_lock lock(g_memoMutex);
+    const auto it = g_memoStamps.find(key);
+    if (it != g_memoStamps.end() && a_seconds > 0.0f &&
+        std::chrono::duration<float>(now - it->second).count() < a_seconds)
+        return false;
+    g_memoStamps[key] = now;
+    return true;
+}
+
+std::int32_t MemoInt(std::monostate, RE::BSFixedString a_key, std::int32_t a_default) {
+    const std::string key = a_key.c_str();
+    std::scoped_lock lock(g_memoMutex);
+    const auto it = g_memoInts.find(key);
+    return it != g_memoInts.end() ? it->second : a_default;
+}
+
+void SetMemoInt(std::monostate, RE::BSFixedString a_key, std::int32_t a_value) {
+    const std::string key = a_key.c_str();
+    std::scoped_lock lock(g_memoMutex);
+    g_memoInts[key] = a_value;
+}
+
+void ClearMemo() {
+    std::scoped_lock lock(g_memoMutex);
+    g_memoInts.clear();
+    g_memoStamps.clear();
+}
+
+// A HUD notification, as Debug.Notification shows it, queued for the main thread's next
+// frame through F4SE's task interface: the script does not wait for a frame (each
+// Debug.Notification does; seen 2026-11-27: five raids and an occupation in one tick took
+// a second). Bound true. False when the task interface is missing: the caller falls back
+// to Debug.Notification.
+bool NotifyQueued(std::monostate, RE::BSFixedString a_text) {
+    const auto* tasks = F4SE::GetTaskInterface();
+    if (!tasks) return false;
+    std::string text = a_text.c_str();
+    if (text.empty()) return true;
+    tasks->AddTask([text = std::move(text)]() { RE::SendHUDMessage::ShowHUDMessage(text.c_str(), nullptr, true, false); });
+    return true;
 }
 
 RE::TESFormID g_lastPlayerLocId = 0;
@@ -3720,6 +3811,7 @@ void RegisterDeathEventSink() {
 }
 
 void ClearWarTransientCaches() {
+    ClearMemo();
     g_lastPlayerLocId = 0;
     g_instantClearNotes.clear();
     g_hasLyingLow.store(false, std::memory_order_relaxed);
@@ -3967,10 +4059,16 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(GroupStatus);
     BIND_MAIN(GroupIdleFar);
     BIND_MAIN(GroupDistances);
-    BIND_MAIN(ClearedScan);
+    BIND(ClearedScan);  // the Locations' cleared flags and the simulation only: no frame wait
     BIND_MAIN(GroupFlags);
     BIND_MAIN(PlayerSpot);
     BIND_MAIN(LookAtClearedSites);
+    // tick cost cuts
+    BIND(AnyClearedSiteNear);
+    BIND(MemoDue);
+    BIND(MemoInt);
+    BIND(SetMemoInt);
+    BIND(NotifyQueued);
 #undef BIND_MAIN
 #undef BIND
 }

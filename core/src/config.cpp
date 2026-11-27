@@ -739,6 +739,9 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         out.supplyRunOrigins = std::clamp(j["supplyRunOrigins"].get<int>(), 1, 8);
     readNumber(j, "supplyRunEscort", out.supplyRunEscort, report);
     readNumber(j, "supplyRunKeep", out.supplyRunKeep, report);
+    readNumber(j, "autoConvoyMinWin", out.autoConvoyMinWin, report);
+    readNumber(j, "autoConvoyRetryHours", out.autoConvoyRetryHours, report, 0.1);
+    out.autoConvoyMinWin = std::clamp(out.autoConvoyMinWin, 0.0, 1.0);
     out.reliefShare = std::clamp(out.reliefShare, 0.0, 0.9);
     out.feintPower = std::clamp(out.feintPower, 0.05, 1.0);
     out.feintWarning = std::clamp(out.feintWarning, 0.1, 1.0);
@@ -860,6 +863,9 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "regroupEscaped", out.regroupEscaped, report);
     readNumber(j, "fledStrength", out.fledStrength, report);
     readNumber(j, "reinforceMorale", out.reinforceMorale, report);
+    if (j.contains("nativeActorSpawn") && j["nativeActorSpawn"].is_boolean()) {
+        out.nativeActorSpawn = j["nativeActorSpawn"].get<bool>();
+    }
     if (j.contains("battle3DMax") && j["battle3DMax"].is_number_integer()) {
         const int v = j["battle3DMax"].get<int>();
         out.battle3DMax = std::clamp(v, 4, 25);

@@ -2916,6 +2916,60 @@ std::vector<std::int32_t> SpawnRefsBatch(std::monostate, std::vector<std::int32_
     return out;
 }
 
+// Main thread (bound non-threadsafe): one actor of a_base per [x, y, z, heading degrees]
+// quad, at most 30, in one call (each PlaceActorAtMe + MoveTo + Ground.Settle in Papyrus
+// waits about five frames: a battle of 25 men took 4 s of script time). With a_onGround the
+// actor stands on the real ground where ground.json knows it (outdoors in the Commonwealth,
+// not under water, within 600 of the asked height). Returns [FormID or 0, 1 if on known
+// ground else 0] per actor; the caller settles the unknown ones on the navmesh itself.
+std::vector<std::int32_t> SpawnActorsBatch(std::monostate, RE::TESForm* a_base, std::vector<float> a_xyzh,
+                                           bool a_onGround) {
+    auto* npc = a_base ? a_base->As<RE::TESNPC>() : nullptr;
+    const std::size_t count = std::min<std::size_t>(a_xyzh.size() / 4u, 30u);
+    if (!npc || count == 0u) return {};
+
+    struct Spot {
+        float x, y, z, heading;
+        bool known;
+    };
+    std::vector<Spot> spots;
+    spots.reserve(count);
+    bool commonwealth = false;
+    if (auto* tes = RE::TES::GetSingleton(); tes && !tes->interiorCell) {
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            const auto* cell = player->GetParentCell();
+            commonwealth = cell && cell->IsExterior() && cell->worldSpace && cell->worldSpace->GetFormID() == 0x3C;
+        }
+    }
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.BalanceData().nativeActorSpawn) return {};  // balance.json switch: the caller falls back
+        const auto& ground = rt.Ground();
+        for (std::size_t i = 0; i < count; ++i) {
+            Spot s{a_xyzh[i * 4u], a_xyzh[i * 4u + 1u], a_xyzh[i * 4u + 2u], a_xyzh[i * 4u + 3u], false};
+            if (a_onGround && commonwealth) {
+                const Vec2 p{static_cast<double>(s.x), static_cast<double>(s.y)};
+                const auto g = ground.at(p, static_cast<double>(s.z));
+                const auto water = ground.waterAt(p);
+                if (g && !(water && *g < *water + 10.0) && std::abs(*g - static_cast<double>(s.z)) <= 600.0) {
+                    s.z = static_cast<float>(*g);
+                    s.known = true;
+                }
+            }
+            spots.push_back(s);
+        }
+    }
+    std::vector<std::int32_t> out;
+    out.reserve(count * 2u);
+    for (const auto& s : spots) {
+        const std::uint32_t id = SpawnRefNative(npc, s.x, s.y, s.z, 0.0f, 0.0f, s.heading, false);
+        out.push_back(static_cast<std::int32_t>(id));
+        out.push_back(id != 0u && s.known ? 1 : 0);
+    }
+    return out;
+}
+
 struct WorkshopAVs {
     RE::ActorValueInfo* owned = nullptr;
     RE::ActorValueInfo* safety = nullptr;
@@ -3666,6 +3720,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SpawnHeldCampBatch);
     BIND_MAIN(SpawnCheckpointBatch);
     BIND_MAIN(SpawnRefsBatch);
+    BIND_MAIN(SpawnActorsBatch);
     BIND_MAIN(SyncWorkshopsNative);
     BIND_MAIN(RaycastGround);
     BIND_MAIN(HasLineOfSight3D);

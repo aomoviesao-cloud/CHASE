@@ -5,11 +5,11 @@ Function OnPlayerLocationChange(DPLC:Controller ctl, Location akOldLoc, Location
     if akOldLoc && akOldLoc.IsCleared()
         string lair = DPLC:WorldData.LairAtLocation(ctl, akOldLoc)
         if lair != "" && DPLC:Plugin.LairEmptied(lair)
-            Debug.Notification(DPLC:Plugin.NodeName(lair) + " is cleared: no man's land. Send men to hold it.")
+            DPLC:Events.Note(DPLC:Plugin.NodeName(lair) + " is cleared: no man's land. Send men to hold it.")
         elseif lair == ""
             int zone = ZoneAtLocation(ctl, akOldLoc)
             if zone >= 0 && DPLC:Plugin.ZoneEmptied(zone)
-                Debug.Notification(DPLC:Plugin.ZoneName(zone) + " is cleared: no man's land. Send men to hold it.")
+                DPLC:Events.Note(DPLC:Plugin.ZoneName(zone) + " is cleared: no man's land. Send men to hold it.")
             endif
         endif
     endif
@@ -19,7 +19,7 @@ Function OnPlayerLocationChange(DPLC:Controller ctl, Location akOldLoc, Location
             ; Our garrison keeps it clear (the respawned
             ; generic enemies are swept); an empty lair is retaken (ZoneAttacked event).
             if DPLC:Plugin.LairFoundRespawned(lair) == 1
-                Debug.Notification("Our garrison at " + DPLC:Plugin.NodeName(lair) + " cleared out stragglers.")
+                DPLC:Events.Note("Our garrison at " + DPLC:Plugin.NodeName(lair) + " cleared out stragglers.")
             endif
         endif
     endif
@@ -33,7 +33,7 @@ Function CatchUpCleared(DPLC:Controller ctl) global
         if !DPLC:Plugin.LairHeld(lair)
             Location loc = DPLC:WorldData.NodeLocation(ctl, lair)
             if loc && loc.IsCleared() && DPLC:Plugin.LairEmptied(lair)
-                Debug.Notification(DPLC:Plugin.NodeName(lair) + " was cleared: no man's land. Send men to hold it.")
+                DPLC:Events.Note(DPLC:Plugin.NodeName(lair) + " was cleared: no man's land. Send men to hold it.")
             endif
         endif
         i += 1
@@ -52,7 +52,7 @@ Function CatchUpCleared(DPLC:Controller ctl) global
         if DPLC:Plugin.ZoneClearMethod(z) == 1 && !DPLC:Plugin.ZoneVacant(z)
             Location loc = DPLC:HolotapeUI.ZoneLocation(ctl, z)
             if loc && loc.IsCleared() && DPLC:Plugin.ZoneEmptied(z)
-                Debug.Notification(DPLC:Plugin.ZoneName(z) + " was cleared: no man's land. Send men to hold it.")
+                DPLC:Events.Note(DPLC:Plugin.ZoneName(z) + " was cleared: no man's land. Send men to hold it.")
             endif
         endif
     endwhile
@@ -62,16 +62,22 @@ EndFunction
 Function CheckVacantLairs(DPLC:Controller ctl) global
     ; The game's cleared flags of every lair and sector, read in one DLL call (seen
     ; 2026-11-21: one Location lookup and IsCleared each in Papyrus took 0.5-0.6 s a minute).
+    ; It no longer waits for a frame (bound thread-safe), nor do its notes (2026-11-27: a
+    ; burst of them after a load took 1.2-1.9 s, one frame each).
     string[] notes = DPLC:Plugin.ClearedScan()
     int i = 0
     while i < notes.Length
-        Debug.Notification(notes[i])
+        DPLC:Events.Note(notes[i])
         i += 1
     endwhile
     ; The game keeps a place's Location cleared while its outdoor cells respawn (seen
     ; 2026-11-21 at the Gwinnett Restaurant): look whether its people stand there again
     ; (the DLL looks only with the player outdoors, and redraws the map if it changed).
-    DPLC:Plugin.LookAtClearedSites()
+    ; The look waits for a frame: only when a cleared place's people stood near (asked
+    ; first without a wait).
+    if ctl.PTickOutdoors && DPLC:Plugin.AnyClearedSiteNear(ctl.PTickX, ctl.PTickY)
+        DPLC:Plugin.LookAtClearedSites()
+    endif
 EndFunction
 
 int Function ZoneAtLocation(DPLC:Controller ctl, Location akLoc) global
@@ -105,7 +111,7 @@ Function CheckAreaClear(DPLC:Controller ctl, Actor akPlayer) global
                     ctl.PVacantAway[z] = true
                 elseif ctl.PVacantAway[z] && d <= AreaReach(ctl, area[2]) && HostilesAround(ctl, z, area) >= 2 && DPLC:Plugin.ZoneRetaken(z)
                     ctl.PVacantAway[z] = false
-                    Debug.Notification("The enemy is back at " + DPLC:Plugin.ZoneName(z) + ".")
+                    DPLC:Events.Note("The enemy is back at " + DPLC:Plugin.ZoneName(z) + ".")
                 endif
             endif
         endif
@@ -136,7 +142,7 @@ Function CheckAreaClear(DPLC:Controller ctl, Actor akPlayer) global
         if ctl.PAreaZone < 128
             ctl.PVacantAway[ctl.PAreaZone] = false
         endif
-        Debug.Notification(DPLC:Plugin.ZoneName(ctl.PAreaZone) + " is cleared: no man's land. Send men to hold it.")
+        DPLC:Events.Note(DPLC:Plugin.ZoneName(ctl.PAreaZone) + " is cleared: no man's land. Send men to hold it.")
         ctl.PAreaZone = -1
     endif
 EndFunction
@@ -173,19 +179,19 @@ EndFunction
 Function OnWar2Event(DPLC:Controller ctl, int i, int aiType) global
     string note = DPLC:Plugin.EventNote(i)
     if aiType == ctl.EVENT_SOLDIER_PROMOTED
-        Debug.Notification("Promoted: " + note + ".")
+        DPLC:Events.Note("Promoted: " + note + ".")
     elseif aiType == ctl.EVENT_SOLDIER_FELL
         if DPLC:Plugin.EventFlag(i)
-            Debug.Notification("Agent " + note + " was killed by our own fire.")
+            DPLC:Events.Note("Agent " + note + " was killed by our own fire.")
         else
-            Debug.Notification(note + " has fallen.")
+            DPLC:Events.Note(note + " has fallen.")
         endif
     elseif aiType == ctl.EVENT_SPY_REPORT
-        Debug.Notification(note)
+        DPLC:Events.Note(note)
     elseif aiType == ctl.EVENT_SPY_CAUGHT
-        Debug.Notification("Our agent " + note + " was caught.")
+        DPLC:Events.Note("Our agent " + note + " was caught.")
     elseif aiType == ctl.EVENT_ENEMY_SPY_CAUGHT
-        Debug.Notification(note)
+        DPLC:Events.Note(note)
     elseif aiType == ctl.EVENT_DAILY_REPORT
         if UI.IsMenuOpen(ctl.WINDOW_MENU)
             ctl.PPendingDailyReport = true
@@ -194,10 +200,10 @@ Function OnWar2Event(DPLC:Controller ctl, int i, int aiType) global
             Debug.MessageBox(DPLC:Plugin.DailyReportText())
         endif
     elseif aiType == ctl.EVENT_FRONT_ORDER
-        Debug.Notification(note)
+        DPLC:Events.Note(note)
     elseif aiType == ctl.EVENT_ENEMY_RELIEF
         if note != ""
-            Debug.Notification(note)
+            DPLC:Events.Note(note)
         endif
         int battle = DPLC:Plugin.EventBattle(i)
         if !DPLC:Plugin.EventFlag(i)
@@ -230,17 +236,17 @@ Function OnWar2Event(DPLC:Controller ctl, int i, int aiType) global
         elseif battle == ctl.PBattle3DId && ctl.PBattle3DId > 0
             SpawnRelief3D(ctl, DPLC:Plugin.EventZone(i), DPLC:Plugin.EventOurs(i))
         elseif battle == ctl.PInsideBattle && ctl.PInsideBattle > 0
-            Debug.Notification("Enemy reinforcements reached the yard outside!")
+            DPLC:Events.Note("Enemy reinforcements reached the yard outside!")
         endif
     elseif aiType == ctl.EVENT_FEINT_REVEALED
-        Debug.Notification(note)
+        DPLC:Events.Note(note)
     elseif aiType == ctl.EVENT_SITE_GREW || aiType == ctl.EVENT_SITE_LOST
         if DPLC:Plugin.EventFlag(i) || aiType == ctl.EVENT_SITE_LOST  ; ours, or a place changing hands
             ctl.PSiteNotes += 1
             if ctl.PSiteNotes <= 2  ; many places can grow in one tick: two notices, then a count
-                Debug.Notification(note)
+                DPLC:Events.Note(note)
             elseif ctl.PSiteNotes == 3
-                Debug.Notification("Other places change too. See the morning report.")
+                DPLC:Events.Note("Other places change too. See the morning report.")
             endif
         endif
     endif
@@ -332,7 +338,7 @@ Function SpawnRelief3D(DPLC:Controller ctl, int aiFromZone, float afMen) global
         DPLC:Battle3D.StartFighting(ctl, relief, ctl.POur3D)
     endif
     ctl.PBattle3DEnemy += afMen
-    Debug.Notification(say)
+    DPLC:Events.Note(say)
 EndFunction
 
 Function TriggerRelayFX(Actor[] akActors) global
@@ -361,12 +367,12 @@ Function OnWarEvent(DPLC:Controller ctl, int i, int aiType) global
     string name = DPLC:Plugin.ZoneName(zone)
     string scouts = DPLC:Plugin.EventNote(i)
     if scouts != "" && aiType == ctl.EVENT_ZONE_ATTACKED
-        Debug.Notification(scouts)  ; the enemy's plan, seen coming
+        DPLC:Events.Note(scouts)  ; the enemy's plan, seen coming
     endif
     if aiType == ctl.EVENT_ZONE_TAKEN
         float[] salvage = DPLC:Plugin.LastSalvage()
         if salvage.Length >= 4 && (salvage[3] as int) == zone && (salvage[0] >= 1.0 || salvage[2] >= 1.0)
-            Debug.Notification("Salvage: " + (salvage[0] as int) + " weapons, " + (salvage[1] as int) + " supplies, " + (salvage[2] as int) + " freed captives join.")
+            DPLC:Events.Note("Salvage: " + (salvage[0] as int) + " weapons, " + (salvage[1] as int) + " supplies, " + (salvage[2] as int) + " freed captives join.")
         endif
     endif
     if aiType == ctl.EVENT_ZONE_TAKEN
@@ -374,27 +380,27 @@ Function OnWarEvent(DPLC:Controller ctl, int i, int aiType) global
         if scouts == "occupied"
             ; no man's land walked into: the march notice says so
         elseif DPLC:Plugin.EventFlag(i)
-            Debug.Notification(name + " taken. The " + enemy + " are routed!")
+            DPLC:Events.Note(name + " taken. The " + enemy + " are routed!")
         elseif enemy == "gunners"
-            Debug.Notification(name + " taken. The gunners fall back in order.")
+            DPLC:Events.Note(name + " taken. The gunners fall back in order.")
         else
-            Debug.Notification(name + " taken. The " + enemy + " scatter.")
+            DPLC:Events.Note(name + " taken. The " + enemy + " scatter.")
         endif
     elseif aiType == ctl.EVENT_ZONE_ATTACKED
         OnZoneAttacked(ctl, i, zone, name)
     elseif aiType == ctl.EVENT_ZONE_HELD
-        Debug.Notification(name + " held. The attack was beaten off.")
+        DPLC:Events.Note(name + " held. The attack was beaten off.")
     elseif aiType == ctl.EVENT_ZONE_LOST
         if DPLC:Plugin.EventFlag(i)
-            Debug.Notification("We left " + name + ". The garrison is safe.")
+            DPLC:Events.Note("We left " + name + ". The garrison is safe.")
         else
-            Debug.Notification(name + " has fallen.")
+            DPLC:Events.Note(name + " has fallen.")
         endif
     elseif aiType == ctl.EVENT_CHECKPOINT_LOST
         if DPLC:Plugin.EventFlag(i)
-            Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " taken by the " + DPLC:Plugin.EventFaction(i) + ".")
+            DPLC:Events.Note("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " taken by the " + DPLC:Plugin.EventFaction(i) + ".")
         else
-            Debug.Notification("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " overrun.")
+            DPLC:Events.Note("Checkpoint at " + DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i)) + " overrun.")
         endif
     else
         OnBattleEvent(ctl, i, aiType, name)
@@ -406,20 +412,20 @@ Function OnPostEvent(DPLC:Controller ctl, int i, int aiType) global
     string enemy = DPLC:Plugin.EventFaction(i)
     if aiType == ctl.EVENT_ENEMY_POST_BUILT
         if DPLC:Plugin.EventFlag(i)
-            Debug.Notification("The " + enemy + " pushed a post forward to " + place + ".")
+            DPLC:Events.Note("The " + enemy + " pushed a post forward to " + place + ".")
         else
-            Debug.Notification("The " + enemy + " set up a post at " + place + ".")
+            DPLC:Events.Note("The " + enemy + " set up a post at " + place + ".")
         endif
     elseif aiType == ctl.EVENT_ENEMY_POST_GONE
         if DPLC:Plugin.EventFlag(i)
-            Debug.Notification("The " + enemy + " post at " + place + " is destroyed.")
+            DPLC:Events.Note("The " + enemy + " post at " + place + " is destroyed.")
         else
-            Debug.Notification("The " + enemy + " left their post at " + place + ".")
+            DPLC:Events.Note("The " + enemy + " left their post at " + place + ".")
         endif
     elseif aiType == ctl.EVENT_CHECKPOINT_CAPTURED
         int holding = DPLC:Plugin.EventBattleNumbers(i)[0] as int
         if holding > 0
-            Debug.Notification("The post at " + place + " is ours. " + holding + " men hold it.")
+            DPLC:Events.Note("The post at " + place + " is ours. " + holding + " men hold it.")
         else
             ; taken by the player alone (2026-11-24): empty until our men come
             float[] claim = DPLC:Plugin.PostClaim(DPLC:Plugin.EventNodeId(i))
@@ -427,13 +433,13 @@ Function OnPostEvent(DPLC:Controller ctl, int i, int aiType) global
             if claim.Length >= 2
                 back = claim[1] as int
             endif
-            Debug.Notification("The post at " + place + " is ours but empty. Send men from the Posts tab before they come back (about " + back + " h).")
+            DPLC:Events.Note("The post at " + place + " is ours but empty. Send men from the Posts tab before they come back (about " + back + " h).")
         endif
     elseif aiType == ctl.EVENT_CHECKPOINT_SCUTTLED
-        Debug.Notification("Our post at " + place + " is blown up. The men fall back.")
+        DPLC:Events.Note("Our post at " + place + " is blown up. The men fall back.")
     elseif aiType == ctl.EVENT_DIVERSION_DRAWN
         string sector = DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i))
-        Debug.Notification("Feint at " + sector + ": the " + enemy + " pull men from elsewhere for " + (DPLC:Plugin.EventHoldHours(i) as int) + " h.")
+        DPLC:Events.Note("Feint at " + sector + ": the " + enemy + " pull men from elsewhere for " + (DPLC:Plugin.EventHoldHours(i) as int) + " h.")
     endif
 EndFunction
 
@@ -442,11 +448,11 @@ Function RaidEnded(DPLC:Controller ctl, int i, bool abWon) global
     if abWon
         string note = DPLC:Plugin.EventNote(i)
         if note != ""
-            Debug.Notification(note)
+            DPLC:Events.Note(note)
         endif
         float[] loot = DPLC:Plugin.LastSalvage()
         if loot.Length >= 4 && (loot[3] as int) == zone && (loot[0] >= 1.0 || loot[1] >= 1.0)
-            Debug.Notification("Raid loot: " + (loot[0] as int) + " weapons, " + (loot[1] as int) + " supplies.")
+            DPLC:Events.Note("Raid loot: " + (loot[0] as int) + " weapons, " + (loot[1] as int) + " supplies.")
         endif
     endif
     float[] n = DPLC:Plugin.EventBattleNumbers(i)
@@ -485,7 +491,7 @@ Function CheckRaidWipeOut(DPLC:Controller ctl) global
         where.ForceLocationTo(loc)
         DPLC:Plugin.SetAliasText(ctl, ctl.ORDER_LOCATION_ALIAS, loc)
     endif
-    Debug.Notification(DPLC:Plugin.ZoneName(zone) + " is empty after the raid. Hold it?")
+    DPLC:Events.Note(DPLC:Plugin.ZoneName(zone) + " is empty after the raid. Hold it?")
     if ctl.DPLC_OrderConfirmMenu.Show(men, 100.0) != 0
         return  ; Cancel
     endif
@@ -505,15 +511,15 @@ Function OnBattleEvent(DPLC:Controller ctl, int i, int aiType, string asSector) 
         asSector = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
     endif
     if aiType == ctl.EVENT_BATTLE_STARTED
-        Debug.Notification("Battle #" + battle + " begins at " + asSector + ".")
+        DPLC:Events.Note("Battle #" + battle + " begins at " + asSector + ".")
     elseif aiType == ctl.EVENT_BATTLE_REPORT && n.Length >= 3
         int r = DPLC:Plugin.EventRound(i)
         string note = DPLC:Plugin.EventNote(i)
         if DPLC:Plugin.EventOutcome(i) == 0 && (r == 1 || r % ctl.PReportEveryRounds == 0 || n[2] < 40.0)
             if note != ""
-                Debug.Notification("#" + battle + " hour " + r + ": " + note)
+                DPLC:Events.Note("#" + battle + " hour " + r + ": " + note)
             endif
-            Debug.Notification("#" + battle + ": " + (n[0] as int) + " of ours, about " + (n[1] as int) + " of theirs. Morale " + (n[2] as int) + ".")
+            DPLC:Events.Note("#" + battle + ": " + (n[0] as int) + " of ours, about " + (n[1] as int) + " of theirs. Morale " + (n[2] as int) + ".")
         endif
     elseif aiType == ctl.EVENT_BATTLE_ENDED
         int outcome = DPLC:Plugin.EventOutcome(i)
@@ -525,12 +531,12 @@ Function OnBattleEvent(DPLC:Controller ctl, int i, int aiType, string asSector) 
         elseif outcome == 4
             result = "over: we fell back in order"
         endif
-        Debug.Notification("Battle #" + battle + " at " + asSector + " " + result + ".")
+        DPLC:Events.Note("Battle #" + battle + " at " + asSector + " " + result + ".")
         if kind == ctl.BATTLE_RAID
             RaidEnded(ctl, i, outcome == 1)
         endif
     elseif aiType == ctl.EVENT_COMMANDER_WOUNDED
-        Debug.Notification("Our field commander is wounded and will be out for a few days.")
+        DPLC:Events.Note("Our field commander is wounded and will be out for a few days.")
     endif
 EndFunction
 
@@ -540,7 +546,7 @@ Function OnZoneAttacked(DPLC:Controller ctl, int i, int aiZone, string asName) g
     endif
     float hours = DPLC:Plugin.EventHoldHours(i)
     if !ctl.DPLC_ZoneAttackMenu
-        Debug.Notification("Counterattack on " + asName + " in " + (hours as int) + " h.")
+        DPLC:Events.Note("Counterattack on " + asName + " in " + (hours as int) + " h.")
         return
     endif
     float chance = DPLC:Plugin.EventWinChance(i) * 100.0
@@ -583,16 +589,16 @@ Function OnSettlementEvent(DPLC:Controller ctl, int i, int aiType) global
     if aiType == ctl.EVENT_SETTLEMENT_ATTACKED
         OnSettlementAttacked(ctl, i, node, name)
     elseif aiType == ctl.EVENT_SETTLEMENT_HELD
-        Debug.Notification(name + " held. The " + enemy + " were beaten off.")
+        DPLC:Events.Note(name + " held. The " + enemy + " were beaten off.")
         if node == ctl.PDefendNode
             ctl.SetObjectiveCompleted(ctl.DEFEND_OBJECTIVE)
             EndDefense(ctl)
         endif
     elseif aiType == ctl.EVENT_SETTLEMENT_OCCUPIED
         if DPLC:Plugin.EventFlag(i)
-            Debug.Notification("We left " + name + " to the " + enemy + ". The garrison is safe.")
+            DPLC:Events.Note("We left " + name + " to the " + enemy + ". The garrison is safe.")
         else
-            Debug.Notification(name + " has fallen to the " + enemy + ".")
+            DPLC:Events.Note(name + " has fallen to the " + enemy + ".")
         endif
         if node == ctl.PDefendNode
             ctl.SetObjectiveFailed(ctl.DEFEND_OBJECTIVE)
@@ -600,17 +606,17 @@ Function OnSettlementEvent(DPLC:Controller ctl, int i, int aiType) global
         endif
         RefreshOccupied(ctl)
     elseif aiType == ctl.EVENT_SETTLEMENT_LIBERATED
-        Debug.Notification(name + " is free again.")
+        DPLC:Events.Note(name + " is free again.")
         RefreshOccupied(ctl)
     elseif aiType == ctl.EVENT_SETTLEMENT_UPRISING
         ; A battle in rounds. Getting there while it lasts brings the occupiers out and
         ; the settlers fight beside you. Its Liberate marker shows if it is the one picked.
-        Debug.Notification("Uprising at " + name + "! The settlers fight the " + enemy + ".")
+        DPLC:Events.Note("Uprising at " + name + "! The settlers fight the " + enemy + ".")
         if node == ctl.PLiberateNode
             ctl.SetObjectiveDisplayed(ctl.LIBERATE_OBJECTIVE, true, true)
         endif
     elseif aiType == ctl.EVENT_UPRISING_CRUSHED
-        Debug.Notification("Uprising at " + name + " crushed by the " + enemy + ".")
+        DPLC:Events.Note("Uprising at " + name + " crushed by the " + enemy + ".")
         Reprisal(ctl, node, name)
     endif
 EndFunction
@@ -631,7 +637,7 @@ Function OnArtilleryFired(DPLC:Controller ctl, int i) global
     elseif DPLC:Plugin.EventZone(i) >= 0
         place = DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i))
     endif
-    Debug.Notification("Artillery fired near " + place + ". Shells left across network: " + DPLC:Plugin.TotalArtilleryShells() + ".")
+    DPLC:Events.Note("Artillery fired near " + place + ". Shells left across network: " + DPLC:Plugin.TotalArtilleryShells() + ".")
 EndFunction
 
 Function Reprisal(DPLC:Controller ctl, string asNode, string asName) global
@@ -666,11 +672,19 @@ Function Reprisal(DPLC:Controller ctl, string asNode, string asName) global
     endwhile
     DPLC:Plugin.NoteDiagnostic("Reprisal at " + asNode + ": " + killed + " killed of " + (killed + victims.Length) + " generic settlers")
     if killed > 0
-        Debug.Notification("Reprisal at " + asName + ": " + killed + " settlers killed.")
+        DPLC:Events.Note("Reprisal at " + asName + ": " + killed + " settlers killed.")
     endif
 EndFunction
 
 Function RefreshOccupied(DPLC:Controller ctl) global
+    RefreshOccupiedEx(ctl, false)
+EndFunction
+
+; abAll: every settlement's names set again (after a load: the game does not save them).
+; Else only those whose occupied state changed since they were last set (seen 2026-11-27:
+; an occupation took most of a 1 s tick, each settlement costing a few frames: its forms,
+; the workshop script's map marker, the rename), the state last set kept in the DLL.
+Function RefreshOccupiedEx(DPLC:Controller ctl, bool abAll) global
     RefCollectionAlias occupied = ctl.GetAlias(ctl.OCCUPIED_ALIAS) as RefCollectionAlias
     if occupied
         occupied.RemoveAll()
@@ -682,21 +696,26 @@ Function RefreshOccupied(DPLC:Controller ctl) global
     while i < count
         string node = DPLC:Plugin.DestinationAt("", i)
         bool isOccupied = DPLC:Plugin.SettlementOccupied(node)
-        Location loc = DPLC:WorldData.NodeLocation(ctl, node)
-        ObjectReference workshop = DPLC:WorldData.NodeRef(ctl, node)
-        if loc
-            ObjectReference marker = None
-            WorkshopScript ws = workshop as WorkshopScript
-            if ws
-                marker = ws.myMapMarker
+        if abAll || DPLC:Plugin.MemoInt("occupied:" + node, -1) != (isOccupied as int)
+            Location loc = DPLC:WorldData.NodeLocation(ctl, node)
+            if loc
+                ObjectReference marker = None
+                WorkshopScript ws = DPLC:WorldData.NodeRef(ctl, node) as WorkshopScript
+                if ws
+                    marker = ws.myMapMarker
+                endif
+                DPLC:Plugin.MarkOccupied(loc, marker, isOccupied)
             endif
-            DPLC:Plugin.MarkOccupied(loc, marker, isOccupied)
+            DPLC:Plugin.SetMemoInt("occupied:" + node, isOccupied as int)
         endif
         ; Only the one picked in the command window is marked (2026-11-22: with several
         ; settlements taken the map was covered in Liberate markers).
-        if isOccupied && occupied && workshop && node == chosen
-            occupied.AddRef(workshop)
-            shown += 1
+        if isOccupied && occupied && node == chosen
+            ObjectReference workshop = DPLC:WorldData.NodeRef(ctl, node)
+            if workshop
+                occupied.AddRef(workshop)
+                shown += 1
+            endif
         endif
         i += 1
     endwhile
@@ -715,7 +734,7 @@ EndFunction
 
 Function StartDefense(DPLC:Controller ctl, string asNode, Location akLoc, bool abForce = false) global
     if !abForce && ctl.PDefendNode != "" && ctl.PDefendNode != asNode && DPLC:Plugin.SettlementUnderAttack(ctl.PDefendNode)
-        Debug.Notification("Already defending " + DPLC:Plugin.NodeName(ctl.PDefendNode) + ".")
+        DPLC:Events.Note("Already defending " + DPLC:Plugin.NodeName(ctl.PDefendNode) + ".")
         return
     endif
     ObjectReference workshop = DPLC:WorldData.NodeRef(ctl, asNode)
@@ -867,7 +886,7 @@ Function StartDefenseFight(DPLC:Controller ctl) global
     if (enemy == "institute" || enemy == "synths") && !DPLC:Plugin.FactionDestroyed(enemy)
         TriggerRelayFX(ctl.PDefendAttackers)
     endif
-    Debug.Notification("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(ctl.PDefendNode) + "!")
+    DPLC:Events.Note("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(ctl.PDefendNode) + "!")
 EndFunction
 
 Function UpdateDefenseMorale(DPLC:Controller ctl, ObjectReference akWorkshop, string asEnemy) global
@@ -885,7 +904,7 @@ Function UpdateDefenseMorale(DPLC:Controller ctl, ObjectReference akWorkshop, st
             ctl.PDefendAttackers.Add(more[k])
             k += 1
         endwhile
-        Debug.Notification("The Gunner leader radios for help. More are coming!")
+        DPLC:Events.Note("The Gunner leader radios for help. More are coming!")
     endif
     if !ctl.PDefendBroken && (leaderDown || ((ctl.PDefendWaveCalled || ctl.PDefendWave2 == 0) && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, ctl.PDefendAttackers, asEnemy, false)))
         ctl.PDefendBroken = true
@@ -941,11 +960,11 @@ Function OnSettlementAttacked(DPLC:Controller ctl, int i, string asNode, string 
     ctl.PDefendRescan = true  ; the player may already be standing in it
     string scouts = DPLC:Plugin.EventNote(i)
     if scouts != ""
-        Debug.Notification(scouts)  ; the enemy's plan, seen coming
+        DPLC:Events.Note(scouts)  ; the enemy's plan, seen coming
     endif
     float hours = DPLC:Plugin.EventHoldHours(i)
     if !ctl.DPLC_ZoneAttackMenu
-        Debug.Notification("Attack on " + asName + " in " + (hours as int) + " h.")
+        DPLC:Events.Note("Attack on " + asName + " in " + (hours as int) + " h.")
         return
     endif
     float chance = DPLC:Plugin.EventWinChance(i) * 100.0
@@ -1097,7 +1116,7 @@ Function CheckOccupied(DPLC:Controller ctl) global
             FreeCaptives(ctl)
             ctl.PBarricaders = SettlersOf(ctl, bench)
             RaiseBarricade(ctl, bench, enemy)
-            Debug.Notification("The settlers of " + DPLC:Plugin.NodeName(ctl.POccupiedNode) + " rise!")
+            DPLC:Events.Note("The settlers of " + DPLC:Plugin.NodeName(ctl.POccupiedNode) + " rise!")
         endif
         if ctl.PBarricaders && ctl.PBarricaders.Length > 0
             HoldBarricade(ctl, ctl.PBarricaders, ctl.POccupierActors)
@@ -1138,7 +1157,7 @@ Function SpawnLiberators(DPLC:Controller ctl, string asNode) global
     endwhile
     if ctl.POccupyAllies.Length > 0
         DPLC:Battle3D.StartFighting(ctl, ctl.POccupyAllies, ctl.POccupierActors)
-        Debug.Notification(ctl.POccupyAllies.Length + " of our men are with you.")
+        DPLC:Events.Note(ctl.POccupyAllies.Length + " of our men are with you.")
     endif
 EndFunction
 
@@ -1190,12 +1209,12 @@ Function StartOccupierFight(DPLC:Controller ctl, string asNode) global
     endwhile
     SpawnLiberators(ctl, asNode)
     if uprising
-        Debug.Notification("The settlers of " + DPLC:Plugin.NodeName(asNode) + " are fighting. Help them!")
+        DPLC:Events.Note("The settlers of " + DPLC:Plugin.NodeName(asNode) + " are fighting. Help them!")
         ctl.PBarricaders = SettlersOf(ctl, workbench)
         ctl.PBarricadeTried = true
         RaiseBarricade(ctl, workbench, enemy)
     else
-        Debug.Notification("The " + enemy + " hold " + DPLC:Plugin.NodeName(asNode) + ".")
+        DPLC:Events.Note("The " + enemy + " hold " + DPLC:Plugin.NodeName(asNode) + ".")
     endif
 EndFunction
 
@@ -1341,7 +1360,7 @@ Function RollBreakout(DPLC:Controller ctl) global
         DPLC:Battle3D.AddAll(ctl, freed, ctl.PCaptiveSettlers)
         FreeCaptives(ctl)
         DPLC:Battle3D.StartFighting(ctl, freed, ctl.POccupierActors)
-        Debug.Notification("The settlers broke out and joined the fight!")
+        DPLC:Events.Note("The settlers broke out and joined the fight!")
     endif
 EndFunction
 
@@ -1635,7 +1654,7 @@ Function RaiseBarricade(DPLC:Controller ctl, ObjectReference akBench, string asE
     if spot
         spot.ForceRefTo(ctl.PBarricadeAnchor)
     endif
-    Debug.Notification("The settlers throw up a barricade!")
+    DPLC:Events.Note("The settlers throw up a barricade!")
 EndFunction
 
 Function ReleaseBarricaders(DPLC:Controller ctl) global
@@ -1662,7 +1681,7 @@ Function HoldBarricade(DPLC:Controller ctl, Actor[] akSettlers, Actor[] akOccupi
         ctl.PSettlersCharged = true
         ReleaseBarricaders(ctl)
         DPLC:Battle3D.StartFighting(ctl, akSettlers, akOccupiers)
-        Debug.Notification("The settlers charge out from the barricade!")
+        DPLC:Events.Note("The settlers charge out from the barricade!")
         return
     endif
     if ctl.PSettlersCharged
@@ -1779,6 +1798,6 @@ Function CheckLairs(DPLC:Controller ctl) global
         i += 1
     endwhile
     if residents.Length > 0
-        Debug.Notification("They're using your stolen gear.")
+        DPLC:Events.Note("They're using your stolen gear.")
     endif
 EndFunction

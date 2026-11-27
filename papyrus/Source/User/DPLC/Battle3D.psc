@@ -75,16 +75,21 @@ Function ShowLyingLow(DPLC:Controller ctl, int aiBattle, float[] afState) global
     endif
     ctl.PLyingLowMen = new Actor[0]
     ActorValue temper = Game.GetAggressionAV()
+    float ax = ctl.PLyingLowAnchor.GetPositionX()
+    float ay = ctl.PLyingLowAnchor.GetPositionY()
+    float az = ctl.PLyingLowAnchor.GetPositionZ()
+    float[] spots = new float[0]
     int k = 0
     while k < count
-        Actor man = ctl.PLyingLowAnchor.PlaceActorAtMe(soldier)
-        if man
-            man.MoveTo(ctl.PLyingLowAnchor, Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
-            DPLC:Ground.Settle(man)
-            man.SetValue(temper, 0.0)  ; they keep quiet; StartFighting makes them aggressive again
-            man.StartSneaking()
-            ctl.PLyingLowMen.Add(man)
-        endif
+        DPLC:Ground.AddSpot(spots, ax + Utility.RandomFloat(-300.0, 300.0), ay + Utility.RandomFloat(-300.0, 300.0), az, side + 180.0)
+        k += 1
+    endwhile
+    Actor[] men = DPLC:Ground.SpawnMen(soldier, spots, ctl.PLyingLowAnchor)
+    k = 0
+    while k < men.Length
+        men[k].SetValue(temper, 0.0)  ; they keep quiet; StartFighting makes them aggressive again
+        men[k].StartSneaking()
+        ctl.PLyingLowMen.Add(men[k])
         k += 1
     endwhile
     DPLC:Plugin.NoteDiagnostic("Night raid lying low: battle " + aiBattle + ", " + ctl.PLyingLowMen.Length + " men")
@@ -824,21 +829,23 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
             endif
         endif
     endif
+    if !soldier || aiCount <= 0
+        return out
+    endif
+    ; Where each man stands is worked out first, then all are placed in two DLL calls (one
+    ; by one, a man waited five frames or more: 4 s for a battle): marksmen on roofs they see
+    ; the target from and men at cover spots read from the navmesh stand exactly there; the
+    ; rest on clear dry ground round their side (world.bin, so not in a building or over the
+    ; water: seen 2026-11-11 at the USS Riptide), on the real ground.
+    float[] exact = new float[0]
     int roofStart = aiCount - roofSlots
     int nextRoof = 0
-    int maxTries = 3
-    if allRound
-        maxTries = 2
-    endif
+    int loose = 0
     int k = 0
-    while soldier && k < aiCount
-        Actor man = ctl.PBattle3DMarker.PlaceActorAtMe(soldier)
-        if !man
-            return out
-        endif
-        bool placedOnRoof = false
+    while k < aiCount
+        bool onRoof = false
         if roofSlots > 0 && k >= roofStart
-            while !placedOnRoof && nextRoof < totalRoofs
+            while !onRoof && nextRoof < totalRoofs
                 int ri = nextRoof * roofStride
                 nextRoof += 1
                 if ri + 2 < roofs.Length
@@ -846,78 +853,51 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
                     float ry = roofs[ri + 1]
                     float rz = roofs[ri + 2]
                     if DPLC:Plugin.HasLineOfSight3D(rx, ry, rz + 64.0, cx, cy, cz + 64.0)
-                        float rface = DPLC:DistantFX.HeadingOf(ctl, cx - rx, cy - ry)
-                        man.MoveTo(ctl.PBattle3DMarker, rx - cx, ry - cy, rz - cz, false)
-                        DPLC:Plugin.PlaceRefTransform(man, rx, ry, rz, 0.0, 0.0, rface)
-                        man.MoveToNearestNavmeshLocation()
-                        float[] rnow = DPLC:Plugin.RefSpot(man)
-                        if rnow.Length >= 3
-                            float rdx = rnow[0] - rx
-                            float rdy = rnow[1] - ry
-                            if Math.Abs(rnow[2] - rz) > 100.0 || rdx * rdx + rdy * rdy > 200.0 * 200.0
-                                DPLC:Plugin.PlaceRefTransform(man, rx, ry, rz, 0.0, 0.0, rface)
-                            endif
-                        endif
-                        placedOnRoof = true
+                        DPLC:Ground.AddSpot(exact, rx, ry, rz, DPLC:DistantFX.HeadingOf(ctl, cx - rx, cy - ry))
+                        onRoof = true
                     endif
                 endif
             endwhile
         endif
         int ci = k * 3
-        if placedOnRoof
-            ; marksman holds elevated rooftop overwatch
-        elseif cover && ci + 2 < cover.Length
-            float tx = cover[ci]
-            float ty = cover[ci + 1]
-            float tz = cover[ci + 2]
-            float face = DPLC:DistantFX.HeadingOf(ctl, cx - tx, cy - ty)
-            man.MoveTo(ctl.PBattle3DMarker, tx - cx, ty - cy, tz - cz, false)
-            DPLC:Plugin.PlaceRefTransform(man, tx, ty, tz, 0.0, 0.0, face)
-            man.MoveToNearestNavmeshLocation()
-            anchors.Add(man)
-        elseif !allRound && anchors.Length >= ctl.SPAWN_CAREFUL
-            ; next to one of the men already standing well
-            Actor beside = anchors[Utility.RandomInt(0, anchors.Length - 1)]
-            man.MoveTo(beside, Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
-            DPLC:Ground.Settle(man)
-        else
-            ; Seen in game 2026-11-11 (encircle at the USS Riptide, a wreck in the water):
-            ; the nearest navmesh to a spot over water was either far off or on the
-            ; enemy's deck. A spot that lands too close or too far is tried again
-            ; elsewhere; the last try is on the player's side (he came over land).
-            int tries = 0
-            bool good = false
-            while !good && tries < maxTries
-                float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
-                if allRound && tries == 0  ; evenly spaced (seen 2026-11-12 at Mass Bay with gaps)
-                    angle = afSide + k * (360.0 / aiCount) + Utility.RandomFloat(-10.0, 10.0)
-                endif
-                if tries == maxTries - 1 && tries > 0
-                    angle = ctl.PBattle3DOurSide + Utility.RandomFloat(-25.0, 25.0)
-                endif
-                float dist = Utility.RandomFloat(afMin, afMax)
-                man.MoveTo(ctl.PBattle3DMarker, dist * Math.Sin(angle), dist * Math.Cos(angle), 0.0)
-                float[] at = DPLC:Ground.Place(man)  ; where he ended up, no more calls to ask
-                float d = 0.0
-                if at.Length >= 2
-                    d = Math.Sqrt((at[0] - cx) * (at[0] - cx) + (at[1] - cy) * (at[1] - cy))
-                endif
-                good = d >= afMin * 0.6 && d <= afMax * 1.4
-                tries += 1
-            endwhile
-            if good
-                anchors.Add(man)
-            elseif anchors.Length > 0
-                man.MoveTo(anchors[0], Utility.RandomFloat(-250.0, 250.0), Utility.RandomFloat(-250.0, 250.0), 0.0)
-                DPLC:Ground.Settle(man)
+        if !onRoof
+            if cover != None && ci + 2 < cover.Length
+                DPLC:Ground.AddSpot(exact, cover[ci], cover[ci + 1], cover[ci + 2], DPLC:DistantFX.HeadingOf(ctl, cx - cover[ci], cy - cover[ci + 1]))
             else
-                man.MoveTo(DPLC:WorldData.Me(ctl), Utility.RandomFloat(-300.0, 300.0), Utility.RandomFloat(-300.0, 300.0), 0.0)
-                DPLC:Ground.Settle(man)
+                loose += 1
             endif
         endif
-        out.Add(man)
         k += 1
     endwhile
+    float[] open = new float[0]
+    if loose > 0
+        float side = afSide
+        if allRound
+            side = 360.0  ; SpawnSpots: all round
+        endif
+        float[] offs = DPLC:Plugin.SpawnSpots(ctl.PBattle3DMarker, loose, side, afMin, afMax)
+        int j = 0
+        while j < loose
+            float dx = 0.0
+            float dy = 0.0
+            if j * 2 + 1 < offs.Length
+                dx = offs[j * 2]
+                dy = offs[j * 2 + 1]
+            else
+                float angle = afSide + Utility.RandomFloat(-afSpread, afSpread)
+                if allRound  ; evenly spaced (seen 2026-11-12 at Mass Bay with gaps)
+                    angle = afSide + j * (360.0 / loose) + Utility.RandomFloat(-10.0, 10.0)
+                endif
+                float dist = Utility.RandomFloat(afMin, afMax)
+                dx = dist * Math.Sin(angle)
+                dy = dist * Math.Cos(angle)
+            endif
+            DPLC:Ground.AddSpot(open, cx + dx, cy + dy, cz, DPLC:DistantFX.HeadingOf(ctl, -dx, -dy))
+            j += 1
+        endwhile
+    endif
+    AddAll(ctl, out, DPLC:Ground.SpawnMen(soldier, exact, ctl.PBattle3DMarker, false))
+    AddAll(ctl, out, DPLC:Ground.SpawnMen(soldier, open, ctl.PBattle3DMarker, true))
     return out
 EndFunction
 

@@ -176,8 +176,8 @@ Function CheckAutoCheckpoint(DPLC:Controller ctl) global
         if payer != ""
             int id = SendBuildConvoy(ctl, sites[i], payer, true)
             if id > 0
-                Debug.Notification("C.H.A.S.E.: convoy #" + id + " to build at " + DPLC:Plugin.NodeName(sites[i]) + ".")
-                Debug.Notification("Materials from " + DPLC:Plugin.NodeName(payer) + " and nearby.")
+                DPLC:Events.Note("C.H.A.S.E.: convoy #" + id + " to build at " + DPLC:Plugin.NodeName(sites[i]) + ".")
+                DPLC:Events.Note("Materials from " + DPLC:Plugin.NodeName(payer) + " and nearby.")
                 return
             endif
         endif
@@ -207,16 +207,23 @@ Function CheckCheckpointSet(DPLC:Controller ctl) global
             endif
         endif
         if !far && DPLC:Plugin.CheckpointStage(ctl.PSetNode) == ctl.PSetStage && DPLC:Plugin.CheckpointFaction(ctl.PSetNode) == ctl.PSetFaction
-            if ctl.PSetFaction == "" && ctl.PSetSoldiers && ctl.PSetSoldiers.Length > 0
+            Actor[] guards = ctl.PSetSoldiers  ; read once (each ctl.X is a call)
+            if ctl.PSetFaction == "" && guards != None && guards.Length > 0
                 float now = Utility.GetCurrentRealTime()
-                if ctl.PLastPostFlareTime < -50.0 || now < ctl.PLastPostFlareTime || now - ctl.PLastPostFlareTime >= 45.0
+                float lastFlare = ctl.PLastPostFlareTime
+                if lastFlare < -50.0 || now < lastFlare || now - lastFlare >= 45.0
+                    ; Seen 2026-11-27: 110-130 ms every tick while our post stood: IsDead and
+                    ; IsInCombat of each man, a frame each, every tick until a flare went up.
+                    ; All of them in one DLL call now: [flags, distance] a man.
+                    float[] gf = DPLC:Plugin.GroupFlags(guards, None)
                     int fs = 0
-                    while fs < ctl.PSetSoldiers.Length
-                        Actor g0 = ctl.PSetSoldiers[fs]
-                        if g0 && !g0.IsDead() && g0.IsInCombat()
+                    while fs < guards.Length && fs * 2 < gf.Length
+                        ; fighting (16), not dead (1), not gone (2)
+                        if Math.LogicalAnd(gf[fs * 2] as int, 19) == 16
+                            Actor g0 = guards[fs]
                             ctl.PLastPostFlareTime = now
                             DPLC:DistantFX.FireDistressFlare(ctl, g0.GetPositionX(), g0.GetPositionY(), g0.GetPositionZ())
-                            fs = ctl.PSetSoldiers.Length
+                            fs = guards.Length
                         endif
                         fs += 1
                     endwhile
@@ -231,6 +238,22 @@ Function CheckCheckpointSet(DPLC:Controller ctl) global
         if node != ""
             SpawnCheckpointSet(ctl, node)
         endif
+    endif
+EndFunction
+
+; The set's cursor brought into the Commonwealth (once per set, when first needed).
+bool Function ReadyCursor(DPLC:Controller ctl) global
+    ctl.PSetCursor = DPLC:WorldData.SetMarker(ctl, ctl.PSetCursor)
+    return ctl.PSetCursor != None
+EndFunction
+
+; One of the post's men, placed: tracked for despawn, and for an enemy post watched for
+; who kills him.
+Function AddSetSoldier(DPLC:Controller ctl, Actor akMan, string asOwner) global
+    ctl.PSetRefs.Add(akMan)
+    ctl.PSetSoldiers.Add(akMan)
+    if asOwner != ""
+        ctl.RegisterForRemoteEvent(akMan, "OnDeath")  ; who killed them: ours to take only if we did
     endif
 EndFunction
 
@@ -254,10 +277,12 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
         return
     endif
     ctl.PSetAnchor = DPLC:WorldData.SetMarker(ctl, ctl.PSetAnchor)
-    ctl.PSetCursor = DPLC:WorldData.SetMarker(ctl, ctl.PSetCursor)
-    if !ctl.PSetAnchor || !ctl.PSetCursor
+    if !ctl.PSetAnchor
         return
     endif
+    ; The cursor (set one by one: pieces without the ground data, men or the Brahmin when
+    ; they cannot be placed in one call) is brought into the Commonwealth only when needed.
+    bool cursorReady = false
     int tier = DPLC:Plugin.CheckpointTierAt(asNode)
     string owner = DPLC:Plugin.CheckpointFaction(asNode)  ; "" ours
     ; The DLL finds the asphalt and the clear ground from what is loaded around the node.
@@ -339,7 +364,8 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
                             piece.EnableNoWait()
                         endif
                     endif
-                else
+                elseif cursorReady || ReadyCursor(ctl)
+                    cursorReady = true
                     MoveCursor(ctl, pc[1], pc[2], z, false)
                     ctl.PSetCursor.SetPosition(ctl.PSetCursor.GetPositionX(), ctl.PSetCursor.GetPositionY(), ctl.PSetCursor.GetPositionZ() + pc[5])
                     piece = ctl.PSetCursor.PlaceAtMe(base, 1, false, false, true)
@@ -370,17 +396,52 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
             guardSpots = 1
         endif
         int k = 0
-        while soldier && k < troops && spots > 0
+        ; Seen 2026-11-27: 2.0 s of script time to set a post up, most of it the men: each
+        ; one moved the cursor, settled it (RefSpot, SetPosition, navmesh, RefSpot), placed
+        ; him and turned him, some eight frames a man. All of them (up to 30) in one DLL call
+        ; now, on the real ground and facing the road; only those off the known ground are
+        ; settled on the navmesh after. One by one as before when the call cannot place them.
+        if soldier && troops > 0 && spots > 0
+            int batch = troops
+            if batch > 30
+                batch = 30
+            endif
+            float[] quads = new float[0]
+            int q = 0
+            while q < batch
+                int qs = q % guardSpots
+                quads.Add(plan[first + qs * 2])
+                quads.Add(plan[first + qs * 2 + 1])
+                quads.Add(z)
+                quads.Add(plan[3])
+                q += 1
+            endwhile
+            int[] got = DPLC:Plugin.SpawnActorsBatch(soldier, quads, true)
+            if got.Length > 0
+                int g = 0
+                while g + 1 < got.Length
+                    if got[g] != 0
+                        Actor placed = Game.GetForm(got[g]) as Actor
+                        if placed
+                            if got[g + 1] == 0
+                                DPLC:Ground.Settle(placed)
+                            endif
+                            AddSetSoldier(ctl, placed, owner)
+                        endif
+                    endif
+                    g += 2
+                endwhile
+                k = batch  ; the rest (more than 30) one by one below
+            endif
+        endif
+        while soldier && k < troops && spots > 0 && (cursorReady || ReadyCursor(ctl))
+            cursorReady = true
             int s = k % guardSpots
             MoveCursor(ctl, plan[first + s * 2], plan[first + s * 2 + 1], z)
             Actor man = ctl.PSetCursor.PlaceActorAtMe(soldier)
             if man
                 man.SetAngle(0.0, 0.0, plan[3])
-                ctl.PSetRefs.Add(man)
-                ctl.PSetSoldiers.Add(man)
-                if owner != ""
-                    ctl.RegisterForRemoteEvent(man, "OnDeath")  ; who killed them: ours to take only if we did
-                endif
+                AddSetSoldier(ctl, man, owner)
             endif
             k += 1
         endwhile
@@ -392,7 +453,14 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
         if watchPosts.Length == 0 && ctl.PSetSoldiers.Length > 0 && spots > 1
             float wx = plan[first]
             float wy = plan[first + 1]
-            ObjectReference post = DPLC:Watch.PlaceWatchPost(ctl, ctl.PSetAnchor, wx, wy, DPLC:Watch.HeadingOf(plan[0] - wx, plan[1] - wy))
+            ; its height from the ground data when known (as Ground.Settle would find it from
+            ; the anchor's height): placed and turned in two frames, not six
+            float wz = -1000000.0
+            float wg = DPLC:Plugin.GroundAt(wx, wy, z)
+            if wg > -999998.0 && Math.Abs(wg - z) <= 600.0
+                wz = wg
+            endif
+            ObjectReference post = DPLC:Watch.PlaceWatchPost(ctl, ctl.PSetAnchor, wx, wy, DPLC:Watch.HeadingOf(plan[0] - wx, plan[1] - wy), wz)
             if post
                 ctl.PSetRefs.Add(post)
                 watchPosts.Add(post)
@@ -401,8 +469,29 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
         ; they live round the post (sit, cook, smoke, sleep at night), one or two on watch
         DPLC:Watch.Settle(ctl, ctl.PSetAnchor, ctl.PSetSoldiers, watchPosts)
         if stage == 1 && ctl.LvlBrahmin && spots > 0
-            MoveCursor(ctl, plan[first + (spots - 1) * 2], plan[first + (spots - 1) * 2 + 1], z)
-            ctl.PSetRefs.Add(ctl.PSetCursor.PlaceActorAtMe(ctl.LvlBrahmin))
+            float bx = plan[first + (spots - 1) * 2]
+            float by = plan[first + (spots - 1) * 2 + 1]
+            Actor brahmin = None
+            float[] bq = new float[4]
+            bq[0] = bx
+            bq[1] = by
+            bq[2] = z
+            bq[3] = plan[3]
+            int[] bgot = DPLC:Plugin.SpawnActorsBatch(ctl.LvlBrahmin, bq, true)
+            if bgot.Length >= 2 && bgot[0] != 0
+                brahmin = Game.GetForm(bgot[0]) as Actor
+                if brahmin && bgot[1] == 0
+                    DPLC:Ground.Settle(brahmin)
+                endif
+            endif
+            if !brahmin && (cursorReady || ReadyCursor(ctl))
+                cursorReady = true
+                MoveCursor(ctl, bx, by, z)
+                brahmin = ctl.PSetCursor.PlaceActorAtMe(ctl.LvlBrahmin)
+            endif
+            if brahmin
+                ctl.PSetRefs.Add(brahmin)
+            endif
         endif
     endif
     if tier >= 1 && stage == 2
@@ -475,12 +564,15 @@ Function SetSoldierDied(DPLC:Controller ctl, Actor akDead, Actor akKiller) globa
 EndFunction
 
 bool Function SetSoldiersDead(DPLC:Controller ctl) global
-    if !ctl.PSetSoldiers || ctl.PSetSoldiers.Length == 0
+    Actor[] men = ctl.PSetSoldiers  ; read once (each ctl.X is a call)
+    if men == None || men.Length == 0
         return false
     endif
+    ; all of them in one DLL call (an IsDead each waited for a frame): [flags, distance] a man
+    float[] gf = DPLC:Plugin.GroupFlags(men, None)
     int i = 0
-    while i < ctl.PSetSoldiers.Length
-        if ctl.PSetSoldiers[i] && !ctl.PSetSoldiers[i].IsDead()
+    while i < men.Length
+        if men[i] && (i * 2 >= gf.Length || Math.LogicalAnd(gf[i * 2] as int, 3) == 0)  ; not dead (1), not gone (2)
             return false
         endif
         i += 1

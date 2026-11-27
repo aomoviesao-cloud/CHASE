@@ -3452,6 +3452,8 @@ EndEvent
 
 Function RestartForUpdate()
     Debug.Trace("DPLC: quest version " + RunningVersion + " -> " + QUEST_VERSION + ", restarting DPLC_Controller")
+    CancelTimer(TickTimer)
+    DPLC:WorldData.ClearSpawned(self)  ; while the lists of what was placed are still here
     Stop()
     int waited = 0
     while !IsStopped() && waited < 50
