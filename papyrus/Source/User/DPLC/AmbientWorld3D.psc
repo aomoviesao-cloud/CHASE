@@ -462,7 +462,9 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
 EndFunction
 
 ; The last camp the DLL planned (PlanHeldCamp / PlanRearCamp): each piece at its spot, height
-; and lean; watch posts (role 5) and work spots (role 7) handed back.
+; and lean; watch posts (role 5) and work spots (role 7) handed back. The arrays start empty,
+; and an empty array reads as false in Papyrus: test them against None, never on their own,
+; or nothing is ever added (the pieces stand untracked and are never deleted).
 Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, ObjectReference[] akCamp, ObjectReference[] akWatch, ObjectReference[] akWork, bool abLightsOn = true) global
     int[] spawned = DPLC:Plugin.SpawnHeldCampBatch(abLightsOn)
     if spawned && spawned.Length > 0
@@ -484,18 +486,18 @@ Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, Obj
                 if spawned[b] != 0
                     ObjectReference piece = Game.GetForm(spawned[b]) as ObjectReference
                     if piece
-                        if akCamp && akCamp.Length < 128
+                        if akCamp != None && akCamp.Length < 128
                             akCamp.Add(piece)
                         endif
                         float[] p = DPLC:Plugin.HeldCampPiece(b)
                         if p && p.Length >= 1
                             int role = p[0] as int
                             if role == 5
-                                if akWatch && akWatch.Length < 128
+                                if akWatch != None && akWatch.Length < 128
                                     akWatch.Add(piece)
                                 endif
                             elseif role == 7
-                                if akWork && akWork.Length < 128
+                                if akWork != None && akWork.Length < 128
                                     akWork.Add(piece)
                                 endif
                             endif
@@ -519,16 +521,16 @@ Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, Obj
                 if abLightsOn || !DPLC:Plugin.IsCampLightForm(aiForms[i])
                     piece.EnableNoWait()
                 endif
-                if akCamp && akCamp.Length < 128
+                if akCamp != None && akCamp.Length < 128
                     akCamp.Add(piece)
                 endif
                 int role = p[0] as int
                 if role == 5
-                    if akWatch && akWatch.Length < 128
+                    if akWatch != None && akWatch.Length < 128
                         akWatch.Add(piece)
                     endif
                 elseif role == 7
-                    if akWork && akWork.Length < 128
+                    if akWork != None && akWork.Length < 128
                         akWork.Add(piece)
                     endif
                 endif
@@ -1018,11 +1020,56 @@ Function ApplyAgentName(Actor akAgent, string asAgentName) global
     if own
         ownId = own.GetFormID()
     endif
+    string full = DPLC:Plugin.FormatAgentName(asAgentName, akAgent.GetDisplayName())
+    if full == ""
+        return
+    endif
     if own && ownId >= -16777216 && ownId < 0
-        string full = DPLC:Plugin.FormatAgentName(asAgentName, akAgent.GetDisplayName())
-        if full != ""
-            own.SetName(full)
-        endif
+        own.SetName(full)
+    endif
+    ; on the reference too: a body made from the faction's face NPC shares its base with
+    ; every Gunner made from it, so only his own reference may carry his name
+    DPLC:Plugin.SetAgentDisplayName(akAgent, full)
+EndFunction
+
+; His place: the wait spot he is linked to (PAgentMoveGoal). DPLC_AgentLive on the AgentBody
+; alias (CK part V) keeps him round it, sitting, leaning, keeping watch.
+Function SettleAgent(DPLC:Controller ctl, Actor akAgent, float afX, float afY, float afZ) global
+    if !akAgent
+        return
+    endif
+    ctl.PAgentMoveGoal = DPLC:WorldData.SetMarker(ctl, ctl.PAgentMoveGoal)
+    if ctl.PAgentMoveGoal
+        ctl.PAgentMoveGoal.SetPosition(afX, afY, afZ)
+        DPLC:Ground.Settle(ctl.PAgentMoveGoal)
+        DPLC:Plugin.SetLinkedRefNative(akAgent, ctl.PAgentMoveGoal)
+    endif
+    akAgent.EvaluatePackage()
+EndFunction
+
+; The agent in the AgentBody alias (his package) and his marker (objective 60), shown only
+; while the Agents tab's marker switch is on. None clears both: his body put away, revealed,
+; dead, or on boot.
+Function AgentMarker(DPLC:Controller ctl, Actor akAgent) global
+    ReferenceAlias body = ctl.GetAlias(ctl.AGENT_BODY_ALIAS) as ReferenceAlias
+    if !body
+        return
+    endif
+    if akAgent && !akAgent.IsDead()
+        body.ForceRefTo(akAgent)
+        ctl.SetObjectiveDisplayed(ctl.AGENT_OBJECTIVE, ctl.PAgentMarkerOn)
+    else
+        ctl.SetObjectiveDisplayed(ctl.AGENT_OBJECTIVE, false)
+        body.Clear()
+    endif
+EndFunction
+
+; The Agents tab's switch: the marker on our agent out there now follows it at once.
+Function SetAgentMarkerOn(DPLC:Controller ctl, bool abOn) global
+    ctl.PAgentMarkerOn = abOn
+    Actor agent = ctl.PAgentActor
+    if agent && !agent.IsDead() && !agent.IsDisabled()
+        ctl.SetObjectiveDisplayed(ctl.AGENT_OBJECTIVE, abOn)
     endif
 EndFunction
 
@@ -1071,6 +1118,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
     if ctl.PAgentActor
         Actor agent = ctl.PAgentActor
         if agent.IsDeleted()
+            AgentMarker(ctl, None)
             DropBody(ctl, agent)
             ctl.PAgentActor = None
             ctl.PAgentZone = ""
@@ -1088,6 +1136,7 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
         endif
         bool done = agent.IsDead() || AgentZones(ctl).Find(ctl.PAgentZone) < 0
         if done || dist > ctl.AGENT_HIDE
+            AgentMarker(ctl, None)
             if done
                 DropBody(ctl, agent)  ; dead, or his work there is over: gone for good
             else
@@ -1106,37 +1155,33 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
             if dist > ctl.AGENT_TALK * 3.0
                 ctl.PAgentTold = false  ; he speaks again when the player comes back
             endif
+            ; He stays at his place (DPLC_AgentLive keeps him round the spot he is linked to,
+            ; sitting, leaning, keeping watch) and moves only for a reason. Agreed 2026-11-27:
+            ; the old move to a new hiding spot every 35-55 s looked wrong and walked him into
+            ; their ground.
             float now = Utility.GetCurrentRealTime()
-            if dist > ctl.AGENT_TALK * 2.0 && dist <= ctl.AGENT_HIDE && !agent.IsInCombat() && (now >= ctl.PAgentNextMoveAt || now < ctl.PAgentNextMoveAt - 120.0)
-                ctl.PAgentNextMoveAt = now + Utility.RandomFloat(35.0, 55.0)
-                ctl.PAgentMoveAngle = (ctl.PAgentMoveAngle + 55) % 360
-                int azone = DPLC:Plugin.FindZone(ctl.PAgentZone)
-                float[] zat = DPLC:HolotapeUI.ZoneTargetPoint(ctl, azone)
-                if azone >= 0 && zat.Length >= 3
-                    float ang = ctl.PAgentMoveAngle as float
-                    float pseudoX = zat[0] + (ctl.AGENT_OUT + 600.0) * Math.Sin(ang)
-                    float pseudoY = zat[1] + (ctl.AGENT_OUT + 600.0) * Math.Cos(ang)
-                    float amaxOut = ctl.AGENT_OUT + 1800.0
-                    if amaxOut > ctl.AGENT_HIDE - 500.0
-                        amaxOut = ctl.AGENT_HIDE - 500.0
-                    endif
-                    float[] nextPt = DPLC:Plugin.AgentWaitPoint(azone, zat[0], zat[1], pseudoX, pseudoY, ctl.AGENT_OUT, amaxOut)
-                    if nextPt.Length >= 2
-                        ctl.PAgentMoveGoal = DPLC:WorldData.SetMarker(ctl, ctl.PAgentMoveGoal)
-                        if ctl.PAgentMoveGoal
-                            ctl.PAgentMoveGoal.SetPosition(nextPt[0], nextPt[1], zat[2])
-                            DPLC:Ground.Settle(ctl.PAgentMoveGoal)
-                            DPLC:Plugin.SetLinkedRefNative(agent, ctl.PAgentMoveGoal)
-                            if !agent.IsSneaking()
-                                agent.StartSneaking()
-                            endif
-                            Var[] moveArgs = new Var[2]
-                            moveArgs[0] = ctl.PAgentMoveGoal
-                            moveArgs[1] = 0.5
-                            agent.CallFunctionNoWait("PathToReference", moveArgs)
-                        endif
-                    endif
+            if !agent.IsInCombat() && player.IsInCombat() && dist <= ctl.AGENT_HIDE * 0.6 && now >= ctl.PAgentNextMoveAt
+                ; a fight near him: he slips away from it, keeping low, and waits there
+                ctl.PAgentNextMoveAt = now + 60.0
+                float awayX = agent.GetPositionX() - ctl.PTickX
+                float awayY = agent.GetPositionY() - ctl.PTickY
+                float len = Math.Sqrt(awayX * awayX + awayY * awayY)
+                if len < 1.0
+                    len = 1.0
                 endif
+                SettleAgent(ctl, agent, agent.GetPositionX() + awayX / len * 900.0, agent.GetPositionY() + awayY / len * 900.0, agent.GetPositionZ())
+                if !agent.IsSneaking()
+                    agent.StartSneaking()
+                endif
+            elseif !ctl.PAgentTold && dist <= ctl.AGENT_TALK * 2.5 && !agent.IsInCombat()
+                ; the player comes near: he gets up and walks over to report
+                if agent.IsSneaking()
+                    agent.StartSneaking()
+                endif
+                Var[] moveArgs = new Var[2]
+                moveArgs[0] = player
+                moveArgs[1] = 0.5
+                agent.CallFunctionNoWait("PathToReference", moveArgs)
             endif
         endif
         return
@@ -1190,8 +1235,8 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     kept.Enable()
                     ApplyAgentName(kept, agentFor)
                     kept.StopCombat()
-                    if !kept.IsSneaking()
-                        kept.StartSneaking()
+                    if kept.IsSneaking()
+                        kept.StartSneaking()  ; he waits standing, like one of them
                     endif
                     kept.IgnoreFriendlyHits(true)
                     DPLC:Plugin.RegisterAgent3D(kept, agentFor, zones[i])
@@ -1199,6 +1244,8 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
                     ctl.PAgentNextMoveAt = Utility.GetCurrentRealTime() + 40.0
+                    SettleAgent(ctl, kept, wait[0], wait[1], at[2])
+                    AgentMarker(ctl, kept)
                     Debug.Notification("Our agent waits near here.")
                     return
                 endif
@@ -1206,7 +1253,17 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                 if agentFor != "" && DPLC:Plugin.NameIsFemale(agentFor)
                     wantSex = 1
                 endif
+                ; His faction's own NPC of his sex, the face picked by his name: right the
+                ; first time, the same face every visit (Fallout4.esm encGunnerFace*). The
+                ; levelled list below only for a faction without such NPCs.
                 Actor picked = None
+                int face = DPLC:Plugin.AgentFaceForm(agentFor, DPLC:Plugin.ZoneFaction(zone))
+                if face != 0
+                    ActorBase faceBase = Game.GetFormFromFile(face, "Fallout4.esm") as ActorBase
+                    if faceBase
+                        picked = ctl.PDistantCursor.PlaceActorAtMe(faceBase)
+                    endif
+                endif
                 int round = 0
                 while round < 3 && !picked
                     Actor[] some = DPLC:MoraleAndCrowd.SpawnGroup(ctl, ctl.PDistantCursor, DPLC:Plugin.ZoneFaction(zone), 4, 360.0, 0.0, 80.0, None, 3)
@@ -1238,8 +1295,8 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     ; Nash (Gunner Private)". A levelled actor's base is his own
                     ; (a temporary form, FF......), so renaming it names him alone.
                     ApplyAgentName(newAgent, agentFor)
-                    if !newAgent.IsSneaking()
-                        newAgent.StartSneaking()
+                    if newAgent.IsSneaking()
+                        newAgent.StartSneaking()  ; he waits standing, like one of them
                     endif
                     ; No sign on him (it would give him away to them): he stays in their
                     ; faction, and is our ally too, so neither side shoots him; the
@@ -1258,6 +1315,8 @@ Function CheckDisguisedAgent(DPLC:Controller ctl) global
                     ctl.PAgentZone = zones[i]
                     ctl.PAgentTold = false
                     ctl.PAgentNextMoveAt = Utility.GetCurrentRealTime() + 40.0
+                    SettleAgent(ctl, newAgent, wait[0], wait[1], at[2])
+                    AgentMarker(ctl, newAgent)
                     Debug.Notification("Our agent waits near here.")
                 endif
             endif
@@ -1437,7 +1496,9 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
     ObjectReference[] origs = ctl.PFlagSwapOrig
     ObjectReference[] cleans = ctl.PFlagSwapClean
     bool[] swaps = ctl.PFlagSwapIsSwap
-    if !keys || !origs || !cleans || !swaps || keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
+    ; None, not "!keys": an empty array reads as false, and with no flag up (most of the
+    ; time) this rebuilt all four arrays on every tick (seen 2026-11-27: ~66 ms a tick).
+    if keys == None || origs == None || cleans == None || swaps == None || keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
         RestoreAllFlags(ctl)
         keys = ctl.PFlagSwapKeys
         origs = ctl.PFlagSwapOrig
@@ -1614,12 +1675,17 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     float ay = anc[1]
     float az = anc[2]
     float heading = anc[3]
-    float r = anc[4] * 0.55
-    if r > 95.0
-        r = 95.0
-    elseif r < 30.0
-        r = 30.0
+    ; The pieces need room: a sandbag line alone is about 200 wide. Seen 2026-11-27 at
+    ; Faneuil Hall: radius 66 stacked the flag, sandbags and bedroll into each other. Where
+    ; the clear floor is small the post is just the flag, a crate and a lamp.
+    float clear = anc[4]
+    float r = clear * 0.8
+    if r > 260.0
+        r = 260.0
+    elseif r < 110.0
+        r = 110.0
     endif
+    bool roomy = clear >= 180.0
     float fx = Math.Sin(heading)
     float fy = Math.Cos(heading)
     float rx = fy
@@ -1671,6 +1737,10 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     tfs[27] = 0.0
     tfs[28] = 0.0
     tfs[29] = heading + 90.0
+    if !roomy
+        forms[1] = 0  ; no sandbag line
+        forms[4] = 0  ; no bedroll
+    endif
 
     int[] spawned = DPLC:Plugin.SpawnRefsBatch(forms, tfs, true)
     int okCount = 0

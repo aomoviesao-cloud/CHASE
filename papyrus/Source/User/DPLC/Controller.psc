@@ -64,8 +64,13 @@ int Property DEST_CHOSEN_ALIAS = 10 AutoReadOnly
 ; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
 ; quest never picks those up, so an older save restarts the quest once on load
 ; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
-int Property QUEST_VERSION = 12 AutoReadOnly  ; 12: CK part U (PostWatch 25 with DPLC_PostWatch; DPLC_PostSleep; linked-ref locations); 11: CK part T (PostGuards 24 with DPLC_PostSandbox); 10: CK part S (InsideSquad 23 with DPLC_FollowPlayerInside); 9: CK part Q (Fleeing 22 with DPLC_RunOff); 8: CK part P (DPLC_CheckpointMenu property); 7: CK part M (BarricadeSpot 20, Barricaders 21 with DPLC_HoldBarricade); 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
+int Property QUEST_VERSION = 13 AutoReadOnly  ; 13: CK part V (AgentBody 26 with DPLC_AgentLive, objective 60); 12: CK part U (PostWatch 25 with DPLC_PostWatch; DPLC_PostSleep; linked-ref locations); 11: CK part T (PostGuards 24 with DPLC_PostSandbox); 10: CK part S (InsideSquad 23 with DPLC_FollowPlayerInside); 9: CK part Q (Fleeing 22 with DPLC_RunOff); 8: CK part P (DPLC_CheckpointMenu property); 7: CK part M (BarricadeSpot 20, Barricaders 21 with DPLC_HoldBarricade); 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
 int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
+; Both ask the game on its main thread, a frame's wait each: weather, daylight and the radio
+; change slowly (every 6 ticks), captured flags every 3 ticks or when the place changes.
+int EnvTicks = 0
+int FlagTicks = 0
+int FlagLocSeq = -1
 
 int Property EVENT_AMBUSH = 1 AutoReadOnly
 int Property EVENT_REPELLED = 2 AutoReadOnly
@@ -136,6 +141,8 @@ int Property ORDER_LOCATION_ALIAS = 16 AutoReadOnly  ; its name in "<Alias=Order
 int Property LIBERATE_OBJECTIVE = 20 AutoReadOnly
 int Property DEFEND_OBJECTIVE = 30 AutoReadOnly
 int Property ORDER_OBJECTIVE = 40 AutoReadOnly
+int Property AGENT_BODY_ALIAS = 26 AutoReadOnly  ; AgentBody (CK part V): our agent's package (DPLC_AgentLive)
+int Property AGENT_OBJECTIVE = 60 AutoReadOnly  ; the marker on our agent (Agents tab switch)
 int Property ARMY_MARKER_FIRST_ALIAS = 17 AutoReadOnly  ; ArmyMarker1..3 (17-19, CK part L)
 int Property ARMY_MARKER_COUNT = 3 AutoReadOnly
 int Property ARMY_OBJECTIVE = 50 AutoReadOnly  ; "Our army on the march" (CK part L)
@@ -3382,6 +3389,15 @@ Actor[] Property PDefendAllies
         DefendAllies = v
     EndFunction
 EndProperty
+bool AgentMarkerOn = true  ; the Agents tab switch: a marker on our agent while he is out
+bool Property PAgentMarkerOn
+    bool Function Get()
+        return AgentMarkerOn
+    EndFunction
+    Function Set(bool v)
+        AgentMarkerOn = v
+    EndFunction
+EndProperty
 ObjectReference Property PAgentMoveGoal
     ObjectReference Function Get()
         return AgentMoveGoal
@@ -3464,7 +3480,11 @@ Event OnTimer(int aiTimerID)
     ; Each part is timed (DPLC.log "Perf": a slow tick at once, a summary each minute).
     DPLC:Plugin.PerfStart()
     DPLC:WorldData.ReadPlayerSpot(self)
-    DPLC:AmbientWorld3D.SyncEnvironmentTick(self)
+    EnvTicks -= 1
+    if EnvTicks <= 0
+        DPLC:AmbientWorld3D.SyncEnvironmentTick(self)
+        EnvTicks = 6
+    endif
     DPLC:Plugin.PerfMark("Env")
     float gameTime = Utility.GetCurrentGameTime()
     TicksToRecruit -= 1
@@ -3514,7 +3534,12 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.PerfMark("ArmyMarkers")
     DPLC:AmbientWorld3D.CheckHeldSectors(self)
     DPLC:Plugin.PerfMark("HeldSectors")
-    DPLC:AmbientWorld3D.CheckCapturedFlags(self)
+    FlagTicks -= 1
+    if FlagTicks <= 0 || FlagLocSeq != TickLocSeq
+        DPLC:AmbientWorld3D.CheckCapturedFlags(self)
+        FlagTicks = 3
+        FlagLocSeq = TickLocSeq
+    endif
     DPLC:AmbientWorld3D.CheckInteriorPost(self)
     DPLC:Plugin.PerfMark("FlagsAndIntPost")
     DPLC:AmbientWorld3D.CheckRearCamps(self)

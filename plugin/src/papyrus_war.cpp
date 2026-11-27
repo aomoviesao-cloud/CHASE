@@ -1637,6 +1637,27 @@ RE::BSFixedString FormatAgentName(std::monostate, RE::BSFixedString a_agent, RE:
     return ("Agent " + agent + " (" + disguise + ")").c_str();
 }
 
+// The NPC our agent's body is made from: the faction's own sex-fixed face picked by the
+// agent's name (Balance::agentFaces), 0 when the faction has none (its levelled list).
+std::int32_t AgentFaceForm(std::monostate, RE::BSFixedString a_agent, RE::BSFixedString a_faction) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    return static_cast<std::int32_t>(rt.Sim().balance().agentFaceFor(a_faction.c_str() ? a_faction.c_str() : "",
+                                                                     a_agent.c_str() ? a_agent.c_str() : ""));
+}
+
+// Main thread: the name the crosshair and HUD show for this one actor ("Agent Rosa Delgado
+// (Gunner)"), set on the reference, so his base (shared by every Gunner made from it) keeps
+// its own name.
+bool SetAgentDisplayName(std::monostate, RE::Actor* a_actor, RE::BSFixedString a_name) {
+    if (!a_actor || a_actor->IsDeleted() || !a_name.c_str() || !*a_name.c_str()) return false;
+    if (!a_actor->extraList) a_actor->extraList = RE::make_smart<RE::ExtraDataList>();
+    if (!a_actor->extraList) return false;
+    a_actor->extraList->SetOverrideName(a_name.c_str());
+    return true;
+}
+
 float EnemySpyLevel(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -3222,6 +3243,31 @@ public:
         RE::BSTEventSource<RE::TESLocationClearedEvent>*) override {
         const RE::BGSLocation* clearedLoc = a_event.location;
         if (!clearedLoc) return RE::BSEventNotifyControl::kContinue;
+        // The game sends this event in bursts while cells load (fast travel, doors), for
+        // well over a hundred locations at once, most of them not cleared at all. Only a
+        // location the game itself holds cleared right now counts, and a burst is ignored
+        // as a whole: a real clear comes one place at a time. The periodic cleared scan
+        // (LocationCleared) still picks up anything this skips.
+        if (!clearedLoc->cleared) return RE::BSEventNotifyControl::kContinue;
+        {
+            using clock = std::chrono::steady_clock;
+            static clock::time_point windowStart{};
+            static int inWindow = 0;
+            static bool burstLogged = false;
+            const auto now = clock::now();
+            if (now - windowStart > std::chrono::seconds(3)) {
+                windowStart = now;
+                inWindow = 0;
+                burstLogged = false;
+            }
+            if (++inWindow > 3) {
+                if (!burstLogged) {
+                    Log("LocationClearedSink: a burst of cleared events while cells load, ignored");
+                    burstLogged = true;
+                }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+        }
         const std::uint32_t clearedId = clearedLoc->GetFormID();
 
         auto matchesCleared = [&](const std::string& a_locStr) -> bool {
@@ -3823,6 +3869,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(NameIsFemale);
     BIND(IsLegendaryName);
     BIND(FormatAgentName);
+    BIND(AgentFaceForm);
+    BIND_MAIN(SetAgentDisplayName);
     BIND(AgentFell);
     BIND(ToggleSpyHidden);
     BIND(SpyJobName);

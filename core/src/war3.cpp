@@ -669,7 +669,7 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
     // Due every supplyRunHours; a low arsenal calls the next run in early.
     const bool low = supplies_ < balance_.supplyRunLow;
     const GameHours due = low ? nextSupplyRun_ - balance_.supplyRunHours * 0.75 : nextSupplyRun_;
-    if (now_ < due) return out;
+    if (now_ < due || now_ < supplyRetryAt_) return out;
     struct Option { NodeIndex node; double cost; };
     std::vector<Option> options;
     for (const NodeIndex n : ownedSettlements_) {
@@ -685,7 +685,13 @@ std::vector<std::string> LogisticsSim::nextSupplyRuns() {
         if (!route || route->empty()) continue;
         options.push_back({n, route->cost});
     }
-    if (options.empty()) return out;  // avoid burning cooldown when no connected safe settlement exists
+    // No settlement can reach the arsenal: the run stays due (no cooldown burnt), but the
+    // routes are planned again only after a game hour, not on every tick (seen 2026-11-27:
+    // a route from each of 24 settlements every tick, ~100 ms a tick).
+    if (options.empty()) {
+        supplyRetryAt_ = now_ + 1.0;
+        return out;
+    }
     std::sort(options.begin(), options.end(), [](const Option& a, const Option& b) { return a.cost < b.cost; });
     for (const auto& o : options)
         out.push_back(graph_.node(o.node).id);

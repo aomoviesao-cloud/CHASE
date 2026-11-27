@@ -508,6 +508,33 @@ struct Balance {
             if (n == first) return true;
         return false;
     }
+    // A disguised agent's body: the faction's own NPCs whose sex and face are their own (their
+    // outfit, weapons and stats come from the faction's template), so a woman's name gets a
+    // woman at once and the same agent always the same face. Fallout4.esm encGunnerFaceF01-F04
+    // and encGunnerFaceM01-M09; balance.json "agentFaces" replaces or adds factions.
+    struct AgentFaceSet {
+        std::string faction;
+        std::vector<std::uint32_t> female;
+        std::vector<std::uint32_t> male;
+    };
+    std::vector<AgentFaceSet> agentFaces{
+        {"gunners",
+         {0x0FD3AC, 0x1BCEA4, 0x1EA898, 0x1EA899},
+         {0x0FD3AD, 0x0FD3AE, 0x1BCEA2, 0x1BCEA3, 0x1EA893, 0x1EA894, 0x1EA895, 0x1EA896, 0x1EA897}}};
+    // The face for this agent among the faction's (0: none, spawn from its levelled list):
+    // picked by the agent's name, so it never changes between visits.
+    std::uint32_t agentFaceFor(const std::string& faction, const std::string& agentName) const {
+        const bool female = nameIsFemale(agentName);
+        for (const auto& set : agentFaces) {
+            if (set.faction != faction) continue;
+            const auto& list = female ? set.female : set.male;
+            if (list.empty()) return 0;
+            std::uint64_t h = 1469598103934665603ull;
+            for (const char c : agentName) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+            return list[static_cast<std::size_t>(h % list.size())];
+        }
+        return 0;
+    }
     // Agents: a mission takes spyHours; base success by mission (Recon, Sabotage, Agitate,
     // (unused: was Disinform), FindLeader, CounterIntel) + spyPerRank per rank; intel lasts
     // intelDays. Agents work from spyHome (a settlement of ours): none without it.

@@ -680,6 +680,7 @@ public:
     // most of the time; at most once per run interval.
     std::vector<std::string> nextSupplyRuns();
     GameHours nextSupplyRunAt() const { return nextSupplyRun_; }
+    GameHours supplyRetryAt() const { return supplyRetryAt_; }
 
     // ----- roadside posts, sites (war4.cpp, save v20) -----
     // A place for a post at p on a road: an existing node within roadsideGap, else a new
@@ -1412,6 +1413,7 @@ private:
     std::vector<std::pair<std::string, double>> feintBait_;  // faction -> 0..1
     bool quartermaster_ = false;
     GameHours nextSupplyRun_ = 0.0;
+    GameHours supplyRetryAt_ = -1.0;  // due but no settlement could reach the arsenal: try again then (not saved)
     bool feintsOff_ = false;  // while the real strike after a feint starts (not saved)
     // v20 (war4.cpp)
     std::size_t baseNodes_ = 0, baseEdges_ = 0;  // the network from roads.json

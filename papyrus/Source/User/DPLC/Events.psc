@@ -283,7 +283,8 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
         float dy = ctl.PTickY - ctl.PSOSMarker.GetPositionY()
         ; set up before the player can see it (seen 2026-11-21: the convoy and its attackers
         ; appeared when he was right there)
-        if player.GetWorldSpace() == ctl.PSOSMarker.GetWorldSpace() && Math.Sqrt(dx * dx + dy * dy) <= ctl.SOS_SPAWN_DIST && DPLC:Plugin.PlayerEngaged(ctl.PActiveSOS)
+        ; the cheap distance first: the world space and engagement checks only when close
+        if Math.Sqrt(dx * dx + dy * dy) <= ctl.SOS_SPAWN_DIST && player.GetWorldSpace() == ctl.PSOSMarker.GetWorldSpace() && DPLC:Plugin.PlayerEngaged(ctl.PActiveSOS)
             ctl.PActiveSOSEngaged = true
             SpawnFight(ctl)
         endif

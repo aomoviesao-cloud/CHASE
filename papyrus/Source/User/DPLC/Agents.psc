@@ -165,6 +165,11 @@ Function RenderAgents(DPLC:Controller ctl) global
     b.Add("L|Select|Mark their leader")
     b.Add("H|R3|Strike / Stay hidden")
     b.Add("N|L3|Agent: next")
+    if ctl.PAgentMarkerOn
+        b.Add("M|R2|Agent marker: On")
+    else
+        b.Add("M|R2|Agent marker: Off")
+    endif
     b.Add("Tab|B|Close")
     DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Agents", info, "Mission", missions, ids.Find(mission), "Target", targets, pick, "Agents", agents, agentPick, b)
 EndFunction
@@ -391,6 +396,13 @@ bool Function Button(DPLC:Controller ctl, int aiIndex) global
             else
                 note = "Agent: the best free one."
             endif
+        elseif aiIndex == 5
+            DPLC:AmbientWorld3D.SetAgentMarkerOn(ctl, !ctl.PAgentMarkerOn)
+            if ctl.PAgentMarkerOn
+                note = "A marker shows our agent while you are near the sector."
+            else
+                note = "No marker on our agent (F still finds him)."
+            endif
         else
             DPLC:CommandWindow.CloseWindow(ctl)
             return true
@@ -543,7 +555,10 @@ EndFunction
 ; Asked in the Agents tab: a marker on our agent (or where he works), or on a leader found.
 string Function FindOurAgent(DPLC:Controller ctl) global
     if ctl.PAgentActor && !ctl.PAgentActor.IsDead()
-        DPLC:HolotapeUI.ShowMarker(ctl, ctl.PAgentActor, DPLC:HolotapeUI.ZoneNameLocation(ctl, DPLC:Plugin.FindZone(ctl.PAgentZone)))
+        ; his own marker (objective 60), not the shared target marker: it goes with him
+        ; when his body is put away, so nothing is left behind on the map
+        DPLC:AmbientWorld3D.AgentMarker(ctl, ctl.PAgentActor)
+        ctl.SetObjectiveDisplayed(ctl.AGENT_OBJECTIVE, true)
         return "Our agent is marked on your map."
     endif
     string[] zones = DPLC:AmbientWorld3D.AgentZones(ctl)
@@ -622,6 +637,8 @@ Function AgentInBattle(DPLC:Controller ctl, int aiBattle, int aiKind) global
         return
     endif
     ; Revealed: detach from the disguised stash, stand up, leave their faction, and join our side.
+    DPLC:Plugin.SetLinkedRefNative(agent, None)
+    DPLC:AmbientWorld3D.AgentMarker(ctl, None)  ; off his waiting package: he fights now
     DPLC:Plugin.SetLinkedRefNative(agent, None)
     DPLC:AmbientWorld3D.DetachBody(ctl, agent)
     DPLC:AmbientWorld3D.ApplyAgentName(agent, name)

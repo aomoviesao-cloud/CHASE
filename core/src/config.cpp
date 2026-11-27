@@ -943,6 +943,28 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         }
         out.campKits = std::move(kits);
     }
+    // "agentFaces": {"gunners": {"female": ["0xFD3AC", ...], "male": [...]}}: replaces or adds
+    // a faction's set.
+    if (j.contains("agentFaces") && j["agentFaces"].is_object()) {
+        for (const auto& [faction, sets] : j["agentFaces"].items()) {
+            if (!sets.is_object()) {
+                report.warnings.push_back("balance: agentFaces['" + faction + "'] must be an object; skipped");
+                continue;
+            }
+            Balance::AgentFaceSet set{faction, {}, {}};
+            for (const auto& [key, list] : sets.items()) {
+                if (!list.is_array() || (key != "female" && key != "male")) continue;
+                for (const auto& f : list)
+                    if (const std::uint32_t id = readFormId(f)) (key == "female" ? set.female : set.male).push_back(id);
+            }
+            auto it = std::find_if(out.agentFaces.begin(), out.agentFaces.end(),
+                                   [&](const auto& s) { return s.faction == faction; });
+            if (it != out.agentFaces.end())
+                *it = std::move(set);
+            else
+                out.agentFaces.push_back(std::move(set));
+        }
+    }
     // "postRoles": {"0x1E02": "block", ...}: adds or replaces entries
     if (j.contains("postRoles") && j["postRoles"].is_object()) {
         for (const auto& [form, role] : j["postRoles"].items()) {

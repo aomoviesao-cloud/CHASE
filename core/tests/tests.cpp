@@ -3530,6 +3530,19 @@ TEST(relief_armies_feints_and_the_quartermaster) {
     ByteReader r(w.data());
     CHECK(back.load(r) && r.atEnd());
     CHECK(back.quartermaster() && back.nextSupplyRunAt() == qm.nextSupplyRunAt());
+
+    // Due, but no settlement can reach the arsenal: still due, routes tried again only
+    // after a game hour (not on every tick).
+    LogisticsSim cut(g, b, 95);
+    cut.setQuartermaster(true);
+    cut.setOwnedSettlements({"depot"});  // only the arsenal itself
+    CHECK(cut.nextSupplyRuns().empty());
+    CHECK(cut.supplyRetryAt() > cut.now());
+    cut.setOwnedSettlements({"sanctuary", "depot"});
+    CHECK(cut.nextSupplyRuns().empty());  // waits for the retry hour
+    cut.advance(1.1);
+    auto late = cut.nextSupplyRuns();
+    CHECK(late.size() == 1 && late[0] == "sanctuary");
 }
 
 // Seen in game 2026-11-11: deathclaws occupied Abernathy Farm. Creatures never attack
@@ -8134,6 +8147,31 @@ TEST(our_relief_populates_active_battle_id) {
         CHECK(eventZone == 0);
         CHECK(eventBattleId == zoneBattleId);
     }
+}
+
+TEST(agent_face_by_sex_and_name) {
+    Balance b;
+    b.femaleNames = {"Rosa", "Ada"};
+    // A woman's name gets one of the women's faces, a man's one of the men's.
+    const std::uint32_t rosa = b.agentFaceFor("gunners", "Rosa Delgado");
+    const std::uint32_t walt = b.agentFaceFor("gunners", "Walter Nash");
+    const auto& g = b.agentFaces.front();
+    CHECK(std::find(g.female.begin(), g.female.end(), rosa) != g.female.end());
+    CHECK(std::find(g.male.begin(), g.male.end(), walt) != g.male.end());
+    // The same agent always the same face; a faction without faces: none (levelled list).
+    CHECK(b.agentFaceFor("gunners", "Rosa Delgado") == rosa);
+    CHECK(b.agentFaceFor("raiders", "Rosa Delgado") == 0);
+    // Different women do not all share one face.
+    std::set<std::uint32_t> faces;
+    for (const char* n : {"Ada Brooks", "Ada Cole", "Rosa Ames", "Rosa Bell", "Ada Dunn", "Rosa Hart", "Ada Kent"})
+        faces.insert(b.agentFaceFor("gunners", n));
+    CHECK(faces.size() >= 2);
+    // balance.json can give another faction its faces.
+    ConfigReport rep;
+    CHECK(loadBalance(R"({"agentFaces": {"raiders": {"female": ["0x1234"], "male": ["0x5678"]}}})", b, rep));
+    CHECK(b.agentFaceFor("raiders", "Walter Nash") == 0x5678);
+    CHECK(b.agentFaceFor("raiders", "Rosa Delgado") == 0x1234);
+    CHECK(b.agentFaceFor("gunners", "Walter Nash") == walt);
 }
 
 int main() {

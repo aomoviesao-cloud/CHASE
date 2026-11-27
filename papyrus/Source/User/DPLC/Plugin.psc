@@ -163,6 +163,8 @@ string Function SpyAgentNameIn(string asZone) global native  ; our agent working
 bool Function NameIsFemale(string asName) global native  ; a woman's first name (names.json)
 bool Function IsLegendaryName(string asName) global native  ; display name carries Legendary prefix
 string Function FormatAgentName(string asAgent, string asDisguise) global native  ; "Agent <name> (<disguise>)" without double-wrapping
+int Function AgentFaceForm(string asAgent, string asFaction) global native  ; Fallout4.esm NPC of the agent's sex, face by name; 0 none
+bool Function SetAgentDisplayName(Actor akActor, string asName) global native  ; the name shown for this actor alone
 bool Function AgentFell(string asName) global native  ; our agent killed in a fight the game showed
 ; Strike / Stay hidden (2026-11-22): row = a row of SpyAgentRows (one per agent out, in order).
 int Function ToggleSpyHidden(int aiRow) global native  ; 1 now hidden, 0 now strikes, -1 not in an enemy sector

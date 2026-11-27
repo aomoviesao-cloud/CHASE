@@ -157,6 +157,7 @@ Function Boot(DPLC:Controller ctl) global
         ctl.PAgentActor = None
         ctl.PAgentZone = ""
     endif
+    DPLC:AmbientWorld3D.AgentMarker(ctl, None)
     if ctl.PAgentMoveGoal
         ctl.PAgentMoveGoal.Delete()
         ctl.PAgentMoveGoal = None
