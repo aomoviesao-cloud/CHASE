@@ -224,24 +224,47 @@ Function HandsUp(DPLC:Controller ctl, Actor akWho) global
     if !person
         return
     endif
+    ; The game refuses an idle in a fighting stance, staggered or before the body is loaded
+    ; (seen 2026-11-28: some gave up and just stood): out of the fight first, and when the
+    ; hands still do not go up, straight down on the knees, bound, so every one who gave up
+    ; shows it.
+    akWho.StopCombat()
+    akWho.StopCombatAlarm()
+    akWho.EvaluatePackage()
+    bool up = false
     Idle cower = Game.GetFormFromFile(0x0022C668, "Fallout4.esm") as Idle  ; cowerStart
-    if cower
-        akWho.PlayIdle(cower)
+    if cower && akWho.Is3DLoaded()
+        up = akWho.PlayIdle(cower)
     endif
-    if !ctl.PRestrainWho
-        ctl.PRestrainWho = new Actor[0]
-        ctl.PRestrainAt = new float[0]
+    float now = Utility.GetCurrentRealTime()
+    if !up
+        DPLC:Plugin.NoteDiagnostic("Hands up refused: " + akWho.GetFormID() + " (in combat " + akWho.IsInCombat() + ", 3D " + akWho.Is3DLoaded() + "): kneels bound")
+        if akWho.Is3DLoaded()
+            akWho.SetRestrained(true)
+            return
+        endif
+        now -= ctl.CAPTIVE_HANDS_UP  ; not loaded yet: bound as soon as it is (RestrainLater)
     endif
-    if ctl.PRestrainWho.Find(akWho) < 0 && ctl.PRestrainWho.Length < 64
-        ctl.PRestrainWho.Add(akWho)
-        ctl.PRestrainAt.Add(Utility.GetCurrentRealTime())
+    ; Lengths only: an empty array equals None and reads false (2026-11-28)
+    Actor[] who = ctl.PRestrainWho
+    float[] at = ctl.PRestrainAt
+    if who.Length == 0 || who.Length != at.Length
+        who = new Actor[0]
+        at = new float[0]
+        ctl.PRestrainWho = who
+        ctl.PRestrainAt = at
+    endif
+    if who.Find(akWho) < 0 && who.Length < 64
+        who.Add(akWho)
+        at.Add(now)
     endif
 EndFunction
 
-; Every tick: those who put their hands up a while ago kneel, hands tied.
+; Every tick: those who put their hands up a while ago kneel, hands tied. One whose body is not
+; loaded yet waits (a minute at most): bound out of sight, the game drops it.
 Function RestrainLater(DPLC:Controller ctl) global
     Actor[] who = ctl.PRestrainWho
-    if !who || who.Length == 0
+    if who.Length == 0
         return
     endif
     float[] at = ctl.PRestrainAt
@@ -250,16 +273,39 @@ Function RestrainLater(DPLC:Controller ctl) global
     int k = who.Length - 1
     while k >= 0
         if k >= at.Length || now - at[k] >= wait || now < at[k]
+            bool keep = false
             if who[k] && !who[k].IsDead()
-                who[k].SetRestrained(true)
+                if who[k].Is3DLoaded()
+                    who[k].StopCombat()
+                    who[k].SetRestrained(true)
+                else
+                    keep = k < at.Length && now >= at[k] && now - at[k] < wait + 60.0
+                endif
             endif
-            who.Remove(k)
-            if k < at.Length
-                at.Remove(k)
+            if !keep
+                who.Remove(k)
+                if k < at.Length
+                    at.Remove(k)
+                endif
             endif
         endif
         k -= 1
     endwhile
+EndFunction
+
+; One of the game's own who gave up: out of the fight (out of the battle's faction only), no
+; will to fight, hands up, then kneeling bound.
+Function Calm(DPLC:Controller ctl, Actor akWho, Faction akFaction) global
+    if !akWho || akWho.IsDead()
+        return
+    endif
+    akWho.SetValue(Game.GetAggressionAV(), 0.0)
+    akWho.SetValue(Game.GetConfidenceAV(), 0.0)
+    if akFaction
+        akWho.RemoveFromFaction(akFaction)
+    endif
+    akWho.StopCombat()
+    HandsUp(ctl, akWho)
 EndFunction
 
 bool Function GiveUp(DPLC:Controller ctl, Actor akWho, bool abOurs) global
@@ -312,6 +358,9 @@ int Function TakeCaptives(DPLC:Controller ctl, bool abAll, bool abVanilla) globa
             while k < vanilla.Length
                 ; the list now holds the whole faction around it: skip those already calmed
                 if vanilla[k] && CanSurrender(ctl, vanilla[k], ctl.PBattle3DFaction) && vanilla[k].GetValue(Game.GetAggressionAV()) > 0.0 && ctl.PCaptivesVanilla.Find(vanilla[k]) < 0 && GiveUp(ctl, vanilla[k], false)
+                    ; calmed and hands up at once, all of them, not one a tick after the fight
+                    ; (seen 2026-11-28: they gave up and stood, the last ones for minutes)
+                    Calm(ctl, vanilla[k], who)
                     taken += 1
                 endif
                 k += 1
@@ -373,13 +422,7 @@ Function CheckCaptives(DPLC:Controller ctl, Actor akPlayer) global
             stepped = true
             if a.GetValue(Game.GetAggressionAV()) > 0.0 || a.GetValue(Game.GetConfidenceAV()) > 0.0  ; not yet given up
                 DPLC:Plugin.NoteDiagnostic("Captive calm: " + a.GetFormID())
-                a.SetValue(Game.GetAggressionAV(), 0.0)
-                a.SetValue(Game.GetConfidenceAV(), 0.0)
-                if ctl.PCaptivesFaction
-                    a.RemoveFromFaction(ctl.PCaptivesFaction)  ; only the battle's faction
-                endif
-                a.StopCombat()
-                HandsUp(ctl, a)  ; then kneeling, hands tied (RestrainLater)
+                Calm(ctl, a, ctl.PCaptivesFaction)
                 DPLC:Battle3D.StopFighting(ctl, ctl.POur3D)
             elseif !akPlayer.HasDetectionLOS(a) || akPlayer.GetDistance(a) > ctl.PLACE_SHOW
                 DPLC:Plugin.NoteDiagnostic("Captive away: " + a.GetFormID())
