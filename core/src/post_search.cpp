@@ -148,6 +148,7 @@ struct Layout {
     bool gateOnRoad = false;
     int candidate = -1;
     std::uint64_t seed = 0;
+    int boards = 0;
 };
 
 const CampItem* firstOfRole(const std::vector<CampItem>& kit, CampRole role) {
@@ -279,7 +280,9 @@ bool loadStyle(const std::string& text, StyleLibrary& out, ConfigReport& report)
             for (const auto& f : fj["forms"])
                 if (f.is_string()) {
                     try {
-                        lib.familyOf[static_cast<std::uint32_t>(std::stoul(f.get<std::string>(), nullptr, 16))] = fam;
+                        const auto form = static_cast<std::uint32_t>(std::stoul(f.get<std::string>(), nullptr, 16));
+                        lib.familyOf[form] = fam;
+                        lib.formsOf[fam].push_back(form);
                     } catch (...) {
                         report.warnings.push_back("style.json: bad form in " + fam);
                     }
@@ -288,6 +291,184 @@ bool loadStyle(const std::string& text, StyleLibrary& out, ConfigReport& report)
     }
     out = std::move(lib);
     return true;
+}
+
+namespace {
+std::int64_t bucketKey(Vec2 p) {
+    const auto x = static_cast<std::int64_t>(std::floor(p.x / 1024.0)), y = static_cast<std::int64_t>(std::floor(p.y / 1024.0));
+    return (x << 32) ^ (y & 0xffffffff);
+}
+Footprint placedShape(Vec2 origin, double z, double rot, const PieceShape& s) {
+    Footprint f;
+    const Vec2 r = headingRight(rot), u = headingForward(rot);
+    f.center = {origin.x + r.x * s.offX + u.x * s.offY, origin.y + r.y * s.offX + u.y * s.offY};
+    f.halfX = s.halfX;
+    f.halfY = s.halfY;
+    f.heading = rot;
+    f.zMin = z + s.minZ;
+    f.zMax = z + s.maxZ;
+    return f;
+}
+}  // namespace
+
+void SiteFeatures::index() {
+    wallIdx_.clear();
+    for (std::uint32_t i = 0; i < walls.size(); ++i) {
+        const auto& f = walls[i].shape;
+        const double r = std::hypot(f.halfX, f.halfY);
+        for (double x = f.center.x - r; x <= f.center.x + r + 1024.0; x += 1024.0)
+            for (double y = f.center.y - r; y <= f.center.y + r + 1024.0; y += 1024.0) {
+                auto& v = wallIdx_[bucketKey({x, y})];
+                if (v.empty() || v.back() != i) v.push_back(i);
+            }
+    }
+}
+
+std::vector<const SiteWall*> SiteFeatures::wallsNear(Vec2 p, double r) const {
+    std::vector<const SiteWall*> out;
+    std::vector<std::uint32_t> seen;
+    for (double x = p.x - r; x <= p.x + r + 1024.0; x += 1024.0)
+        for (double y = p.y - r; y <= p.y + r + 1024.0; y += 1024.0) {
+            const auto it = wallIdx_.find(bucketKey({x, y}));
+            if (it == wallIdx_.end()) continue;
+            for (std::uint32_t i : it->second) {
+                if (std::find(seen.begin(), seen.end(), i) != seen.end()) continue;
+                seen.push_back(i);
+                const auto& f = walls[i].shape;
+                if (distance(f.center, p) <= r + std::hypot(f.halfX, f.halfY)) out.push_back(&walls[i]);
+            }
+        }
+    return out;
+}
+
+std::vector<Footprint> SiteFeatures::wallShapesNear(Vec2 p, double r) const {
+    std::vector<Footprint> out;
+    for (const auto* w : wallsNear(p, r)) out.push_back(w->shape);
+    return out;
+}
+
+std::vector<Footprint> SiteFeatures::streetsNear(Vec2 p, double r) const {
+    std::vector<Footprint> out;
+    for (const auto& f : streets)
+        if (distance(f.center, p) <= r + std::hypot(f.halfX, f.halfY)) out.push_back(f);
+    return out;
+}
+
+std::vector<Footprint> SiteFeatures::decksNear(Vec2 p, double r) const {
+    std::vector<Footprint> out;
+    for (const auto& f : decks)
+        if (distance(f.center, p) <= r + std::hypot(f.halfX, f.halfY)) out.push_back(f);
+    return out;
+}
+
+PieceShape SiteFeatures::shapeOf(std::uint32_t form) const {
+    const auto it = shapes.find(form);
+    return it == shapes.end() ? PieceShape{} : it->second;
+}
+
+bool loadFeatures(const std::string& text, SiteFeatures& out, ConfigReport& report) {
+    const json j = json::parse(text, nullptr, false, true);
+    if (j.is_discarded() || !j.is_object() || !j.contains("bases") || !j["bases"].is_array()) {
+        report.errors.push_back("features.json: not valid JSON or no 'bases'");
+        return false;
+    }
+    auto hex = [](const json& v) -> std::uint32_t {
+        if (!v.is_string()) return 0;
+        try {
+            return static_cast<std::uint32_t>(std::stoul(v.get<std::string>(), nullptr, 16));
+        } catch (...) {
+            return 0;
+        }
+    };
+    SiteFeatures f;
+    std::vector<std::uint32_t> baseForm;
+    for (const auto& b : j["bases"]) {
+        if (!b.is_array() || b.size() < 8) {
+            baseForm.push_back(0);
+            continue;
+        }
+        const std::uint32_t form = hex(b[0]);
+        baseForm.push_back(form);
+        PieceShape s;
+        s.halfX = b[1].get<double>();
+        s.halfY = b[2].get<double>();
+        s.offX = b[3].get<double>();
+        s.offY = b[4].get<double>();
+        s.height = b[5].get<double>();
+        s.minZ = b[6].get<double>();
+        s.maxZ = b[7].get<double>();
+        f.shapes[form] = s;
+    }
+    auto baseAt = [&](const json& v) -> std::uint32_t {
+        const auto i = v.is_number_integer() ? v.get<std::size_t>() : baseForm.size();
+        return i < baseForm.size() ? baseForm[i] : 0;
+    };
+    if (j.contains("walls"))
+        for (const auto& w : j["walls"]) {
+            if (!w.is_array() || w.size() < 7) continue;
+            SiteWall sw;
+            sw.origin = {w[0].get<double>(), w[1].get<double>()};
+            sw.z = w[2].get<double>();
+            sw.rot = w[3].get<double>();
+            sw.base = baseAt(w[4]);
+            sw.material = static_cast<WallMaterial>(std::clamp(w[5].get<int>(), 0, 5));
+            sw.ruined = w[6].get<int>() != 0;
+            sw.shape = placedShape(sw.origin, sw.z, sw.rot, f.shapeOf(sw.base));
+            f.walls.push_back(sw);
+        }
+    if (j.contains("streets"))
+        for (const auto& s : j["streets"]) {
+            if (!s.is_array() || s.size() < 5) continue;
+            f.streets.push_back(placedShape({s[0].get<double>(), s[1].get<double>()}, s[2].get<double>(), s[3].get<double>(),
+                                            f.shapeOf(baseAt(s[4]))));
+        }
+    if (j.contains("decks"))
+        for (const auto& d : j["decks"]) {
+            if (!d.is_array() || d.size() < 5) continue;
+            Footprint fp;
+            fp.center = {d[0].get<double>(), d[1].get<double>()};
+            fp.zMin = fp.zMax = d[2].get<double>();
+            fp.halfX = d[3].get<double>();
+            fp.halfY = d[4].get<double>();
+            f.decks.push_back(fp);
+        }
+    if (j.contains("templates") && j["templates"].is_object())
+        for (const auto& [form, examples] : j["templates"].items()) {
+            const std::uint32_t wall = hex(json(form));
+            if (!wall || !examples.is_array()) continue;
+            auto& list = f.templates[wall];
+            for (const auto& ex : examples) {
+                std::vector<RepairPiece> pieces;
+                for (const auto& p : ex)
+                    if (p.is_array() && p.size() >= 6) {
+                        RepairPiece rp{baseAt(p[0]), p[1].get<double>(), p[2].get<double>(), p[3].get<double>(),
+                                       p[4].get<double>(), p[5].get<double>()};
+                        if (p.size() >= 8) {
+                            rp.angleX = p[6].get<double>();
+                            rp.angleY = p[7].get<double>();
+                        }
+                        pieces.push_back(rp);
+                    }
+                if (!pieces.empty()) list.push_back(std::move(pieces));
+            }
+        }
+    for (const char* key : {"palette", "paletteBroken"})
+        if (j.contains(key) && j[key].is_array())
+            for (const auto& p : j[key])
+                if (const auto form = hex(p)) (std::string(key) == "palette" ? f.palette : f.paletteBroken).push_back(form);
+    f.index();
+    out = std::move(f);
+    return true;
+}
+
+void dropHulls(std::vector<Footprint>& obstacles, const std::vector<Footprint>& decks) {
+    if (decks.empty()) return;
+    std::erase_if(obstacles, [&](const Footprint& o) {
+        int covered = 0;
+        for (const auto& d : decks)
+            if (contains(o, d.center) && o.zMin < d.zMax + 60.0 && ++covered >= 3) return true;
+        return false;
+    });
 }
 
 double layRuns(const GroundMap* ground, Vec2 a, Vec2 b, double za, double zb, double enemyHeading,
@@ -428,6 +609,40 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
     const CampItem* barrierItem = barriers.empty() ? blockItem : barriers.front();
     int watchCount = 0;
     for (const auto& k : kit) watchCount += k.role == CampRole::Watch ? 1 : 0;
+
+    // A line between wooden walls is built of the game's own wooden barricades, between junk
+    // walls of junk walls (style.json's families, most used first); not by the Gunners, whose
+    // look is their military barricades.
+    const SiteFeatures* site = order.features;
+    std::vector<CampItem> woodItems, junkItems;
+    if (site && po.faction != "gunners") {
+        auto fill = [&](const char* family, std::size_t n, std::vector<CampItem>& out) {
+            const auto it = style.formsOf.find(family);
+            if (it == style.formsOf.end()) return;
+            for (std::size_t i = 0; i < it->second.size() && out.size() < n; ++i) {
+                const std::uint32_t form = it->second[i];
+                const PieceShape s = order.shapeOf ? order.shapeOf(form) : site->shapeOf(form);
+                if (s.halfX > 1.0 && s.halfY > 1.0 && s.height >= 60.0)
+                    out.push_back({CampRole::Barrier, form, roleTilt(CampRole::Barrier), s, 0.0});
+            }
+        };
+        fill("barricade_wall", 2, woodItems);
+        fill("junk_wall", 3, junkItems);
+    }
+    // what the walls at a line's end are made of: 1 wood, 2 junk, 0 anything else
+    auto materialAt = [&](Vec2 p) {
+        if (!site) return 0;
+        for (const auto* w : site->wallsNear(p, 160.0)) {
+            const Vec2 r = headingRight(w->shape.heading), u = headingForward(w->shape.heading);
+            const Vec2 d = sub(p, w->shape.center);
+            const double ex = std::max(0.0, std::abs(dot(d, r)) - w->shape.halfX);
+            const double ey = std::max(0.0, std::abs(dot(d, u)) - w->shape.halfY);
+            if (std::hypot(ex, ey) > 160.0) continue;
+            if (w->material == WallMaterial::Wood) return 1;
+            if (w->material == WallMaterial::Junk) return 2;
+        }
+        return 0;
+    };
 
     // 1. the candidate lines
     std::vector<Candidate> cands;
@@ -607,6 +822,15 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
                         const double pick = std::pow(h01(lay.seed, 71, part), 1.0 + 1.5 * std::max(0.0, po.stage));
                         const CampItem* it = pool.empty() ? (onRoad ? blockItem : barrierItem)
                                                           : pool[static_cast<std::size_t>(pick * pool.size()) % pool.size()];
+                        bool boards = false;
+                        if (!onRoad && (!woodItems.empty() || !junkItems.empty())) {
+                            const int m = std::max(materialAt(pa), materialAt(pb));
+                            const auto& mats = m == 1 ? woodItems : junkItems;
+                            if (m > 0 && !mats.empty()) {
+                                it = &mats[static_cast<std::size_t>(h01(lay.seed, 73, part) * mats.size()) % mats.size()];
+                                boards = true;
+                            }
+                        }
                         const BarrierStyle st = style.forForm(it->form);
                         const std::size_t before = lay.line.size();
                         // a cut is open navmesh by its making: what world.bin's boxes put there
@@ -616,6 +840,7 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
                         const double cov = layRuns(ground.empty() ? nullptr : &ground, pa, pb, za, zb, eh, *it, st,
                                                    mix(lay.seed + part), walls, budget, lay.line);
                         budget -= static_cast<int>(lay.line.size() - before);
+                        if (boards) lay.boards += static_cast<int>(lay.line.size() - before);
                         lay.covered += cov;
                         lay.lineLength += to - from;
                         ++part;
@@ -830,6 +1055,14 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
     co.safeRear = po.safeRear;
     co.vignettes = po.vignettes;
     co.reach = 480.0;
+    // the camp's back to a real wall, off the streets, banners on real walls only
+    std::vector<Footprint> siteWalls, siteStreets;
+    if (site) {
+        siteWalls = site->wallShapesNear(road.pos, 2600.0);
+        siteStreets = site->streetsNear(road.pos, 2600.0);
+        co.walls = &siteWalls;
+        co.streets = &siteStreets;
+    }
     int wantedCamp = co.tents + co.beds + co.crates + co.workers + co.tables + co.seats + co.lights + co.dressing +
                      (co.flag ? 1 : 0) + (co.fire ? 1 : 0);
     const std::size_t finalists = std::min<std::size_t>(3, layouts.size());
@@ -897,6 +1130,39 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
     }
     for (const auto& cp : best.camp.pieces)
         if (cp.at.placed) take(cp.form, cp.role, cp.at);
+    // ruined walls by the post patched the way Bethesda patched that very model (the boards it
+    // nailed on it elsewhere, in the wall's own frame), the nearest first
+    int repairs = 0;
+    if (site && order.repairBudget > 0) {
+        // any wall model Bethesda boarded up (windows of whole houses too), the ruined first
+        std::vector<const SiteWall*> ruined;
+        for (const auto* w : site->wallsNear(win.gate, 1100.0))
+            if (site->templates.contains(w->base)) ruined.push_back(w);
+        std::stable_sort(ruined.begin(), ruined.end(), [&](const SiteWall* a, const SiteWall* b) {
+            if (a->ruined != b->ruined) return a->ruined;
+            return distance(a->shape.center, win.gate) < distance(b->shape.center, win.gate);
+        });
+        for (std::size_t wi = 0; wi < ruined.size() && wi < 3 && repairs < order.repairBudget; ++wi) {
+            const SiteWall* w = ruined[wi];
+            const auto& examples = site->templates.at(w->base);
+            const auto& ex = examples[static_cast<std::size_t>(h01(po.seed, 81, wi) * examples.size()) % examples.size()];
+            const Vec2 r = headingRight(w->rot), u = headingForward(w->rot);
+            for (const auto& rp : ex) {
+                if (repairs >= order.repairBudget) break;
+                if (std::abs(rp.scale - 1.0) > 0.05 || !rp.form) continue;  // a set piece cannot be scaled
+                PlannedPiece at;
+                at.placed = true;
+                at.pos = add(w->origin, add(mul(r, rp.dx), mul(u, rp.dy)));
+                at.z = w->z + rp.dz;
+                at.heading = wrap(w->rot + rp.yaw);
+                at.pitch = rp.angleX * order.tiltSignX;  // the DLL turns these back into the game's angles
+                at.roll = rp.angleY * order.tiltSignY;
+                out.pieces.push_back(at);
+                out.pieceForms.push_back(rp.form);
+                ++repairs;
+            }
+        }
+    }
     int missing = 0;
     for (std::size_t i = 0; i < kit.size(); ++i)
         if (!used[i] && kit[i].role != CampRole::Block && kit[i].role != CampRole::Barrier) ++missing;
@@ -921,6 +1187,8 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
         report->lineLength = win.lineLength;
         report->closed = win.lineLength > 1.0 ? win.covered / win.lineLength : 0.0;
         report->linePieces = static_cast<int>(win.line.size());
+        report->boards = win.boards;
+        report->repairs = repairs;
         report->chosen = wc.cut ? *wc.cut : ChokeCut{};
         report->lines.clear();
         for (const auto& l : wc.lines) report->lines.push_back({l.a, l.b, l.za, l.zb, distance(l.a, l.b)});

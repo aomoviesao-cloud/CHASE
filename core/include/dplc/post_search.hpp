@@ -13,6 +13,7 @@
 // scored; the best wins. The same node and seed give the same post.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -69,6 +70,7 @@ struct BarrierStyle {
 struct StyleLibrary {
     std::unordered_map<std::string, BarrierStyle> families;
     std::unordered_map<std::uint32_t, std::string> familyOf;  // form -> family
+    std::unordered_map<std::string, std::vector<std::uint32_t>> formsOf;  // family -> forms, most used first
     // The style of a form's family, else a plain default.
     BarrierStyle forForm(std::uint32_t form) const;
     bool empty() const { return families.empty(); }
@@ -76,6 +78,51 @@ struct StyleLibrary {
 
 bool loadChokes(const std::string& jsonText, ChokeLibrary& out, ConfigReport& report);
 bool loadStyle(const std::string& jsonText, StyleLibrary& out, ConfigReport& report);
+
+// What stands round posts and held sectors, read the way a soldier would (features.json,
+// tools/esm/site_features.py).
+enum class WallMaterial : std::uint8_t { Other = 0, Wood, Brick, Concrete, Metal, Junk };
+
+struct SiteWall {
+    Footprint shape;           // seen from above, with its height
+    Vec2 origin;               // the reference's own position and turn (a template's frame)
+    double z = 0.0, rot = 0.0;
+    std::uint32_t base = 0;
+    WallMaterial material = WallMaterial::Other;
+    bool ruined = false;
+};
+
+// A board or sheet Bethesda nailed on a wall model, in that wall's own frame.
+struct RepairPiece {
+    std::uint32_t form = 0;
+    double dx = 0.0, dy = 0.0, dz = 0.0, yaw = 0.0, scale = 1.0;
+    double angleX = 0.0, angleY = 0.0;  // the game's own X and Y angles (a board stood up, leaning)
+};
+
+struct SiteFeatures {
+    std::vector<SiteWall> walls;
+    std::vector<Footprint> streets;
+    std::vector<Footprint> decks;  // a wreck's floor over the water (zMax: its top)
+    std::unordered_map<std::uint32_t, std::vector<std::vector<RepairPiece>>> templates;  // wall base -> examples
+    std::unordered_map<std::uint32_t, PieceShape> shapes;   // every form named here
+    std::vector<std::uint32_t> palette, paletteBroken;      // the boards a wood line is built of
+    bool empty() const { return walls.empty() && streets.empty() && decks.empty(); }
+    std::vector<const SiteWall*> wallsNear(Vec2 p, double r) const;
+    std::vector<Footprint> wallShapesNear(Vec2 p, double r) const;
+    std::vector<Footprint> streetsNear(Vec2 p, double r) const;
+    std::vector<Footprint> decksNear(Vec2 p, double r) const;
+    PieceShape shapeOf(std::uint32_t form) const;
+    void index();
+
+private:
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> wallIdx_;
+};
+
+bool loadFeatures(const std::string& jsonText, SiteFeatures& out, ConfigReport& report);
+
+// A wreck's hull: an obstacle covering three or more of the decks' patches is the floor men
+// stand on, not a wall (world.bin knows the wreck only as a box).
+void dropHulls(std::vector<Footprint>& obstacles, const std::vector<Footprint>& decks);
 
 struct SearchTerm {
     std::string name;
@@ -90,6 +137,8 @@ struct SearchReport {
     double lineLength = 0.0;     // the line laid (gate left out)
     double closed = 0.0;         // share of it filled by pieces or standing walls
     int linePieces = 0;
+    int boards = 0;              // line pieces built of boards (between wood or junk walls)
+    int repairs = 0;             // boards nailed on ruined walls
     ChokeCut chosen;             // the cut used (mode "cut")
     std::vector<ChokeSpan> lines;  // the lines laid, whatever the mode
     std::vector<SearchTerm> terms;
@@ -100,6 +149,15 @@ struct SearchOrder {
     PostOrder post;                    // the tier's pieces, road spot, gate, seed...
     const NodeChokes* chokes = nullptr;
     const StyleLibrary* style = nullptr;
+    // The walls round the post (their material: a line between wood or junk walls is built of
+    // boards, not sandbags; ruined ones are patched as Bethesda patched that model) and the
+    // streets; none: as before.
+    const SiteFeatures* features = nullptr;
+    int repairBudget = 8;              // boards nailed on ruined walls near the post
+    // The bounds of forms not in the tier (the wood and junk walls a line may be built of).
+    std::function<PieceShape(std::uint32_t)> shapeOf;
+    // Balance::pieceTiltSignX/Y: a board's own angles go to the game unchanged.
+    double tiltSignX = 1.0, tiltSignY = 1.0;
     int lineBudget = 24;               // barrier and block pieces the line may use (repeats of the tier's)
     int variations = 4;                // seeds tried per candidate line
 };

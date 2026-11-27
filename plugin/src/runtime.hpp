@@ -102,6 +102,8 @@ public:
     // (style.json), for the checkpoint search; read only by the placing code.
     const ChokeLibrary& Chokes() const { return chokes_; }
     const StyleLibrary& Style() const { return style_; }
+    // Walls with their material, streets, decks and Bethesda's board patches (features.json).
+    const SiteFeatures& Features() const { return features_; }
     const std::vector<FlagSwapEntry>& Flags() const { return flags_; }
     const std::vector<InteriorCampAnchor>& InteriorAnchors() const { return interiorAnchors_; }
     bool& PlacementShapesReady() { return shapesPopulated_; }
@@ -141,6 +143,7 @@ private:
     HeroLayoutLibrary heroLayouts_;
     ChokeLibrary chokes_;
     StyleLibrary style_;
+    SiteFeatures features_;
     std::vector<FlagSwapEntry> flags_;
     std::vector<InteriorCampAnchor> interiorAnchors_;
     bool shapesPopulated_ = false;

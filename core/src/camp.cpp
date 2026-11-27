@@ -1244,8 +1244,15 @@ private:
                     spots.push_back({std::min(distance(p, nearA), distance(p, nearB)), p, wrap(bearing({0, 0}, s.n) + 180.0), &h});
                 }
             };
-            for (const auto& o : obstacles_) faces(o);
-            for (const auto& p : planned_) faces(p);
+            // a banner hangs on a building's wall: with the real walls known only on those (a
+            // lamp post's or a tree's rough box, or our own tent, is no wall: seen 2026-11-28,
+            // banners standing in the middle of a street)
+            if (o_.walls && !o_.walls->empty()) {
+                for (const auto& w : *o_.walls) faces(w);
+            } else {
+                for (const auto& o : obstacles_) faces(o);
+                for (const auto& p : planned_) faces(p);
+            }
             std::stable_sort(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.dist < b.dist; });
             bool done = false;
             for (const auto& s : spots) {
@@ -1255,8 +1262,10 @@ private:
                 const Footprint f = footAt(s.pos, s.heading, z, it->shape);
                 if (inDoorExclusion(f)) continue;
                 bool ok = true;
+                const bool realWall = o_.walls && !o_.walls->empty();
                 for (const auto& o : obstacles_)
-                    if (&o != s.host && distance(o.center, f.center) <= reachOf(o) + reachOf(f) + 8.0 && overlaps(f, o, 4.0)) {
+                    if (&o != s.host && distance(o.center, f.center) <= reachOf(o) + reachOf(f) + 8.0 && overlaps(f, o, 4.0) &&
+                        !(realWall && overlaps(o, *s.host, 0.0))) {  // world.bin's box of that same building
                         ok = false;
                         break;
                     }
@@ -1450,6 +1459,40 @@ private:
                     if (o_.enemyHeading && turnBetween(bearing(p, o.center), *o_.enemyHeading) <= 60.0)
                         front = std::max(front, 1.0 - std::max(0.0, gap) / 900.0);
                 }
+                // Common sense with real walls known: the back to a wall (a corner better), not
+                // the open middle of a street; not on a street piece.
+                double wallBack = 0.0;
+                if (o_.walls && !o_.walls->empty()) {
+                    double nearest = 1e18;
+                    std::vector<double> sides;  // bearings of walls within 420
+                    for (const auto& w : *o_.walls) {
+                        if (w.zMax < fit.z + 120.0 || w.zMin > fit.z + 150.0) continue;
+                        if (distance(w.center, p) > reachOf(w) + 700.0) continue;
+                        const Vec2 r = headingRight(w.heading), u = headingForward(w.heading);
+                        const Vec2 dv{p.x - w.center.x, p.y - w.center.y};
+                        const double lx = std::clamp(dv.x * r.x + dv.y * r.y, -w.halfX, w.halfX);
+                        const double ly = std::clamp(dv.x * u.x + dv.y * u.y, -w.halfY, w.halfY);
+                        const Vec2 q{w.center.x + r.x * lx + u.x * ly, w.center.y + r.y * lx + u.y * ly};
+                        const double gap = distance(q, p);
+                        nearest = std::min(nearest, gap);
+                        if (gap <= 420.0) sides.push_back(bearing(p, q));
+                    }
+                    if (nearest <= 320.0) wallBack += 1.2 * (1.0 - std::max(0.0, nearest - coreHalf) / 320.0);
+                    else if (nearest > 480.0) wallBack -= 0.9;  // the open middle
+                    bool corner = false;
+                    for (std::size_t a = 0; a < sides.size() && !corner; ++a)
+                        for (std::size_t b = a + 1; b < sides.size() && !corner; ++b) {
+                            const double t = turnBetween(sides[a], sides[b]);
+                            corner = t >= 60.0 && t <= 135.0;
+                        }
+                    if (corner) wallBack += 0.6;
+                }
+                if (o_.streets)
+                    for (const auto& s : *o_.streets)
+                        if (distance(s.center, p) <= reachOf(s) + coreHalf && contains(s, p)) {
+                            wallBack -= 1.5;
+                            break;
+                        }
                 double doorBonus = 0.0;
                 if (o_.entrance) {
                     const double dd = distance(o_.entrance->pos, p);
@@ -1463,7 +1506,7 @@ private:
                     }
                 }
                 const double score = -1.4 * d / reach - 0.04 * std::max(std::abs(fit.pitch), std::abs(fit.roll)) +
-                                     0.8 * front + 0.3 * shelter + doorBonus +
+                                     0.8 * front + 0.3 * shelter + doorBonus + wallBack +
                                      0.15 * hash01(o_.seed, static_cast<std::uint64_t>(i + 1000),
                                                    static_cast<std::uint64_t>(j + 1000));
                 if (!found || score > best.score) {
@@ -2261,6 +2304,8 @@ PostPlan planPost(const GroundMap& ground, const std::vector<Footprint>& obstacl
     camp.entrance = order.entrance;
     camp.vignettes = order.vignettes;
     camp.heroLayout = order.heroLayout;
+    camp.walls = order.walls;
+    camp.streets = order.streets;
     return Planner(ground, obstacles, roads, order.pieces, camp, yards, true).runPost(order);
 }
 

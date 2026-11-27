@@ -187,6 +187,7 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
     HeroLayoutLibrary heroes;
     ChokeLibrary chokes;
     StyleLibrary style;
+    SiteFeatures feat;
     SearchReport searchReport;
     bool searched = false;
     Vec2 gate;
@@ -234,9 +235,21 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
                 ConfigReport sr;
                 loadStyle(text, style, sr);
             }
+            if (!std::getenv("DPLC_NOFEAT") && readFile(dir + "/features.json", text)) {
+                ConfigReport fr;
+                loadFeatures(text, feat, fr);
+            }
             SearchOrder so;
             so.post = po;
             so.post.heroLayout = nullptr;
+            so.features = feat.empty() ? nullptr : &feat;
+            so.shapeOf = [&](std::uint32_t f) {
+                if (const auto it = bounds.find(f); it != bounds.end()) return it->second;
+                if (feat.shapes.contains(f)) return feat.shapeOf(f);
+                return shapeOf(f);
+            };
+            so.tiltSignX = balance.pieceTiltSignX;
+            so.tiltSignY = balance.pieceTiltSignY;
             std::uint64_t seed = 1469598103934665603ull;
             for (char c : nodeId) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
             so.post.seed = seed;
@@ -345,9 +358,9 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
                     -r + 30, -r + 150, searchReport.mode.c_str(), searchReport.lineLength, searchReport.closed * 100.0,
                     searchReport.linePieces, searchReport.score, searchReport.candidates);
         std::printf("<desc id='terms'>%s</desc>\n", terms.c_str());
-        std::fprintf(stderr, "  new: %s, line %.0f, closed %.0f%%, %d line pieces, score %.1f, %d layouts: %s\n",
+        std::fprintf(stderr, "  new: %s, line %.0f, closed %.0f%%, %d line pieces (%d of wood/junk), %d boards on ruins, score %.1f, %d layouts: %s\n",
                      searchReport.mode.c_str(), searchReport.lineLength, searchReport.closed * 100.0, searchReport.linePieces,
-                     searchReport.score, searchReport.candidates, terms.c_str());
+                     searchReport.boards, searchReport.repairs, searchReport.score, searchReport.candidates, terms.c_str());
         if (std::getenv("DPLC_RANK")) {
             for (const auto& t : searchReport.ranking) std::fprintf(stderr, "    %6.1f  %s\n", t.value, t.name.c_str());
             std::fprintf(stderr, "    spot %.0f %.0f z %.0f heading %.0f, %zu roads\n", spot.pos.x, spot.pos.y, planZ, spot.heading,
@@ -435,6 +448,23 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
     order.heroLayout = heroes.find(zoneId);
     const auto* kit = balance.campKit("minutemen");
     const auto items = kit ? campItemsOf(*kit, lookupShape) : std::vector<CampItem>{};
+    // what stands there read the way a soldier would (features.json): the camp's back to a
+    // real wall, off the streets, banners on real walls; a wreck's deck to stand on
+    // (DPLC_NOFEAT=1: as before, to compare)
+    SiteFeatures site;
+    std::vector<Footprint> siteWalls, siteStreets, siteDecks;
+    if (!std::getenv("DPLC_NOFEAT") && readFile(dir + "/features.json", text)) {
+        ConfigReport fr;
+        if (loadFeatures(text, site, fr)) {
+            siteWalls = site.wallShapesNear(c, order.reach + 1600.0);
+            siteStreets = site.streetsNear(c, order.reach + 1600.0);
+            siteDecks = site.decksNear(c, order.reach + 1600.0);
+            ground.setDecks(siteDecks);
+            dropHulls(obstacles, siteDecks);
+            order.walls = &siteWalls;
+            order.streets = &siteStreets;
+        }
+    }
     const auto t0 = std::chrono::steady_clock::now();
     const CampPlan plan = planCamp(ground, obstacles, roads, items, order);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -471,6 +501,18 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
                : o.zMax - o.zMin >= 150.0 ? "fill:#353;fill-opacity:0.6;stroke:#121"
                                           : "fill:#8a6;fill-opacity:0.5;stroke:#575",
             c.x, c.y);
+    }
+    // the real walls (brown: wood or junk, red: brick, grey: concrete or metal, else dark
+    // outline), the streets (pale) and the decks (cyan)
+    for (const auto& s : siteStreets) box(s, "fill:#ddd;fill-opacity:0.35;stroke:#aaa;stroke-width:4", c.x, c.y);
+    for (const auto& d : siteDecks) box(d, "fill:#6cf;fill-opacity:0.5;stroke:#39c;stroke-width:3", c.x, c.y);
+    for (const auto* w : site.wallsNear(c, order.reach + 700.0)) {
+        if (w->shape.zMax < base - 150.0 || w->shape.zMin > base + 400.0) continue;
+        const char* st = w->material == WallMaterial::Wood || w->material == WallMaterial::Junk ? "fill:none;stroke:#963;stroke-width:12"
+                       : w->material == WallMaterial::Brick                                     ? "fill:none;stroke:#b33;stroke-width:12"
+                       : w->material == WallMaterial::Other                                     ? "fill:none;stroke:#222;stroke-width:8"
+                                                                                                : "fill:none;stroke:#777;stroke-width:12";
+        box(w->shape, st, c.x, c.y);
     }
     std::printf("<circle cx='0' cy='0' r='%.0f' fill='none' stroke='#000' stroke-dasharray='40 40' stroke-width='6'/>\n",
                 order.reach);

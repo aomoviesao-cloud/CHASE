@@ -3,9 +3,11 @@
 // the node) and clear of what is already there (buildings, trees, other mods'
 // objects). Pure geometry; the plugin feeds it the references near the site.
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "dplc/balance.hpp"
@@ -83,6 +85,14 @@ struct GroundMap {
     std::optional<bool> onSurface(Vec2 p, double z, double tolerance) const;
     const GroundGrid* nodeGrid(const std::string& id) const;
     bool empty() const;
+    // A wreck's floor over the water (features.json, from the navmesh: world.bin knows no
+    // deck): asked before the land and the water, as a floor.
+    void setDecks(std::vector<Footprint> decks);
+    std::optional<double> deckAt(Vec2 p, double z) const;
+
+private:
+    std::vector<Footprint> decks_;
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> deckIdx_;
 };
 
 struct RoadSpot {

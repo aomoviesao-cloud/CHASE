@@ -242,6 +242,148 @@ TEST(post_search_balance_switches) {
     CHECK(b.checkpointLineBudgetPerTier == 4);
 }
 
+// A wreck's deck (from the navmesh) is ground to stand on, above the water and the river bed.
+TEST(site_deck_is_ground) {
+    GroundMap g;
+    Footprint deck;
+    deck.center = {0, 0};
+    deck.halfX = deck.halfY = 200.0;
+    deck.zMin = deck.zMax = 300.0;
+    g.setDecks({deck});
+    CHECK(g.at({0, 0}, -400.0).has_value());  // asked from the river bed: still the deck
+    CHECK_NEAR(g.at({0, 0}, -400.0).value_or(0.0), 300.0, 1e-9);
+    CHECK(!g.at({500, 0}, 0.0).has_value());
+    CHECK(g.onSurface({0, 0}, 300.0, 20.0).value_or(false));
+}
+
+TEST(site_features_load) {
+    SiteFeatures f;
+    ConfigReport rep;
+    CHECK(loadFeatures(R"({"bases": [["0x00000AAA", 200, 20, 0, 0, 300, 0, 300], ["0x00000BBB", 84, 8, 0, 0, 4, 0, 4]],
+        "walls": [[100, 200, 0, 90, 0, 1, 1]], "streets": [], "decks": [[0, 0, 50, 100, 100]],
+        "templates": {"0x00000AAA": [[[1, 10, -30, 120, 5, 1.0, 90, 0]]]}, "palette": ["0x00000BBB"]})", f, rep));
+    CHECK(rep.ok());
+    CHECK(f.walls.size() == 1);
+    if (!f.walls.empty()) {
+        CHECK(f.walls[0].material == WallMaterial::Wood);
+        CHECK(f.walls[0].ruined);
+        CHECK_NEAR(f.walls[0].shape.halfX, 200.0, 1e-9);
+    }
+    CHECK(f.wallsNear({100, 200}, 50.0).size() == 1);
+    CHECK(f.wallsNear({5000, 200}, 50.0).empty());
+    CHECK(f.templates.contains(0xAAA));
+    if (f.templates.contains(0xAAA)) {
+        const auto& p = f.templates.at(0xAAA)[0][0];
+        CHECK(p.form == 0xBBB);
+        CHECK_NEAR(p.angleX, 90.0, 1e-9);
+    }
+    CHECK(f.decks.size() == 1);
+}
+
+// A wall by the post that Bethesda boarded up elsewhere is boarded the same way here (its
+// boards in the wall's own frame), and a line between wooden walls is built of the wooden
+// barricades.
+TEST(post_search_boards_and_wood_lines) {
+    std::vector<Footprint> buildings{wall(-1400, 800, 1050, 200), wall(1400, 800, 1050, 200)};
+    std::vector<RoadSegment> roads{{{0, -3000}, {0, 3000}, 300.0, -50.0, 50.0}};
+    NodeChokes nc;
+    ChokeCut cut;
+    cut.axis = 0.0;
+    cut.r = 1300.0;
+    cut.width = 1300.0;
+    cut.spans.push_back({{-650, 800}, {650, 800}, 0.0, 0.0, 1300.0});  // wider than the asphalt: sides off it
+    nc.cuts = {cut};
+    SiteFeatures site;
+    site.shapes[0xAAA] = box(300, 200, 300);
+    for (double x : {-1000.0, 1000.0}) {
+        SiteWall w;
+        w.origin = {x, 800};
+        w.rot = 0.0;
+        w.base = 0xAAA;
+        w.material = WallMaterial::Wood;
+        w.shape.center = w.origin;
+        w.shape.halfX = 330.0;
+        w.shape.halfY = 200.0;
+        w.shape.zMin = 0.0;
+        w.shape.zMax = 300.0;
+        site.walls.push_back(w);
+    }
+    site.templates[0xAAA] = {{{0xBBB, 50.0, -210.0, 120.0, 0.0, 1.0, 90.0, 0.0}}};
+    site.index();
+    StyleLibrary style;
+    style.formsOf["barricade_wall"] = {0x726CF};
+    SearchOrder so;
+    so.post.road = {true, {0, 0}, 0.0, 300.0, {0.0}};
+    so.post.enemyHeading = 0.0;
+    so.post.pieces = postKit();
+    so.post.seed = 11;
+    so.chokes = &nc;
+    so.style = &style;
+    so.features = &site;
+    so.lineBudget = 30;
+    so.shapeOf = [](std::uint32_t f) { return f == 0x726CF ? box(145, 66, 171) : box(32, 32, 64); };
+    GroundMap ground;
+    SearchReport rep;
+    const PostPlan plan = planPostSearch(ground, buildings, roads, so, {}, &rep);
+    CHECK(plan.ok);
+    CHECK(rep.boards > 0);
+    CHECK(rep.repairs >= 1);
+    bool board = false, wood = false;
+    for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
+        if (plan.pieceForms[i] == 0xBBB && plan.pieces[i].placed) {
+            board = true;
+            // the board where Bethesda put it on that model: origin + (50, -210), 120 up
+            const bool atLeft = std::abs(plan.pieces[i].pos.x - (-950.0)) < 1.0, atRight = std::abs(plan.pieces[i].pos.x - 1050.0) < 1.0;
+            CHECK(atLeft || atRight);
+            CHECK_NEAR(plan.pieces[i].pos.y, 590.0, 1.0);
+            CHECK_NEAR(plan.pieces[i].z, 120.0, 1.0);
+        }
+        if (plan.pieceForms[i] == 0x726CF && plan.pieces[i].placed) wood = true;
+    }
+    CHECK(board);
+    CHECK(wood);
+}
+
+// A camp's banner hangs on a real wall, never on a lamp post's rough box standing in the open.
+TEST(camp_banner_on_real_wall_only) {
+    GroundMap ground;
+    GroundGrid grid;
+    grid.id = "flat";
+    grid.x0 = grid.y0 = -1536.0;
+    grid.water = -1000.0;
+    grid.h.assign(static_cast<std::size_t>(ground.n * ground.n), 0.0f);
+    ground.grids.push_back(grid);
+    Footprint building = wall(0, 700, 600, 150);
+    Footprint lamp = wall(-400, -200, 40, 40);  // a tall thin box in the open (world.bin's lamp post)
+    lamp.zMax = 400.0;
+    std::vector<Footprint> realWalls{building};
+    CampOrder order;
+    order.center = {0, 0};
+    order.z = 0.0;
+    order.reach = 500.0;
+    order.flag = false;
+    order.fire = true;
+    order.seed = 4;
+    order.walls = &realWalls;
+    std::vector<CampItem> kit{{CampRole::Fire, 0x10C3B6, 0.0, box(46, 46, 150), 0.0},
+                              {CampRole::WallFlag, 0x16BD71, 0.0, [] {
+                                   PieceShape s = box(95, 8, 104);
+                                   s.offY = -8.0;
+                                   return s;
+                               }(), 0.0}};
+    const CampPlan plan = planCamp(ground, {building, lamp}, {}, kit, order);
+    CHECK(plan.ok);
+    int banners = 0;
+    for (const auto& p : plan.pieces)
+        if (p.role == CampRole::WallFlag && p.at.placed) {
+            ++banners;
+            CHECK(std::abs(p.at.pos.y - (700.0 - 150.0)) < 60.0 || std::abs(p.at.pos.y - (700.0 + 150.0)) < 60.0 ||
+                  std::abs(std::abs(p.at.pos.x) - 600.0) < 60.0);  // on the building's face
+            CHECK(distance(p.at.pos, lamp.center) > 100.0);
+        }
+    CHECK(banners >= 1);
+}
+
 // No cut known (open ground or a node with no navmesh): the post still stands, by a line
 // across the road or a ring round itself.
 TEST(post_search_without_chokes) {

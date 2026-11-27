@@ -381,14 +381,19 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
             so.post.heroLayout = nullptr;
             so.chokes = a_rt.Chokes().find(node.id);
             so.style = &a_rt.Style();
+            so.features = a_rt.Features().empty() ? nullptr : &a_rt.Features();
+            so.shapeOf = [](std::uint32_t f) { return ShapeOfForm(f); };
+            so.tiltSignX = b.pieceTiltSignX;
+            so.tiltSignY = b.pieceTiltSignY;
             so.lineBudget = b.checkpointLineBudget + b.checkpointLineBudgetPerTier * a_tier;
             SearchReport rep;
             pp = planPostSearch(a_rt.Ground(), solid, roads, so, yards, &rep);
             if (a_log) {
                 char buf[200];
-                std::snprintf(buf, sizeof buf, "Set search %s: %s, line %.0f closed %.0f%%, %d line pieces, score %.1f, %d layouts%s",
-                              a_node, rep.mode.c_str(), rep.lineLength, rep.closed * 100.0, rep.linePieces, rep.score,
-                              rep.candidates, so.chokes ? "" : " (no chokes for this node)");
+                std::snprintf(buf, sizeof buf,
+                              "Set search %s: %s, line %.0f closed %.0f%%, %d line pieces (%d wood/junk), %d boards on walls, score %.1f, %d layouts%s",
+                              a_node, rep.mode.c_str(), rep.lineLength, rep.closed * 100.0, rep.linePieces, rep.boards, rep.repairs,
+                              rep.score, rep.candidates, so.chokes ? "" : " (no chokes for this node)");
                 Log(buf);
             }
         }
@@ -1201,6 +1206,16 @@ std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::Camp
                                    obstacles, a_skipClutter);
     std::vector<CampItem> items;
     if (kit) items = campItemsOf(*kit, [](std::uint32_t f) { return ShapeOfForm(f); });
+    // what stands there read the way a soldier would (features.json): the camp's back to a
+    // real wall, off the streets, banners on real walls; a wreck's hull is its deck, not a wall
+    std::vector<Footprint> siteWalls, siteStreets;
+    if (const auto& feat = rt.Features(); !feat.empty()) {
+        siteWalls = feat.wallShapesNear(order.center, radius);
+        siteStreets = feat.streetsNear(order.center, radius);
+        order.walls = &siteWalls;
+        order.streets = &siteStreets;
+        dropHulls(obstacles, feat.decksNear(order.center, radius));
+    }
     CampPlan plan = planCamp(ground, obstacles, roads, items, order, yards);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     Log("Camp plan " + label + ": " +

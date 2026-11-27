@@ -179,6 +179,11 @@ struct CampOrder {
     std::optional<DoorAnchor> entrance;  // primary exterior load door if known (anchors.json)
     const VignetteLibrary* vignettes = nullptr;
     const HeroLayout* heroLayout = nullptr;
+    // Real walls (features.json, not world.bin's rough boxes): the camp sits with its back to
+    // one (a corner better), not in the open middle of a street, and banners hang only on
+    // them. Streets (features.json): the camp's middle keeps off them. None: as before.
+    const std::vector<Footprint>* walls = nullptr;
+    const std::vector<Footprint>* streets = nullptr;
 };
 
 struct CampPiece {
@@ -258,6 +263,8 @@ struct PostOrder {
     std::optional<DoorAnchor> entrance;
     const VignetteLibrary* vignettes = nullptr;
     const HeroLayout* heroLayout = nullptr;
+    const std::vector<Footprint>* walls = nullptr;    // as CampOrder
+    const std::vector<Footprint>* streets = nullptr;
 };
 
 struct PostPlan {

@@ -476,8 +476,9 @@ EndFunction
 
 ; The last camp the DLL planned (PlanHeldCamp / PlanRearCamp): each piece at its spot, height
 ; and lean; watch posts (role 5) and work spots (role 7) handed back. The arrays start empty,
-; and an empty array reads as false in Papyrus: test them against None, never on their own,
-; or nothing is ever added (the pieces stand untracked and are never deleted).
+; and an empty array reads as false and also equals None in Papyrus: test only their Length,
+; or nothing is ever added (seen 2026-11-28: "Held camp shown: 0 pieces" with the camp
+; standing, untracked and never deleted). Callers always pass arrays.
 Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, ObjectReference[] akCamp, ObjectReference[] akWatch, ObjectReference[] akWork, bool abLightsOn = true) global
     int[] spawned = DPLC:Plugin.SpawnHeldCampBatch(abLightsOn)
     if spawned && spawned.Length > 0
@@ -499,18 +500,18 @@ Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, Obj
                 if spawned[b] != 0
                     ObjectReference piece = Game.GetForm(spawned[b]) as ObjectReference
                     if piece
-                        if akCamp != None && akCamp.Length < 128
+                        if akCamp.Length < 128
                             akCamp.Add(piece)
                         endif
                         float[] p = DPLC:Plugin.HeldCampPiece(b)
                         if p && p.Length >= 1
                             int role = p[0] as int
                             if role == 5
-                                if akWatch != None && akWatch.Length < 128
+                                if akWatch.Length < 128
                                     akWatch.Add(piece)
                                 endif
                             elseif role == 7
-                                if akWork != None && akWork.Length < 128
+                                if akWork.Length < 128
                                     akWork.Add(piece)
                                 endif
                             endif
@@ -534,16 +535,16 @@ Function PlacePlanned(ObjectReference akAnchor, int[] aiForms, int aiPieces, Obj
                 if abLightsOn || !DPLC:Plugin.IsCampLightForm(aiForms[i])
                     piece.EnableNoWait()
                 endif
-                if akCamp != None && akCamp.Length < 128
+                if akCamp.Length < 128
                     akCamp.Add(piece)
                 endif
                 int role = p[0] as int
                 if role == 5
-                    if akWatch != None && akWatch.Length < 128
+                    if akWatch.Length < 128
                         akWatch.Add(piece)
                     endif
                 elseif role == 7
-                    if akWork != None && akWork.Length < 128
+                    if akWork.Length < 128
                         akWork.Add(piece)
                     endif
                 endif
@@ -1512,9 +1513,10 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
     ObjectReference[] origs = ctl.PFlagSwapOrig
     ObjectReference[] cleans = ctl.PFlagSwapClean
     bool[] swaps = ctl.PFlagSwapIsSwap
-    ; None, not "!keys": an empty array reads as false, and with no flag up (most of the
-    ; time) this rebuilt all four arrays on every tick (seen 2026-11-27: ~66 ms a tick).
-    if keys == None || origs == None || cleans == None || swaps == None || keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
+    ; Lengths only: an empty array reads as false AND equals None (seen 2026-11-28: with no
+    ; flag up this rebuilt all four arrays on every tick, 27-53 ms); the Controller's getters
+    ; never hand back None.
+    if keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
         RestoreAllFlags(ctl)
         keys = ctl.PFlagSwapKeys
         origs = ctl.PFlagSwapOrig

@@ -283,9 +283,45 @@ std::optional<double> GroundMap::landAt(Vec2 p) const {
            h(i + 1, j + 1) * fu * fv;
 }
 
+void GroundMap::setDecks(std::vector<Footprint> decks) {
+    decks_ = std::move(decks);
+    deckIdx_.clear();
+    for (std::uint32_t i = 0; i < decks_.size(); ++i) {
+        const auto& d = decks_[i];
+        const double r = d.halfX + d.halfY;
+        for (double x = d.center.x - r; x <= d.center.x + r + 512.0; x += 512.0)
+            for (double y = d.center.y - r; y <= d.center.y + r + 512.0; y += 512.0) {
+                const auto k = (static_cast<std::int64_t>(std::floor(x / 512.0)) << 32) ^
+                               (static_cast<std::int64_t>(std::floor(y / 512.0)) & 0xffffffff);
+                auto& v = deckIdx_[k];
+                if (v.empty() || v.back() != i) v.push_back(i);
+            }
+    }
+}
+
+std::optional<double> GroundMap::deckAt(Vec2 p, double z) const {
+    if (decks_.empty()) return std::nullopt;
+    const auto k = (static_cast<std::int64_t>(std::floor(p.x / 512.0)) << 32) ^
+                   (static_cast<std::int64_t>(std::floor(p.y / 512.0)) & 0xffffffff);
+    const auto it = deckIdx_.find(k);
+    if (it == deckIdx_.end()) return std::nullopt;
+    // the highest deck no more than a step above z; none: the lowest (asked from the water or
+    // the river bed below, a wreck's deck is still where one would stand)
+    std::optional<double> under, lowest;
+    for (std::uint32_t i : it->second) {
+        const auto& d = decks_[i];
+        if (!contains(d, p)) continue;
+        if (!lowest || d.zMax < *lowest) lowest = d.zMax;
+        if (d.zMax <= z + stepUp && (!under || d.zMax > *under)) under = d.zMax;
+    }
+    return under ? under : lowest;
+}
+
 std::optional<double> GroundMap::at(Vec2 p, double z) const {
+    const auto deck = deckAt(p, z);
     if (world)
-        if (auto v = world->groundAt(p, z, stepUp)) return v;
+        if (auto v = world->groundAt(p, z, stepUp)) return deck && *deck > *v ? deck : v;
+    if (deck) return deck;
     const auto land = landAt(p);
     if (!land) return std::nullopt;
     double under = *land <= z + stepUp ? *land : -1e18;
@@ -301,6 +337,7 @@ std::optional<double> GroundMap::at(Vec2 p, double z) const {
 }
 
 std::optional<bool> GroundMap::onSurface(Vec2 p, double z, double tolerance) const {
+    if (const auto d = deckAt(p, z + tolerance); d && std::abs(*d - z) <= tolerance) return true;
     if (world)
         if (auto v = world->onSurface(p, z, tolerance)) return v;
     const auto land = landAt(p);

@@ -288,6 +288,17 @@ bool Runtime::LoadData() {
                 LogReport("style.json", rep);
             }
             style_ = std::move(style);
+            SiteFeatures features;
+            if (ReadFile(DataDir() / "features.json", text)) {
+                ConfigReport rep;
+                if (loadFeatures(text, features, rep))
+                    Log("Site features: " + std::to_string(features.walls.size()) + " walls, " +
+                        std::to_string(features.streets.size()) + " street pieces, " + std::to_string(features.decks.size()) +
+                        " deck patches, " + std::to_string(features.templates.size()) + " board patterns");
+                LogReport("features.json", rep);
+            }
+            ground_.setDecks(features.decks);  // a wreck's deck is ground to stand on
+            features_ = std::move(features);
         }
 
         std::vector<FlagSwapEntry> flags;
