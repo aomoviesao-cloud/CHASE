@@ -868,6 +868,14 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     if (j.contains("nativeActorSpawn") && j["nativeActorSpawn"].is_boolean()) {
         out.nativeActorSpawn = j["nativeActorSpawn"].get<bool>();
     }
+    if (j.contains("checkpointSearch") && j["checkpointSearch"].is_boolean())
+        out.checkpointSearch = j["checkpointSearch"].get<bool>();
+    if (j.contains("checkpointDynamicNavmesh") && j["checkpointDynamicNavmesh"].is_boolean())
+        out.checkpointDynamicNavmesh = j["checkpointDynamicNavmesh"].get<bool>();
+    if (j.contains("checkpointLineBudget") && j["checkpointLineBudget"].is_number_integer())
+        out.checkpointLineBudget = std::clamp(j["checkpointLineBudget"].get<int>(), 0, 60);
+    if (j.contains("checkpointLineBudgetPerTier") && j["checkpointLineBudgetPerTier"].is_number_integer())
+        out.checkpointLineBudgetPerTier = std::clamp(j["checkpointLineBudgetPerTier"].get<int>(), 0, 20);
     if (j.contains("battle3DMax") && j["battle3DMax"].is_number_integer()) {
         const int v = j["battle3DMax"].get<int>();
         out.battle3DMax = std::clamp(v, 4, 25);

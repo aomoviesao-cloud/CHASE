@@ -365,7 +365,34 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
         }
         const auto friendly = a_rt.Sim().yardsNear(spot.pos, 3000.0);
         yards.insert(yards.end(), friendly.begin(), friendly.end());
-        const PostPlan pp = planPost(a_rt.Ground(), obstacles, roads, po, yards);
+        PostPlan pp;
+        if (b.checkpointSearch && !a_building) {
+            // the search on the navmesh's cuts (post_search.hpp): walls and wrecks close a
+            // line, trees (their crowns' bounds) and furniture do not; other mods' loaded
+            // objects count as walls
+            std::vector<Footprint> solid;
+            if (world)
+                for (const auto* o : world->obstaclesNear(node.pos, 3000.0))
+                    if (o->kind == ObstacleKind::Thing && !contains(o->shape, spot.pos) && !contains(o->shape, node.pos))
+                        solid.push_back(o->shape);
+            for (std::size_t i = std::min(fromEsm, obstacles.size()); i < obstacles.size(); ++i) solid.push_back(obstacles[i]);
+            SearchOrder so;
+            so.post = po;
+            so.post.heroLayout = nullptr;
+            so.chokes = a_rt.Chokes().find(node.id);
+            so.style = &a_rt.Style();
+            so.lineBudget = b.checkpointLineBudget + b.checkpointLineBudgetPerTier * a_tier;
+            SearchReport rep;
+            pp = planPostSearch(a_rt.Ground(), solid, roads, so, yards, &rep);
+            if (a_log) {
+                char buf[200];
+                std::snprintf(buf, sizeof buf, "Set search %s: %s, line %.0f closed %.0f%%, %d line pieces, score %.1f, %d layouts%s",
+                              a_node, rep.mode.c_str(), rep.lineLength, rep.closed * 100.0, rep.linePieces, rep.score,
+                              rep.candidates, so.chokes ? "" : " (no chokes for this node)");
+                Log(buf);
+            }
+        }
+        if (!pp.ok) pp = planPost(a_rt.Ground(), obstacles, roads, po, yards);
         res.x = pp.gatePos.x;
         res.y = pp.gatePos.y;
         res.z = pp.gateZ;
@@ -2849,6 +2876,7 @@ std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
 // in one native call. Returns spawned reference FormIDs in piece order (0 if omitted or failed).
 std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) {
     std::vector<BatchSpawnPiece> work;
+    std::vector<bool> cutsNavmesh;  // balance checkpointDynamicNavmesh: the block and barrier pieces
     {
         auto& rt = Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
@@ -2869,6 +2897,12 @@ std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) 
                             static_cast<float>(b.pieceTiltSignX * p.pitch),
                             static_cast<float>(b.pieceTiltSignY * p.roll),
                             static_cast<float>(p.heading)});
+            bool cuts = false;
+            if (b.checkpointDynamicNavmesh) {
+                const CampRole role = postRoleOf(b, res.forms[i], PieceShape{});
+                cuts = role == CampRole::Block || role == CampRole::Barrier;
+            }
+            cutsNavmesh.push_back(cuts);
         }
     }
 
@@ -2876,7 +2910,8 @@ std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) 
     if (!dh) return {};
     std::vector<std::int32_t> out;
     out.reserve(work.size());
-    for (const auto& pc : work) {
+    for (std::size_t i = 0; i < work.size(); ++i) {
+        const auto& pc = work[i];
         if (!pc.placed || pc.formId == 0u) {
             out.push_back(0);
             continue;
@@ -2886,6 +2921,10 @@ std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) 
         const bool disabled = IsCampLightFormId(pc.formId) && !a_lightsOn;
         const std::uint32_t refId =
             SpawnRefNative(obj, pc.x, pc.y, pc.z, pc.rxDeg, pc.ryDeg, pc.rzDeg, disabled);
+        // the game cuts its navmesh round the barrier (TESObjectREFR::UpdateDynamicNavmesh,
+        // IDs.h 2201206, as the workshop does for placed items), read-only for us
+        if (refId != 0u && i < cutsNavmesh.size() && cutsNavmesh[i])
+            if (auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(refId)) ref->UpdateDynamicNavmesh(true);
         out.push_back(static_cast<std::int32_t>(refId));
     }
     return out;

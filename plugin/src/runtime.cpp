@@ -270,6 +270,26 @@ bool Runtime::LoadData() {
             LogReport("hero_layouts.json", heroRep);
         }
 
+        // placing data like the ground: read only by the placing code, not part of the sim
+        {
+            ChokeLibrary chokes;
+            if (ReadFile(DataDir() / "chokes.json", text)) {
+                ConfigReport rep;
+                if (loadChokes(text, chokes, rep)) Log("Chokes: " + std::to_string(chokes.nodes.size()) + " nodes");
+                LogReport("chokes.json", rep);
+            } else {
+                Log("chokes.json missing: checkpoints are laid without the navmesh's cuts");
+            }
+            chokes_ = std::move(chokes);
+            StyleLibrary style;
+            if (ReadFile(DataDir() / "style.json", text)) {
+                ConfigReport rep;
+                if (loadStyle(text, style, rep)) Log("Barrier style: " + std::to_string(style.families.size()) + " families");
+                LogReport("style.json", rep);
+            }
+            style_ = std::move(style);
+        }
+
         std::vector<FlagSwapEntry> flags;
         if (ReadFile(DataDir() / "flags.json", text)) {
             ConfigReport flagsRep;

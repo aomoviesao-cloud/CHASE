@@ -314,6 +314,13 @@
     "forged": {"soldier": "0x0013101C", "swap": {"0x0016BD74": "0x001EDF02", "0x0016BD71": "0"}},
     "triggermen": {"soldier": "0x00083AD6", "swap": {"0x0016BD74": "0", "0x0016BD71": "0"}}
   },
+  // 3D posts laid by the search on the navmesh's cuts (chokes.json, style.json); false: the
+  // classic planner with the hero layouts. Line pieces: base + per tier x tier. Dynamic
+  // navmesh: the game cuts its navmesh round our barriers (as for workshop items).
+  "checkpointSearch": true,
+  "checkpointLineBudget": 16,
+  "checkpointLineBudgetPerTier": 10,
+  "checkpointDynamicNavmesh": false,
   "checkpointLayoutHalfWidth": 376,
   "checkpointGuardSpots": [[520, -90], [520, 90], [-520, 0], [300, 575]],
   "checkpointBrahminSpot": [760, 260],

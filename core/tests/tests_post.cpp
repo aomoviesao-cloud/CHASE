@@ -163,6 +163,85 @@ TEST(post_search_takes_the_narrow_cut) {
         CHECK_NEAR(again.pieces[i].pos.x, plan.pieces[i].pos.x, 1e-9);
 }
 
+// A road's own cut closes that road only: with the enemy coming from the north, the post
+// holds the northern street even though the southern one is narrower.
+TEST(post_search_road_cut_is_one_way) {
+    std::vector<Footprint> buildings{wall(-1400, 800, 1050, 200), wall(1400, 800, 1050, 200),
+                                     wall(-1250, -800, 1100, 200), wall(1250, -800, 1100, 200)};
+    std::vector<RoadSegment> roads{{{0, -3000}, {0, 3000}, 300.0, -50.0, 50.0}};
+    NodeChokes nc;
+    ChokeCut north;
+    north.axis = 0.0;
+    north.r = 1300.0;
+    north.width = 700.0;
+    north.road = "north_town";
+    north.spans.push_back({{-350, 800}, {350, 800}, 0.0, 0.0, 700.0});
+    ChokeCut south = north;
+    south.axis = 180.0;
+    south.width = 300.0;
+    south.road = "south_town";
+    south.spans = {{{-150, -800}, {150, -800}, 0.0, 0.0, 300.0}};
+    nc.cuts = {south, north};
+    SearchOrder so;
+    so.post.road = {true, {0, 0}, 0.0, 300.0, {0.0}};
+    so.post.enemyHeading = 0.0;
+    so.post.pieces = postKit();
+    so.post.seed = 9;
+    so.chokes = &nc;
+    GroundMap ground;
+    SearchReport rep;
+    const PostPlan plan = planPostSearch(ground, buildings, roads, so, {}, &rep);
+    CHECK(plan.ok);
+    CHECK(rep.mode == "road cut");
+    CHECK_NEAR(plan.gatePos.y, 800.0, 60.0);
+}
+
+// The bigger the post, the heavier its line: a strongpoint builds the block of its military
+// barricades and doubles it on the asphalt; a small post of jersey barriers.
+TEST(post_search_heavier_line_for_bigger_posts) {
+    std::vector<RoadSegment> roads{{{0, -3000}, {0, 3000}, 300.0, -50.0, 50.0}};
+    std::vector<Footprint> sides{wall(-900, 0, 400, 400), wall(900, 0, 400, 400)};
+    auto count = [&](double stage, int& jersey, int& military, int& onRoad) {
+        SearchOrder so;
+        so.post.road = {true, {0, 0}, 0.0, 300.0, {0.0}};
+        so.post.enemyHeading = 0.0;
+        so.post.pieces = postKit();
+        for (int i = 0; i < 4; ++i) so.post.pieces.push_back({CampRole::Block, 0x21C948, 10.0, box(112, 40, 80), 0.0});
+        so.post.seed = 3;
+        so.post.stage = stage;
+        so.lineBudget = 40;
+        GroundMap ground;
+        const PostPlan plan = planPostSearch(ground, sides, roads, so, {});
+        jersey = military = onRoad = 0;
+        for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
+            if (!plan.pieces[i].placed) continue;
+            const std::uint32_t f = plan.pieceForms[i];
+            if (f == 0x1E02) ++jersey;
+            if (f == 0x21C948) ++military;
+            if ((f == 0x1E02 || f == 0x21C948) && std::abs(plan.pieces[i].pos.x) < 300.0) ++onRoad;
+        }
+    };
+    int j0, m0, r0, j2, m2, r2;
+    count(0.0, j0, m0, r0);
+    count(2.0, j2, m2, r2);
+    CHECK(m2 > j2);       // a strongpoint: mostly military barricades
+    CHECK(m2 >= m0);
+    CHECK(r2 > r0);       // and a second row on the road
+}
+
+TEST(post_search_balance_switches) {
+    Balance b;
+    CHECK(b.checkpointSearch);
+    CHECK(!b.checkpointDynamicNavmesh);
+    ConfigReport rep;
+    CHECK(loadBalance(R"({"checkpointSearch": false, "checkpointDynamicNavmesh": true,
+        "checkpointLineBudget": 99, "checkpointLineBudgetPerTier": 4})", b, rep));
+    CHECK(!b.checkpointSearch);
+    CHECK(b.checkpointDynamicNavmesh);
+    CHECK(b.checkpointLineBudget == 60);  // clamped: a set holds at most 128 pieces
+    CHECK(b.checkpointLineBudgetPerTier == 4);
+}
+
 // No cut known (open ground or a node with no navmesh): the post still stands, by a line
 // across the road or a ring round itself.
 TEST(post_search_without_chokes) {

@@ -13,8 +13,13 @@ Each cut is written as spans: a connected run of navmesh openings straightened t
 between its two ends (the ends touch a hole: a wall, a wreck, the water), with the open
 width it closes.
 
+Besides the 8 axes, each road that leaves the node (road_paths.json) gives its own cut: the
+enemy comes in where that road crosses the disc's edge, ours is where the other roads leave
+(a dead end: the far side of the disc). Those cuts carry "road": the node at the road's other
+end, and their axis is the direction the road leaves in (not an axis: one way only).
+
 usage:
-  chokes.py <Fallout4.esm> <roads.json> <chokes.json>
+  chokes.py <Fallout4.esm> <roads.json> <road_paths.json> <chokes.json>
 """
 import collections
 import json
@@ -153,6 +158,31 @@ class NavGraph:
                     if group[k][0] != group[m][0] and group[m][0] not in [n[0] for n in self.nbrs[group[k][0]]]:
                         self._join(group[k][0], group[m][0], group[k][1], group[k][2])
                         stitched += 1
+        # border edges that run along each other without sharing corners (a bridge deck's
+        # navmesh meeting the bank's in a T): joined over the length they overlap
+        edges = [e for group in loose.values() for e in group]
+        buckets = collections.defaultdict(list)
+        for i, (_, p0, p1) in enumerate(edges):
+            for p in (p0, p1, ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)):
+                buckets[(int(p[0] // 96), int(p[1] // 96))].append(i)
+        overlapped = 0
+        tried = set()
+        for ids in buckets.values():
+            for a in range(len(ids)):
+                for b in range(a + 1, len(ids)):
+                    i, j = ids[a], ids[b]
+                    if i == j or (i, j) in tried:
+                        continue
+                    tried.add((i, j))
+                    ti, a0, a1 = edges[i]
+                    tj, b0, b1 = edges[j]
+                    if ti == tj or any(n[0] == tj for n in self.nbrs[ti]):
+                        continue
+                    span = self._overlap(a0, a1, b0, b1)
+                    if span:
+                        self._join(ti, tj, span[0], span[1])
+                        overlapped += 1
+        stitched += overlapped
         print(f'navmesh: {len(meshes)} meshes, {len(self.corners)} triangles, {linked} links, {stitched} stitched',
               file=sys.stderr)
 
@@ -161,6 +191,30 @@ class NavGraph:
         q0 = (round(p0[0] / STITCH), round(p0[1] / STITCH), round(p0[2] / (STITCH * 4)))
         q1 = (round(p1[0] / STITCH), round(p1[1] / STITCH), round(p1[2] / (STITCH * 4)))
         return (q0, q1) if q0 <= q1 else (q1, q0)
+
+    @staticmethod
+    def _overlap(a0, a1, b0, b1, tol=12.0, ztol=48.0, least=20.0):
+        """The stretch where two edges lie on one line (within tol, heights within ztol)."""
+        dx, dy = a1[0] - a0[0], a1[1] - a0[1]
+        ll = math.hypot(dx, dy)
+        if ll < least:
+            return None
+        ux, uy = dx / ll, dy / ll
+        for p in (b0, b1):
+            if abs(-(p[0] - a0[0]) * uy + (p[1] - a0[1]) * ux) > tol:
+                return None
+        tb0 = (b0[0] - a0[0]) * ux + (b0[1] - a0[1]) * uy
+        tb1 = (b1[0] - a0[0]) * ux + (b1[1] - a0[1]) * uy
+        lo, hi = max(0.0, min(tb0, tb1)), min(ll, max(tb0, tb1))
+        if hi - lo < least:
+            return None
+        za = a0[2] + (a1[2] - a0[2]) * ((lo + hi) / 2 / ll)
+        tb = (lo + hi) / 2
+        wb = 0.0 if abs(tb1 - tb0) < 1e-6 else (tb - tb0) / (tb1 - tb0)
+        zb = b0[2] + (b1[2] - b0[2]) * wb
+        if abs(za - zb) > ztol:
+            return None
+        return ((a0[0] + ux * lo, a0[1] + uy * lo, za), (a0[0] + ux * hi, a0[1] + uy * hi, za))
 
     def _join(self, a, b, p0, p1):
         s0, s1 = (p0[0], p0[1]), (p1[0], p1[1])
@@ -302,7 +356,42 @@ def spans_of(cut, zs):
     return out
 
 
-def node_cuts(g, node):
+def load_paths(path):
+    text = open(path, encoding='utf-8').read()
+    text = '\n'.join(l for l in text.split('\n') if not l.lstrip().startswith('//'))
+    return json.loads(text)['paths']
+
+
+def road_exits(node, paths, r):
+    """Where each road from the node crosses the circle of radius r: [(other node, x, y)]."""
+    x, y = node['pos'][0], node['pos'][1]
+    out = []
+    for p in paths:
+        if node['id'] not in (p['a'], p['b']) or p['a'] == p['b']:
+            continue
+        pts = p['points'] if p['a'] == node['id'] else list(reversed(p['points']))
+        other = p['b'] if p['a'] == node['id'] else p['a']
+        prev = (x, y)
+        hit = None
+        for q in pts:
+            dq = math.hypot(q[0] - x, q[1] - y)
+            if dq >= r:
+                dp = math.hypot(prev[0] - x, prev[1] - y)
+                t = 0.0 if dq - dp < 1e-6 else (r - dp) / (dq - dp)
+                hit = (prev[0] + (q[0] - prev[0]) * t, prev[1] + (q[1] - prev[1]) * t)
+                break
+            prev = q
+        if hit is None:  # a short road: its last point's direction, out to r
+            dx, dy = prev[0] - x, prev[1] - y
+            d = math.hypot(dx, dy)
+            if d < 1.0:
+                continue
+            hit = (x + dx / d * r, y + dy / d * r)
+        out.append((other, hit[0], hit[1]))
+    return out
+
+
+def node_cuts(g, node, paths):
     x, y, z = node['pos']
     rmax = RADII[-1]
     near = [i for i, c in enumerate(g.center) if abs(c[0] - x) < rmax + 3000 and abs(c[1] - y) < rmax + 3000]
@@ -360,26 +449,76 @@ def node_cuts(g, node):
                 continue
             cut = [portals[e] for e in portals if seen[e[0]] != seen[e[1]]]
             cuts.append({'axis': axis, 'r': r, 'width': round(flow), 'spans': spans_of(cut, zs)})
+        # each road that leaves the node: in where it crosses the edge, out where the others do
+        exits = road_exits(node, paths, r)
+        rim = []
+        for t in tris:
+            far = [p for p in (*g.corners[t], g.center[t]) if math.hypot(p[0] - x, p[1] - y) >= r * RIM]
+            if far:
+                rim.append((t, far))
+        window = max(350.0, 0.3 * r)
+
+        def near_exit(t, ex, ey, w):
+            # the whole triangle, not its corners: a bridge deck is a few huge triangles
+            return dist_point_tri(ex, ey, g.corners[t]) <= w
+
+        def at_exit(ex, ey):
+            # the roads are traced from the Pip-Boy map: where one crosses the edge may miss a
+            # narrow deck; then the edge's triangles nearest to it (within 1200)
+            got = [t for t, _ in rim if near_exit(t, ex, ey, window)]
+            if got or not rim:
+                return got
+            d = {t: dist_point_tri(ex, ey, g.corners[t]) for t, _ in rim}
+            best = min(d.values())
+            return [t for t, v in d.items() if v <= min(1200.0, best + 200.0)] if best <= 1200.0 else []
+
+        for i, (other, ex, ey) in enumerate(exits):
+            axis = math.degrees(math.atan2(ex - x, ey - y)) % 360.0
+            src = at_exit(ex, ey)
+            if len(exits) > 1:
+                snk = sorted({t for j, (_, ox, oy) in enumerate(exits) if j != i for t in at_exit(ox, oy)})
+            else:  # a dead end: the far side of the disc
+                fx, fy = (ex - x) / r, (ey - y) / r
+                snk = [t for t, far in rim
+                       if any(((p[0] - x) * fx + (p[1] - y) * fy) / max(1.0, math.hypot(p[0] - x, p[1] - y)) < -0.5 for p in far)]
+            src_set = set(src)
+            snk = [t for t in snk if t not in src_set]
+            if not src or not snk:
+                continue
+            edges = list(base)
+            edges += [(0, ids[t], 1e12) for t in src]
+            edges += [(ids[t], 1, 1e12) for t in snk]
+            flow, seen = max_flow(len(tris) + 2, edges, 0, 1)
+            if flow > 1e9:
+                cuts.append({'axis': round(axis, 1), 'r': r, 'width': -1, 'spans': [], 'road': other})
+                continue
+            cut = [portals[e] for e in portals if seen[e[0]] != seen[e[1]]]
+            cuts.append({'axis': round(axis, 1), 'r': r, 'width': round(flow), 'spans': spans_of(cut, zs), 'road': other})
     return {'pos': [round(x), round(y), round(z)], 'triangles': len(keep), 'cuts': cuts}
 
 
 def main():
-    esm, roads_path, out_path = sys.argv[1:4]
+    esm, roads_path, paths_path, out_path = sys.argv[1:5]
     nodes = load_nodes(roads_path)
+    paths = load_paths(paths_path)
     meshes = read_navmeshes(esm, nodes, RADII[-1] + 600)
     g = NavGraph(meshes)
     out = {}
     for n in nodes:
-        res = node_cuts(g, n)
+        res = node_cuts(g, n, paths)
         if res is None:
             print(f"{n['id']}: no navmesh", file=sys.stderr)
             continue
         out[n['id']] = res
         best = min((c['width'] for c in res['cuts'] if c['width'] >= 0), default=-1)
-        print(f"{n['id']}: {res['triangles']} triangles, {len(res['cuts'])} cuts, narrowest {best}", file=sys.stderr)
+        roads = [c for c in res['cuts'] if 'road' in c and c['width'] >= 0]
+        road_best = min((c['width'] for c in roads), default=-1)
+        print(f"{n['id']}: {res['triangles']} triangles, {len(res['cuts'])} cuts ({len(roads)} by road, narrowest "
+              f"{road_best}), narrowest {best}", file=sys.stderr)
     with open(out_path, 'w', encoding='utf-8') as f:
         f.write('{\n  "comment": "tools/esm/chokes.py: navmesh min-cuts round each road node (axis: enemy side, '
-                'game degrees; r: disc radius; width: open width closed; spans: [ax, ay, az, bx, by, bz, width])",\n'
+                'game degrees; r: disc radius; width: open width closed; spans: [ax, ay, az, bx, by, bz, width]; '
+                'road: the cut of the road to that node, the enemy coming in along it)",\n'
                 '  "nodes": {\n')
         items = list(out.items())
         for k, (nid, res) in enumerate(items):

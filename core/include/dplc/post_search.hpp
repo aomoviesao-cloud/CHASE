@@ -34,9 +34,12 @@ struct ChokeSpan {
 };
 
 // A cut across a node's ground: the enemy side toward axis (game degrees; the same cut serves
-// axis + 180), found within a disc of radius r. width < 0: open ground with no cut.
+// axis + 180), found within a disc of radius r. width < 0: open ground with no cut. A road's
+// cut (road: the node at its other end) closes that road only, the enemy coming in along it:
+// its axis is the way the road leaves, one way.
 struct ChokeCut {
     double axis = 0.0, r = 0.0, width = 0.0;
+    std::string road;
     std::vector<ChokeSpan> spans;
 };
 

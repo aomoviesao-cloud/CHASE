@@ -968,6 +968,17 @@ struct Balance {
     // Off: actors made that way (CreateReferenceAtLocation) were seen in game without their
     // body shown and without a script object (2026-11-27, USS Riptide); kept for testing.
     bool nativeActorSpawn = false;
+    // How a checkpoint is laid in 3D: true, the search on the navmesh's cuts (chokes.json,
+    // style.json, post_search.hpp); false, the classic planner (camp.hpp planPost, with the
+    // hero layouts). The building stage always uses the classic one.
+    bool checkpointSearch = true;
+    // Barrier and block pieces the search's line may use: base + perTier x tier (repeats of
+    // the tier's own forms; everything a post spawns stays under the 128 a set can hold).
+    int checkpointLineBudget = 16;
+    int checkpointLineBudgetPerTier = 10;
+    // Let the game cut its navmesh round the barriers we place (TESObjectREFR::
+    // UpdateDynamicNavmesh, as the workshop does), so men walk round them, not through.
+    bool checkpointDynamicNavmesh = false;
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

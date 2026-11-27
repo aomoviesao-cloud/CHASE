@@ -225,6 +225,7 @@ bool loadChokes(const std::string& text, ChokeLibrary& out, ConfigReport& report
                 c.axis = cj.value("axis", 0.0);
                 c.r = cj.value("r", 0.0);
                 c.width = cj.value("width", -1.0);
+                if (cj.contains("road") && cj["road"].is_string()) c.road = cj["road"].get<std::string>();
                 if (cj.contains("spans") && cj["spans"].is_array())
                     for (const auto& sj : cj["spans"]) {
                         if (!sj.is_array() || sj.size() < 7) continue;
@@ -414,8 +415,15 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
 
     const StyleLibrary emptyStyle;
     const StyleLibrary& style = order.style ? *order.style : emptyStyle;
-    const auto blocks = allOfRole(kit, CampRole::Block);
-    const auto barriers = allOfRole(kit, CampRole::Barrier);
+    // heaviest first: a stronger post builds its line of heavier things (sandbags and jersey
+    // barriers at a small post, the military barricades at a strongpoint)
+    auto heaviestFirst = [](std::vector<const CampItem*> v) {
+        auto mass = [](const CampItem* c) { return c->shape.halfX * c->shape.halfY * std::max(1.0, c->shape.height); };
+        std::stable_sort(v.begin(), v.end(), [&](const CampItem* a, const CampItem* b) { return mass(a) > mass(b); });
+        return v;
+    };
+    const auto blocks = heaviestFirst(allOfRole(kit, CampRole::Block));
+    const auto barriers = heaviestFirst(allOfRole(kit, CampRole::Barrier));
     const CampItem* blockItem = blocks.empty() ? (barriers.empty() ? nullptr : barriers.front()) : blocks.front();
     const CampItem* barrierItem = barriers.empty() ? blockItem : barriers.front();
     int watchCount = 0;
@@ -426,11 +434,20 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
     if (order.chokes) {
         for (const auto& c : order.chokes->cuts) {
             if (c.width <= 0.0 || c.spans.empty()) continue;
-            if (axisTurn(c.axis, enemyAxis) > 35.0) continue;
             Candidate cand;
-            cand.mode = "cut";
             cand.cut = &c;
-            cand.enemyHeading = turnBetween(c.axis, enemyAxis) <= 90.0 ? c.axis : wrap(c.axis + 180.0);
+            if (!c.road.empty()) {
+                // a road's own cut: the enemy comes in along that road (one way); with no
+                // front known, any road the post's road runs along
+                const bool ahead = turnBetween(c.axis, enemyAxis) <= 60.0;
+                if (!ahead && !(!po.enemyHeading && turnBetween(c.axis, enemyAxis + 180.0) <= 60.0)) continue;
+                cand.mode = "road cut";
+                cand.enemyHeading = c.axis;
+            } else {
+                if (axisTurn(c.axis, enemyAxis) > 35.0) continue;
+                cand.mode = "cut";
+                cand.enemyHeading = turnBetween(c.axis, enemyAxis) <= 90.0 ? c.axis : wrap(c.axis + 180.0);
+            }
             for (const auto& s : c.spans)
                 if (s.width >= 30.0 && distance(s.a, s.b) >= 30.0) cand.lines.push_back({s.a, s.b, s.za, s.zb});
             if (!cand.lines.empty()) cands.push_back(std::move(cand));
@@ -462,6 +479,11 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
                             hit = true;
                             break;
                         }
+                    // the water closes it too (a bridge: the line spans the deck only)
+                    if (const auto w = ground.waterAt(p); !hit && w)
+                        if (const auto g = ground.at(p, po.z + 40.0);
+                            g && *g < *w - 10.0 && !ground.onSurface(p, po.z, 60.0).value_or(false))
+                            hit = true;
                     if (hit) break;
                 }
                 ends[sgn] = add(c, mul(rr, sd * reach));
@@ -581,20 +603,39 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
                         const Vec2 pa = lerp(l.a, l.b, from / len), pb = lerp(l.a, l.b, to / len);
                         const double za = l.za + (l.zb - l.za) * from / len, zb = l.za + (l.zb - l.za) * to / len;
                         const auto& pool = onRoad ? (blocks.empty() ? barriers : blocks) : (barriers.empty() ? blocks : barriers);
+                        // by the post's size: the higher the tier, the likelier the heavy pieces
+                        const double pick = std::pow(h01(lay.seed, 71, part), 1.0 + 1.5 * std::max(0.0, po.stage));
                         const CampItem* it = pool.empty() ? (onRoad ? blockItem : barrierItem)
-                                                          : pool[static_cast<std::size_t>(h01(lay.seed, 71, part) * pool.size()) % pool.size()];
+                                                          : pool[static_cast<std::size_t>(pick * pool.size()) % pool.size()];
                         const BarrierStyle st = style.forForm(it->form);
                         const std::size_t before = lay.line.size();
                         // a cut is open navmesh by its making: what world.bin's boxes put there
                         // (a tree's crown, a building's rough box) does not close it
                         static const std::vector<Footprint> none;
-                        const auto& walls = cand.mode == "cut" ? none : obstacles;
+                        const auto& walls = cand.cut ? none : obstacles;
                         const double cov = layRuns(ground.empty() ? nullptr : &ground, pa, pb, za, zb, eh, *it, st,
                                                    mix(lay.seed + part), walls, budget, lay.line);
                         budget -= static_cast<int>(lay.line.size() - before);
                         lay.covered += cov;
                         lay.lineLength += to - from;
                         ++part;
+                        // a strongpoint doubles the block on the asphalt: a second row just
+                        // behind, its runs falling on the first row's joints
+                        if (onRoad && po.stage >= 2.0 && budget > 0) {
+                            const double len2 = distance(pa, pb);
+                            if (len2 > 1.0) {
+                                const Vec2 d2 = mul(sub(pb, pa), 1.0 / len2);
+                                Vec2 toEnemy{-d2.y, d2.x};
+                                if (dot(toEnemy, headingForward(eh)) < 0.0) toEnemy = mul(toEnemy, -1.0);
+                                const double w2 = 2.0 * std::min(it->shape.halfX, it->shape.halfY);
+                                const Vec2 off = mul(toEnemy, -1.3 * std::max(40.0, w2));
+                                const Vec2 shift = mul(d2, 0.5 * std::max(it->shape.halfX, it->shape.halfY));
+                                const std::size_t before2 = lay.line.size();
+                                layRuns(ground.empty() ? nullptr : &ground, add(add(pa, off), shift), add(add(pb, off), shift), za, zb,
+                                        eh, *it, st, mix(lay.seed + part + 977), walls, budget, lay.line);
+                                budget -= static_cast<int>(lay.line.size() - before2);
+                            }
+                        }
                     };
                     for (double x = s; x <= e; x += stepL) {
                         const Vec2 p = lerp(l.a, l.b, x / len);

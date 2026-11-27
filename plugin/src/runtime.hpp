@@ -19,6 +19,7 @@
 #include "dplc/balance.hpp"
 #include "dplc/camp.hpp"
 #include "dplc/placement.hpp"
+#include "dplc/post_search.hpp"
 #include "dplc/road_graph.hpp"
 #include "dplc/sim.hpp"
 
@@ -97,6 +98,10 @@ public:
     const HeroLayout* HeroLayoutOf(std::string_view id) const {
         return id.empty() ? nullptr : heroLayouts_.find(id);
     }
+    // The navmesh's cuts round each node (chokes.json) and the game's barrier style
+    // (style.json), for the checkpoint search; read only by the placing code.
+    const ChokeLibrary& Chokes() const { return chokes_; }
+    const StyleLibrary& Style() const { return style_; }
     const std::vector<FlagSwapEntry>& Flags() const { return flags_; }
     const std::vector<InteriorCampAnchor>& InteriorAnchors() const { return interiorAnchors_; }
     bool& PlacementShapesReady() { return shapesPopulated_; }
@@ -134,6 +139,8 @@ private:
     VignetteLibrary vignettes_;
     std::unordered_map<std::string, DoorAnchor> anchors_;
     HeroLayoutLibrary heroLayouts_;
+    ChokeLibrary chokes_;
+    StyleLibrary style_;
     std::vector<FlagSwapEntry> flags_;
     std::vector<InteriorCampAnchor> interiorAnchors_;
     bool shapesPopulated_ = false;
