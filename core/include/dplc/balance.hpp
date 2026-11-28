@@ -976,6 +976,8 @@ struct Balance {
     // style.json, post_search.hpp); false, the classic planner (camp.hpp planPost, with the
     // hero layouts). The building stage always uses the classic one.
     bool checkpointSearch = true;
+    // a guard hut of the workshop's shack pieces at each post (the men sleep in it, no tents)
+    bool checkpointHut = true;
     // Barrier and block pieces the search's line may use: base + perTier x tier (repeats of
     // the tier's own forms; everything a post spawns stays under the 128 a set can hold).
     int checkpointLineBudget = 16;

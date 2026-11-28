@@ -266,6 +266,18 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         } else {
             pp = planPost(ground, obstacles, site.roads, po, yards);
         }
+        if (pp.ok && balance.checkpointHut && !building && !std::getenv("DPLC_NOHUT")) {
+            std::vector<Footprint> hutWalls = feat.empty() ? std::vector<Footprint>{} : feat.wallShapesNear(pp.gatePos, 1500.0);
+            PostOrder ho = po;
+            ho.walls = hutWalls.empty() ? nullptr : &hutWalls;
+            HutReport hr;
+            addGuardHut(pp, ground, obstacles, site.roads, ho, hutKitFor(tier, true), lookupShape, &hr);
+            std::fprintf(stderr, "hut: %s\n",
+                         hr.ok ? (std::to_string(static_cast<int>(hr.center.x)) + ", " + std::to_string(static_cast<int>(hr.center.y)) +
+                                  " facing " + std::to_string(static_cast<int>(hr.facing)) + (hr.backWall ? ", back to a real wall" : "") +
+                                  ", " + std::to_string(hr.tentsDropped) + " tents not pitched").c_str()
+                               : hr.why.c_str());
+        }
         plan.grounded = true;
         plan.slide = pp.slide;
         plan.passage = pp.passage;

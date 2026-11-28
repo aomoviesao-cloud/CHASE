@@ -870,6 +870,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     }
     if (j.contains("checkpointSearch") && j["checkpointSearch"].is_boolean())
         out.checkpointSearch = j["checkpointSearch"].get<bool>();
+    if (j.contains("checkpointHut") && j["checkpointHut"].is_boolean())
+        out.checkpointHut = j["checkpointHut"].get<bool>();
     if (j.contains("checkpointDynamicNavmesh") && j["checkpointDynamicNavmesh"].is_boolean())
         out.checkpointDynamicNavmesh = j["checkpointDynamicNavmesh"].get<bool>();
     if (j.contains("cleanFlagSwap")) out.cleanFlagSwap = readFormId(j["cleanFlagSwap"]) & 0x00FFFFFFu;

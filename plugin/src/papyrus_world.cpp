@@ -398,6 +398,24 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
             }
         }
         if (!pp.ok) pp = planPost(a_rt.Ground(), obstacles, roads, po, yards);
+        if (pp.ok && b.checkpointHut && !a_building) {
+            // a guard hut of the workshop's shack pieces by the gate (the men sleep in it)
+            std::vector<Footprint> hutWalls;
+            if (!a_rt.Features().empty()) hutWalls = a_rt.Features().wallShapesNear(pp.gatePos, 1500.0);
+            PostOrder ho = po;
+            ho.walls = hutWalls.empty() ? nullptr : &hutWalls;
+            HutReport hr;
+            addGuardHut(pp, a_rt.Ground(), obstacles, roads, ho, hutKitFor(a_tier, !isEnemy),
+                        [](std::uint32_t f) { return ShapeOfForm(f); }, &hr);
+            if (a_log)
+                Log("Set hut " + std::string(a_node) + ": " +
+                    (hr.ok ? "at " + std::to_string(static_cast<int>(hr.center.x)) + ", " +
+                                 std::to_string(static_cast<int>(hr.center.y)) + " facing " +
+                                 std::to_string(static_cast<int>(hr.facing)) +
+                                 (hr.backWall ? ", its back a real wall" : "") + ", " +
+                                 std::to_string(hr.tentsDropped) + " tents not pitched"
+                           : hr.why));
+        }
         res.x = pp.gatePos.x;
         res.y = pp.gatePos.y;
         res.z = pp.gateZ;

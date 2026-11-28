@@ -168,6 +168,28 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& o
                         const std::vector<RoadSegment>& roads, const SearchOrder& order,
                         const std::vector<Footprint>& yards = {}, SearchReport* report = nullptr);
 
+// A checkpoint's guard hut (guard_hut.cpp): the workshop's shack pieces on their 256 grid,
+// three walls and a roof open toward the road (the back a real wall where one stands there),
+// a table with a lamp, a bedroll, our banner outside.
+struct HutKit {
+    std::uint32_t floor = 0, wall = 0, roof = 0, table = 0, lamp = 0, bed = 0, banner = 0;
+};
+HutKit hutKitFor(int tier, bool ours);
+struct HutReport {
+    bool ok = false;
+    Vec2 center;
+    double facing = 0.0;
+    bool backWall = false;
+    int tentsDropped = 0;
+    std::string why;
+};
+// Adds the hut's pieces after the plan's (pieceForms names them) on level clear ground off the
+// road near the gate, behind the line; the post's tents are then left out (the men sleep in
+// it). False: no room (the plan unchanged).
+bool addGuardHut(PostPlan& plan, const GroundMap& ground, const std::vector<Footprint>& obstacles,
+                 const std::vector<RoadSegment>& roads, const PostOrder& order, const HutKit& kit,
+                 const std::function<PieceShape(std::uint32_t)>& shapeOf, HutReport* report = nullptr);
+
 // Lay barrier runs along a line from a to b (exposed for tests): pieces turned along the line,
 // spaced by the style, runs broken by a sideways step with an overlap so no gap opens; a piece
 // that would stand in a tall obstacle is left out (the obstacle closes that bit). Returns the

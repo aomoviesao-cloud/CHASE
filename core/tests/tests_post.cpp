@@ -647,3 +647,36 @@ TEST(restore_waits_for_the_place_to_settle) {
     CHECK(remaps.size() == 1 && remaps[0].second == "DPLC\\Restored\\FaneuilMural03.BGSM");
     CHECK(rr.errors.size() == 1);  // the malformed remap is reported, not kept
 }
+
+// A post's guard hut: the shack pieces on their grid by the gate, off the road, behind the
+// line; the post's tents then not pitched.
+TEST(post_guard_hut_by_the_gate) {
+    const GroundMap ground = flatGround();
+    PostOrder order;
+    order.enemyHeading = 0.0;  // the enemy north
+    order.pieces = {{CampRole::Tent, 0x64130, 0.0, box(160, 110, 240), 0.0},
+                    {CampRole::Bed, 0xD75BC, 8.0, box(35, 68, 14), 0.0}};
+    PostPlan plan;
+    plan.ok = true;
+    plan.gatePos = {0, 0};
+    plan.gateZ = 0.0;
+    plan.pieces.resize(2);
+    plan.pieces[0] = {true, {800, -400}, 0.0, 0.0};
+    plan.pieces[1] = {true, {800, -500}, 0.0, 0.0};
+    const std::vector<RoadSegment> roads{{{-2000, 0}, {2000, 0}, 200.0, 0.0, 0.0}};  // east-west through the gate
+    HutReport rep;
+    const HutKit kit = hutKitFor(2, true);
+    CHECK(addGuardHut(plan, ground, {}, roads, order, kit, [](std::uint32_t) { return box(60, 30, 80); }, &rep));
+    CHECK(rep.ok && !rep.backWall && rep.tentsDropped == 1);
+    CHECK(!plan.pieces[0].placed && plan.pieces[1].placed);  // the tent left out, the bedroll kept
+    CHECK(plan.pieces.size() == plan.pieceForms.size() && plan.pieces.size() == 2 + 9);
+    // off the asphalt and on our side (south of the road, away from the enemy)
+    CHECK(std::abs(rep.center.y) >= 200.0 + 96.0 - 1e-6 && rep.center.y < 0.0);
+    int walls = 0;
+    for (std::size_t i = 2; i < plan.pieceForms.size(); ++i) walls += plan.pieceForms[i] == kit.wall ? 1 : 0;
+    CHECK(walls == 3);
+    // its open side faces the gate
+    const double toGate = std::atan2(-rep.center.x, -rep.center.y) * 180.0 / 3.14159265358979323846;
+    const double off = std::fmod(std::abs(toGate - rep.facing) + 720.0, 360.0);
+    CHECK(std::min(off, 360.0 - off) < 1.0);
+}
