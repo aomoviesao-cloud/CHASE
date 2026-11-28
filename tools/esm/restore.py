@@ -44,10 +44,15 @@ PAINTING_EDID = re.compile(r"^(Picture|Painting)", re.I)
 LAMP_EDID = re.compile(r"^(StreetLamp0[123]$|StreetLampBanner|ResidentialStreetLamp01|Prewar_ResidentialStreetLamp01|"
                        r"ColonialLamppost01$|ColonialLamppostTall01$)", re.I)
 STATUE_EDID = re.compile(r"Statue", re.I)
+HOLE_EDID = re.compile(r"SmFlrPlatHole|ShackMidFloorHole", re.I)  # a floor square with a hole in it
+PLANK_FLOOR = 0x000E0B88  # workshop_ShackMidFloor01: the workshop's plank floor square (256, top at 0)
 
 STAGE_LAMPS = 1.0       # lamps lit once a place is settled
 STAGE_PAINTINGS = 1.5   # rooms put in order a while later
 STAGE_STATUE = 0.5
+STAGE_BOARDS = 1.0      # holes in the floors boarded over once the place is settled
+BOARD_LIFT = 1.5        # the boards lie this far over the floor square's top
+BOARDS_PER_PLACE = 40
 LAMPS_PER_PLACE = 10
 LAMP_REACH = 3000.0
 STATUE_REACH = 2500.0
@@ -169,6 +174,8 @@ def main():
                 if obnd is not None:
                     if PAINTING_EDID.search(edid) and "dest" not in edid.lower():
                         bases[fid] = ("painting", edid, obnd, modl)
+                    elif HOLE_EDID.search(edid) and abs((obnd[3] - obnd[0]) - 256) <= 8 and abs((obnd[4] - obnd[1]) - 256) <= 8:
+                        bases[fid] = ("hole", edid, obnd, modl)
                     elif LAMP_EDID.search(edid):
                         bases[fid] = ("lamp", edid, obnd, modl)
                     elif (STATUE_EDID.search(edid) and not re.search(r"bits|metro_|broken|plinth", edid, re.I)
@@ -296,7 +303,7 @@ def main():
         return 0.0 if d > 359.95 or d < 0.05 else d
 
     entries = []
-    stats = {"lamps": 0, "paintings_cover": 0, "paintings_swap": 0, "straightened": 0, "paintings_own_swap": 0,
+    stats = {"boards": 0, "lamps": 0, "paintings_cover": 0, "paintings_swap": 0, "straightened": 0, "paintings_own_swap": 0,
              "statues": 0, "statue_no_room": 0}
 
     # ---- street lamps: a light at each head, the place's nearest few
@@ -359,6 +366,30 @@ def main():
             break
         if not placed:
             stats["statue_no_room"] += 1
+
+    # ---- holes in the floors: the workshop's plank square laid over each (top at the floor's
+    # top plus a little), so the hole is boarded over the way a player would
+    boards = {}
+    for r in refs:
+        if bases[r["base"]][0] != "hole":
+            continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid or boards.get(sid, 0) >= BOARDS_PER_PLACE:
+            continue
+        top = bases[r["base"]][2][5] * r["scale"]
+        x0, y0, _, x1, y1, _ = bases[r["base"]][2]
+        hd = math.degrees(r["pos"][5])
+        rx_, ry_ = heading_right(hd)
+        fx, fy = heading_forward(hd)
+        cx, cy = (x0 + x1) * 0.5 * r["scale"], (y0 + y1) * 0.5 * r["scale"]
+        px = r["pos"][0] + rx_ * cx + fx * cy
+        py = r["pos"][1] + ry_ * cx + fy * cy
+        e = entry(r, px, py, r["pos"][2] + top + BOARD_LIFT, deg(r["pos"][3]), deg(r["pos"][4]), deg(r["pos"][5]),
+                  PLANK_FLOOR, sid, zid, False, False, False, STAGE_BOARDS, "boards")
+        e["scale"] = 1.0
+        entries.append(e)
+        boards[sid] = boards.get(sid, 0) + 1
+        stats["boards"] += 1
 
     # ---- paintings: clean copies (no material swap of their own)
     painting_bases_used = {}
