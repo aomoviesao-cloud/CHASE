@@ -982,7 +982,7 @@ struct Balance {
     // DPLC.esp's material swap (MSWP, local FormID) that puts the clean U.S. flag materials on
     // the flags we place at held places (flags.json "dress"); 0: none, dressed flags are not
     // placed. Its remap list is set by the scripts at load.
-    std::uint32_t cleanFlagSwap = 0x0000B6DEu;
+    std::uint32_t cleanFlagSwap = 0x0000BE77u;  // DPLC_CleanUSFlags
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

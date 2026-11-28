@@ -7694,7 +7694,7 @@ TEST(flag_covers_never_touch_the_game_ref) {
         CHECK(!entries[1].cover && entries[1].dress && entries[1].swap && entries[1].ref == 0x00011117u);
     }
     Balance b;
-    CHECK(b.cleanFlagSwap == 0x0000B6DEu);
+    CHECK(b.cleanFlagSwap == 0x0000BE77u);
     ConfigReport brep;
     CHECK(loadBalance(R"({"cleanFlagSwap": "0x0100B700"})", b, brep));
     CHECK(b.cleanFlagSwap == 0x0000B700u);  // the load order byte is dropped
