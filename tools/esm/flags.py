@@ -38,20 +38,22 @@ CLEAN_USA_OBND = (-23, -17, 0, 24, 26, 217)
 # clean: the form we place (None: the same base); dress: the clean material swap goes on it
 # (DPLC.esp's MSWP, remapped by the scripts to the clean cloth / drape / bunting materials).
 # cover: "wrap" = scaled up round it (the pole flag hangs round its own pole),
-#        "front" = moved out from its wall along -Y (only that side is seen),
-#        "both" = a twin on each side along Y (a cloth seen from both sides).
+#        "both" = a twin on each side along Y. Also for the wall flags and drapes: some hang
+#        free (from a lamp post's arm, between posts) and show their back, and world.bin cannot
+#        tell those from the ones on a wall; on a wall the twin behind is hidden (in the wall,
+#        behind the cloth).
 US_FLAG_BASES = {
     0x0001EE9D: {"name": "FlagpoleUSA01", "clean": CLEAN_USA_FLAG, "dress": False, "cover": "wrap"},
     0x0017FE50: {"name": "FlagpoleUSAFlag02", "clean": None, "dress": True, "cover": "both"},
-    0x0017FE29: {"name": "FlagWallUSA", "clean": None, "dress": True, "cover": "front"},
+    0x0017FE29: {"name": "FlagWallUSA", "clean": None, "dress": True, "cover": "both"},
     0x0017FE31: {"name": "FlagWavingUSA01", "clean": None, "dress": True, "cover": "both"},
     0x0017FE34: {"name": "FlagWavingUSA02", "clean": None, "dress": True, "cover": "both"},
-    0x0001CBA6: {"name": "HalfCircleFlag01", "clean": None, "dress": True, "cover": "front"},
-    0x0001CBA7: {"name": "HalfCircleFlag02", "clean": None, "dress": True, "cover": "front"},
+    0x0001CBA6: {"name": "HalfCircleFlag01", "clean": None, "dress": True, "cover": "both"},
+    0x0001CBA7: {"name": "HalfCircleFlag02", "clean": None, "dress": True, "cover": "both"},
     0x00023D46: {"name": "BannerFlagSwag01", "clean": None, "dress": True, "cover": "both"},
 }
 TATTERED_USA_BASES = {fid: info["name"] for fid, info in US_FLAG_BASES.items()}
-COVER_GAP = 1.5        # units off the covered cloth ("front", "both")
+COVER_GAP = 1.5        # units off the covered cloth ("both")
 WRAP_SCALE = 1.06      # "wrap": PrewarFlagpoleUSA01 is the same mesh, a little bigger
 WRAP_MIDDLE = 170.0    # ... lowered so it grows round the cloth's middle, not up the pole
 
@@ -733,9 +735,6 @@ def main():
         if kind == "wrap":
             swap_entries.append(entry(x, y, z - (WRAP_SCALE - 1.0) * WRAP_MIDDLE * scale,
                                       scale * WRAP_SCALE, 0, False, True))
-        elif kind == "front":
-            g = COVER_GAP * scale
-            swap_entries.append(entry(x - fx * g, y - fy * g, z, scale, 0, False, True))
         else:
             g = COVER_GAP * scale
             swap_entries.append(entry(x - fx * g, y - fy * g, z, scale, 0, False, True))
