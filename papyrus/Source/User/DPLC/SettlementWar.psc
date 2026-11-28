@@ -1379,8 +1379,9 @@ Function CheckSweep(DPLC:Controller ctl) global
     ctl.PSweepTicks = 0
     float today = Utility.GetCurrentGameTime()
     int count = DPLC:Plugin.LairCount()
+    int lairKilled = 0
     int i = 0
-    while i < count
+    while i < count && lairKilled < ctl.SWEEP_KILLS_PER_TICK
         string lair = DPLC:Plugin.LairAt(i)
         if DPLC:Plugin.LairNeedsSweep(lair)
             Location lairLoc = DPLC:WorldData.NodeLocation(ctl, lair)
@@ -1391,6 +1392,7 @@ Function CheckSweep(DPLC:Controller ctl) global
             int killed = 0
             if lairLoc
                 killed = SweepNow(ctl, lairLoc, lair)
+                lairKilled += killed
             endif
             if killed > 0
                 if ctl.PSweepActive != lair
@@ -1432,7 +1434,7 @@ int Function SweepNow(DPLC:Controller ctl, Location akLair, string asLair = "") 
     if ids.Length == 0
         return 0
     endif
-    return KillAll(ctl, ActorsOf(ctl, ids))
+    return KillAll(ctl, ActorsOf(ctl, ids), false, ctl.SWEEP_KILLS_PER_TICK)
 EndFunction
 
 int Function ZoneOfLairNode(DPLC:Controller ctl, string asLair) global
@@ -1475,7 +1477,8 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
     endif
     int totalKilled = 0
     int i = 0
-    while i < zones.Length
+    int perTick = ctl.SWEEP_KILLS_PER_TICK
+    while i < zones.Length && totalKilled < perTick
         int zone = zones[i]
         float[] area = DPLC:Plugin.ZoneArea(zone)
         Location loc = DPLC:HolotapeUI.ZoneLocation(ctl, zone)
@@ -1497,7 +1500,7 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
             int[] ids = DPLC:Plugin.SweepTargetsZone(area[0], area[1], area[2] * 1.5 + 1500.0, loc, who)
             int killed = 0
             if ids.Length > 0
-                killed = KillAll(ctl, ActorsOf(ctl, ids), IsCreatureFaction(ctl, facName))
+                killed = KillAll(ctl, ActorsOf(ctl, ids), IsCreatureFaction(ctl, facName), perTick - totalKilled)
             endif
             totalKilled += killed
             if killed > 0
@@ -1556,8 +1559,13 @@ int Function FactionFormOf(DPLC:Controller ctl, string asFaction) global
     return 0x0001CBED  ; RaiderFaction
 EndFunction
 
-int Function KillAll(DPLC:Controller ctl, Actor[] targets, bool abTakeAway = false) global
-    if !targets || targets.Length == 0
+; aiMaxKills > 0: at most that many this call (a sweep that runs again next tick); the rest
+; wait. Seen 2026-11-28: the game crashed in Havok (creating bodies) one tick after an indoor
+; sweep killed 8 at once, some of them disabled (lying in wait): they would have been enabled
+; dead together, many ragdolls at once. So one lying in wait is never killed (it is out of the
+; world; if it wakes, the next sweep finds it standing) and a sweep kills a few a tick.
+int Function KillAll(DPLC:Controller ctl, Actor[] targets, bool abTakeAway = false, int aiMaxKills = -1) global
+    if targets.Length == 0
         return 0
     endif
     Keyword feral = Game.GetFormFromFile(0x0006B4F2, "Fallout4.esm") as Keyword  ; ActorTypeFeralGhoul
@@ -1566,13 +1574,13 @@ int Function KillAll(DPLC:Controller ctl, Actor[] targets, bool abTakeAway = fal
     int k = 0
     ActorValue temper = Game.GetAggressionAV()
     ActorValue nerve = Game.GetConfidenceAV()
-    while k < targets.Length
+    int asleepLeft = 0
+    while k < targets.Length && (aiMaxKills <= 0 || killed < aiMaxKills)
         Actor a = targets[k]
-        bool asleep = a && a.IsDisabled()  ; lying in wait for a trigger: it wakes up dead
+        bool asleep = a && a.IsDisabled()  ; lying in wait for a trigger: left as it is
         bool calmed = a && !a.IsInCombat() && a.GetValue(temper) <= 0.0 && a.GetValue(nerve) <= 0.0
-        if asleep && !a.IsDead()
-            a.Kill()
-            killed += 1
+        if asleep
+            asleepLeft += 1
         elseif a && !a.IsDead() && !calmed  ; captives and workers stay (Aggression=0 and Confidence=0)
             ; Seen 2026-11-11 and 2026-11-12: the game crashed while a sweep killed feral
             ; ghouls at Lexington and Kendall (DPLC.log stopped before "Sweep killed"),
@@ -1593,8 +1601,8 @@ int Function KillAll(DPLC:Controller ctl, Actor[] targets, bool abTakeAway = fal
         endif
         k += 1
     endwhile
-    if killed > 0  ; 2026-11-11: a crash came right after a sweep; tells whether Kill() finished
-        DPLC:Plugin.NoteDiagnostic("Sweep killed " + killed)
+    if killed > 0 || asleepLeft > 0  ; 2026-11-11: a crash came right after a sweep; tells whether Kill() finished
+        DPLC:Plugin.NoteDiagnostic("Sweep killed " + killed + ", left " + asleepLeft + " lying in wait, " + (targets.Length - k) + " for the next tick")
     endif
     return killed
 EndFunction

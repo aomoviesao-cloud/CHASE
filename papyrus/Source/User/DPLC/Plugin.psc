@@ -530,8 +530,10 @@ Function UnregisterSoldier3D(Actor akActor) global native
 float[] Function SyncEnvironment() global native  ; [weatherCode 0..4, radioFreedomOn 0/1, lightsWanted 0/1, gameHour]
 bool Function IsCampLightForm(int aiFormId) global native
 int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior) global native
-int[] Function FlagSwapIds(int aiIndex) global native  ; [entryKey, origRefId, cleanFormId, isSwap 0/1, heldByUs 0/1]
+int[] Function FlagSwapIds(int aiIndex) global native  ; [entryKey, origRefId, cleanFormId, isSwap 0/1, heldByUs 0/1, dress 0/1, cover 0/1]
 float[] Function FlagSwapTransform(int aiIndex) global native  ; [x, y, z, rxDeg, ryDeg, rzDeg, scale]
+string Function PlaceReport(string asSite) global native  ; the war's view of one place and why (also in DPLC.log)
+int Function CleanFlagSwapId() global native  ; DPLC.esp local FormID of the clean flag material swap (0: none)
 float[] Function TacticalCoverSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native  ; [x, y, z, ...]
 float[] Function RoadNavWaypoints(float afFromX, float afFromY, float afToX, float afToY, int aiMaxPoints) global native  ; [x, y, z, ...]
 float[] Function InteriorCampAnchorHere() global native  ; [x, y, z, heading, clearRadius]

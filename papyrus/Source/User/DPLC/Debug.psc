@@ -488,6 +488,13 @@ Function Status() global
     Debug.MessageBox(DPLC:Plugin.StatsReport())
 EndFunction
 
+; The war's view of one place and why it is (or is not) cleared: who holds it, the game's
+; cleared flag, the outdoor look, its sector, its leaders. Also written to DPLC.log.
+;     cgf "DPLC:Debug.Place" "gunners_plaza"
+Function Place(string asSite) global
+    Debug.MessageBox(DPLC:Plugin.PlaceReport(asSite))
+EndFunction
+
 ; Exports dynamically placed references near the player as a hero_layouts.json entry
 ; written to DPLC.log.
 ;     cgf "DPLC:Debug.ExportLayout" "drumlin_diner" 1500

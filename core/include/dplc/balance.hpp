@@ -979,6 +979,10 @@ struct Balance {
     // Let the game cut its navmesh round the barriers we place (TESObjectREFR::
     // UpdateDynamicNavmesh, as the workshop does), so men walk round them, not through.
     bool checkpointDynamicNavmesh = false;
+    // DPLC.esp's material swap (MSWP, local FormID) that puts the clean U.S. flag materials on
+    // the flags we place at held places (flags.json "dress"); 0: none, dressed flags are not
+    // placed. Its remap list is set by the scripts at load.
+    std::uint32_t cleanFlagSwap = 0x0000B6DEu;
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

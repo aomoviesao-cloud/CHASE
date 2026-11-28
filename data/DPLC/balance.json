@@ -321,6 +321,9 @@
   "checkpointLineBudget": 16,
   "checkpointLineBudgetPerTier": 10,
   "checkpointDynamicNavmesh": false,
+  // DPLC.esp's material swap for clean U.S. flags at held places (local FormID as the CK
+  // shows it, without the load order byte); 0: dressed flags are not placed.
+  "cleanFlagSwap": "0x0000B6DE",
   "checkpointLayoutHalfWidth": 376,
   "checkpointGuardSpots": [[520, -90], [520, 90], [-520, 0], [300, 575]],
   "checkpointBrahminSpot": [760, 260],

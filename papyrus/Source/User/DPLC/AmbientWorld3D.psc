@@ -1500,7 +1500,54 @@ Function StringCampPowerWires(ObjectReference[] akRefs) global
     endwhile
 EndFunction
 
-; ---------------------------------------------------------------- clean captured American flags
+; ---------------------------------------------------------------- clean American flags at held places
+; flags.json (tools/esm/flags.py): a flag that is not precombined is swapped (the game's ref
+; disabled, ours in its place, restored when the place is lost); a precombined one is covered
+; (ours laid over it, nothing of the game's touched). "dress": DPLC.esp's material swap puts
+; the clean cloth / drape / bunting materials (tools/esm/clean_flags.py) on ours. With no such
+; swap in DPLC.esp, dressed flags are not placed (the game's stay as they are).
+
+MatSwap Function CleanFlagSwap(DPLC:Controller ctl) global
+    int id = DPLC:Plugin.CleanFlagSwapId()
+    if id <= 0
+        return None
+    endif
+    MatSwap ms = Game.GetFormFromFile(id, "DPLC.esp") as MatSwap
+    if !ms
+        return None
+    endif
+    ; the remap list lives in the scripts (cheap to set again; the esp's own list may differ)
+    MatSwap:RemapData[] maps = new MatSwap:RemapData[7]
+    maps[0] = CleanFlagRemap("SetDressing\\ClothFlag01Alpha.BGSM", "DPLC\\Flags\\ClothFlag01Clean.BGSM")
+    maps[1] = CleanFlagRemap("SetDressing\\ClothFlag01AlphaOneSided.BGSM", "DPLC\\Flags\\ClothFlag01CleanOneSided.BGSM")
+    maps[2] = CleanFlagRemap("SetDressing\\Minutemen\\FlagMinutemen01.BGSM", "DPLC\\Flags\\FlagUSA01Clean.BGSM")
+    maps[3] = CleanFlagRemap("SetDressing\\Minutemen\\FlagMinutemen01OneSided.BGSM", "DPLC\\Flags\\FlagUSA01CleanOneSided.BGSM")
+    maps[4] = CleanFlagRemap("SetDressing\\Minutemen\\FlagMinutemen01Backlit.BGSM", "DPLC\\Flags\\FlagUSA01CleanBacklit.BGSM")
+    maps[5] = CleanFlagRemap("SetDressing\\HalfCircleFlag01.BGSM", "DPLC\\Flags\\HalfCircleFlag01Clean.BGSM")
+    maps[6] = CleanFlagRemap("SetDressing\\Signage\\FlagSwags01.BGSM", "DPLC\\Flags\\FlagSwags01Clean.BGSM")
+    ms.SetRemapData(maps)
+    return ms
+EndFunction
+
+MatSwap:RemapData Function CleanFlagRemap(string asSource, string asTarget) global
+    MatSwap:RemapData r = new MatSwap:RemapData
+    r.source = asSource
+    r.target = asTarget
+    r.colorIndex = -1.0
+    return r
+EndFunction
+
+; Takes one placed flag away (its persistent swap cleared first, so the save keeps nothing).
+Function DropPlacedFlag(ObjectReference akClean, ObjectReference akOrig, bool abSwap) global
+    if abSwap && akOrig
+        akOrig.EnableNoWait()
+    endif
+    if akClean && !akClean.IsDeleted()
+        akClean.SetMaterialSwap(None)
+        akClean.DisableNoWait()
+        akClean.Delete()
+    endif
+EndFunction
 
 Function CheckCapturedFlags(DPLC:Controller ctl) global
     bool interior = !ctl.PTickOutdoors
@@ -1513,25 +1560,23 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
     ObjectReference[] origs = ctl.PFlagSwapOrig
     ObjectReference[] cleans = ctl.PFlagSwapClean
     bool[] swaps = ctl.PFlagSwapIsSwap
+    bool[] dressed = ctl.PFlagSwapDressed
     ; Lengths only: an empty array reads as false AND equals None (seen 2026-11-28: with no
-    ; flag up this rebuilt all four arrays on every tick, 27-53 ms); the Controller's getters
+    ; flag up this rebuilt all the arrays on every tick, 27-53 ms); the Controller's getters
     ; never hand back None.
-    if keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
+    bool mismatch = keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
+    if mismatch || keys.Length != dressed.Length || (keys.Length > 0 && (interior != ctl.PFlagSwapInterior || (interior && curCell != ctl.PFlagSwapCell)))
         RestoreAllFlags(ctl)
         keys = ctl.PFlagSwapKeys
         origs = ctl.PFlagSwapOrig
         cleans = ctl.PFlagSwapClean
         swaps = ctl.PFlagSwapIsSwap
-    endif
-    if keys.Length > 0 && (interior != ctl.PFlagSwapInterior || (interior && curCell != ctl.PFlagSwapCell))
-        RestoreAllFlags(ctl)
-        keys = ctl.PFlagSwapKeys
-        origs = ctl.PFlagSwapOrig
-        cleans = ctl.PFlagSwapClean
-        swaps = ctl.PFlagSwapIsSwap
+        dressed = ctl.PFlagSwapDressed
     endif
     ctl.PFlagSwapInterior = interior
     ctl.PFlagSwapCell = curCell
+    MatSwap ms = None
+    bool msAsked = false
     int p = keys.Length - 1
     while p >= 0
         ObjectReference c = cleans[p]
@@ -1540,93 +1585,93 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
             drop = DPLC:WorldData.PlayerDist(ctl, c.GetPositionX(), c.GetPositionY()) > 6500.0
         endif
         if drop
-            if swaps[p] && origs[p]
-                origs[p].EnableNoWait()
-            endif
-            if c && !c.IsDeleted()
-                c.DisableNoWait()
-                c.Delete()
-            endif
+            DropPlacedFlag(c, origs[p], swaps[p])
             keys.Remove(p)
             origs.Remove(p)
             cleans.Remove(p)
             swaps.Remove(p)
+            dressed.Remove(p)
+        elseif !dressed[p] && c.Is3DLoaded()
+            ; the swap set on the ref before it was enabled is the engine's own way; this makes
+            ; sure the 3D that loaded carries it
+            if !msAsked
+                ms = CleanFlagSwap(ctl)
+                msAsked = true
+            endif
+            if ms
+                c.ApplyMaterialSwap(ms)
+            endif
+            dressed[p] = true
         endif
         p -= 1
     endwhile
     int n = DPLC:Plugin.PrepareFlagSwaps(ctl.PTickX, ctl.PTickY, 5500.0, interior)
+    int placed = 0
     int i = 0
     while i < n
         int[] ids = DPLC:Plugin.FlagSwapIds(i)
-        if ids && ids.Length >= 5
+        if ids.Length >= 7
             int entryKey = ids[0]
             int origRefId = ids[1]
             int cleanFormId = ids[2]
             bool isSwap = ids[3] != 0
             bool heldByUs = ids[4] != 0
+            bool dress = ids[5] != 0
             int idx = keys.Find(entryKey)
-            if heldByUs && idx < 0 && keys.Length < 100
+            if heldByUs && idx < 0 && keys.Length < 160 && placed < 10
+                if dress && !msAsked
+                    ms = CleanFlagSwap(ctl)
+                    msAsked = true
+                endif
                 float[] tf = DPLC:Plugin.FlagSwapTransform(i)
                 Form cleanBase = Game.GetFormFromFile(cleanFormId, "Fallout4.esm")
-                if tf && tf.Length >= 7 && cleanBase
+                if tf.Length >= 7 && cleanBase && (!dress || ms)
+                    ObjectReference orig = None
+                    ObjectReference spawnFrom = None
                     if isSwap
-                        ObjectReference orig = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
+                        orig = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
                         if orig && !orig.IsDeleted()
-                            orig.DisableNoWait()
-                            ObjectReference clean = orig.PlaceAtMe(cleanBase, 1, false, true, true)
-                            if clean
-                                DPLC:Plugin.PlaceRefTransform(clean, tf[0], tf[1], tf[2], tf[3], tf[4], tf[5])
-                                if tf[6] > 0.05 && Math.Abs(tf[6] - 1.0) > 0.01
-                                    clean.SetScale(tf[6])
-                                endif
-                                clean.EnableNoWait()
-                                keys.Add(entryKey)
-                                origs.Add(orig)
-                                cleans.Add(clean)
-                                swaps.Add(true)
-                            else
-                                orig.EnableNoWait()
-                            endif
+                            spawnFrom = orig
                         endif
+                    elseif interior
+                        spawnFrom = player
                     else
-                        ObjectReference spawnFrom = None
-                        if interior
-                            spawnFrom = player
-                        else
-                            ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
-                            if ctl.PDistantCursor
-                                ctl.PDistantCursor.SetPosition(tf[0], tf[1], tf[2])
-                                spawnFrom = ctl.PDistantCursor
-                            endif
+                        ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
+                        if ctl.PDistantCursor
+                            ctl.PDistantCursor.SetPosition(tf[0], tf[1], tf[2])
+                            spawnFrom = ctl.PDistantCursor
                         endif
-                        if spawnFrom
-                            ObjectReference clean2 = spawnFrom.PlaceAtMe(cleanBase, 1, false, true, true)
-                            if clean2
-                                DPLC:Plugin.PlaceRefTransform(clean2, tf[0], tf[1], tf[2], tf[3], tf[4], tf[5])
-                                if tf[6] > 0.05 && Math.Abs(tf[6] - 1.0) > 0.01
-                                    clean2.SetScale(tf[6])
-                                endif
-                                clean2.EnableNoWait()
-                                keys.Add(entryKey)
-                                origs.Add(None)
-                                cleans.Add(clean2)
-                                swaps.Add(false)
+                    endif
+                    if spawnFrom
+                        ObjectReference clean = spawnFrom.PlaceAtMe(cleanBase, 1, false, true, true)
+                        if clean
+                            DPLC:Plugin.PlaceRefTransform(clean, tf[0], tf[1], tf[2], tf[3], tf[4], tf[5])
+                            if tf[6] > 0.05 && Math.Abs(tf[6] - 1.0) > 0.001
+                                clean.SetScale(tf[6])
                             endif
+                            if dress
+                                clean.SetMaterialSwap(ms)
+                            endif
+                            if isSwap
+                                orig.DisableNoWait()
+                            endif
+                            clean.EnableNoWait()
+                            keys.Add(entryKey)
+                            origs.Add(orig)
+                            cleans.Add(clean)
+                            swaps.Add(isSwap)
+                            dressed.Add(!dress)
+                            placed += 1
                         endif
                     endif
                 endif
             elseif !heldByUs && idx >= 0
-                if swaps[idx] && origs[idx]
-                    origs[idx].EnableNoWait()
-                endif
-                if cleans[idx] && !cleans[idx].IsDeleted()
-                    cleans[idx].DisableNoWait()
-                    cleans[idx].Delete()
-                endif
+                DropPlacedFlag(cleans[idx], origs[idx], swaps[idx])
                 keys.Remove(idx)
                 origs.Remove(idx)
                 cleans.Remove(idx)
                 swaps.Remove(idx)
+                dressed.Remove(idx)
             endif
         endif
         i += 1
@@ -1637,31 +1682,30 @@ Function RestoreAllFlags(DPLC:Controller ctl) global
     ObjectReference[] origs = ctl.PFlagSwapOrig
     ObjectReference[] cleans = ctl.PFlagSwapClean
     bool[] swaps = ctl.PFlagSwapIsSwap
-    int n = 0
-    if cleans && cleans.Length > n
-        n = cleans.Length
-    endif
-    if origs && origs.Length > n
+    int n = cleans.Length
+    if origs.Length > n
         n = origs.Length
     endif
     int k = 0
     while k < n
-        if swaps && k < swaps.Length && swaps[k] && origs && k < origs.Length && origs[k]
-            origs[k].EnableNoWait()
+        ObjectReference o = None
+        if k < origs.Length
+            o = origs[k]
         endif
-        if cleans && k < cleans.Length && cleans[k] && !cleans[k].IsDeleted()
-            cleans[k].DisableNoWait()
-            cleans[k].Delete()
+        ObjectReference c = None
+        if k < cleans.Length
+            c = cleans[k]
         endif
+        DropPlacedFlag(c, o, k < swaps.Length && swaps[k])
         k += 1
     endwhile
     ctl.PFlagSwapKeys = new int[0]
     ctl.PFlagSwapOrig = new ObjectReference[0]
     ctl.PFlagSwapClean = new ObjectReference[0]
     ctl.PFlagSwapIsSwap = new bool[0]
+    ctl.PFlagSwapDressed = new bool[0]
     ctl.PFlagSwapCell = None
 EndFunction
-
 ; ---------------------------------------------------------------- compact interior held lobby post
 
 Function CheckInteriorPost(DPLC:Controller ctl) global

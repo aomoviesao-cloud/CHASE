@@ -94,6 +94,18 @@ task("dplc-package")
             cprint("${yellow}no compiled scripts${clear} (run `xmake dplc-papyrus` first)")
         end
 
+        -- Clean U.S. flag materials and textures (built from the game's archives by
+        -- tools/esm/clean_flags.py into out/assets; not in git).
+        local assets = path.join(repo, "out", "assets")
+        for _, sub in ipairs({ "Materials", "Textures" }) do
+            if os.isdir(path.join(assets, sub)) then
+                os.cp(path.join(assets, sub), stage)
+                table.insert(roots, sub)
+            else
+                cprint("${yellow}no %s for the clean flags${clear} (run tools/esm/clean_flags.py first)", sub)
+            end
+        end
+
         -- The command window (ui/, built by `xmake dplc-ui`).
         local swf = path.join(repo, "out", "ui", "DPLCMenu.swf")
         if os.isfile(swf) then

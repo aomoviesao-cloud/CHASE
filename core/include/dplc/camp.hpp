@@ -66,6 +66,11 @@ struct FlagSwapEntry {
     std::uint32_t cellForm = 0;
     bool interior = false;
     bool swap = true;               // true: disable vanilla ref & place cleanForm; false: hoist-only
+    // cover: a precombined flag (never touched) with ours laid over it (ref 0, coverOf names
+    // the game's ref, for the log only); dress: our clean material swap goes on what we place.
+    bool cover = false;
+    bool dress = false;
+    std::uint32_t coverOf = 0;
 };
 
 // Interior camp placement anchor (interior_anchors.json).

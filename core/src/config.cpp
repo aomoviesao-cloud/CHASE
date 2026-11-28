@@ -872,6 +872,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
         out.checkpointSearch = j["checkpointSearch"].get<bool>();
     if (j.contains("checkpointDynamicNavmesh") && j["checkpointDynamicNavmesh"].is_boolean())
         out.checkpointDynamicNavmesh = j["checkpointDynamicNavmesh"].get<bool>();
+    if (j.contains("cleanFlagSwap")) out.cleanFlagSwap = readFormId(j["cleanFlagSwap"]) & 0x00FFFFFFu;
     if (j.contains("checkpointLineBudget") && j["checkpointLineBudget"].is_number_integer())
         out.checkpointLineBudget = std::clamp(j["checkpointLineBudget"].get<int>(), 0, 60);
     if (j.contains("checkpointLineBudgetPerTier") && j["checkpointLineBudgetPerTier"].is_number_integer())
@@ -1283,7 +1284,15 @@ bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, Con
         e.cellForm = fj.contains("cellForm") ? readFormId(fj["cellForm"]) : 0;
         e.interior = readBool(fj, "interior", false);
         e.swap = readBool(fj, "swap", true);
+        e.cover = readBool(fj, "cover", false);
+        e.dress = readBool(fj, "dress", false);
+        e.coverOf = fj.contains("coverOf") ? readFormId(fj["coverOf"]) : 0;
 
+        if (e.cover && (e.swap || e.ref != 0)) {
+            // a precombined flag is never disabled: a cover names no ref and swaps nothing
+            report.errors.push_back("flags.json: a cover entry must have 'swap' false and no 'ref'");
+            continue;
+        }
         if (isForbiddenBosFlag(e.cleanForm)) {
             report.errors.push_back("flags.json: forbidden BoS logo FormID in 'cleanForm'");
             continue;

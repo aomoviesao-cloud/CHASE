@@ -346,7 +346,7 @@ Function YardTakenSweep(DPLC:Controller ctl, int aiBattle) global
         return
     endif
     Actor[] targets = DPLC:SettlementWar.ActorsOf(ctl, DPLC:Plugin.SweepTargetsNear(area[0], area[1], area[2] * 1.5 + 1500.0, who))
-    int killed = DPLC:SettlementWar.KillAll(ctl, targets, DPLC:SettlementWar.IsCreatureFaction(ctl, DPLC:Plugin.BattleFactionOf(aiBattle)))
+    int killed = DPLC:SettlementWar.KillAll(ctl, targets, DPLC:SettlementWar.IsCreatureFaction(ctl, DPLC:Plugin.BattleFactionOf(aiBattle)), ctl.SWEEP_KILLS_PER_TICK)
     if killed > 0
         DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + ": the yard was ours already, " + killed + " of theirs outdoors found dead")
     endif

@@ -7670,6 +7670,36 @@ TEST(load_flags_config_validation) {
     CHECK(!shapeRep.ok());
 }
 
+// A precombined flag is covered, never disabled: a cover names no ref and swaps nothing;
+// "dress" (our clean material swap) and coverOf are read; the swap's FormID is in balance.
+TEST(flag_covers_never_touch_the_game_ref) {
+    const std::string json = R"({
+      "flags": [
+        {"ref": "0x00000000", "origBase": "0x00017FE29", "cleanForm": "0x00017FE29", "x": 1, "y": 2,
+         "z": 3, "swap": false, "cover": true, "coverOf": "0x000ABCDE", "dress": true},
+        {"ref": "0x00011117", "origBase": "0x00017FE31", "cleanForm": "0x00017FE31", "swap": true,
+         "dress": true},
+        {"ref": "0x00011118", "cleanForm": "0x0001CBA6", "swap": false, "cover": true},
+        {"ref": "0x00000000", "cleanForm": "0x0001CBA6", "swap": true, "cover": true}
+      ]
+    })";
+    std::vector<FlagSwapEntry> entries;
+    ConfigReport rep;
+    CHECK(loadFlags(json, entries, rep));
+    CHECK(rep.errors.size() == 2);  // a cover with a ref, a cover that swaps
+    CHECK(entries.size() == 2);
+    if (entries.size() == 2) {
+        CHECK(entries[0].cover && entries[0].dress && !entries[0].swap && entries[0].ref == 0u);
+        CHECK(entries[0].coverOf == 0x000ABCDEu && entries[0].cleanForm == 0x00017FE29u);
+        CHECK(!entries[1].cover && entries[1].dress && entries[1].swap && entries[1].ref == 0x00011117u);
+    }
+    Balance b;
+    CHECK(b.cleanFlagSwap == 0x0000B6DEu);
+    ConfigReport brep;
+    CHECK(loadBalance(R"({"cleanFlagSwap": "0x0100B700"})", b, brep));
+    CHECK(b.cleanFlagSwap == 0x0000B700u);  // the load order byte is dropped
+}
+
 TEST(load_interior_anchors_config_validation) {
     const std::string validJson = R"({
       "anchors": [

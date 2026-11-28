@@ -422,6 +422,7 @@ Actor[] Barricaders  ; settlers fighting from the barricade (uprising or break-o
 string SweepActive = ""        ; lair whose sweep has killed someone, "" if none
 float SweepLastKillDay = 0.0
 float Property SWEEP_DONE_DAYS = 1.0 AutoReadOnly
+int Property SWEEP_KILLS_PER_TICK = 3 AutoReadOnly  ; a sweep kills a few a tick (many ragdolls at once crashed Havok)
 bool SweepDiagDone = false     ; one diagnostic line per load (reset in Boot)
 int SweepTicks = 0
 float Property LAIR_SWEEP_REACH = 4000.0 AutoReadOnly
@@ -1295,6 +1296,7 @@ int[] FlagSwapKeys
 ObjectReference[] FlagSwapOrig
 ObjectReference[] FlagSwapClean
 bool[] FlagSwapIsSwap
+bool[] FlagSwapDressed  ; per placed flag: false = still waits for its clean material (3D not loaded)
 bool FlagSwapInterior = false
 Cell FlagSwapCell
 float[] MarchWaypoints
@@ -3311,6 +3313,17 @@ bool[] Property PFlagSwapIsSwap
     EndFunction
     Function Set(bool[] v)
         FlagSwapIsSwap = v
+    EndFunction
+EndProperty
+bool[] Property PFlagSwapDressed
+    bool[] Function Get()
+        if !FlagSwapDressed
+            FlagSwapDressed = new bool[0]
+        endif
+        return FlagSwapDressed
+    EndFunction
+    Function Set(bool[] v)
+        FlagSwapDressed = v
     EndFunction
 EndProperty
 bool Property PFlagSwapInterior

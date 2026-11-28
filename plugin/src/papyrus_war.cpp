@@ -2442,6 +2442,72 @@ bool LocationWithin(std::monostate, RE::BGSLocation* a_loc, RE::BGSLocation* a_p
     return a_loc && a_parent && Within(a_loc, a_parent);
 }
 
+// The Locations of the places we know (zones, sites, road nodes), with where each stands.
+struct KnownPlaceLoc {
+    const RE::BGSLocation* loc = nullptr;
+    double x = 0.0, y = 0.0;
+};
+
+const RE::BGSLocation* LocationOfString(const std::string& a_spec) {
+    std::string file;
+    std::uint32_t id = 0;
+    if (a_spec.empty() || !ParseFormString(a_spec, file, id)) return nullptr;
+    if (_stricmp(file.c_str(), "Fallout4.esm") == 0) return RE::TESForm::GetFormByID<RE::BGSLocation>(id);
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    return dh ? dh->LookupForm<RE::BGSLocation>(id, file) : nullptr;
+}
+
+const std::vector<KnownPlaceLoc>& KnownPlaceLocs() {
+    static std::vector<KnownPlaceLoc> s_locs;
+    static bool s_built = false;
+    if (s_built) return s_locs;
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return s_locs;
+    auto add = [&](const std::string& spec, double x, double y) {
+        const auto* loc = LocationOfString(spec);
+        if (!loc) return;
+        for (const auto& k : s_locs)
+            if (k.loc == loc) return;
+        s_locs.push_back({loc, x, y});
+    };
+    for (const auto& z : rt.Sim().threat().zones()) add(z.location, z.center.x, z.center.y);
+    for (const auto& s : rt.Sim().sites()) add(s.location, s.pos.x, s.pos.y);
+    const auto& g = rt.Graph();
+    for (NodeIndex n = 0; n < g.nodeCount(); ++n) add(g.node(n).location, g.node(n).pos.x, g.node(n).pos.y);
+    s_built = true;
+    Log("Known place locations: " + std::to_string(s_locs.size()));
+    return s_locs;
+}
+
+// One rule for every sweep (2026-11-28: the Back Street sweep killed the USS Riptide's raiders
+// standing within its circle and the game called the Riptide cleared): someone whose current
+// Location lies inside another place we know is that place's, never swept here. Ours is
+// a_own when the sweep names it, else the known place standing nearest the sweep's centre;
+// a place inside ours or holding ours (a parent Location) is not "another".
+bool OtherPlacesPerson(RE::Actor* a_actor, const RE::BGSLocation* a_own, float a_x, float a_y) {
+    const auto* here = a_actor ? a_actor->GetCurrentLocation() : nullptr;
+    if (!here) return false;
+    const auto& known = KnownPlaceLocs();
+    const RE::BGSLocation* own = a_own;
+    if (!own) {
+        double best = 1e30;
+        for (const auto& k : known) {
+            const double d = (k.x - a_x) * (k.x - a_x) + (k.y - a_y) * (k.y - a_y);
+            if (d < best) {
+                best = d;
+                own = k.loc;
+            }
+        }
+    }
+    for (const auto& k : known) {
+        if (k.loc == own || !Within(here, k.loc)) continue;
+        if (own && (Within(own, k.loc) || Within(k.loc, own))) continue;
+        return true;
+    }
+    return false;
+}
+
 template <class F>
 void ForLoadedActors(F&& a_fn) {
     auto* lists = RE::ProcessLists::GetSingleton();
@@ -2623,7 +2689,7 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
     if (!a_faction) return {};
     const RE::NiPoint3 c{a_x, a_y, 0.0f};
     auto* player = RE::PlayerCharacter::GetSingleton();
-    int inside = 0;
+    int inside = 0, others = 0;
     ForLoadedActors([&](RE::Actor* a) {
         const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
         if (dx * dx + dy * dy > a_radius * a_radius) return;
@@ -2631,6 +2697,10 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
         auto* npc = a->GetNPC();
         const bool mine = OfFaction(a, a_faction);
         if (!npc || !(mine || (IsTurret(a) && player && a->GetHostileToActor(player)))) return;
+        if (OtherPlacesPerson(a, nullptr, a_x, a_y)) {
+            ++others;
+            return;
+        }
         ++inside;
         if (npc->IsUnique() || npc->IsEssential() || npc->IsProtected()) return;
         // lying in wait (disabled) counts; deleted or calmed (a captive) does not
@@ -2640,10 +2710,11 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
         if (InQuest(a) && (a->IsDisabled() || (!mine && !(player && a->GetHostileToActor(player))))) return;
         out.push_back(a);
     });
-    if (inside > 0) {
+    if (inside > 0 || others > 0) {
         const std::string line = "Sweep around " + std::to_string(static_cast<int>(a_x)) + ", " +
                                  std::to_string(static_cast<int>(a_y)) + ": " + std::to_string(inside) +
-                                 " of the faction there, " + std::to_string(out.size()) + " to kill";
+                                 " of the faction there, " + std::to_string(out.size()) + " to kill" +
+                                 (others > 0 ? ", " + std::to_string(others) + " left to other places" : "");
         static std::string last;
         if (line != last) Log(line);
         last = line;
@@ -2664,13 +2735,18 @@ std::vector<std::int32_t> SweepTargetsZone(std::monostate, float a_x, float a_y,
     const bool playerInLoc = a_lair && Within(player->GetCurrentLocation(), a_lair);
     if (!outdoors && !playerInLoc) return {};
     const float r2 = a_radius * a_radius;
-    int seen = 0, named = 0, quest = 0, skipped = 0;
+    int seen = 0, named = 0, quest = 0, skipped = 0, others = 0;
     ForLoadedActors([&](RE::Actor* a) {
         const bool mine = a_faction && OfFaction(a, a_faction);
         const bool inLoc = a_lair && (Within(a->GetCurrentLocation(), a_lair) || (!outdoors && playerInLoc));
         const float dx = a->data.location.x - a_x, dy = a->data.location.y - a_y;
         const bool inArea = outdoors && a_faction && a_radius > 0.0f && (dx * dx + dy * dy <= r2);
         if (!inLoc && !inArea) return;
+        // within the circle only: one standing in another place we know is that place's
+        if (!inLoc && OtherPlacesPerson(a, a_lair, a_x, a_y)) {
+            ++others;
+            return;
+        }
         ++seen;
         if (IsOurAlly(a)) {
             ++skipped;
@@ -2706,14 +2782,15 @@ std::vector<std::int32_t> SweepTargetsZone(std::monostate, float a_x, float a_y,
         }
         out.push_back(a);
     });
-    if (seen > 0) {
+    if (seen > 0 || others > 0) {
         const std::string label = a_lair ? std::string(RE::TESFullName::GetFullName(*a_lair))
                                          : (std::to_string(static_cast<int>(a_x)) + ", " +
                                             std::to_string(static_cast<int>(a_y)));
         const std::string line = "Sweep zone " + label + (outdoors ? " (out)" : " (in)") + ": " +
                                  std::to_string(seen) + " alive, " + std::to_string(out.size()) + " to kill (" +
                                  std::to_string(quest) + " in quests), skipped " + std::to_string(named) +
-                                 " named, " + std::to_string(skipped) + " calmed/other";
+                                 " named, " + std::to_string(skipped) + " calmed/other" +
+                                 (others > 0 ? ", " + std::to_string(others) + " left to other places" : "");
         static std::string last;
         if (line != last) Log(line);
         last = line;
@@ -3065,7 +3142,25 @@ std::int32_t LookAtClearedSites(std::monostate) {
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return 0;
     for (std::size_t i = 0; i < looks.size(); ++i) {
-        if (alive[i] < 0 || !rt.Sim().notePeopleSeen(looks[i].site, alive[i])) continue;
+        if (alive[i] < 0) continue;
+        if (!rt.Sim().notePeopleSeen(looks[i].site, alive[i])) {
+            // nothing changed: say why a place the game does not call cleared stays theirs
+            // (2026-11-28: Gunners Plaza "cleared" by the player, still theirs, no line at all)
+            const auto& site = rt.Sim().sites()[looks[i].site];
+            if (!site.cleared()) {
+                static std::unordered_map<std::string, int> s_lastAlive;
+                const int key = alive[i] > 0 ? alive[i] : -site.goneLooks;
+                auto [it, fresh] = s_lastAlive.try_emplace(site.id, key);
+                if (fresh || it->second != key) {
+                    it->second = key;
+                    Log(alive[i] > 0 ? looks[i].name + ": " + std::to_string(alive[i]) + " of its " + looks[i].native +
+                                           " still stand outdoors (not cleared)"
+                                     : looks[i].name + ": none of its " + looks[i].native + " outdoors, look " +
+                                           std::to_string(site.goneLooks) + " of 2");
+                }
+            }
+            continue;
+        }
         ++changed;
         Log(alive[i] > 0 ? looks[i].name + ": " + std::to_string(alive[i]) + " of its " + looks[i].native +
                                " stand outdoors again: theirs again"
@@ -3076,6 +3171,61 @@ std::int32_t LookAtClearedSites(std::monostate) {
         InvalidateMapCaches();
     }
     return changed;
+}
+
+// What the war thinks of one place, and why (cgf "DPLC:Debug.Place" "<site id>"): who holds
+// it, what the game says (Location cleared), the outdoor look (peopleGone, how near the player
+// is to its people), its sector, and its leaders (the game clears a Location when they die;
+// a leader is known alive or dead only while loaded).
+RE::BSFixedString PlaceReport(std::monostate, RE::BSFixedString a_site) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "DPLC not loaded";
+    const auto& sim = rt.Sim();
+    const Site* s = sim.site(a_site.c_str());
+    if (!s) return "No such place";
+    std::string out = s->name + " (" + s->id + ")\nowner '" + s->owner + "', native '" + s->native + "'";
+    out += "\ngame: cleared " + std::string(s->clearedInGame ? "yes" : "no") + ", people back " +
+           (s->peopleBack ? "yes" : "no");
+    out += "\nlook: people gone " + std::string(s->peopleGone ? "yes" : "no") + " (looks " +
+           std::to_string(s->goneLooks) + "/2), cleared() " + (s->cleared() ? "yes" : "no") +
+           (s->off() ? ", marker off / leader away" : "");
+    if (auto* player = RE::PlayerCharacter::GetSingleton(); player && !s->people.empty()) {
+        double nearest = 1e30, farthest = 0.0;
+        for (const auto& q : s->people) {
+            const double d = std::hypot(q.x - player->data.location.x, q.y - player->data.location.y);
+            nearest = std::min(nearest, d);
+            farthest = std::max(farthest, d);
+        }
+        out += "\noutdoor spots " + std::to_string(s->people.size()) + ": nearest " +
+               std::to_string(static_cast<int>(nearest)) + ", farthest " + std::to_string(static_cast<int>(farthest)) +
+               " (a look needs one within " + std::to_string(static_cast<int>(kClearedLookRange)) + " and all within " +
+               std::to_string(static_cast<int>(kAllPeopleRange)) + ")";
+    } else if (s->people.empty()) {
+        out += "\nnobody stands outdoors: only the game's cleared flag counts";
+    }
+    out += "\nfolk outdoors " + std::to_string(s->folkOut) + ", inside " + std::to_string(s->folkIn);
+    for (const auto& z : sim.threat().zones()) {
+        if (z.location.empty() || s->location.empty() || !sameId(z.location, s->location)) {
+            if (z.id != s->id) continue;
+        }
+        out += "\nsector " + z.id + ": " + z.faction + (z.playerHeld ? ", ours" : "") + (z.vacant ? ", no man's land" : "");
+    }
+    int alive = 0, dead = 0, unknown = 0;
+    for (const auto id : s->boss) {
+        auto* a = RE::TESForm::GetFormByID<RE::Actor>(id);
+        if (!a || !a->Get3D())
+            ++unknown;
+        else if (a->IsDead(false))
+            ++dead;
+        else
+            ++alive;
+    }
+    if (!s->boss.empty())
+        out += "\nleaders " + std::to_string(s->boss.size()) + ": " + std::to_string(alive) + " alive, " +
+               std::to_string(dead) + " dead, " + std::to_string(unknown) + " not loaded";
+    Log("Place report:\n" + out);
+    return out.c_str();
 }
 
 // ---- tick cost cuts
@@ -4068,6 +4218,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(GroupFlags);
     BIND_MAIN(PlayerSpot);
     BIND_MAIN(LookAtClearedSites);
+    BIND_MAIN(PlaceReport);
     // tick cost cuts
     BIND(AnyClearedSiteNear);
     BIND(MemoDue);

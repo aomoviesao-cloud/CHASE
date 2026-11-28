@@ -2371,6 +2371,8 @@ struct CachedFlagSwap {
     std::uint32_t cleanBase = 0u;
     bool isSwap = true;
     bool heldByUs = false;
+    bool dress = false;  // our clean material swap goes on what we place
+    bool cover = false;  // laid over a precombined flag (nothing of the game's is touched)
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
@@ -2428,7 +2430,7 @@ std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radi
             if (!heldByUs && sim.ourPostAt(e.zoneId) != nullptr) heldByUs = true;
         }
         g_flagSwapCache.push_back({static_cast<std::int32_t>(i + 1), e.ref, e.cleanForm, e.swap, heldByUs,
-                                   static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
+                                   e.dress, e.cover, static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
                                    static_cast<float>(e.rx), static_cast<float>(e.ry), static_cast<float>(e.rz),
                                    static_cast<float>(e.scale)});
     }
@@ -2441,7 +2443,15 @@ std::vector<std::int32_t> FlagSwapIds(std::monostate, std::int32_t a_index) {
     if (a_index < 0 || static_cast<std::size_t>(a_index) >= g_flagSwapCache.size()) return {};
     const auto& c = g_flagSwapCache[static_cast<std::size_t>(a_index)];
     return {c.entryKeyId, static_cast<std::int32_t>(c.origRef), static_cast<std::int32_t>(c.cleanBase),
-            c.isSwap ? 1 : 0, c.heldByUs ? 1 : 0};
+            c.isSwap ? 1 : 0, c.heldByUs ? 1 : 0, c.dress ? 1 : 0, c.cover ? 1 : 0};
+}
+
+// DPLC.esp's material swap for the clean flags (balance cleanFlagSwap, local FormID; 0: none).
+std::int32_t CleanFlagSwapId(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    return static_cast<std::int32_t>(rt.Sim().balance().cleanFlagSwap);
 }
 
 std::vector<float> FlagSwapTransform(std::monostate, std::int32_t a_index) {
@@ -3773,6 +3783,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(PrepareFlagSwaps);
     BIND_TASK(FlagSwapIds);
     BIND_TASK(FlagSwapTransform);
+    BIND_TASK(CleanFlagSwapId);
     BIND_MAIN(TacticalCoverSpots);
     BIND_MAIN(RoadNavWaypoints);
     BIND_MAIN(InteriorCampAnchorHere);

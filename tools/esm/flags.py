@@ -1,8 +1,13 @@
-"""Extracts precombine-safe tattered U.S. flag swaps and ceremonial clean U.S. flag hoists.
+"""Clean U.S. flags at the places we hold: swaps, covers and ceremonial hoists.
 
 Scans Fallout4.esm for:
-  1. All CELL XCRI precombined reference FormIDs (never touched by swap entries).
-  2. Active, non-precombine tattered U.S. flag REFRs matching sites/zones.
+  1. All CELL XCRI precombined reference FormIDs (never touched).
+  2. Every U.S. flag REFR matching sites/zones (pole flags, wall flags, waving flags,
+     half-circle drapes, bunting; see US_FLAG_BASES). Not precombined: a swap entry (the
+     game's ref is disabled, ours stands in its place). Precombined: cover entries (ours is
+     laid over it, nothing of the game's is touched). Refs with their own material swap
+     (XMSP, e.g. the Memory Den's drapes) are left alone. "dress": the scripts put DPLC's
+     clean material swap on ours (materials from tools/esm/clean_flags.py).
   3. Key pre-war U.S. military/federal sites whose exterior FlagpoleUSA01 is baked
      into XCRI, placing a verified clear ceremonial PrewarFlagpoleUSA01 hoist spot
      from world.bin terrain, obstacles, and roads.
@@ -27,13 +32,28 @@ FLAG_COMPRESSED = 0x40000
 CLEAN_USA_FLAG = 0x000F15C4  # PrewarFlagpoleUSA01
 CLEAN_USA_OBND = (-23, -17, 0, 24, 26, 217)
 
-TATTERED_USA_BASES = {
-    0x0001EE9D: "FlagpoleUSA01",
-    0x0017FE50: "FlagpoleUSAFlag02",
-    0x0017FE29: "FlagWallUSA",
-    0x0017FE31: "FlagWavingUSA01",
-    0x0017FE34: "FlagWavingUSA02",
+# Every American flag the game places, and how a place we hold shows it clean.
+#   not precombined -> "swap": the game's ref is disabled and ours stands in its place;
+#   precombined (XCRI, never touched) -> "cover": ours is laid over it.
+# clean: the form we place (None: the same base); dress: the clean material swap goes on it
+# (DPLC.esp's MSWP, remapped by the scripts to the clean cloth / drape / bunting materials).
+# cover: "wrap" = scaled up round it (the pole flag hangs round its own pole),
+#        "front" = moved out from its wall along -Y (only that side is seen),
+#        "both" = a twin on each side along Y (a cloth seen from both sides).
+US_FLAG_BASES = {
+    0x0001EE9D: {"name": "FlagpoleUSA01", "clean": CLEAN_USA_FLAG, "dress": False, "cover": "wrap"},
+    0x0017FE50: {"name": "FlagpoleUSAFlag02", "clean": None, "dress": True, "cover": "both"},
+    0x0017FE29: {"name": "FlagWallUSA", "clean": None, "dress": True, "cover": "front"},
+    0x0017FE31: {"name": "FlagWavingUSA01", "clean": None, "dress": True, "cover": "both"},
+    0x0017FE34: {"name": "FlagWavingUSA02", "clean": None, "dress": True, "cover": "both"},
+    0x0001CBA6: {"name": "HalfCircleFlag01", "clean": None, "dress": True, "cover": "front"},
+    0x0001CBA7: {"name": "HalfCircleFlag02", "clean": None, "dress": True, "cover": "front"},
+    0x00023D46: {"name": "BannerFlagSwag01", "clean": None, "dress": True, "cover": "both"},
 }
+TATTERED_USA_BASES = {fid: info["name"] for fid, info in US_FLAG_BASES.items()}
+COVER_GAP = 1.5        # units off the covered cloth ("front", "both")
+WRAP_SCALE = 1.06      # "wrap": PrewarFlagpoleUSA01 is the same mesh, a little bigger
+WRAP_MIDDLE = 170.0    # ... lowered so it grows round the cloth's middle, not up the pole
 
 FORBIDDEN_BOS_FORMS = {
     0x000E0F8C,
@@ -284,7 +304,7 @@ class WorldBin:
     def __init__(self, path):
         buf = open(path, "rb").read()
         magic, ver, self.default_water, nc, nf, no, nr = struct.unpack_from("<4sIfIIII", buf, 0)
-        assert magic == b"DPLW" and ver == 1, (magic, ver)
+        assert magic == b"DPLW" and ver in (1, 2), (magic, ver)  # v2 adds rooftops after the roads
         off = 28
         self.cells = {}
         for _ in range(nc):
@@ -514,10 +534,11 @@ def main():
         t, e, o, m = base_info[fid]
         print(f"  0x{fid:08X} {t:4s} {e:22s} OBND={o} MODL={m}")
 
-    # Pass 2: collect all active tattered U.S. flag REFRs (separating XCRI vs non-XCRI).
-    non_xcri_refs = []
-    xcri_flag_positions = []  # exterior (x, y, z) of baked XCRI flagpoles
-    stats = {"xcri_skipped": 0, "disabled_skipped": 0, "deleted_skipped": 0, "cell_skipped": 0, "unmatched_skipped": 0}
+    # Pass 2: collect all active U.S. flag REFRs (XCRI ones are covered, the others swapped).
+    flag_refs = []
+    xcri_flag_positions = []  # exterior (x, y, z) of baked XCRI flags
+    stats = {"xcri_covered": 0, "disabled_skipped": 0, "deleted_skipped": 0, "cell_skipped": 0,
+             "unmatched_skipped": 0, "own_swap_skipped": 0}
 
     cur_cell_fid = 0
     cur_cell_edid = ""
@@ -549,6 +570,7 @@ def main():
                 base_fid = None
                 pos = None
                 scale = 1.0
+                own_swap = False
                 for st, sv in subs(buf):
                     if st == b"NAME" and len(sv) >= 4:
                         base_fid = struct.unpack_from("<I", sv)[0]
@@ -556,29 +578,33 @@ def main():
                         pos = struct.unpack_from("<6f", sv)
                     elif st == b"XSCL" and len(sv) >= 4:
                         scale = struct.unpack_from("<f", sv)[0]
+                    elif st == b"XMSP":
+                        own_swap = True
                 if base_fid in TATTERED_USA_BASES and pos is not None:
+                    xcri = fid in all_xcri
                     if flags & FLAG_DELETED:
                         stats["deleted_skipped"] += 1
                     elif flags & FLAG_DISABLED:
                         stats["disabled_skipped"] += 1
-                    elif fid in all_xcri:
-                        stats["xcri_skipped"] += 1
-                        if world == COMMONWEALTH:
+                    elif own_swap:
+                        # its own material swap (e.g. the Memory Den's drapes): not a U.S. flag
+                        stats["own_swap_skipped"] += 1
+                    elif world in (COMMONWEALTH, None):
+                        if xcri and world == COMMONWEALTH:
                             xcri_flag_positions.append((pos[0], pos[1], pos[2]))
-                    else:
-                        if world in (COMMONWEALTH, None):
-                            non_xcri_refs.append(
-                                {
-                                    "fid": fid,
-                                    "base": base_fid,
-                                    "pos": pos,
-                                    "scale": scale,
-                                    "world": world,
-                                    "cell_fid": cur_cell_fid,
-                                    "cell_edid": cur_cell_edid,
-                                    "cell_xlcn": cur_cell_xlcn,
-                                }
-                            )
+                        flag_refs.append(
+                            {
+                                "fid": fid,
+                                "base": base_fid,
+                                "pos": pos,
+                                "scale": scale,
+                                "world": world,
+                                "xcri": xcri,
+                                "cell_fid": cur_cell_fid,
+                                "cell_edid": cur_cell_edid,
+                                "cell_xlcn": cur_cell_xlcn,
+                            }
+                        )
             p += 24 + size
 
     pass2(first_rec, len(data), None)
@@ -631,7 +657,7 @@ def main():
     ext_swap_sites = set()
     ext_swap_zones = set()
 
-    for r in non_xcri_refs:
+    for r in flag_refs:
         cedid = r["cell_edid"]
         low = cedid.lower()
         if any(low.startswith(pref) for pref in SKIP_CELL_PREFIXES):
@@ -661,75 +687,59 @@ def main():
                 stats["unmatched_skipped"] += 1
                 continue
 
-        # Compute clean placement transform from verified OBND/NIF bounds.
-        # PrewarFlagpoleUSA01 has Z=[0.0, 217.8] (same as FlagpoleUSA01).
-        out_x, out_y, out_z = x, y, z
-        out_rx, out_ry, out_rz = norm_deg(rx_r), norm_deg(ry_r), norm_deg(rz_r)
-        out_scale = round(scale, 3)
+        info = US_FLAG_BASES[r["base"]]
+        clean = info["clean"] or r["base"]
+        rx_d, ry_d, rz_d = norm_deg(rx_r), norm_deg(ry_r), norm_deg(rz_r)
 
-        if r["base"] == 0x0001EE9D:
-            # FlagpoleUSA01 -> PrewarFlagpoleUSA01: 1:1 exact NIF geometry.
-            pass
-        elif r["base"] in (0x0017FE34, 0x0017FE50):
-            # FlagWavingUSA02 / FlagpoleUSAFlag02: pole Z=[-37.9, 580.0].
-            # Ensure PrewarFlagpoleUSA01 (Z=[0, 217.8]) does not sink underground or float.
-            if not is_interior:
-                gz = world_bin.ground_at(x, y, z + 200.0)
-                roof = world_bin.supporting_obstacle_top(x, y, z)
-                if roof is not None and abs(roof - z) <= 80.0:
-                    if out_z < roof - 6.0:
-                        out_z = roof - 2.0
-                elif gz is not None and out_z < gz - 12.0:
-                    # Tall 580u pole was sunk deep into terrain; raise 218u pole to real ground.
-                    out_z = gz - 2.0
-            out_scale = 1.0
-        elif r["base"] == 0x0017FE31:
-            # FlagWavingUSA01: cloth-only Z=[-50.0, 50.1] with no pole (typically hung on a
-            # ship mast or wall/roof). Seat PrewarFlagpoleUSA01 upright on the surface below
-            # so the standing flagpole never floats in mid-air.
-            if not is_interior:
-                roof = world_bin.supporting_obstacle_top(x, y, z)
-                gz = world_bin.ground_at(x, y, z + 60.0)
-                if roof is not None:
-                    out_z = roof - 2.0
-                elif gz is not None and gz > world_bin.water_at(x, y) + 10.0:
-                    out_z = gz - 2.0
-                else:
-                    # Over water / ship mast: lower pole by 160u so its cloth sits at original height
-                    # and pole base anchors into the mast/deck structure below.
-                    out_z = z - 160.0
-                out_rx, out_ry = 0.0, 0.0
-            out_scale = 1.0
-
-        assert r["fid"] not in all_xcri, f"XCRI leak on 0x{r['fid']:08X}"
-        swap_refs.add(r["fid"])
-        if not is_interior:
-            if site_id:
-                ext_swap_sites.add(site_id)
-            if zone_id:
-                ext_swap_zones.add(zone_id)
-
-        swap_entries.append(
-            {
-                "ref": f"0x{r['fid']:08X}",
+        def entry(ex, ey, ez, escale, ref, swap, cover):
+            return {
+                "ref": f"0x{ref:08X}",
                 "origBase": f"0x{r['base']:08X}",
-                "cleanForm": f"0x{CLEAN_USA_FLAG:08X}",
-                "x": round(out_x, 1),
-                "y": round(out_y, 1),
-                "z": round(out_z, 1),
-                "rx": out_rx,
-                "ry": out_ry,
-                "rz": out_rz,
-                "scale": out_scale,
+                "cleanForm": f"0x{clean:08X}",
+                "x": round(ex, 2),
+                "y": round(ey, 2),
+                "z": round(ez, 2),
+                "rx": rx_d,
+                "ry": ry_d,
+                "rz": rz_d,
+                "scale": round(escale, 3),
                 "siteId": site_id,
                 "zoneId": zone_id,
                 "cellEdid": cedid,
                 "cellForm": f"0x{r['cell_fid']:08X}" if is_interior else "0x00000000",
                 "interior": is_interior,
-                "swap": True,
+                "swap": swap,
+                "cover": cover,
+                "coverOf": f"0x{r['fid']:08X}" if cover else "0x00000000",
+                "dress": info["dress"],
             }
-        )
 
+        if not r["xcri"]:
+            # not precombined: ours (clean form or same mesh, dressed) in its exact place
+            assert r["fid"] not in all_xcri, f"XCRI leak on 0x{r['fid']:08X}"
+            swap_refs.add(r["fid"])
+            if not is_interior:
+                if site_id:
+                    ext_swap_sites.add(site_id)
+                if zone_id:
+                    ext_swap_zones.add(zone_id)
+            swap_entries.append(entry(x, y, z, scale, r["fid"], True, False))
+            continue
+
+        # precombined: never touched; ours laid over it (ref 0: nothing to disable)
+        stats["xcri_covered"] += 1
+        fx, fy = heading_forward(math.degrees(rz_r))  # local +Y in the world (heading only)
+        kind = info["cover"]
+        if kind == "wrap":
+            swap_entries.append(entry(x, y, z - (WRAP_SCALE - 1.0) * WRAP_MIDDLE * scale,
+                                      scale * WRAP_SCALE, 0, False, True))
+        elif kind == "front":
+            g = COVER_GAP * scale
+            swap_entries.append(entry(x - fx * g, y - fy * g, z, scale, 0, False, True))
+        else:
+            g = COVER_GAP * scale
+            swap_entries.append(entry(x - fx * g, y - fy * g, z, scale, 0, False, True))
+            swap_entries.append(entry(x + fx * g, y + fy * g, z, scale, 0, False, True))
     assert swap_refs.isdisjoint(all_xcri), "XCRI reference leaked into swap entries!"
 
     # Build ceremonial hoist entries ("swap": false) for pre-war U.S. military/federal sites
@@ -829,12 +839,15 @@ def main():
                 "cellForm": "0x00000000",
                 "interior": False,
                 "swap": False,
+                "cover": False,
+                "coverOf": "0x00000000",
+                "dress": False,
             }
         )
 
     all_entries = sorted(
         swap_entries,
-        key=lambda e: (e["interior"], e["siteId"], e["zoneId"], e["ref"]),
+        key=lambda e: (e["interior"], e["siteId"], e["zoneId"], e["ref"], e["coverOf"], e["x"], e["y"]),
     ) + sorted(hoist_entries, key=lambda e: (e["siteId"], e["zoneId"]))
 
     # Final safety assertions.
@@ -844,6 +857,8 @@ def main():
         if e["swap"]:
             rf = int(e["ref"], 16)
             assert rf != 0 and rf not in all_xcri, f"Invalid swap ref: {e}"
+        else:
+            assert int(e["ref"], 16) == 0, f"A cover or hoist never names a ref to disable: {e}"
 
     payload = {
         "cleanBase": f"0x{CLEAN_USA_FLAG:08X}",
@@ -854,17 +869,18 @@ def main():
         fh.write(text)
 
     print(
-        f"Flags: {len(all_xcri)} total XCRI refs; {len(swap_entries)} safe swap entries "
+        f"Flags: {len(all_xcri)} total XCRI refs; {sum(1 for e in swap_entries if e['swap'])} swaps, "
+        f"{sum(1 for e in swap_entries if e['cover'])} covers over {stats['xcri_covered']} precombined flags "
         f"({sum(1 for e in swap_entries if e['interior'])} interior, "
         f"{sum(1 for e in swap_entries if not e['interior'])} exterior), "
         f"{len(hoist_entries)} ceremonial military hoist entries -> {len(all_entries)} total written to {out_path}"
     )
     print(
-        f"Skipped: xcri={stats['xcri_skipped']}, disabled={stats['disabled_skipped']}, "
+        f"Skipped: own material swap={stats['own_swap_skipped']}, disabled={stats['disabled_skipped']}, "
         f"deleted={stats['deleted_skipped']}, cell={stats['cell_skipped']}, unmatched={stats['unmatched_skipped']}"
     )
     for e in all_entries:
-        tag = "SWAP " if e["swap"] else "HOIST"
+        tag = "SWAP " if e["swap"] else "COVER" if e["cover"] else "HOIST"
         loc = f"INT:{e['cellEdid']}" if e["interior"] else f"EXT:{e['cellEdid']}"
         print(
             f"  [{tag}] ref={e['ref']} orig={e['origBase']} ({e['x']:8.1f},{e['y']:8.1f},{e['z']:6.1f}) "
