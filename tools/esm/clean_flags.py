@@ -313,39 +313,78 @@ def clean_half_circle(img, pal):
     return out
 
 def clean_swags(img, pal):
-    w, h = img.size
-    lab = classify(img, dark_is_blue=False)
-    # torn lower edge: per column the lowest red row, then the upper envelope over neighbours
-    lp = lab.load()
-    lowest = [-1] * w
-    for x in range(w):
-        for y in range(h - 1, -1, -1):
-            if 43 <= lp[x, y] < 128:
-                lowest[x] = y
-                break
-    win = max(4, w // 24)
-    edge = []
-    for x in range(w):
-        ys = [lowest[i] for i in range(max(0, x - win), min(w, x + win + 1)) if lowest[i] >= 0]
-        edge.append(max(ys) if ys else -1)
-    out = recolour(img, lab, pal, keep_shading=True)
-    o = out.load()
-    s = img.load()
-    red = pal[0]
-    for x in range(w):
-        # below the drape (another part of the sheet): the game's own pixels
-        for y in range(max(0, edge[x] + 1), h):
-            o[x, y] = s[x, y]
-        if edge[x] < 0:
-            continue
-        for y in range(0, edge[x] + 1):
-            r, g, b, a = o[x, y]
-            if lp[x, y] == 0 and y > edge[x] - h // 16 and lowest[x] < edge[x] - 2:
-                # a tear in the outer red band: red cloth again
-                r, g, b = red
-            o[x, y] = (r, g, b, 255)
-    return out
+    """The bunting is a half rosette round the middle of its top edge: red in the middle, then
+    white, blue, white and red outside, then the cloth behind it. Every band edge is a scaled
+    copy of one ellipse; the ellipse's shape and the five band edges are the ones that agree
+    best with the game's faded colours, so the fold lines, grime and tears cannot bend or break
+    a band. Flat clean colours (the folds are in the normal map); outside the rosette the game's
+    own pixels stay."""
+    import numpy as np
 
+    w, h = img.size
+    cls = np.array(classify(img, dark_is_blue=False))
+    cls = np.where(cls >= 128, 2, np.where(cls >= 43, 1, 0))  # 0 white, 1 red, 2 blue
+    ys, xs = np.mgrid[0:h, 0:w]
+    region = ys < int(h * 0.72)  # the sheet's lower part is another piece
+    order = [1, 0, 2, 0, 1, 0]   # red, white, blue, white, red, the cloth behind (pale)
+    cx = (w - 1) * 0.5
+    sel = region & ((xs + ys) % 3 == 0)
+    fx, fy, fc = xs[sel].astype(np.float32), ys[sel].astype(np.float32), cls[sel]
+    best = (-1, None)
+    for cy in np.linspace(-0.15 * h, 0.05 * h, 9):
+        for k in np.linspace(0.45, 1.6, 24):
+            r = np.sqrt((fx - cx) ** 2 + ((fy - cy) / k) ** 2).astype(np.int32)
+            nb = int(r.max()) + 1
+            hist = np.zeros((3, nb), dtype=np.int64)
+            for c in range(3):
+                hist[c] = np.bincount(r[fc == c], minlength=nb)
+            # best split of the radii into the six bands in order (dynamic programming)
+            seg = len(order)
+            dp = np.full((seg, nb + 1), -1, dtype=np.int64)
+            cut = np.zeros((seg, nb + 1), dtype=np.int64)
+            cum = np.concatenate([np.zeros((3, 1), dtype=np.int64), np.cumsum(hist, axis=1)], axis=1)
+            for j in range(seg):
+                c = order[j]
+                for e in range(nb + 1):
+                    if j == 0:
+                        dp[j, e] = cum[c, e]
+                        continue
+                    # the previous band ends at s <= e
+                    gains = dp[j - 1, : e + 1] + (cum[c, e] - cum[c, : e + 1])
+                    s = int(np.argmax(gains))
+                    dp[j, e] = gains[s]
+                    cut[j, e] = s
+            score = int(dp[seg - 1, nb])
+            if score > best[0]:
+                edges = [nb]
+                e = nb
+                for j in range(seg - 1, 0, -1):
+                    e = int(cut[j, e])
+                    edges.append(e)
+                best = (score, (cy, k, sorted(edges[1:])))
+    cy, k, edges = best[1]
+    print("  bunting bands: centre y %.0f, shape %.2f, edges %s (agree %.0f%%)"
+          % (cy, k, edges, 100.0 * best[0] / len(fc)))
+    r = np.sqrt((xs - cx) ** 2 + ((ys - cy) / k) ** 2)
+    band = np.searchsorted(np.array(edges, dtype=np.float64), r, side="right")  # 0..5
+    src = np.array(img)
+    out = src.copy()
+    red, white, blue = (np.array(c, dtype=np.uint8) for c in pal)
+    colours = [red, white, blue, white, red]
+    for i, col in enumerate(colours):
+        m = region & (band == i)
+        out[m, 0:3] = col
+        out[m, 3] = 255
+    # the tears ate into the outer red band (holes, alpha ~0): the band's whole edge is where the
+    # red and the holes reached before the tearing, a smooth ellipse like the others
+    near = region & (r >= edges[3]) & (r < edges[4] + w * 0.12) & ((cls == 1) | (src[..., 3] < 60))
+    whole = float(np.percentile(r[near], 98)) if np.any(near) else float(edges[4])
+    whole = max(whole, float(edges[4]))
+    m = region & (r >= edges[3]) & (r < whole)
+    out[m, 0:3] = red
+    out[m, 3] = 255
+    print("  bunting outer edge: fitted %d, whole %.0f" % (edges[4], whole))
+    return Image.fromarray(out, "RGBA")
 
 def main():
     if len(sys.argv) != 3:
