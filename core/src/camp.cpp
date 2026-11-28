@@ -198,9 +198,21 @@ public:
         }
         if (!pickCore()) return plan_;
         thinkOut();
-        watchDressing_ = (o_.watches > 0 && o_.dressing >= 2 && hasKitRole(CampRole::Dressing)) ? 1 : 0;
-        layCamp(o_.fire ? 1 : 0, o_.tents, o_.beds, o_.crates, o_.workers, o_.seats, o_.lights, 0, o_.tables,
-                std::max(0, o_.dressing - watchDressing_));
+        int beds = o_.beds, tents = o_.tents, workers = o_.workers, lights = o_.lights, dressing = o_.dressing;
+        if (thought_) {
+            // the men sleep inside where the place's people slept: outside only the watch's bedroll
+            if (brief_.sleepInside) {
+                plan_.bedsInside = std::max(0, beds - 1);
+                beds = std::min(beds, 1);
+                tents = 0;
+            }
+            workers += brief_.clearing;  // clearing what the last people left
+            if (brief_.standing >= 1 && lights > 0) ++lights;
+            if (brief_.standing >= 2) ++dressing;
+        }
+        watchDressing_ = (o_.watches > 0 && dressing >= 2 && hasKitRole(CampRole::Dressing)) ? 1 : 0;
+        layCamp(o_.fire ? 1 : 0, tents, beds, o_.crates, workers, o_.seats, lights, 0, o_.tables,
+                std::max(0, dressing - watchDressing_));
         if (o_.flag) placeFlag(plan_.core, plan_.facing);
         if (hasKitRole(CampRole::WallFlag) && !campBudgetFull()) placeWallFlags(plan_.core, plan_.core, 2);
         for (int i = 0; i < o_.watches; ++i) placeWatchOut(i);
@@ -472,6 +484,10 @@ private:
         f.openAround = nearest > 350.0;
         f.deck = g_.deckAt(plan_.core, plan_.coreZ + 60.0).has_value();
         f.entrance = o_.entrance && distance(o_.entrance->pos, plan_.core) < 1200.0;
+        f.lore = o_.lore;
+        f.insideShare = o_.insideShare;
+        f.castleHeld = o_.castleHeld;
+        f.settlements = o_.settlements;
         const CampStyle style = o_.style ? *o_.style : CampStyle{};
         brief_ = thinkCamp(f, style);
         plan_.brief = brief_;
@@ -548,6 +564,25 @@ private:
         return out;
     }
 
+    // Ground under a roof near the middle (a porch, an overpass, a bus stop: something solid
+    // overhead, as Bethesda's people slept outdoors), nearest first.
+    std::vector<Candidate> coveredSpots() const {
+        std::vector<Candidate> out;
+        for (const auto& o : obstacles_) {
+            if (o.zMin < plan_.coreZ + 110.0 || o.zMin > plan_.coreZ + 700.0) continue;
+            if (distance(o.center, plan_.core) > 900.0 || std::min(o.halfX, o.halfY) < 60.0) continue;
+            const Vec2 r = headingRight(o.heading), u = headingForward(o.heading);
+            for (double a : {0.0, -0.5, 0.5})
+                for (double c : {0.0, -0.5, 0.5}) {
+                    const Vec2 p{o.center.x + r.x * a * o.halfX + u.x * c * o.halfY,
+                                 o.center.y + r.y * a * o.halfX + u.y * c * o.halfY};
+                    out.push_back({p, o.heading, -distance(p, plan_.core)});
+                }
+        }
+        std::stable_sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+        return out;
+    }
+
     // Beds round the fire as Bethesda's small camps lie: at its measured distance, side on.
     std::vector<Candidate> ringBedSpots(Vec2 fire) {
         std::vector<Candidate> spots;
@@ -562,12 +597,25 @@ private:
         return spots;
     }
 
-    // Tents in a line behind the fire, side by side, open toward it.
+    // Tents in a line behind the fire, side by side, open toward it. A company street (an army's
+    // settled base): two rows facing each other over a lane running back from the fire.
     std::vector<Candidate> tentLineSpots(const PieceShape& tent) const {
         std::vector<Candidate> spots;
         const double back = wrap(plan_.facing + 180.0);
         const double step = 2.0 * tent.halfX + 70.0;
         const double d0 = o_.style ? o_.style->fireToBeds : 393.0;
+        if (brief_.companyStreet) {
+            const double lane = 170.0 + tent.halfY;  // half the lane plus the tent's depth
+            const double pitch = 2.0 * tent.halfX + 50.0;
+            for (int k = 0; k < 6; ++k) {
+                const Vec2 mid = along(hub_, back, d0 * 0.6 + k * pitch);
+                for (double side : {1.0, -1.0}) {
+                    const double outward = wrap(back + 90.0 * side);
+                    // the tent's open side (its local +Y) toward the lane
+                    spots.push_back({along(mid, outward, lane), wrap(outward + 180.0), 0.0});
+                }
+            }
+        }
         for (double d : {d0, d0 + 120.0, d0 + 260.0, d0 - 100.0}) {
             const Vec2 mid = along(hub_, back, d);
             for (int k = 0; k < 7; ++k) {
@@ -1880,17 +1928,19 @@ private:
             }
             if (under) continue;
             std::vector<Candidate> spots;
+            if (thought_ && brief_.underCover) spots = coveredSpots();
             if (thought_) {
                 const PieceShape bedShape = peekShape(CampRole::Bed);
                 switch (brief_.beds) {
                     case BedLayout::Ring:
-                        spots = ringBedSpots(hub_);
+                        for (const auto& c : ringBedSpots(hub_)) spots.push_back(c);
                         break;
                     case BedLayout::WallRow:
                     case BedLayout::Ward:
                     case BedLayout::Barracks:
-                        spots = rowSpots(bedShape, brief_.headToWall, brief_.bedSpacing,
-                                         brief_.posture == CampPosture::DugIn, beds);
+                        for (const auto& c : rowSpots(bedShape, brief_.headToWall, brief_.bedSpacing,
+                                                      brief_.posture == CampPosture::DugIn, beds))
+                            spots.push_back(c);
                         break;
                     case BedLayout::TentLine:
                         break;

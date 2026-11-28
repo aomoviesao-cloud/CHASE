@@ -1729,8 +1729,18 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     if ctl.PIntPostCell != None
         HideInteriorPost(ctl)
     endif
+    ObjectReference[] pieces = new ObjectReference[0]
+    ctl.PIntPostPieces = pieces
+    ; the men sleep where the place's own people slept (Bethesda's beds): a lamp or a footlocker
+    ; by each, so the beds read as ours
+    int dressed = DressInteriorBeds(pieces)
     float[] anc = DPLC:Plugin.InteriorCampAnchorHere()
-    if !anc || anc.Length < 5
+    if anc.Length < 5
+        if dressed > 0
+            ctl.PIntPostMen = new Actor[0]
+            ctl.PIntPostCell = curCell
+            DPLC:Plugin.NoteDiagnostic("Interior beds taken: " + dressed + " (no post room here)")
+        endif
         return
     endif
     float ax = anc[0]
@@ -1753,8 +1763,6 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     float rx = fy
     float ry = -fx
 
-    ObjectReference[] pieces = new ObjectReference[0]
-    ctl.PIntPostPieces = pieces
     Actor[] men = new Actor[0]
     ctl.PIntPostMen = men
 
@@ -1850,7 +1858,55 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     endwhile
     AssignNamedSoldiers(men, -1, "", 0, 2)
     ctl.PIntPostCell = curCell
-    DPLC:Plugin.NoteDiagnostic("Interior post shown: " + pieces.Length + " pieces, " + men.Length + " guards, radius " + (r as int))
+    DPLC:Plugin.NoteDiagnostic("Interior post shown: " + pieces.Length + " pieces (" + dressed + " by the beds), " + men.Length + " guards, radius " + (r as int))
+EndFunction
+
+; A lit lamp or a footlocker beside each of the place's own beds in this cell (at most 8), in
+; akPieces (tracked, deleted with the post). Returns how many were placed.
+int Function DressInteriorBeds(ObjectReference[] akPieces) global
+    float[] beds = DPLC:Plugin.InteriorBedsHere()
+    int n = beds.Length / 4
+    if n <= 0
+        return 0
+    endif
+    if n > 8
+        n = 8
+    endif
+    int[] forms = new int[n]
+    float[] tfs = new float[48]
+    int i = 0
+    while i < n
+        float h = beds[i * 4 + 3]
+        float rx = Math.Cos(h)
+        float ry = -Math.Sin(h)
+        float side = 70.0
+        forms[i] = 0x0008E7C5  ; OilLampOn
+        if i % 2 == 1
+            side = -78.0
+            forms[i] = 0x0018C1D8  ; FootLocker01_Static
+        endif
+        tfs[i * 6] = beds[i * 4] + rx * side
+        tfs[i * 6 + 1] = beds[i * 4 + 1] + ry * side
+        tfs[i * 6 + 2] = beds[i * 4 + 2]
+        tfs[i * 6 + 3] = 0.0
+        tfs[i * 6 + 4] = 0.0
+        tfs[i * 6 + 5] = h
+        i += 1
+    endwhile
+    int[] spawned = DPLC:Plugin.SpawnRefsBatch(forms, tfs, true)
+    int placed = 0
+    int k = 0
+    while k < spawned.Length
+        if spawned[k] != 0
+            ObjectReference piece = Game.GetForm(spawned[k]) as ObjectReference
+            if piece && akPieces.Length < 128
+                akPieces.Add(piece)
+                placed += 1
+            endif
+        endif
+        k += 1
+    endwhile
+    return placed
 EndFunction
 
 Function PlaceInteriorPiece(Actor akPlayer, ObjectReference[] akPieces, int aiForm, float afX, float afY, float afZ, float afRot) global

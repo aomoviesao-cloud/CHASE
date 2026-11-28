@@ -529,3 +529,99 @@ TEST(camp_beds_ring_in_the_open_row_by_a_wall) {
     for (const auto& p : row.pieces) fires += p.role == CampRole::Fire ? 1 : 0;
     CHECK(fires == 1);
 }
+
+// The game's own words for a place (place_lore.json): its LocSet tags before its name, its
+// people sleeping inside take our men inside (the watch's bedroll stays out), a settlement of
+// ours shares its roofs, the place's own things stand in for the kit's, and the Minutemen grow
+// from a militia into an army.
+TEST(camp_follows_the_place_lore) {
+    PlaceLoreLibrary lib;
+    ConfigReport rep;
+    CHECK(loadPlaceLore(R"({"places": {
+        "corvega": {"set": ["Factory"], "enc": ["Raiders"], "type": ["Dungeon"], "interior": true,
+                    "bedsIn": 13, "bedsOut": 0, "bedsCovered": 0,
+                    "kit": {"table": [["0x0001820C", 4]], "crate": [["0x000211F5", 9]]},
+                    "interiorBeds": [["0x00012345", 10.0, 20.0, 30.0, 90.0, "0x000D75BC"]]},
+        "yard": {"set": ["Military"], "enc": ["Ghouls"], "type": [], "interior": false,
+                 "bedsIn": 0, "bedsOut": 5, "bedsCovered": 3, "kit": {}},
+        "farm": {"set": [], "enc": [], "type": ["WorkshopSettlement"], "interior": false,
+                 "bedsIn": 0, "bedsOut": 0, "bedsCovered": 0, "kit": {}},
+        "lot": {"set": ["Factory"], "enc": ["Raiders"], "interior": true, "bedsIn": 0, "bedsOut": 1}},
+        "groups": {"Factory+Raiders": {"inside": 0.88, "beds": 25}},
+        "bounds": {"0x0001820C": [-60, -30, 0, 60, 30, 80, "MetalTable01"]}})",
+                      lib, rep));
+    CHECK(rep.errors.empty() && lib.places.size() == 4);
+    const PlaceLore* corvega = lib.find("corvega");
+    CHECK(corvega && corvega->interiorBeds.size() == 1 && corvega->interiorBeds[0].cell == 0x12345u);
+    CHECK(corvega && std::abs(lib.insideShare(*corvega) - 1.0) < 1e-9);
+    // too few beds of its own: the kind of place says
+    CHECK(std::abs(lib.insideShare(*lib.find("lot")) - 0.88) < 1e-9);
+    CHECK(lib.nameOf(0x1820C) == "MetalTable01");
+    CHECK(loreFromTags(*corvega) == "industry");
+
+    CampStyle s;
+    CampFacts f;
+    f.placeName = "Some Building";  // the name says office; the tags say factory
+    f.beds = 6;
+    f.lore = corvega;
+    f.insideShare = lib.insideShare(*corvega);
+    CampBrief b = thinkCamp(f, s);
+    CHECK(b.lore == "industry" && b.sleepInside && b.tentShare == 0.0 && b.before == "Raiders" && b.ownKit);
+    CHECK(b.clearing == 1);  // new ground: their junk cleared
+    // police stations have no tag: the name still says it
+    f.placeName = "Cambridge Police Station";
+    CHECK(thinkCamp(f, s).lore == "police");
+    // people who slept outdoors under a roof: beds under cover, not inside
+    f.placeName = "Yard";
+    f.lore = lib.find("yard");
+    f.insideShare = lib.insideShare(*f.lore);
+    b = thinkCamp(f, s);
+    CHECK(!b.sleepInside && b.underCover && b.lore == "military");
+    // a settlement of ours: with the settlers
+    f.lore = lib.find("farm");
+    f.insideShare = -1.0;
+    CHECK(thinkCamp(f, s).sleepInside);
+    // standing: a militia, organised, an army
+    f.lore = nullptr;
+    CHECK(thinkCamp(f, s).standing == 0);
+    f.settlements = 3;
+    CHECK(thinkCamp(f, s).standing == 1);
+    f.castleHeld = true;
+    f.settlements = 6;
+    CHECK(thinkCamp(f, s).standing == 2);
+
+    // laid out: the men inside, one bedroll (the watch's) outside, no tents
+    const GroundMap ground = flatGround();
+    CampOrder order;
+    order.center = {0, 0};
+    order.reach = 500.0;
+    order.flag = false;
+    order.beds = 5;
+    order.tents = 2;
+    order.seed = 5;
+    order.style = &s;
+    order.lore = corvega;
+    order.insideShare = 1.0;
+    const CampPlan plan = planCamp(ground, {}, {}, sleepKit(), order);
+    int beds = 0, tents = 0;
+    for (const auto& p : plan.pieces) {
+        beds += p.role == CampRole::Bed ? 1 : 0;
+        tents += p.role == CampRole::Tent ? 1 : 0;
+    }
+    CHECK(plan.ok && plan.bedsInside == 4 && beds == 1 && tents == 0);
+
+    // the place's own tables stand in for the kit's; the tagged barrel stays
+    Balance::CampKit kit;
+    kit.items = {{"table", 0xBD53C, 3.0}, {"fire", 0x48281, 0.0, "barrel"}, {"fire", 0x10C3B6, 0.0}, {"crate", 0x211F6, 5.0}};
+    const auto items = campItemsForPlace(kit, corvega, [](std::uint32_t f) {
+        return f == 0x211F5u ? PieceShape{0.0, 0.0} : box(40, 40, 60);  // the crate has no bounds: kit kept
+    });
+    bool ownTable = false, kitTable = false, barrel = false, kitCrate = false;
+    for (const auto& it : items) {
+        ownTable |= it.role == CampRole::Table && it.form == 0x1820Cu;
+        kitTable |= it.role == CampRole::Table && it.form == 0xBD53Cu;
+        barrel |= it.tag == "barrel";
+        kitCrate |= it.role == CampRole::Crate && it.form == 0x211F6u;
+    }
+    CHECK(ownTable && !kitTable && barrel && kitCrate);
+}

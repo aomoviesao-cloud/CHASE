@@ -425,7 +425,17 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
     std::vector<Footprint> obstacles;
     for (const auto* o : world->obstaclesNear(c, order.reach + 1600.0)) obstacles.push_back(o->shape);
     const auto roads = world->roadsNear(c, order.reach + 1600.0);
-    const auto bounds = readBounds(dir);
+    auto bounds = readBounds(dir);
+    // what the game says of the place (place_lore.json): its tags, where its people slept,
+    // their things (whose bounds join bounds.json's); DPLC_NOLORE=1: none, to compare
+    PlaceLoreLibrary placeLore;
+    if (!std::getenv("DPLC_NOLORE") && readFile(dir + "/place_lore.json", text)) {
+        ConfigReport lr;
+        if (loadPlaceLore(text, placeLore, lr))
+            for (const auto& [f, b] : placeLore.bounds)
+                bounds.emplace(f, PieceShape{(b[3] - b[0]) / 2.0, (b[4] - b[1]) / 2.0, (b[0] + b[3]) / 2.0,
+                                             (b[1] + b[4]) / 2.0, b[5] - b[2], b[2], b[5]});
+    }
     auto lookupShape = [&](std::uint32_t f) {
         const auto it = bounds.find(f);
         return it != bounds.end() ? it->second : shapeOf(f);
@@ -455,10 +465,14 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
     }
     order.style = &campStyle;
     order.think = !std::getenv("DPLC_NOMIND");
+    if (const PlaceLore* pl = placeLore.find(order.siteId)) {
+        order.lore = pl;
+        order.insideShare = placeLore.insideShare(*pl);
+    }
     if (!vignettes.empty()) order.vignettes = &vignettes;
     order.heroLayout = heroes.find(zoneId);
     const auto* kit = balance.campKit("minutemen");
-    const auto items = kit ? campItemsOf(*kit, lookupShape) : std::vector<CampItem>{};
+    const auto items = kit ? campItemsForPlace(*kit, order.lore, lookupShape) : std::vector<CampItem>{};
     // what stands there read the way a soldier would (features.json): the camp's back to a
     // real wall, off the streets, banners on real walls; a wreck's deck to stand on
     // (DPLC_NOFEAT=1: as before, to compare)
@@ -562,6 +576,7 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
                      bedLayoutName(plan.brief.beds), fireSpotName(plan.brief.fire), plan.brief.barrelFire ? " (barrel)" : "",
                      plan.brief.lore.c_str());
         for (const auto& line : plan.brief.reasons) std::fprintf(stderr, "  - %s\n", line.c_str());
+        if (plan.bedsInside > 0) std::fprintf(stderr, "  - %d men sleep inside\n", plan.bedsInside);
     }
     std::fprintf(stderr, "%s: %s, core %.0f %.0f z %.0f facing %.0f, %zu pieces, %d of %d left out, %.0f ms\n", zoneId.c_str(),
                  plan.ok ? "ok" : plan.why.c_str(), plan.core.x, plan.core.y, plan.coreZ, plan.facing, plan.pieces.size(),
@@ -638,6 +653,12 @@ int main(int argc, char** argv) {
         ConfigReport iar;
         loadInteriorAnchors(text, ial, iar);
         errors += printReport("interior_anchors.json", iar);
+    }
+    if (readFile(dir + "/place_lore.json", text)) {
+        PlaceLoreLibrary pl;
+        ConfigReport plr;
+        loadPlaceLore(text, pl, plr);
+        errors += printReport("place_lore.json", plr);
     }
     if (readFile(dir + "/camp_style.json", text)) {
         CampStyle cs;

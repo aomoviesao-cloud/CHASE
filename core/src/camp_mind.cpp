@@ -39,7 +39,138 @@ double num(const json& o, const char* key, double fallback) {
     return o.is_object() && o.contains(key) && o[key].is_number() ? o[key].get<double>() : fallback;
 }
 
+std::uint32_t hexForm(const json& v) {
+    if (v.is_number_unsigned() || v.is_number_integer()) return v.get<std::uint32_t>();
+    if (!v.is_string()) return 0;
+    try {
+        return static_cast<std::uint32_t>(std::stoul(v.get<std::string>(), nullptr, 16));
+    } catch (...) {
+        return 0;
+    }
+}
+
+std::vector<std::string> strings(const json& o, const char* key) {
+    std::vector<std::string> out;
+    if (o.contains(key) && o[key].is_array())
+        for (const auto& v : o[key])
+            if (v.is_string()) out.push_back(v.get<std::string>());
+    return out;
+}
+
+// Brotherhood logos never go into a Minutemen camp (as loadFlags).
+bool forbiddenForm(std::uint32_t f) { return f == 0x000E0F8Cu || f == 0x0017FE26u || f == 0x0017FE2Cu; }
+
 }  // namespace
+
+bool PlaceLore::has(const std::vector<std::string>& v, const char* word) const {
+    return std::find(v.begin(), v.end(), word) != v.end();
+}
+
+const std::vector<std::uint32_t>* PlaceLore::kitFor(const std::string& role) const {
+    for (const auto& [r, forms] : kit)
+        if (r == role && !forms.empty()) return &forms;
+    return nullptr;
+}
+
+double PlaceLoreLibrary::insideShare(const PlaceLore& p) const {
+    if (p.bedsIn + p.bedsOut >= 2) return static_cast<double>(p.bedsIn) / (p.bedsIn + p.bedsOut);
+    std::string key;
+    if (!p.sets.empty()) key = p.sets.front();
+    if (!p.encs.empty()) key += (key.empty() ? "" : "+") + p.encs.front();
+    if (key.empty()) key = "none";
+    const auto it = kindInside.find(key);
+    return it == kindInside.end() ? -1.0 : it->second;
+}
+
+std::string PlaceLoreLibrary::nameOf(std::uint32_t form) const {
+    const auto it = names.find(form);
+    return it == names.end() ? std::string() : it->second;
+}
+
+bool loadPlaceLore(const std::string& jsonText, PlaceLoreLibrary& out, ConfigReport& report) {
+    const json j = json::parse(jsonText, nullptr, false, true);
+    if (j.is_discarded() || !j.is_object() || !j.contains("places") || !j["places"].is_object()) {
+        report.errors.push_back("place_lore.json: not valid JSON or no \"places\"");
+        return false;
+    }
+    PlaceLoreLibrary lib;
+    for (const auto& [id, o] : j["places"].items()) {
+        if (!o.is_object()) continue;
+        PlaceLore p;
+        p.sets = strings(o, "set");
+        p.encs = strings(o, "enc");
+        p.types = strings(o, "type");
+        p.interior = o.value("interior", false);
+        p.bedsIn = std::max(0, o.value("bedsIn", 0));
+        p.bedsOut = std::max(0, o.value("bedsOut", 0));
+        p.bedsCovered = std::clamp(o.value("bedsCovered", 0), 0, p.bedsOut);
+        if (o.contains("kit") && o["kit"].is_object()) {
+            for (const auto& [role, list] : o["kit"].items()) {
+                std::vector<std::uint32_t> forms;
+                if (list.is_array())
+                    for (const auto& e : list) {
+                        const std::uint32_t f = hexForm(e.is_array() && !e.empty() ? e[0] : e);
+                        if (f && !forbiddenForm(f)) forms.push_back(f);
+                    }
+                if (!forms.empty()) p.kit.emplace_back(role, std::move(forms));
+            }
+        }
+        if (o.contains("interiorBeds") && o["interiorBeds"].is_array()) {
+            for (const auto& b : o["interiorBeds"]) {
+                if (!b.is_array() || b.size() < 6 || !b[1].is_number() || !b[2].is_number() || !b[3].is_number() ||
+                    !b[4].is_number())
+                    continue;
+                PlaceLore::Bed bed;
+                bed.cell = hexForm(b[0]);
+                bed.x = b[1].get<double>();
+                bed.y = b[2].get<double>();
+                bed.z = b[3].get<double>();
+                bed.heading = b[4].get<double>();
+                bed.form = hexForm(b[5]);
+                if (bed.cell) p.interiorBeds.push_back(bed);
+            }
+        }
+        lib.places.emplace(id, std::move(p));
+    }
+    if (j.contains("groups") && j["groups"].is_object())
+        for (const auto& [k, g] : j["groups"].items())
+            if (g.is_object() && g.contains("inside") && g["inside"].is_number())
+                lib.kindInside[k] = std::clamp(g["inside"].get<double>(), 0.0, 1.0);
+    if (j.contains("bounds") && j["bounds"].is_object()) {
+        for (const auto& [k, b] : j["bounds"].items()) {
+            const std::uint32_t f = hexForm(json(k));
+            if (!f || !b.is_array() || b.size() < 6) continue;
+            std::array<double, 6> box{};
+            bool ok = true;
+            for (std::size_t i = 0; i < 6; ++i) {
+                if (!b[i].is_number()) ok = false;
+                else box[i] = b[i].get<double>();
+            }
+            if (!ok) continue;
+            lib.bounds[f] = box;
+            if (b.size() > 6 && b[6].is_string()) lib.names[f] = b[6].get<std::string>();
+        }
+    }
+    out = std::move(lib);
+    return true;
+}
+
+std::string loreFromTags(const PlaceLore& p) {
+    static const std::pair<const char*, const char*> table[] = {
+        {"Military", "military"},    {"Encampment", "military"}, {"Hospital", "hospital"},
+        {"School", "school"},        {"Ship", "ship"},           {"Waterfront", "harbor"},
+        {"Factory", "industry"},     {"Brewery", "industry"},    {"Quarry", "industry"},
+        {"SalvageYard", "industry"}, {"Utility", "industry"},    {"Airport", "industry"},
+        {"Store", "store"},          {"Warehouse", "store"},     {"Office", "office"},
+        {"Telecom", "office"},       {"Skyscraper", "office"},   {"Monument", "office"},
+        {"Laboratory", "office"},    {"Vault", "office"},        {"Park", "park"},
+        {"Natural", "park"},         {"RuinsTown", "home"},
+    };
+    for (const auto& [tag, word] : table)
+        if (p.isSet(tag)) return word;
+    if (p.isType("Settlement") || p.isType("WorkshopSettlement")) return "farm";
+    return "";
+}
 
 bool loadCampStyle(const std::string& jsonText, CampStyle& out, ConfigReport& report) {
     const json j = json::parse(jsonText, nullptr, false, true);
@@ -139,7 +270,10 @@ std::string placeLore(const std::string& placeName, const std::string& siteRole)
 
 CampBrief thinkCamp(const CampFacts& f, const CampStyle& s) {
     CampBrief b;
-    b.lore = placeLore(f.placeName, f.siteRole);
+    // the game's own tags say what the place was; police stations have none (the name does)
+    const std::string named = placeLore(f.placeName, f.siteRole);
+    const std::string tagged = f.lore ? loreFromTags(*f.lore) : std::string();
+    b.lore = named == "police" || tagged.empty() ? named : tagged;
     b.ringRadius = s.ringRadius;
     b.ringAngle = s.ringAngle;
     auto why = [&](std::string line) { b.reasons.push_back(std::move(line)); };
@@ -232,6 +366,68 @@ CampBrief thinkCamp(const CampFacts& f, const CampStyle& s) {
         b.barrelFire = hard ? hash01(f.seed, 29) < std::max(s.barrelByWall, 0.5) : hash01(f.seed, 31) < s.barrelByWall * 0.35;
     }
     if (b.barrelFire) why("a burning barrel for the fire, as on hard ground in the game");
+
+    // 4. who was here before: what they left the first days
+    if (f.lore && !f.lore->encs.empty()) {
+        b.before = f.lore->encs.front();
+        const bool fresh = f.stage < 1.0;
+        if (f.lore->isEnc("Raiders")) {
+            why("raiders lived here: their beds and tables are used, their junk cleared");
+            if (fresh) b.clearing = 1;
+        } else if (f.lore->isEnc("Gunners")) {
+            why("Gunners held it: their sandbags and barricades kept");
+        } else if (f.lore->isEnc("SuperMutants")) {
+            why("super mutants lived here: the camp kept off their butchery, the men clear it first");
+            if (fresh) b.clearing = 2;
+        } else if (f.lore->isEnc("Ghouls")) {
+            why("ghouls were here: the dead are carried out and burnt first");
+            if (fresh) b.clearing = 1;
+        } else if (f.lore->isEnc("BrotherhoodOfSteel")) {
+            why("the Brotherhood held it: their barricades kept");
+        } else if (f.lore->isEnc("Robots")) {
+            why("robots guarded it: the wrecks dragged aside");
+            if (fresh) b.clearing = 1;
+        } else if (f.lore->isEnc("Mirelurks") || f.lore->isEnc("Bugs") || f.lore->isEnc("Deathclaw")) {
+            why("only creatures lived here: nothing of theirs to use");
+        }
+    }
+
+    // 5. where the men sleep: where the place's people slept (Bethesda's own beds)
+    const bool town = f.friendlyTown || (f.lore && f.lore->isType("WorkshopSettlement"));
+    if (town) {
+        b.sleepInside = true;
+        why("a settlement of ours: the men sleep with the settlers in their barns and porches, "
+            "no soldiers' camp in their yard");
+    } else if (f.lore && f.lore->interior && f.insideShare >= 0.5) {
+        b.sleepInside = true;
+        const int all = f.lore->bedsIn + f.lore->bedsOut;
+        why(all >= 2 ? "its people slept inside (" + std::to_string(f.lore->bedsIn) + " of " + std::to_string(all) +
+                           " beds): the men sleep in there, outside only the watch, the fire and the flag"
+                     : std::string("places like it are slept in inside: the men sleep in there, outside only the "
+                                   "watch, the fire and the flag"));
+    } else if (f.lore && f.lore->bedsOut >= 2 && f.lore->bedsCovered * 5 >= f.lore->bedsOut * 2) {
+        b.underCover = true;
+        why("its people slept outdoors under a roof (" + std::to_string(f.lore->bedsCovered) + " of " +
+            std::to_string(f.lore->bedsOut) + "): beds under cover first");
+    }
+    if (b.sleepInside) b.tentShare = 0.0;
+
+    // 6. the place's own things
+    if (f.lore && !f.lore->kit.empty()) {
+        b.ownKit = true;
+        why("uses what its people left here (their tables, crates, barriers) before the kit carried in");
+    }
+
+    // 7. the Minutemen's own standing: a ragtag militia first, an army once the Castle is ours
+    b.standing = f.castleHeld && f.settlements >= 6 ? 2 : (f.castleHeld || f.settlements >= 3) ? 1 : 0;
+    why(b.standing == 0   ? "a militia still scraping by: bedrolls and what can be carried"
+        : b.standing == 1 ? "the militia organised: more lights, a radio, things kept in order"
+                          : "an army with the Castle behind it: kit in order, flags flown");
+    if (b.standing == 2 && b.posture == CampPosture::Settled && b.beds == BedLayout::TentLine && f.beds >= 6 &&
+        !b.sleepInside) {
+        b.companyStreet = true;
+        why("a settled base in the open: tents in two rows facing over a lane, as the Army laid its camps");
+    }
     return b;
 }
 

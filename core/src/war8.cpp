@@ -269,7 +269,13 @@ CampOrder LogisticsSim::campOrderFor(int zone, int maxMen) const {
         o.placeName = own->name;
         if (own->role != SiteRole::None) o.siteRole = siteRoleName(own->role);
         o.biome = biomeName(own->biome);
+        o.siteId = own->id;
     }
+    // the Minutemen's standing: how many settlements are ours, the Castle among them
+    o.settlements = static_cast<int>(ownedSettlements_.size());
+    const NodeIndex castle = graph_.find(b.artilleryNode);
+    o.castleHeld = castle != kInvalidNode &&
+                   std::find(ownedSettlements_.begin(), ownedSettlements_.end(), castle) != ownedSettlements_.end();
     return o;
 }
 

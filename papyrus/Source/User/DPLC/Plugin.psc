@@ -537,6 +537,7 @@ int Function CleanFlagSwapId() global native  ; DPLC.esp local FormID of the cle
 float[] Function TacticalCoverSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native  ; [x, y, z, ...]
 float[] Function RoadNavWaypoints(float afFromX, float afFromY, float afToX, float afToY, int aiMaxPoints) global native  ; [x, y, z, ...]
 float[] Function InteriorCampAnchorHere() global native  ; [x, y, z, heading, clearRadius]
+float[] Function InteriorBedsHere() global native  ; [x, y, z, heading] per bed of a held place in this cell
 
 ; ---------------------------------------------------------------- AE 1.11.240 Tier S: batch spawn, native workshops, agent FF & event sinks
 int[] Function SpawnHeldCampBatch(bool abLightsOn) global native

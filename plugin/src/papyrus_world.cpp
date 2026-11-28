@@ -1095,6 +1095,7 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
         order.biome = biomeName(site->biome);
         if (site->role != SiteRole::None) order.siteRole = siteRoleName(site->role);
         order.placeName = site->name;  // its lore (camp_mind.hpp)
+        order.siteId = site->id;
     } else if (const NodeIndex nn = rt.Graph().nearestNode(order.center); nn != kInvalidNode) {
         order.biome = biomeName(rt.Graph().node(nn).biome);
     } else {
@@ -1147,6 +1148,8 @@ std::vector<float> PlanRearCamp(std::monostate, RE::BSFixedString a_node, bool a
         order.stage = site->stage;
     }
     order.placeName = site ? site->name : node.name;  // its lore (camp_mind.hpp)
+    if (site) order.siteId = site->id;
+    order.settlements = static_cast<int>(rt.Sim().ownedSettlements().size());
     std::string faction = "gunners";
     if (a_enemy) {
         double best = 1e18;
@@ -1192,6 +1195,12 @@ std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::Camp
     EnsurePlacementShapes(rt);
     if (!order.vignettes && !rt.Vignettes().empty()) order.vignettes = &rt.Vignettes();
     if (!order.style) order.style = &rt.CampStyleData();
+    if (!order.lore && !order.siteId.empty()) {
+        if (const PlaceLore* pl = rt.PlaceLoreData().find(order.siteId)) {
+            order.lore = pl;
+            order.insideShare = rt.PlaceLoreData().insideShare(*pl);
+        }
+    }
     const double radius = order.reach * 1.8 + 1600.0;
     std::vector<RoadSegment> roads;
     std::vector<Footprint> obstacles;
@@ -1208,7 +1217,8 @@ std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::Camp
     const int scanned = ScanLoaded(rt, order.center, order.z, static_cast<float>(std::min(radius, 6000.0)), roads,
                                    obstacles, a_skipClutter);
     std::vector<CampItem> items;
-    if (kit) items = campItemsOf(*kit, [](std::uint32_t f) { return ShapeOfForm(f); });
+    // the place's own things stand in for the kit's (place_lore.json)
+    if (kit) items = campItemsForPlace(*kit, order.lore, [](std::uint32_t f) { return ShapeOfForm(f); });
     // what stands there read the way a soldier would (features.json): the camp's back to a
     // real wall, off the streets, banners on real walls; a wreck's hull is its deck, not a wall
     std::vector<Footprint> siteWalls, siteStreets;
@@ -1236,6 +1246,7 @@ std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::Camp
                            campPostureName(plan.brief.posture) + ", " + bedLayoutName(plan.brief.beds) + ", fire " +
                            fireSpotName(plan.brief.fire) + (plan.brief.barrelFire ? " (barrel)" : "");
         for (const auto& r : plan.brief.reasons) line += "\n  - " + r;
+        if (plan.bedsInside > 0) line += "\n  - " + std::to_string(plan.bedsInside) + " men sleep inside";
         Log(line);
     }
     std::vector<float> out{plan.ok ? 1.0f : 0.0f,
@@ -2811,6 +2822,29 @@ std::vector<float> InteriorCampAnchorHere(std::monostate) {
             static_cast<float>(match->heading), static_cast<float>(match->clearRadius)};
 }
 
+// Where the people of a place we hold slept in this interior (place_lore.json: Bethesda's own
+// beds), so our men take them: [x, y, z, heading] each; empty when the place is not ours or
+// none is known here.
+std::vector<float> InteriorBedsHere(std::monostate) {
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes || !tes->interiorCell) return {};
+    if (InteriorSectorState(std::monostate{}) != 1) return {};
+    const RE::TESFormID cellId = tes->interiorCell->GetFormID();
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    std::vector<float> out;
+    for (const auto& [id, place] : rt.PlaceLoreData().places)
+        for (const auto& b : place.interiorBeds)
+            if (b.cell == cellId && out.size() < 4 * 24) {
+                out.push_back(static_cast<float>(b.x));
+                out.push_back(static_cast<float>(b.y));
+                out.push_back(static_cast<float>(b.z));
+                out.push_back(static_cast<float>(b.heading));
+            }
+    return out;
+}
+
 // ------------------------------------------------------------- batch spawning & native workshops
 
 std::uint32_t SpawnRefNative(RE::TESBoundObject* a_obj, float a_x, float a_y, float a_z,
@@ -3798,6 +3832,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(TacticalCoverSpots);
     BIND_MAIN(RoadNavWaypoints);
     BIND_MAIN(InteriorCampAnchorHere);
+    BIND_MAIN(InteriorBedsHere);
     BIND_MAIN(SpawnHeldCampBatch);
     BIND_MAIN(SpawnCheckpointBatch);
     BIND_MAIN(SpawnRefsBatch);

@@ -106,6 +106,8 @@ public:
     const SiteFeatures& Features() const { return features_; }
     // How Bethesda pitched its own camps (camp_style.json): the camp's brief reads it.
     const CampStyle& CampStyleData() const { return campStyle_; }
+    // What the game says of each place (place_lore.json): tags, where its people slept, things.
+    const PlaceLoreLibrary& PlaceLoreData() const { return placeLore_; }
     const std::vector<FlagSwapEntry>& Flags() const { return flags_; }
     const std::vector<InteriorCampAnchor>& InteriorAnchors() const { return interiorAnchors_; }
     bool& PlacementShapesReady() { return shapesPopulated_; }
@@ -147,6 +149,7 @@ private:
     StyleLibrary style_;
     SiteFeatures features_;
     CampStyle campStyle_;
+    PlaceLoreLibrary placeLore_;
     std::vector<FlagSwapEntry> flags_;
     std::vector<InteriorCampAnchor> interiorAnchors_;
     bool shapesPopulated_ = false;

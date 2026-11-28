@@ -307,6 +307,15 @@ bool Runtime::LoadData() {
                 LogReport("camp_style.json", rep);
             }
             campStyle_ = campStyle;
+            PlaceLoreLibrary placeLore;
+            if (ReadFile(DataDir() / "place_lore.json", text)) {
+                ConfigReport rep;
+                if (loadPlaceLore(text, placeLore, rep))
+                    Log("Place lore: " + std::to_string(placeLore.places.size()) +
+                        " places (the game's tags, where their people slept, their things)");
+                LogReport("place_lore.json", rep);
+            }
+            placeLore_ = std::move(placeLore);
         }
 
         std::vector<FlagSwapEntry> flags;

@@ -8,6 +8,7 @@
 // No set layout: the same rules give each place its own camp; the same place and order
 // give the same camp each time.
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -197,8 +198,16 @@ struct CampOrder {
     // camps (camp_style.json): the camp's brief (camp_mind.hpp) is thought out from them, the
     // place round the camp's middle and the war. No style: the built-in numbers.
     std::string placeName;
+    std::string siteId;  // the place's id (sites.json), for its lore (place_lore.json)
     const CampStyle* style = nullptr;
     bool think = true;  // false: no brief, laid out as before (to compare)
+    // What the game says of the place (place_lore.json): its tags, where its people slept,
+    // their things. insideShare: PlaceLoreLibrary::insideShare. None: read from the name.
+    const PlaceLore* lore = nullptr;
+    double insideShare = -1.0;
+    // the Minutemen's standing (the Castle ours, how many settlements)
+    bool castleHeld = false;
+    int settlements = 0;
 };
 
 struct CampPiece {
@@ -224,7 +233,38 @@ struct CampPlan {
     int wanted = 0, missing = 0;  // pieces asked for and left out (no ground for them)
     std::string why;              // when not ok
     CampBrief brief;              // how it was thought out (its reasons for the log)
+    int bedsInside = 0;           // beds the men take inside (brief.sleepInside), not laid here
 };
+
+// The kit for a place: where the place's people left their own things (place_lore.json) for a
+// role, those stand in for the kit's (the kit's tagged flavours, e.g. the burning barrel, stay).
+// None: the kit as it is.
+template <class ShapeOf>
+std::vector<CampItem> campItemsForPlace(const Balance::CampKit& kit, const PlaceLore* lore, ShapeOf&& shapeOf) {
+    std::vector<CampItem> out = campItemsOf(kit, shapeOf);
+    if (!lore) return out;
+    static const char* const roles[] = {"table", "crate", "seat", "light", "barrier", "bed"};
+    for (const char* role : roles) {
+        const auto* forms = lore->kitFor(role);
+        const auto parsed = parseCampRole(role);
+        if (!forms || !parsed) continue;
+        double tilt = 0.0;
+        for (const auto& it : out)
+            if (it.role == *parsed) tilt = std::max(tilt, it.maxTilt);
+        std::vector<CampItem> own;
+        for (const std::uint32_t f : *forms) {
+            const PieceShape s = shapeOf(f);
+            if (s.halfX <= 0.0 || s.halfY <= 0.0) continue;  // no bounds known: not used
+            own.push_back({*parsed, f, tilt, s, 0.0, ""});
+        }
+        if (own.empty()) continue;
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [&](const CampItem& it) { return it.role == *parsed && it.tag.empty(); }),
+                  out.end());
+        out.insert(out.end(), own.begin(), own.end());
+    }
+    return out;
+}
 
 // A balance.json kit as items, each with its form's shape (the game's bounds in the DLL,
 // bounds.json in dplc_cli); unknown roles are left out.
