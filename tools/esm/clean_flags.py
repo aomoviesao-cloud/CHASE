@@ -359,9 +359,17 @@ def clean_half_circle(img, pal):
     red_cut = two_means(redd[inside], 20, 80)
     is_red = inside & (redd >= red_cut)
     rest = inside & ~is_red
+    # In the upper drape the blue has faded most at its lower part (grey there, no blue left),
+    # but the whole half circle is still darker than the white round it: there blue = bluish
+    # or dark among the rest. The lower drape's blue kept its tint (its grime is dark too).
     blue_cut = two_means(blu[rest], 50, 98)
+    lum = rgb[..., 0] * 0.3 + rgb[..., 1] * 0.59 + rgb[..., 2] * 0.11
+    upper = np.zeros_like(inside)
+    upper[: h // 2] = True
+    dark_cut = two_means(lum[rest & upper], 2, 50)
+    blue = (blu >= blue_cut) | (upper & (lum < dark_cut))
     cls[is_red] = 0
-    cls[rest] = np.where(blu[rest] >= blue_cut, 2, 1)  # 0 red, 1 white, 2 blue
+    cls[rest] = np.where(blue[rest], 2, 1)  # 0 red, 1 white, 2 blue
     halves = []
     for y0, y1 in ((0, h // 2), (h // 2, h)):
         ins = inside[y0:y1]
