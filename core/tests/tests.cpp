@@ -4368,7 +4368,10 @@ TEST(camp_is_pitched_from_the_place) {
     CHECK(distance(plan.core, center) <= 1200.0);
     CHECK(plan.facing == 0.0);
     // the building is the wall in front: watch posts each get a 3-piece sandbag horseshoe (6 total)
-    CHECK(plan.missing == 0 && plan.wanted == 1 + 1 + 2 + 4 + 2 + 2 + 6 + 2);
+    // the camp's brief: a front on new ground by a building (dug in, rows against the wall):
+    // one tent of the two asked, the walls are the shelter
+    CHECK(plan.brief.beds == BedLayout::WallRow && plan.brief.posture == CampPosture::DugIn);
+    CHECK(plan.missing == 0 && plan.wanted == 1 + 1 + 1 + 4 + 2 + 2 + 6 + 2);
     CHECK(plan.watches.size() == 2);
     auto bearingOf = [](Vec2 a, Vec2 b) {
         double d = std::atan2(b.x - a.x, b.y - a.y) * 180.0 / 3.14159265358979323846;
@@ -4404,7 +4407,11 @@ TEST(camp_is_pitched_from_the_place) {
         if (p.role == CampRole::Tent) CHECK(off(bearingOf(plan.core, p.at.pos), 180.0) <= 115.0);
         if (p.role == CampRole::Watch) CHECK(off(bearingOf(plan.core, p.at.pos), 0.0) <= 80.0);
     }
-    CHECK(bedsUnderTents == 4);  // 2 tents, 2 bedrolls under each
+    CHECK(bedsUnderTents == 2);  // 1 tent, 2 bedrolls under it
+    int bedsByTheWall = 0;       // the other two against the building's south face
+    for (const auto& p : plan.pieces)
+        if (p.role == CampRole::Bed && std::abs(p.at.pos.y - (building.center.y - building.halfY)) < 130.0) ++bedsByTheWall;
+    CHECK(bedsByTheWall == 2);
     const CampPlan again = planCamp(g, obstacles, roads, kit, order);
     CHECK(again.core.x == plan.core.x && again.core.y == plan.core.y && again.pieces.size() == plan.pieces.size());
     // nowhere to pitch it (all under water): no camp, and why
@@ -6269,7 +6276,22 @@ TEST(camp_wall_snap_and_surface_dressing) {
         return facingOut && std::abs(p->at.pos.y - expectedY) < 1.5 &&
                std::abs(p->at.pos.x - wall.center.x) <= wall.halfX;
     };
-    CHECK(snappedToNorthFace(tent, tentShape) || snappedToNorthFace(table, tableShape));
+    // since the camp's brief: beds lie in a row against the wall too (head to it or along it)
+    const PieceShape bedShape{35, 70, 0, 0, 14, 0, 14};
+    bool bedOnWall = false;
+    for (const auto& p : plan.pieces) {
+        if (p.role != CampRole::Bed) continue;
+        const bool head = p.at.heading <= 1.0 || p.at.heading >= 359.0;
+        const double across = head ? bedShape.halfY : bedShape.halfX;
+        bedOnWall |= std::abs(p.at.pos.y - (wall.center.y + wall.halfY + across + 18.0)) < 1.5 &&
+                     std::abs(p.at.pos.x - wall.center.x) <= wall.halfX;
+    }
+    // ... and the fire against the wall (Bethesda's fires mostly stand against something solid)
+    const CampPiece* fire = nullptr;
+    for (const auto& p : plan.pieces)
+        if (p.role == CampRole::Fire) fire = &p;
+    CHECK(snappedToNorthFace(tent, tentShape) || snappedToNorthFace(table, tableShape) || bedOnWall ||
+          snappedToNorthFace(fire, PieceShape{50, 50, 0, 0, 40, 0, 40}));
     if (table) {
         for (const auto& p : plan.pieces) {
             if (p.role != CampRole::Light && p.role != CampRole::Dressing) continue;

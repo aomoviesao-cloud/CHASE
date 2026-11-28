@@ -399,3 +399,133 @@ TEST(post_search_without_chokes) {
     CHECK(rep.mode == "road line" || rep.mode == "ring");
     CHECK(rep.linePieces > 0);
 }
+
+// ---- the camp's brief (camp_mind.hpp)
+
+namespace {
+
+GroundMap flatGround() {
+    GroundMap ground;
+    GroundGrid grid;
+    grid.id = "flat";
+    grid.x0 = grid.y0 = -1536.0;
+    grid.water = -1000.0;
+    grid.h.assign(static_cast<std::size_t>(ground.n * ground.n), 0.0f);
+    ground.grids.push_back(grid);
+    return ground;
+}
+
+std::vector<CampItem> sleepKit() {
+    return {{CampRole::Fire, 0x10C3B6, 0.0, box(46, 46, 150), 0.0},
+            {CampRole::Fire, 0x48281, 0.0, box(30, 30, 90), 0.0, "barrel"},
+            {CampRole::Bed, 0xD75BC, 8.0, box(35, 68, 14), 0.0},
+            {CampRole::Tent, 0x64130, 0.0, box(160, 110, 240), 0.0}};
+}
+
+}  // namespace
+
+// The place's lore read from its name, then its role; the brief follows it.
+TEST(camp_mind_reads_the_place) {
+    CHECK(placeLore("Cambridge Police Station", "") == "police");
+    CHECK(placeLore("Mass Bay Medical Center", "hospital") == "hospital");
+    CHECK(placeLore("Wreck of the USS Riptide", "") == "ship");
+    CHECK(placeLore("Corvega Assembly Plant", "factory") == "industry");
+    CHECK(placeLore("Abernathy Farm", "town") == "farm");
+    CHECK(placeLore("Somewhere", "base") == "military");
+    CampStyle s;
+    CampFacts f;
+    f.placeName = "Mass Bay Medical Center";
+    f.beds = 6;
+    f.wallsNear = 3;
+    f.openAround = false;
+    CHECK(thinkCamp(f, s).beds == BedLayout::Ward);
+    f.placeName = "Cambridge Police Station";
+    CHECK(thinkCamp(f, s).beds == BedLayout::Barracks);
+    f.placeName = "Sunshine Tidings Co-op";
+    f.wallsNear = 0;
+    f.openAround = true;
+    f.beds = 2;
+    CampBrief ring = thinkCamp(f, s);
+    CHECK(ring.beds == BedLayout::Ring && ring.fire == FireSpot::Middle);
+    f.beds = 6;
+    CHECK(thinkCamp(f, s).beds == BedLayout::TentLine);
+    // a front on new ground digs in; with walls the fire goes against one away from the enemy
+    f.front = true;
+    f.wallsNear = 2;
+    f.openAround = false;
+    CampBrief dug = thinkCamp(f, s);
+    CHECK(dug.posture == CampPosture::DugIn && dug.beds == BedLayout::WallRow && dug.fire == FireSpot::Lee);
+    CHECK(!dug.reasons.empty());
+    // camp_style.json numbers are read (clamped)
+    CampStyle loaded;
+    ConfigReport rep;
+    CHECK(loadCampStyle(R"({"wallRow": {"gap": 12, "headToWallShare": 0.5, "spacing": 200, "samples": 9},
+        "ring": {"radius": 240, "radiusLow": 200, "radiusHigh": 280, "angleToFire": 70},
+        "rows": {"spacing": 150}, "fire": {"samples": 3, "byWallShare": 0.8, "toBeds": 380,
+        "kindsByWall": {"fire": 1, "barrelfire": 3}, "kindsInTheOpen": {"fire": 1, "barrelfire": 1}}})",
+                        loaded, rep));
+    CHECK(std::abs(loaded.wallSpacing - 200.0) < 1e-9 && std::abs(loaded.rowSpacing - 150.0) < 1e-9);
+    CHECK(std::abs(loaded.barrelByWall - 0.75) < 1e-9 && loaded.samples == 12);
+}
+
+// A few men in the open lie round the fire at Bethesda's distance, side on to it; with a long
+// wall by the camp they lie in one row against it, evenly spaced.
+TEST(camp_beds_ring_in_the_open_row_by_a_wall) {
+    const GroundMap ground = flatGround();
+    const auto kit = sleepKit();
+    CampStyle style;
+    CampOrder order;
+    order.center = {0, 0};
+    order.reach = 500.0;
+    order.flag = false;
+    order.fire = true;
+    order.beds = 3;
+    order.seed = 11;
+    order.placeName = "Open Field";
+    order.style = &style;
+    const CampPlan ring = planCamp(ground, {}, {}, kit, order);
+    CHECK(ring.ok && ring.brief.beds == BedLayout::Ring);
+    const CampPiece* fire = nullptr;
+    for (const auto& p : ring.pieces)
+        if (p.role == CampRole::Fire) fire = &p;
+    CHECK(fire != nullptr);
+    int beds = 0;
+    for (const auto& p : ring.pieces) {
+        if (p.role != CampRole::Bed || !fire) continue;
+        ++beds;
+        const double d = distance(p.at.pos, fire->at.pos);
+        CHECK(d >= style.ringLow - 5.0 && d <= style.ringHigh + 80.0);
+        const double a = std::fmod(std::abs(p.at.heading - std::atan2(fire->at.pos.x - p.at.pos.x, fire->at.pos.y - p.at.pos.y) *
+                                                                   180.0 / 3.14159265358979323846) + 720.0, 180.0);
+        const double axis = std::min(a, 180.0 - a);
+        CHECK(std::abs(axis - style.ringAngle) < 3.0);  // side on, not head to the fire
+    }
+    CHECK(beds == 3);
+
+    // a long wall north of the camp: four bedrolls in one row against it
+    Footprint w = wall(0, 420, 900, 40);
+    order.beds = 4;
+    order.placeName = "Back Street Apparel";
+    const CampPlan row = planCamp(ground, {w}, {}, kit, order);
+    CHECK(row.ok && row.brief.beds == BedLayout::WallRow);
+    std::vector<Vec2> on;
+    for (const auto& p : row.pieces)
+        if (p.role == CampRole::Bed) on.push_back(p.at.pos);
+    CHECK(on.size() == 4);
+    if (on.size() == 4) {
+        std::sort(on.begin(), on.end(), [](Vec2 a, Vec2 b) { return a.x < b.x; });
+        for (std::size_t i = 0; i < on.size(); ++i) {
+            CHECK(std::abs(on[i].y - on[0].y) < 1.0);  // one row
+            CHECK(on[i].y < 380.0 && on[i].y > 380.0 - 130.0);  // against the wall's south face
+            // evenly spaced; the fire against the same wall may stand in a slot between them
+            if (i > 0) {
+                const double gap = on[i].x - on[i - 1].x;
+                CHECK(std::abs(gap - style.wallSpacing) < 1.0 || std::abs(gap - 2.0 * style.wallSpacing) < 1.0);
+            }
+        }
+    }
+    // hard ground by a wall: the fire may be the burning barrel; never both kinds at once
+    int fires = 0;
+    for (const auto& p : row.pieces) fires += p.role == CampRole::Fire ? 1 : 0;
+    CHECK(fires == 1);
+}

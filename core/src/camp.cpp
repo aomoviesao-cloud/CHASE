@@ -197,6 +197,7 @@ public:
             plannedGroup_.clear();
         }
         if (!pickCore()) return plan_;
+        thinkOut();
         watchDressing_ = (o_.watches > 0 && o_.dressing >= 2 && hasKitRole(CampRole::Dressing)) ? 1 : 0;
         layCamp(o_.fire ? 1 : 0, o_.tents, o_.beds, o_.crates, o_.workers, o_.seats, o_.lights, 0, o_.tables,
                 std::max(0, o_.dressing - watchDressing_));
@@ -335,6 +336,7 @@ public:
                 spots.push_back({c.pos, dir, 0.0});
             place(CampRole::Flag, spots);
         }
+        thinkOut();
         layCamp(count(CampRole::Fire), count(CampRole::Tent), count(CampRole::Bed), count(CampRole::Crate),
                 count(CampRole::Work), count(CampRole::Seat), count(CampRole::Light), count(CampRole::Decor),
                 count(CampRole::Table), count(CampRole::Dressing));
@@ -426,9 +428,154 @@ private:
     }
 
     PieceShape peekShape(CampRole role) const {
+        const std::string& want = wantTag_[static_cast<std::size_t>(role) % wantTag_.size()];
+        for (std::size_t i = 0; i < kit_.size(); ++i)
+            if ((!post_ || !used_[i]) && kit_[i].role == role && kit_[i].form != 0 && kit_[i].tag == want)
+                return kit_[i].shape;
         for (std::size_t i = 0; i < kit_.size(); ++i)
             if ((!post_ || !used_[i]) && kit_[i].role == role && kit_[i].form != 0) return kit_[i].shape;
         return {};
+    }
+
+    // ---- the camp's brief (camp_mind.hpp): the place read before a piece is laid
+
+    // Solid things (a wall, a building's side, a rock) at the camp's level round p.
+    bool solidAtCamp(const Footprint& o) const {
+        return o.zMax - o.zMin >= 140.0 && 2.0 * std::max(o.halfX, o.halfY) >= 110.0 && o.zMin < plan_.coreZ + 120.0 &&
+               o.zMax > plan_.coreZ + 140.0;
+    }
+
+    void thinkOut() {
+        if (thought_ || !o_.think) return;
+        thought_ = true;
+        CampFacts f;
+        f.placeName = o_.placeName;
+        f.siteRole = o_.siteRole;
+        f.biome = o_.biome;
+        f.faction = o_.faction;
+        f.beds = o_.beds;
+        f.men = o_.beds + o_.watches;
+        f.stage = o_.stage;
+        f.front = o_.enemyHeading.has_value();
+        f.safeRear = o_.safeRear;
+        f.seed = o_.seed;
+        double nearest = 1e18;
+        auto look = [&](const Footprint& o) {
+            if (!solidAtCamp(o)) return;
+            const double d = std::max(0.0, distance(o.center, plan_.core) - reachOf(o) * 0.7);
+            if (d <= 600.0) ++f.wallsNear;
+            nearest = std::min(nearest, d);
+        };
+        for (const auto& o : obstacles_) look(o);
+        if (o_.walls)
+            for (const auto& w : *o_.walls) look(w);
+        f.openAround = nearest > 350.0;
+        f.deck = g_.deckAt(plan_.core, plan_.coreZ + 60.0).has_value();
+        f.entrance = o_.entrance && distance(o_.entrance->pos, plan_.core) < 1200.0;
+        const CampStyle style = o_.style ? *o_.style : CampStyle{};
+        brief_ = thinkCamp(f, style);
+        plan_.brief = brief_;
+        wantTag_[static_cast<std::size_t>(CampRole::Fire)] = brief_.barrelFire ? "barrel" : "";
+    }
+
+    // Places for beds in rows along the solid things round the camp's middle (Bethesda's own
+    // camps sleep against something solid): each face's slots in order from the point nearest
+    // the camp outward, the best face first, so the beds make one row, then the next.
+    std::vector<Candidate> rowSpots(const PieceShape& bed, bool headToWall, double spacing, bool lee, int want) const {
+        struct Face {
+            double score;
+            std::vector<Candidate> slots;
+        };
+        // a face that holds the whole row beats a car's side (one bed here, one there); a
+        // real wall (features.json) beats world.bin's rough box
+        auto capacity = [&](std::size_t slots, bool real) {
+            return 0.18 * static_cast<double>(std::min<std::size_t>(slots, static_cast<std::size_t>(std::max(1, want)))) +
+                   (real ? 0.35 : 0.0);
+        };
+        std::vector<Face> faces;
+        const double back = wrap(plan_.facing + 180.0);
+        const double gap = std::max(10.0, o_.style ? o_.style->wallGap : 10.0) + 8.0;
+        auto addFaces = [&](const Footprint& o, bool real) {
+            if (!solidAtCamp(o) || distance(o.center, plan_.core) - reachOf(o) > 900.0) return;
+            const Vec2 r = headingRight(o.heading), u = headingForward(o.heading);
+            const struct {
+                Vec2 n, t;
+                double depth, length;
+            } sides[] = {
+                {u, r, o.halfY, o.halfX},
+                {{-u.x, -u.y}, {-r.x, -r.y}, o.halfY, o.halfX},
+                {r, {-u.x, -u.y}, o.halfX, o.halfY},
+                {{-r.x, -r.y}, u, o.halfX, o.halfY},
+            };
+            for (const auto& s : sides) {
+                const double faceHeading = bearing({0, 0}, s.n);
+                // the bed's long axis is its local Y: head to the wall faces out, along it turns 90
+                const double heading = headToWall ? faceHeading : wrap(faceHeading + 90.0);
+                const double across = headToWall ? (bed.halfY - bed.offY) : (bed.halfX + bed.offX);
+                const double wide = headToWall ? bed.halfX : bed.halfY;
+                if (s.length < wide + 10.0) continue;
+                const double out = s.depth + gap + across;
+                const double maxSlide = std::max(0.0, s.length - wide - 6.0);
+                const Vec2 dc{plan_.core.x - o.center.x, plan_.core.y - o.center.y};
+                const double proj = std::clamp(dc.x * s.t.x + dc.y * s.t.y, -maxSlide, maxSlide);
+                Face face;
+                face.score = -1e18;
+                for (int k = 0; k < 12; ++k) {
+                    const double slide = proj + ((k % 2 == 0) ? 1.0 : -1.0) * ((k + 1) / 2) * spacing;
+                    if (std::abs(slide) > maxSlide) continue;
+                    const Vec2 p{o.center.x + s.n.x * out + s.t.x * slide, o.center.y + s.n.y * out + s.t.y * slide};
+                    const double d = distance(p, plan_.core);
+                    if (d > 950.0) continue;
+                    // only faces that open toward the camp, not the far side of a building
+                    if (d > 40.0 && turnBetween(faceHeading, bearing(p, plan_.core)) > 105.0) continue;
+                    double sc = -d / 950.0;
+                    if (lee && o_.enemyHeading) sc += 0.6 * (1.0 - turnBetween(bearing(plan_.core, p), back) / 180.0);
+                    face.score = std::max(face.score, sc);
+                    face.slots.push_back({p, heading, sc});
+                }
+                if (!face.slots.empty()) {
+                    face.score += capacity(face.slots.size(), real);
+                    faces.push_back(std::move(face));
+                }
+            }
+        };
+        for (const auto& o : obstacles_) addFaces(o, false);
+        if (o_.walls)
+            for (const auto& w : *o_.walls) addFaces(w, true);
+        std::stable_sort(faces.begin(), faces.end(), [](const Face& a, const Face& b) { return a.score > b.score; });
+        std::vector<Candidate> out;
+        for (const auto& f : faces) out.insert(out.end(), f.slots.begin(), f.slots.end());
+        return out;
+    }
+
+    // Beds round the fire as Bethesda's small camps lie: at its measured distance, side on.
+    std::vector<Candidate> ringBedSpots(Vec2 fire) {
+        std::vector<Candidate> spots;
+        const double back = wrap(plan_.facing + 180.0);
+        const double r0 = brief_.ringRadius;
+        const double lo = o_.style ? o_.style->ringLow : r0 - 60.0, hi = o_.style ? o_.style->ringHigh : r0 + 20.0;
+        int k = 0;
+        for (const auto& c : ringAround(fire, {r0, lo, hi, hi + 70.0}, 10, back, 180.0, true)) {
+            const double side = (k++ % 2 == 0) ? 1.0 : -1.0;
+            spots.push_back({c.pos, wrap(bearing(c.pos, fire) + side * brief_.ringAngle), 0.0});
+        }
+        return spots;
+    }
+
+    // Tents in a line behind the fire, side by side, open toward it.
+    std::vector<Candidate> tentLineSpots(const PieceShape& tent) const {
+        std::vector<Candidate> spots;
+        const double back = wrap(plan_.facing + 180.0);
+        const double step = 2.0 * tent.halfX + 70.0;
+        const double d0 = o_.style ? o_.style->fireToBeds : 393.0;
+        for (double d : {d0, d0 + 120.0, d0 + 260.0, d0 - 100.0}) {
+            const Vec2 mid = along(hub_, back, d);
+            for (int k = 0; k < 7; ++k) {
+                const double s = ((k % 2 == 0) ? 1.0 : -1.0) * ((k + 1) / 2) * step;
+                spots.push_back({along(mid, wrap(back + 90.0), s), plan_.facing, 0.0});
+            }
+        }
+        return spots;
     }
 
     void shuffleDeck(RoleDeck& deck, CampRole role, std::uint32_t avoidFirstForm) {
@@ -465,9 +612,19 @@ private:
             return nullptr;
         }
         auto& deck = decks_[role];
+        // a tagged flavour (a burning barrel) only when the brief asks for it; else the role's
+        // ordinary pieces (and the flavour when the kit has nothing else)
+        const std::string& want = wantTag_[static_cast<std::size_t>(role) % wantTag_.size()];
+        if (deckTag_[static_cast<std::size_t>(role) % deckTag_.size()] != want) {
+            deck = RoleDeck{};
+            deckTag_[static_cast<std::size_t>(role) % deckTag_.size()] = want;
+        }
         if (deck.indices.empty()) {
             for (std::size_t i = 0; i < kit_.size(); ++i)
-                if (kit_[i].role == role && kit_[i].form != 0) deck.indices.push_back(i);
+                if (kit_[i].role == role && kit_[i].form != 0 && kit_[i].tag == want) deck.indices.push_back(i);
+            if (deck.indices.empty())
+                for (std::size_t i = 0; i < kit_.size(); ++i)
+                    if (kit_[i].role == role && kit_[i].form != 0) deck.indices.push_back(i);
             if (deck.indices.empty()) return nullptr;
             shuffleDeck(deck, role, 0);
         } else if (deck.cursor >= deck.indices.size()) {
@@ -1647,8 +1804,19 @@ private:
         }
         for (int i = 0; i < remFires; ++i) {
             CampPiece p;
-            if (place(CampRole::Fire, ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0, 260.0}, 8, 0.0, 360.0, true), false, &p) &&
-                !hasFire) {
+            std::vector<Candidate> fireSpots;
+            if (thought_ && brief_.fire != FireSpot::Middle) {
+                // against a wall near the middle (Bethesda's fires mostly are); away from the
+                // enemy when dug in
+                for (const auto& c : wallBackedSpots(plan_.core, 520.0, peekShape(CampRole::Fire), plan_.facing)) {
+                    if (brief_.fire == FireSpot::Lee && o_.enemyHeading && turnBetween(bearing(plan_.core, c.pos), back) > 100.0)
+                        continue;
+                    fireSpots.push_back(c);
+                }
+            }
+            for (const auto& c : ringAround(plan_.core, {0.0, 60.0, 120.0, 180.0, 260.0}, 8, 0.0, 360.0, true))
+                fireSpots.push_back(c);
+            if (place(CampRole::Fire, fireSpots, false, &p) && !hasFire) {
                 firePiece = p;
                 hasFire = true;
             }
@@ -1669,10 +1837,13 @@ private:
         }
 
         // 2. Tent Quarter: wall-snapped first (rear/flank hemisphere when front exists), then rear arc, then full ring.
-        const int wantTents = beds >= 1 ? std::min(tents, (beds + 1) / 2) : 0;
+        int wantTents = beds >= 1 ? std::min(tents, (beds + 1) / 2) : 0;
+        if (thought_ && !post_) wantTents = static_cast<int>(std::ceil(wantTents * brief_.tentShare - 1e-9));
         const PieceShape tentShape = peekShape(CampRole::Tent);
         for (int i = 0; i < wantTents; ++i) {
             std::vector<Candidate> spots;
+            if (thought_ && brief_.beds == BedLayout::TentLine)
+                for (const auto& c : tentLineSpots(tentShape)) spots.push_back(c);
             for (const auto& c : wallBackedSpots(plan_.core, 750.0, tentShape, plan_.facing)) {
                 if (o_.enemyHeading && turnBetween(bearing(plan_.core, c.pos), back) > 110.0) continue;
                 spots.push_back(c);
@@ -1707,7 +1878,29 @@ private:
                     break;
                 }
             }
-            if (!under) place(CampRole::Bed, ringAround(plan_.core, {200.0, 260.0, 320.0, 380.0}, 16, back, 150.0, true));
+            if (under) continue;
+            std::vector<Candidate> spots;
+            if (thought_) {
+                const PieceShape bedShape = peekShape(CampRole::Bed);
+                switch (brief_.beds) {
+                    case BedLayout::Ring:
+                        spots = ringBedSpots(hub_);
+                        break;
+                    case BedLayout::WallRow:
+                    case BedLayout::Ward:
+                    case BedLayout::Barracks:
+                        spots = rowSpots(bedShape, brief_.headToWall, brief_.bedSpacing,
+                                         brief_.posture == CampPosture::DugIn, beds);
+                        break;
+                    case BedLayout::TentLine:
+                        break;
+                }
+                // no wall to lie by after all: round the fire, side on (as Bethesda's open camps)
+                for (const auto& c : ringBedSpots(hub_)) spots.push_back(c);
+            }
+            for (const auto& c : ringAround(plan_.core, {200.0, 260.0, 320.0, 380.0}, 16, back, 150.0, true))
+                spots.push_back(c);
+            place(CampRole::Bed, spots);
         }
 
         // 3. Handcrafted micro-vignettes when loaded: Command Desk, Safe Rear Civilian, and Supply Pallets.
@@ -2160,6 +2353,10 @@ private:
     std::vector<bool> used_;
     std::vector<bool> suppressed_;
     std::unordered_map<CampRole, RoleDeck> decks_;
+    std::array<std::string, 16> wantTag_{};  // per role: the flavour the brief asks for
+    std::array<std::string, 16> deckTag_{};  // per role: the flavour its deck was dealt for
+    CampBrief brief_;
+    bool thought_ = false;
     std::unordered_set<std::string> usedVignettes_;
     std::vector<Footprint> obstacles_;
     std::vector<Footprint> yards_;

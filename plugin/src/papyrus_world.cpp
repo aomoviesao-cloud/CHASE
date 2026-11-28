@@ -1094,6 +1094,7 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
     if (site) {
         order.biome = biomeName(site->biome);
         if (site->role != SiteRole::None) order.siteRole = siteRoleName(site->role);
+        order.placeName = site->name;  // its lore (camp_mind.hpp)
     } else if (const NodeIndex nn = rt.Graph().nearestNode(order.center); nn != kInvalidNode) {
         order.biome = biomeName(rt.Graph().node(nn).biome);
     } else {
@@ -1145,6 +1146,7 @@ std::vector<float> PlanRearCamp(std::monostate, RE::BSFixedString a_node, bool a
         order.siteRole = siteRoleName(site->role);
         order.stage = site->stage;
     }
+    order.placeName = site ? site->name : node.name;  // its lore (camp_mind.hpp)
     std::string faction = "gunners";
     if (a_enemy) {
         double best = 1e18;
@@ -1189,6 +1191,7 @@ std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::Camp
     const auto t0 = std::chrono::steady_clock::now();
     EnsurePlacementShapes(rt);
     if (!order.vignettes && !rt.Vignettes().empty()) order.vignettes = &rt.Vignettes();
+    if (!order.style) order.style = &rt.CampStyleData();
     const double radius = order.reach * 1.8 + 1600.0;
     std::vector<RoadSegment> roads;
     std::vector<Footprint> obstacles;
@@ -1227,6 +1230,14 @@ std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::Camp
                  : plan.why) +
         "; " + std::to_string(fromEsm) + " + " + std::to_string(obstacles.size() - fromEsm) + " obstacles (esm + " +
         std::to_string(scanned) + " loaded refs), " + std::to_string(static_cast<int>(ms)) + " ms");
+    if (plan.ok && !plan.brief.reasons.empty()) {
+        // the sergeant's thinking: what the place is, what stands round it, the war
+        std::string line = "Camp brief " + label + " (" + (order.placeName.empty() ? "?" : order.placeName) + "): " +
+                           campPostureName(plan.brief.posture) + ", " + bedLayoutName(plan.brief.beds) + ", fire " +
+                           fireSpotName(plan.brief.fire) + (plan.brief.barrelFire ? " (barrel)" : "");
+        for (const auto& r : plan.brief.reasons) line += "\n  - " + r;
+        Log(line);
+    }
     std::vector<float> out{plan.ok ? 1.0f : 0.0f,
                            static_cast<float>(plan.core.x),
                            static_cast<float>(plan.core.y),

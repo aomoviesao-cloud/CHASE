@@ -249,6 +249,27 @@ CampOrder LogisticsSim::campOrderFor(int zone, int maxMen) const {
     std::uint64_t seed = 1469598103934665603ull;  // FNV-1a of the sector's id
     for (char c : z.id) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
     o.seed = seed;
+    // the sector's own place (its Location), else the place nearest its point: its name and
+    // role are the camp's lore (camp_mind.hpp)
+    const Site* own = nullptr;
+    double best = 2500.0;
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (sites_[s].skipped) continue;
+        if (sitePlaceOfZone(s, zone)) {
+            own = &sites_[s];
+            break;
+        }
+        const double d = distance(sites_[s].pos, z.center);
+        if (d < best) {
+            best = d;
+            own = &sites_[s];
+        }
+    }
+    if (own) {
+        o.placeName = own->name;
+        if (own->role != SiteRole::None) o.siteRole = siteRoleName(own->role);
+        o.biome = biomeName(own->biome);
+    }
     return o;
 }
 

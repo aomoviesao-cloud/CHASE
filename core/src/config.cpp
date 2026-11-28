@@ -952,7 +952,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
                     continue;
                 }
                 Balance::CampKitEntry entry{e["role"].get<std::string>(), readFormId(e["form"]),
-                                            e.contains("tilt") && e["tilt"].is_number() ? e["tilt"].get<double>() : 0.0};
+                                            e.contains("tilt") && e["tilt"].is_number() ? e["tilt"].get<double>() : 0.0,
+                                            readString(e, "tag")};
                 if (entry.form == 0) continue;
                 kit.items.push_back(std::move(entry));
             }

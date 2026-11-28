@@ -299,6 +299,14 @@ bool Runtime::LoadData() {
             }
             ground_.setDecks(features.decks);  // a wreck's deck is ground to stand on
             features_ = std::move(features);
+            CampStyle campStyle;
+            if (ReadFile(DataDir() / "camp_style.json", text)) {
+                ConfigReport rep;
+                if (loadCampStyle(text, campStyle, rep))
+                    Log("Camp style: from " + std::to_string(campStyle.samples) + " of Bethesda's beds and fires");
+                LogReport("camp_style.json", rep);
+            }
+            campStyle_ = campStyle;
         }
 
         std::vector<FlagSwapEntry> flags;

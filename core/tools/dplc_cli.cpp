@@ -393,7 +393,8 @@ static std::unordered_map<std::uint32_t, PieceShape> readBounds(const std::strin
 // dplc_cli <data-dir> --camp <zone> [men] [captives] > camp.svg: the camp our men would pitch
 // in that sector, from world.bin (the land, the water, what stands there).
 static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& balance,
-                    const std::vector<InfluenceZone>& zones, const std::string& zoneId, int men, int captives) {
+                    const std::vector<InfluenceZone>& zones, const std::vector<Site>& sites, const std::string& zoneId,
+                    int men, int captives) {
     std::string text;
     auto world = std::make_shared<WorldMap>();
     ConfigReport rep;
@@ -410,6 +411,7 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
     }
     LogisticsSim sim(graph, balance, 1);
     sim.threat().zones() = zones;
+    sim.sites() = sites;
     sim.threat().zones()[static_cast<std::size_t>(zi)].playerHeld = true;
     sim.threat().zones()[static_cast<std::size_t>(zi)].garrison = men;
     sim.threat().rebuild();
@@ -444,6 +446,15 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
         if (loadHeroLayouts(text, heroes, hr)) populateHeroShapes(heroes, lookupShape);
     }
     if (const auto it = anchors.find(zoneId); it != anchors.end()) order.entrance = it->second;
+    // how Bethesda pitched its own camps (camp_style.json, tools/esm/camp_style.py); the
+    // camp's brief is thought out from it (DPLC_NOMIND=1: no brief, as before, to compare)
+    CampStyle campStyle;
+    if (readFile(dir + "/camp_style.json", text)) {
+        ConfigReport cr;
+        loadCampStyle(text, campStyle, cr);
+    }
+    order.style = &campStyle;
+    order.think = !std::getenv("DPLC_NOMIND");
     if (!vignettes.empty()) order.vignettes = &vignettes;
     order.heroLayout = heroes.find(zoneId);
     const auto* kit = balance.campKit("minutemen");
@@ -470,8 +481,13 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
     const double r = order.reach + 700.0;
-    std::printf("<svg xmlns='http://www.w3.org/2000/svg' viewBox='%.0f %.0f %.0f %.0f' width='900' height='900'>\n", -r, -r,
-                2 * r, 2 * r);
+    if (std::getenv("DPLC_ZOOM") && plan.ok) {  // framed on the camp's middle, 1000 round it
+        std::printf("<svg xmlns='http://www.w3.org/2000/svg' viewBox='%.0f %.0f %.0f %.0f' width='900' height='900'>\n",
+                    plan.core.x - c.x - 1000.0, c.y - plan.core.y - 1000.0, 2000.0, 2000.0);
+    } else {
+        std::printf("<svg xmlns='http://www.w3.org/2000/svg' viewBox='%.0f %.0f %.0f %.0f' width='900' height='900'>\n", -r,
+                    -r, 2 * r, 2 * r);
+    }
     // the land: lighter higher, blue under water, grey off the data
     const double base = plan.ok ? plan.coreZ : order.z;
     for (double y = -r; y < r; y += 128.0) {
@@ -541,6 +557,12 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
                 -r + 30, -r + 90, zoneId.c_str(), men, plan.pieces.size(), plan.missing, obstacles.size(), ms,
                 plan.ok ? "" : (" - " + plan.why).c_str());
     std::printf("</svg>\n");
+    if (!plan.brief.reasons.empty()) {
+        std::fprintf(stderr, "%s brief: %s, %s, fire %s%s (lore '%s')\n", zoneId.c_str(), campPostureName(plan.brief.posture),
+                     bedLayoutName(plan.brief.beds), fireSpotName(plan.brief.fire), plan.brief.barrelFire ? " (barrel)" : "",
+                     plan.brief.lore.c_str());
+        for (const auto& line : plan.brief.reasons) std::fprintf(stderr, "  - %s\n", line.c_str());
+    }
     std::fprintf(stderr, "%s: %s, core %.0f %.0f z %.0f facing %.0f, %zu pieces, %d of %d left out, %.0f ms\n", zoneId.c_str(),
                  plan.ok ? "ok" : plan.why.c_str(), plan.core.x, plan.core.y, plan.coreZ, plan.facing, plan.pieces.size(),
                  plan.missing, plan.wanted, ms);
@@ -617,8 +639,14 @@ int main(int argc, char** argv) {
         loadInteriorAnchors(text, ial, iar);
         errors += printReport("interior_anchors.json", iar);
     }
+    if (readFile(dir + "/camp_style.json", text)) {
+        CampStyle cs;
+        ConfigReport csr;
+        loadCampStyle(text, cs, csr);
+        errors += printReport("camp_style.json", csr);
+    }
     if (argc >= 4 && std::string(argv[2]) == "--camp")
-        return drawCamp(dir, graph, balance, zones, argv[3], argc >= 5 ? std::atoi(argv[4]) : 10,
+        return drawCamp(dir, graph, balance, zones, sites, argv[3], argc >= 5 ? std::atoi(argv[4]) : 10,
                         argc >= 6 ? std::atoi(argv[5]) : 2);
     // dplc_cli <data-dir> --world: reads world.bin and checks its landscape against
     // ground.json's grids (the same land from the same Fallout4.esm, two tools).

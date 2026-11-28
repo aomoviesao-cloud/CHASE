@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "dplc/camp_mind.hpp"
 #include "dplc/placement.hpp"
 
 namespace dplc {
@@ -42,6 +43,9 @@ struct CampItem {
     double maxTilt = 0.0;  // 0: stands level (a tent, the fire)
     PieceShape shape;
     double raise = 0.0;    // set this far above the ground (a tower on its legs: its tier's z)
+    // a flavour of its role used only when the camp's brief asks for it ("barrel": a burning
+    // barrel for the fire); "" the role's ordinary pieces
+    std::string tag;
 };
 
 // Primary building entrance extracted from Fallout4.esm exterior load doors (anchors.json).
@@ -189,6 +193,12 @@ struct CampOrder {
     // them. Streets (features.json): the camp's middle keeps off them. None: as before.
     const std::vector<Footprint>* walls = nullptr;
     const std::vector<Footprint>* streets = nullptr;
+    // The place's name (its lore: "Cambridge Police Station") and how Bethesda pitched its own
+    // camps (camp_style.json): the camp's brief (camp_mind.hpp) is thought out from them, the
+    // place round the camp's middle and the war. No style: the built-in numbers.
+    std::string placeName;
+    const CampStyle* style = nullptr;
+    bool think = true;  // false: no brief, laid out as before (to compare)
 };
 
 struct CampPiece {
@@ -213,6 +223,7 @@ struct CampPlan {
     std::vector<CampPost> watches;
     int wanted = 0, missing = 0;  // pieces asked for and left out (no ground for them)
     std::string why;              // when not ok
+    CampBrief brief;              // how it was thought out (its reasons for the log)
 };
 
 // A balance.json kit as items, each with its form's shape (the game's bounds in the DLL,
@@ -239,7 +250,8 @@ template <class ShapeOf>
 std::vector<CampItem> campItemsOf(const Balance::CampKit& kit, ShapeOf&& shapeOf) {
     std::vector<CampItem> out;
     for (const auto& e : kit.items)
-        if (const auto role = parseCampRole(e.role); role && e.form) out.push_back({*role, e.form, e.maxTilt, shapeOf(e.form)});
+        if (const auto role = parseCampRole(e.role); role && e.form)
+            out.push_back({*role, e.form, e.maxTilt, shapeOf(e.form), 0.0, e.tag});
     return out;
 }
 

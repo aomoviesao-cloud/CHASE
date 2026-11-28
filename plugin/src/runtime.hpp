@@ -104,6 +104,8 @@ public:
     const StyleLibrary& Style() const { return style_; }
     // Walls with their material, streets, decks and Bethesda's board patches (features.json).
     const SiteFeatures& Features() const { return features_; }
+    // How Bethesda pitched its own camps (camp_style.json): the camp's brief reads it.
+    const CampStyle& CampStyleData() const { return campStyle_; }
     const std::vector<FlagSwapEntry>& Flags() const { return flags_; }
     const std::vector<InteriorCampAnchor>& InteriorAnchors() const { return interiorAnchors_; }
     bool& PlacementShapesReady() { return shapesPopulated_; }
@@ -144,6 +146,7 @@ private:
     ChokeLibrary chokes_;
     StyleLibrary style_;
     SiteFeatures features_;
+    CampStyle campStyle_;
     std::vector<FlagSwapEntry> flags_;
     std::vector<InteriorCampAnchor> interiorAnchors_;
     bool shapesPopulated_ = false;

@@ -21,6 +21,7 @@ add_library(dplc_core STATIC
     src/war8.cpp
     src/world.cpp
     src/camp.cpp
+    src/camp_mind.cpp
     src/post_search.cpp
 )
 target_compile_features(dplc_core PUBLIC cxx_std_20)

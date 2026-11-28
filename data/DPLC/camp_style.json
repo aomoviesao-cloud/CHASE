@@ -1,0 +1,36 @@
+{
+  "source": "Fallout4.esm beds and fires with world.bin round them (tools/esm/camp_style.py)",
+  "wallRow": {
+    "samples": 485,
+    "gap": 10.0,
+    "headToWallShare": 0.45,
+    "spacing": 231.4,
+    "spacingSamples": 95
+  },
+  "ring": {
+    "camps": 4,
+    "samples": 12,
+    "radius": 253.3,
+    "radiusLow": 190.3,
+    "radiusHigh": 270.7,
+    "angleToFire": 71.8
+  },
+  "rows": {
+    "samples": 234,
+    "spacing": 194.6
+  },
+  "fire": {
+    "samples": 576,
+    "byWallShare": 0.83,
+    "toBeds": 393.2,
+    "toBedsSamples": 127,
+    "kindsByWall": {
+      "fire": 138,
+      "barrelfire": 342
+    },
+    "kindsInTheOpen": {
+      "fire": 45,
+      "barrelfire": 51
+    }
+  }
+}

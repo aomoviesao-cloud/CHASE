@@ -236,6 +236,7 @@ struct Balance {
         std::string role;
         std::uint32_t form = 0;
         double maxTilt = 0.0;
+        std::string tag;  // a flavour used only when the camp's brief asks ("barrel")
     };
     struct CampKit {
         std::string faction;
@@ -248,6 +249,7 @@ struct Balance {
           {"fire", 0x10C3B6, 0.0},     // WorkbenchCookingFire
           {"fire", 0x1865B9, 0.0},     // WorkbenchCookingStove
           {"fire", 0xC79B4, 0.0},      // WorkbenchCookingGroundPot
+          {"fire", 0x48281, 0.0, "barrel"},  // MetalBarrel01Fire02_Static (hard ground, by a wall)
           {"tent", 0x64130, 0.0},      // Tent_Forest01
           {"bed", 0xD75BC, 8.0},       // NpcBedSleepingBagSleep01
           {"crate", 0x211F5, 5.0},     // WoodCrate01
@@ -275,6 +277,7 @@ struct Balance {
           {"work", 0xD96C9, 5.0}}},    // NPCStandHammerVertical
         {"gunners",                    // and any side with no kit of its own: no Minutemen flag
          {{"fire", 0xC79B4, 0.0},      // WorkbenchCookingGroundPot
+          {"fire", 0x48281, 0.0, "barrel"},
           {"tent", 0x64130, 0.0},      // Tent_Forest01
           {"bed", 0xD75BC, 8.0},
           {"crate", 0x211F5, 5.0},
@@ -307,6 +310,7 @@ struct Balance {
          {{"flag", 0x1EDF02, 0.0},
           {"wallflag", 0x1EDEF8, 0.0},
           {"fire", 0xC79B4, 0.0},
+          {"fire", 0x48281, 0.0, "barrel"},
           {"tent", 0x2039EC, 0.0},
           {"bed", 0xD75BC, 8.0},
           {"crate", 0x4424D, 5.0},
