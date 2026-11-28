@@ -53,6 +53,10 @@ bool loadSiteAnchors(const std::string& jsonText, std::unordered_map<std::string
 bool loadHeroLayouts(const std::string& jsonText, HeroLayoutLibrary& out, ConfigReport& report);
 // flags.json: vanilla flag swaps and clean flagpole hoist positions.
 bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, ConfigReport& report);
+// restore.json's material remaps (the game's material -> our cleaned one), for the scripts to
+// add to the clean material swap; its entries are read with loadFlags.
+bool loadRestoreRemaps(const std::string& jsonText, std::vector<std::pair<std::string, std::string>>& out,
+                       ConfigReport& report);
 // interior_anchors.json: safe interior cell camp placement anchors.
 bool loadInteriorAnchors(const std::string& jsonText, std::vector<InteriorCampAnchor>& out, ConfigReport& report);
 

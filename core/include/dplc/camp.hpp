@@ -76,6 +76,9 @@ struct FlagSwapEntry {
     bool cover = false;
     bool dress = false;
     std::uint32_t coverOf = 0;
+    // shown only once the place is this settled (its site's stage: days held, supplies):
+    // restore.json's lit street lamps, cleaned paintings, a flag by a statue
+    double minStage = 0.0;
 };
 
 // Interior camp placement anchor (interior_anchors.json).

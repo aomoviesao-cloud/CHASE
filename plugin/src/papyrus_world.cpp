@@ -2451,6 +2451,11 @@ std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radi
             }
             if (!heldByUs && sim.ourPostAt(e.zoneId) != nullptr) heldByUs = true;
         }
+        // restored things come with time: a place held a while (its stage)
+        if (heldByUs && e.minStage > 0.0) {
+            const Site* s = e.siteId.empty() ? nullptr : sim.site(e.siteId);
+            if (!s || s->stage < e.minStage) heldByUs = false;
+        }
         g_flagSwapCache.push_back({static_cast<std::int32_t>(i + 1), e.ref, e.cleanForm, e.swap, heldByUs,
                                    e.dress, e.cover, static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
                                    static_cast<float>(e.rx), static_cast<float>(e.ry), static_cast<float>(e.rz),
@@ -2466,6 +2471,30 @@ std::vector<std::int32_t> FlagSwapIds(std::monostate, std::int32_t a_index) {
     const auto& c = g_flagSwapCache[static_cast<std::size_t>(a_index)];
     return {c.entryKeyId, static_cast<std::int32_t>(c.origRef), static_cast<std::int32_t>(c.cleanBase),
             c.isSwap ? 1 : 0, c.heldByUs ? 1 : 0, c.dress ? 1 : 0, c.cover ? 1 : 0};
+}
+
+// restore.json's material remaps (the game's painting material -> our cleaned one), added by
+// the scripts to the clean material swap's list.
+std::int32_t RestoreRemapCount(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return static_cast<std::int32_t>(rt.RestoreRemaps().size());
+}
+
+RE::BSFixedString RestoreRemapSource(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& m = rt.RestoreRemaps();
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= m.size()) return "";
+    return m[static_cast<std::size_t>(a_index)].first.c_str();
+}
+
+RE::BSFixedString RestoreRemapTarget(std::monostate, std::int32_t a_index) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto& m = rt.RestoreRemaps();
+    if (a_index < 0 || static_cast<std::size_t>(a_index) >= m.size()) return "";
+    return m[static_cast<std::size_t>(a_index)].second.c_str();
 }
 
 // DPLC.esp's material swap for the clean flags (balance cleanFlagSwap, local FormID; 0: none).
@@ -3833,6 +3862,9 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(RoadNavWaypoints);
     BIND_MAIN(InteriorCampAnchorHere);
     BIND_MAIN(InteriorBedsHere);
+    BIND_MAIN(RestoreRemapCount);
+    BIND_MAIN(RestoreRemapSource);
+    BIND_MAIN(RestoreRemapTarget);
     BIND_MAIN(SpawnHeldCampBatch);
     BIND_MAIN(SpawnCheckpointBatch);
     BIND_MAIN(SpawnRefsBatch);

@@ -1230,6 +1230,24 @@ bool loadHeroLayouts(const std::string& jsonText, HeroLayoutLibrary& out, Config
     return true;
 }
 
+bool loadRestoreRemaps(const std::string& jsonText, std::vector<std::pair<std::string, std::string>>& out,
+                       ConfigReport& report) {
+    json j;
+    if (!parse(jsonText, j, report, "restore.json")) return false;
+    std::vector<std::pair<std::string, std::string>> maps;
+    if (j.is_object() && j.contains("remaps") && j["remaps"].is_array()) {
+        for (const auto& r : j["remaps"]) {
+            if (!r.is_array() || r.size() < 2 || !r[0].is_string() || !r[1].is_string()) {
+                report.errors.push_back("restore.json: a remap is [source material, clean material]");
+                continue;
+            }
+            maps.emplace_back(r[0].get<std::string>(), r[1].get<std::string>());
+        }
+    }
+    out = std::move(maps);
+    return true;
+}
+
 bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, ConfigReport& report) {
     json j;
     if (!parse(jsonText, j, report, "flags.json")) return false;
@@ -1288,6 +1306,7 @@ bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, Con
         e.cover = readBool(fj, "cover", false);
         e.dress = readBool(fj, "dress", false);
         e.coverOf = fj.contains("coverOf") ? readFormId(fj["coverOf"]) : 0;
+        e.minStage = std::max(0.0, readDouble(fj, "minStage", 0.0));
 
         if (e.cover && (e.swap || e.ref != 0)) {
             // a precombined flag is never disabled: a cover names no ref and swaps nothing

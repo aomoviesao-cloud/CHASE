@@ -654,6 +654,14 @@ int main(int argc, char** argv) {
         loadInteriorAnchors(text, ial, iar);
         errors += printReport("interior_anchors.json", iar);
     }
+    if (readFile(dir + "/restore.json", text)) {
+        std::vector<FlagSwapEntry> restored;
+        std::vector<std::pair<std::string, std::string>> remaps;
+        ConfigReport rr;
+        loadFlags(text, restored, rr);
+        loadRestoreRemaps(text, remaps, rr);
+        errors += printReport("restore.json", rr);
+    }
     if (readFile(dir + "/place_lore.json", text)) {
         PlaceLoreLibrary pl;
         ConfigReport plr;

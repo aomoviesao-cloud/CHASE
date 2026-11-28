@@ -1,0 +1,469 @@
+"""What a place we have held a while gets back: lit street lamps, cleaned paintings, a flag by a
+statue. Writes data/DPLC/restore.json (entries in flags.json's form, each with the stage the
+place must reach first) and the cleaned painting materials and textures into the assets folder.
+
+  - street lamps: every street lamp Bethesda placed round a place (outdoors, near it) gets a
+    light at its head (StreetLights01NS, the game's own street light, no shadows); the lamps
+    nearest the place first, a few per place.
+  - paintings: every picture and painting at a place (its interiors and round it) without a
+    material swap of its own: precombined ones get a clean copy laid just in front, the others
+    are swapped for a clean copy, hung straight when they hang crooked. Their materials are the
+    game's with the diffuse texture cleaned: the yellow-green cast of old varnish and grime
+    taken out (grey world, partly), the blotches evened (the image divided by its own heavy
+    blur), the darkest specks put back to their surroundings, levels stretched. Nothing is
+    painted in: what is lost stays lost.
+  - statues: a clean U.S. flag beside each statue at a place, on clear ground.
+
+usage: restore.py <Fallout 4 Data folder> <sites.json> <zones.json> <world.bin> <out restore.json> <assets folder>
+"""
+import io
+import json
+import math
+import os
+import re
+import struct
+import sys
+import zlib
+
+from PIL import Image, ImageEnhance, ImageFilter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clean_flags import (MATERIALS, TEXTURE_ARCHIVES, load_rgba, patch_bgsm_diffuse,  # noqa: E402
+                         read_dx10, read_gnrl, write_dds_bc3)
+from flags import WorldBin, heading_forward, heading_right, parse_form_id, strip_comments, subs  # noqa: E402
+
+COMMONWEALTH = 0x0000003C
+FLAG_DELETED = 0x20
+FLAG_DISABLED = 0x800
+FLAG_COMPRESSED = 0x40000
+FLAG_INTERIOR_CELL = 0x0001
+
+STREET_LIGHT = 0x00017A03     # StreetLights01NS (LIGH)
+CLEAN_USA_FLAG = 0x000F15C4   # PrewarFlagpoleUSA01
+PAINTING_EDID = re.compile(r"^(Picture|Painting)", re.I)
+LAMP_EDID = re.compile(r"^(StreetLamp0[123]$|StreetLampBanner|ResidentialStreetLamp01|Prewar_ResidentialStreetLamp01|"
+                       r"ColonialLamppost01$|ColonialLamppostTall01$)", re.I)
+STATUE_EDID = re.compile(r"Statue", re.I)
+
+STAGE_LAMPS = 1.0       # lamps lit once a place is settled
+STAGE_PAINTINGS = 1.5   # rooms put in order a while later
+STAGE_STATUE = 0.5
+LAMPS_PER_PLACE = 10
+LAMP_REACH = 3000.0
+STATUE_REACH = 2500.0
+PAINTING_GAP = 1.0
+MAX_REMAPS = 121        # a Papyrus array holds 128; the flags use 7
+
+
+def clean_painting(img):
+    """Old varnish and grime off a painting, nothing painted in: mould and pale stains (grey,
+    standing out from what is round them) put back to their surroundings' median, the blotches
+    evened against the painting's own heavy blur, the yellow-green cast of old varnish halved,
+    the colours a little less dulled. No contrast stretch (it would sharpen the grime too)."""
+    rgba = img.convert("RGBA")
+    alpha = rgba.getchannel("A")
+    rgb = rgba.convert("RGB")
+    w, h = rgb.size
+    out = rgb
+    for size in (7, 11, 19):
+        med = out.filter(ImageFilter.MedianFilter(size))
+        hsv = out.convert("HSV")
+        po, pm, ph = out.load(), med.load(), hsv.load()
+        nxt = Image.new("RGB", (w, h))
+        pn = nxt.load()
+        for y in range(h):
+            for x in range(w):
+                c, m = po[x, y], pm[x, y]
+                dl = (c[0] + c[1] + c[2] - m[0] - m[1] - m[2]) / 3.0
+                grey = ph[x, y][1] < 60
+                if size >= 19:  # the wide pass takes only pale mould (grey, lighter than round it)
+                    pn[x, y] = m if grey and dl > 12 else c
+                else:
+                    pn[x, y] = m if (grey and abs(dl) > 16) or dl < -40 else c
+        out = nxt
+    rad = max(8, min(w, h) // 10)
+    blur = out.filter(ImageFilter.GaussianBlur(rad))
+    pb = blur.load()
+    tot = [0.0, 0.0, 0.0]
+    cnt = 0
+    for y in range(0, h, 4):
+        for x in range(0, w, 4):
+            c = pb[x, y]
+            cnt += 1
+            for k in range(3):
+                tot[k] += c[k]
+    mean = [t / max(1, cnt) for t in tot]
+    grey = sum(mean) / 3.0
+    gain = [1.0 + 0.5 * (grey / max(1.0, m) - 1.0) for m in mean]
+    po = out.load()
+    for y in range(h):
+        for x in range(w):
+            c, b = po[x, y], pb[x, y]
+            lb = max(8.0, sum(b) / 3.0)
+            flat = min(1.3, max(0.8, (0.5 * grey + 0.5 * lb) / lb))
+            po[x, y] = tuple(max(0, min(255, int(c[k] * gain[k] * flat))) for k in range(3))
+    out = ImageEnhance.Color(out).enhance(1.12)
+    res = out.convert("RGBA")
+    res.putalpha(alpha)
+    return res
+
+
+def nif_materials(blob):
+    """The material paths (.bgsm) named in a NIF's strings."""
+    out = []
+    for m in re.finditer(rb"[ -~]{4,200}?\.bgsm", blob, re.I):
+        s = m.group(0).decode("ascii")
+        # the string table writes a 4-byte length before each; take from the last char that is
+        # not a path character
+        s = re.split(r"[^\w\\/ .\-]", s)[-1]
+        if s.lower().endswith(".bgsm") and s not in out:
+            out.append(s)
+    return out
+
+
+def material_key(path):
+    p = path.replace("/", "\\")
+    if p.lower().startswith("materials\\"):
+        p = p[len("materials\\"):]
+    return p
+
+
+def main():
+    if len(sys.argv) != 7:
+        sys.stderr.write(__doc__)
+        sys.exit(2)
+    data_dir, sites_path, zones_path, world_path, out_path, assets = sys.argv[1:7]
+    data = open(os.path.join(data_dir, "Fallout4.esm"), "rb").read()
+    sites = json.loads(strip_comments(open(sites_path, encoding="utf-8").read()))["sites"]
+    zones = json.loads(strip_comments(open(zones_path, encoding="utf-8").read()))["zones"]
+    world = WorldBin(world_path)
+
+    def body(p, size, flags):
+        b = data[p + 24 : p + 24 + size]
+        return zlib.decompress(b[4:]) if flags & FLAG_COMPRESSED else b
+
+    bases = {}  # fid -> (kind, edid, obnd, modl)
+    lctn_parent, xcri = {}, set()
+    light_ok = False
+
+    def pass1(start, end):
+        nonlocal light_ok
+        p = start
+        while p < end:
+            typ = data[p : p + 4]
+            size = struct.unpack_from("<I", data, p + 4)[0]
+            if typ == b"GRUP":
+                pass1(p + 24, p + size)
+                p += size
+                continue
+            flags, fid = struct.unpack_from("<II", data, p + 8)
+            if typ in (b"STAT", b"MSTT"):
+                edid, obnd, modl = "", None, ""
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"EDID":
+                        edid = sv.rstrip(b"\0").decode("latin1")
+                    elif st == b"OBND" and len(sv) >= 12:
+                        obnd = struct.unpack_from("<6h", sv)
+                    elif st == b"MODL":
+                        modl = sv.rstrip(b"\0").decode("latin1")
+                if obnd is not None:
+                    if PAINTING_EDID.search(edid) and "dest" not in edid.lower():
+                        bases[fid] = ("painting", edid, obnd, modl)
+                    elif LAMP_EDID.search(edid):
+                        bases[fid] = ("lamp", edid, obnd, modl)
+                    elif (STATUE_EDID.search(edid) and not re.search(r"bits|metro_|broken|plinth", edid, re.I)
+                          and obnd[5] - obnd[2] >= 120):
+                        bases[fid] = ("statue", edid, obnd, modl)
+            elif typ == b"LIGH" and fid == STREET_LIGHT:
+                light_ok = True
+            elif typ == b"LCTN":
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"PNAM" and len(sv) >= 4:
+                        lctn_parent[fid] = struct.unpack_from("<I", sv)[0]
+                        break
+            elif typ == b"CELL":
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"XCRI" and len(sv) >= 8:
+                        nm, nr = struct.unpack_from("<II", sv)
+                        off = 8 + nm * 4
+                        if off + nr * 4 <= len(sv):
+                            xcri.update(struct.unpack_from(f"<{nr}I", sv, off))
+            p += 24 + size
+
+    first = 24 + struct.unpack_from("<I", data, 4)[0]
+    pass1(first, len(data))
+    assert light_ok, "StreetLights01NS (LIGH 0x17A03) not in Fallout4.esm"
+
+    site_by_loc = {}
+    for s in sites:
+        loc = parse_form_id(s.get("location"))
+        if loc is not None:
+            site_by_loc.setdefault(loc, s["id"])
+
+    def site_of_loc(loc):
+        for _ in range(6):
+            if loc is None:
+                return None
+            if loc in site_by_loc:
+                return site_by_loc[loc]
+            loc = lctn_parent.get(loc)
+        return None
+
+    def nearest(items, key, x, y, reach):
+        best, bd = None, reach
+        for it in items:
+            px, py = key(it)
+            d = math.hypot(px - x, py - y)
+            if d < bd:
+                best, bd = it, d
+        return best, bd
+
+    refs = []
+    cell = {"fid": 0, "edid": "", "interior": False, "loc": None}
+
+    def pass2(start, end, wrld):
+        p = start
+        while p < end:
+            typ = data[p : p + 4]
+            size = struct.unpack_from("<I", data, p + 4)[0]
+            if typ == b"GRUP":
+                label, gtype = struct.unpack_from("<Ii", data, p + 8)
+                pass2(p + 24, p + size, label if gtype == 1 else wrld)
+                p += size
+                continue
+            flags, fid = struct.unpack_from("<II", data, p + 8)
+            if typ == b"CELL":
+                cell.update(fid=fid, edid="", interior=False, loc=None)
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"EDID":
+                        cell["edid"] = sv.rstrip(b"\0").decode("latin1")
+                    elif st == b"DATA" and len(sv) >= 1:
+                        cell["interior"] = bool(sv[0] & FLAG_INTERIOR_CELL)
+                    elif st == b"XLCN" and len(sv) >= 4:
+                        cell["loc"] = struct.unpack_from("<I", sv)[0]
+            elif typ == b"REFR" and not flags & (FLAG_DELETED | FLAG_DISABLED):
+                base, pos, scale, xmsp = None, None, 1.0, False
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"NAME" and len(sv) >= 4:
+                        base = struct.unpack_from("<I", sv)[0]
+                    elif st == b"DATA" and len(sv) >= 24:
+                        pos = struct.unpack_from("<6f", sv)
+                    elif st == b"XSCL" and len(sv) >= 4:
+                        scale = struct.unpack_from("<f", sv)[0]
+                    elif st == b"XMSP":
+                        xmsp = True
+                if base in bases and pos is not None:
+                    interior = cell["interior"] and wrld is None
+                    if interior or wrld == COMMONWEALTH:
+                        refs.append({"fid": fid, "base": base, "pos": pos, "scale": scale if scale > 0.05 else 1.0,
+                                     "xmsp": xmsp, "xcri": fid in xcri, "interior": interior,
+                                     "cell": cell["fid"], "cellEdid": cell["edid"], "loc": cell["loc"]})
+            p += 24 + size
+
+    pass2(first, len(data), None)
+
+    def place_of(r, reach):
+        x, y = r["pos"][0], r["pos"][1]
+        if r["interior"]:
+            sid = site_of_loc(r["loc"])
+            return sid or "", ""
+        sid = site_of_loc(r["loc"])
+        if not sid:
+            s, _ = nearest(sites, lambda s: s["pos"], x, y, reach)
+            sid = s["id"] if s else ""
+        z, _ = nearest(zones, lambda z: z["center"], x, y, reach)
+        return sid, (z["id"] if z else "")
+
+    def entry(r, ex, ey, ez, rx, ry, rz, clean, site_id, zone_id, swap, cover, dress, stage, kind):
+        return {
+            "ref": f"0x{r['fid']:08X}" if swap else "0x00000000",
+            "origBase": f"0x{r['base']:08X}",
+            "cleanForm": f"0x{clean:08X}",
+            "x": round(ex, 2), "y": round(ey, 2), "z": round(ez, 2),
+            "rx": round(rx, 1), "ry": round(ry, 1), "rz": round(rz, 1),
+            "scale": round(r["scale"], 3),
+            "siteId": site_id, "zoneId": zone_id,
+            "cellEdid": r["cellEdid"],
+            "cellForm": f"0x{r['cell']:08X}" if r["interior"] else "0x00000000",
+            "interior": r["interior"],
+            "swap": swap, "cover": cover,
+            "coverOf": f"0x{r['fid']:08X}" if cover else "0x00000000",
+            "dress": dress, "minStage": stage, "kind": kind,
+        }
+
+    def deg(rad):
+        d = math.degrees(rad) % 360.0
+        return 0.0 if d > 359.95 or d < 0.05 else d
+
+    entries = []
+    stats = {"lamps": 0, "paintings_cover": 0, "paintings_swap": 0, "straightened": 0, "paintings_own_swap": 0,
+             "statues": 0, "statue_no_room": 0}
+
+    # ---- street lamps: a light at each head, the place's nearest few
+    lamps_by_place = {}
+    for r in refs:
+        if bases[r["base"]][0] != "lamp" or r["interior"]:
+            continue
+        sid, zid = place_of(r, LAMP_REACH)
+        if not sid:
+            continue
+        s = next(s for s in sites if s["id"] == sid)
+        d = math.hypot(s["pos"][0] - r["pos"][0], s["pos"][1] - r["pos"][1])
+        lamps_by_place.setdefault(sid, []).append((d, r, zid))
+    for sid, lst in lamps_by_place.items():
+        for d, r, zid in sorted(lst, key=lambda t: t[0])[:LAMPS_PER_PLACE]:
+            x0, y0, z0, x1, y1, z1 = bases[r["base"]][2]
+            sc = r["scale"]
+            # the head: out along the arm when the lamp has one, at the top
+            ly = 0.0
+            if y0 < -80:
+                ly = y0 * 0.92
+            elif y1 > 80:
+                ly = y1 * 0.92
+            lz = z1 - (40.0 if abs(ly) > 0 else 20.0)
+            hd = math.degrees(r["pos"][5])
+            fx, fy = heading_forward(hd)
+            hx, hy = r["pos"][0] + fx * ly * sc, r["pos"][1] + fy * ly * sc
+            entries.append(entry(r, hx, hy, r["pos"][2] + lz * sc, 0.0, 0.0, 0.0, STREET_LIGHT, sid, zid,
+                                 False, False, False, STAGE_LAMPS, "lamp"))
+            stats["lamps"] += 1
+
+    # ---- statues: a clean flag beside each, on clear ground
+    statue_count = {}
+    for r in refs:
+        if bases[r["base"]][0] != "statue" or r["interior"]:
+            continue
+        sid, zid = place_of(r, STATUE_REACH)
+        if not sid or statue_count.get(sid, 0) >= 2:
+            continue
+        x0, y0, z0, x1, y1, z1 = (v * r["scale"] for v in bases[r["base"]][2])
+        hd = math.degrees(r["pos"][5])
+        rx_, ry_ = heading_right(hd)
+        fx, fy = heading_forward(hd)
+        placed = False
+        for side, front in ((1, 1), (-1, 1), (1, -1), (-1, -1), (1, 0), (-1, 0)):
+            ox = (x1 + 55.0) if side > 0 else (x0 - 55.0)
+            oy = (y1 * 0.4) * front if front >= 0 else y0 * 0.4
+            px = r["pos"][0] + rx_ * ox + fx * oy
+            py = r["pos"][1] + ry_ * ox + fy * oy
+            gz = world.ground_at(px, py, r["pos"][2] + 60.0)
+            if gz is None or abs(gz - r["pos"][2]) > 90.0:
+                continue
+            if world.overlaps_obstacle(px, py, gz + 10.0, gz + 210.0, 26.0, margin=10.0):
+                continue
+            entries.append(entry(r, px, py, gz, 0.0, 0.0, deg(r["pos"][5]), CLEAN_USA_FLAG, sid, zid,
+                                 False, False, False, STAGE_STATUE, "statue"))
+            statue_count[sid] = statue_count.get(sid, 0) + 1
+            stats["statues"] += 1
+            placed = True
+            break
+        if not placed:
+            stats["statue_no_room"] += 1
+
+    # ---- paintings: clean copies (no material swap of their own)
+    painting_bases_used = {}
+    for r in refs:
+        if bases[r["base"]][0] != "painting":
+            continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid:
+            continue
+        if r["xmsp"]:
+            stats["paintings_own_swap"] += 1
+            continue
+        rx, ry, rz = (deg(a) for a in r["pos"][3:6])
+        hd = math.degrees(r["pos"][5])
+        if r["xcri"]:
+            fx, fy = heading_forward(hd)
+            g = PAINTING_GAP * r["scale"]
+            entries.append(entry(r, r["pos"][0] - fx * g, r["pos"][1] - fy * g, r["pos"][2], rx, ry, rz,
+                                 r["base"], sid, zid, False, True, True, STAGE_PAINTINGS, "painting"))
+            stats["paintings_cover"] += 1
+        else:
+            def small(a):
+                return min(a, 360.0 - a)
+            if small(rx) < 20.0 and 0.5 < small(ry) < 30.0:  # hanging crooked: hung straight
+                ry = 0.0
+                stats["straightened"] += 1
+            entries.append(entry(r, r["pos"][0], r["pos"][1], r["pos"][2], rx, ry, rz,
+                                 r["base"], sid, zid, True, False, True, STAGE_PAINTINGS, "painting"))
+            stats["paintings_swap"] += 1
+        painting_bases_used[r["base"]] = painting_bases_used.get(r["base"], 0) + 1
+
+    # ---- the paintings' materials, cleaned
+    meshes = read_gnrl(os.path.join(data_dir, "Fallout4 - Meshes.ba2"),
+                       {("meshes\\" + bases[b][3]).lower() for b in painting_bases_used})
+    mat_count = {}
+    for b, n in painting_bases_used.items():
+        blob = meshes.get(("meshes\\" + bases[b][3]).lower())
+        if blob is None:
+            continue
+        for m in nif_materials(blob):
+            k = material_key(m)
+            # the picture itself only (its canvas, mural, portrait), not the frame or furniture
+            if re.search(r"painting|canvas|mural|portrait", k, re.I) and not re.search(r"frame", k, re.I):
+                mat_count[k] = mat_count.get(k, 0) + n
+    chosen = [k for k, _ in sorted(mat_count.items(), key=lambda kv: (-kv[1], kv[0]))][:MAX_REMAPS]
+    mats = read_gnrl(os.path.join(data_dir, MATERIALS), {("materials\\" + k).lower() for k in chosen})
+    diffuse_of = {}
+    for k in chosen:
+        blob = mats.get(("materials\\" + k).lower())
+        if not blob:
+            continue
+        mm = re.search(rb"[\w\\/ .\-]+?\.dds", blob, re.I)
+        if mm:
+            diffuse_of[k] = mm.group(0).decode("ascii").replace("/", "\\")
+    wanted = {("textures\\" + d).lower() for d in diffuse_of.values()}
+    tex = {}
+    for name in TEXTURE_ARCHIVES:
+        p = os.path.join(data_dir, name)
+        if os.path.isfile(p) and wanted - set(tex):
+            tex.update(read_dx10(p, wanted - set(tex)))
+    remaps = []
+    previews = []
+    cleaned_tex = {}
+    for k in chosen:
+        d = diffuse_of.get(k)
+        if not d:
+            continue
+        src = tex.get(("textures\\" + d).lower())
+        if src is None:
+            continue
+        stem = re.sub(r"[^\w]", "", os.path.splitext(os.path.basename(k))[0])
+        tex_rel = "DPLC/Restored/%s_d.dds" % stem
+        if d.lower() not in cleaned_tex:
+            img = load_rgba(src)
+            clean = clean_painting(img)
+            write_dds_bc3(clean, os.path.join(assets, "Textures", tex_rel.replace("/", os.sep)))
+            cleaned_tex[d.lower()] = tex_rel
+            if len(previews) < 30:
+                previews.append((stem, img, clean))
+        mpath = os.path.join(assets, "Materials", "DPLC", "Restored", stem + ".BGSM")
+        os.makedirs(os.path.dirname(mpath), exist_ok=True)
+        with open(mpath, "wb") as f:
+            f.write(patch_bgsm_diffuse(mats[("materials\\" + k).lower()], cleaned_tex[d.lower()]))
+        remaps.append([k, "DPLC\\Restored\\%s.BGSM" % stem])
+
+    # before | after sheet for the artist
+    if previews:
+        tw = 256
+        sheet = Image.new("RGB", (tw * 2 * 3, ((len(previews) + 2) // 3) * tw), (24, 24, 24))
+        for i, (stem, a, b) in enumerate(previews):
+            col, row = i % 3, i // 3
+            for j, im in enumerate((a, b)):
+                t = im.convert("RGB").copy()
+                t.thumbnail((tw - 6, tw - 6))
+                sheet.paste(t, (col * tw * 2 + j * tw + 3, row * tw + 3))
+        os.makedirs(os.path.join(assets, "preview"), exist_ok=True)
+        sheet.save(os.path.join(assets, "preview", "paintings.png"))
+
+    entries.sort(key=lambda e: (e["kind"], e["interior"], e["siteId"], e["x"], e["y"]))
+    payload = {"cleanBase": f"0x{CLEAN_USA_FLAG:08X}", "flags": entries, "remaps": remaps}
+    with open(out_path, "w", encoding="ascii", newline="\n") as fh:
+        fh.write(json.dumps(payload, indent=1, ensure_ascii=True) + "\n")
+    print(f"restore: {len(entries)} entries ({stats}); {len(remaps)} cleaned materials from "
+          f"{len(cleaned_tex)} textures ({len(mat_count)} painting materials in all)")
+
+
+if __name__ == "__main__":
+    main()

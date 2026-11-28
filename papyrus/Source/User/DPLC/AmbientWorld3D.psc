@@ -1517,6 +1517,11 @@ MatSwap Function CleanFlagSwap(DPLC:Controller ctl) global
         return None
     endif
     ; the remap list lives in the scripts (cheap to set again; the esp's own list may differ)
+    ; restore.json's cleaned paintings join the flags (a Papyrus array holds 128)
+    int extra = DPLC:Plugin.RestoreRemapCount()
+    if extra > 121
+        extra = 121
+    endif
     MatSwap:RemapData[] maps = new MatSwap:RemapData[7]
     maps[0] = CleanFlagRemap("SetDressing\\ClothFlag01Alpha.BGSM", "DPLC\\Flags\\ClothFlag01Clean.BGSM")
     maps[1] = CleanFlagRemap("SetDressing\\ClothFlag01AlphaOneSided.BGSM", "DPLC\\Flags\\ClothFlag01CleanOneSided.BGSM")
@@ -1525,6 +1530,11 @@ MatSwap Function CleanFlagSwap(DPLC:Controller ctl) global
     maps[4] = CleanFlagRemap("SetDressing\\Minutemen\\FlagMinutemen01Backlit.BGSM", "DPLC\\Flags\\FlagUSA01CleanBacklit.BGSM")
     maps[5] = CleanFlagRemap("SetDressing\\HalfCircleFlag01.BGSM", "DPLC\\Flags\\HalfCircleFlag01Clean.BGSM")
     maps[6] = CleanFlagRemap("SetDressing\\Signage\\FlagSwags01.BGSM", "DPLC\\Flags\\FlagSwags01Clean.BGSM")
+    int k = 0
+    while k < extra
+        maps.Add(CleanFlagRemap(DPLC:Plugin.RestoreRemapSource(k), DPLC:Plugin.RestoreRemapTarget(k)))
+        k += 1
+    endwhile
     ms.SetRemapData(maps)
     return ms
 EndFunction

@@ -625,3 +625,25 @@ TEST(camp_follows_the_place_lore) {
     }
     CHECK(ownTable && !kitTable && barrel && kitCrate);
 }
+
+// restore.json: what a place held a while gets back, in flags.json's form with the stage it
+// waits for, and the cleaned materials the scripts add to the clean material swap.
+TEST(restore_waits_for_the_place_to_settle) {
+    const std::string text = R"({"cleanBase": "0x000F15C4", "flags": [
+        {"ref": "0x00000000", "cleanForm": "0x00017A03", "x": 1, "y": 2, "z": 3, "siteId": "a",
+         "swap": false, "cover": false, "dress": false, "minStage": 1.0, "kind": "lamp"},
+        {"ref": "0x00000000", "cleanForm": "0x0001CC68", "x": 1, "y": 2, "z": 3, "siteId": "a", "interior": true,
+         "cellForm": "0x00001234", "swap": false, "cover": true, "coverOf": "0x00005678", "dress": true,
+         "minStage": 1.5}],
+        "remaps": [["Interiors\\Building\\FaneuilMural03.BGSM", "DPLC\\Restored\\FaneuilMural03.BGSM"], ["bad"]]})";
+    std::vector<FlagSwapEntry> flags;
+    ConfigReport rep;
+    CHECK(loadFlags(text, flags, rep));
+    CHECK(flags.size() == 2 && std::abs(flags[0].minStage - 1.0) < 1e-9 && std::abs(flags[1].minStage - 1.5) < 1e-9);
+    CHECK(flags[1].cover && flags[1].dress && flags[1].ref == 0u);
+    std::vector<std::pair<std::string, std::string>> remaps;
+    ConfigReport rr;
+    CHECK(loadRestoreRemaps(text, remaps, rr));
+    CHECK(remaps.size() == 1 && remaps[0].second == "DPLC\\Restored\\FaneuilMural03.BGSM");
+    CHECK(rr.errors.size() == 1);  // the malformed remap is reported, not kept
+}

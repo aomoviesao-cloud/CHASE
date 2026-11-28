@@ -109,6 +109,8 @@ public:
     // What the game says of each place (place_lore.json): tags, where its people slept, things.
     const PlaceLoreLibrary& PlaceLoreData() const { return placeLore_; }
     const std::vector<FlagSwapEntry>& Flags() const { return flags_; }
+    // restore.json's material remaps (painting materials -> our cleaned ones)
+    const std::vector<std::pair<std::string, std::string>>& RestoreRemaps() const { return restoreRemaps_; }
     const std::vector<InteriorCampAnchor>& InteriorAnchors() const { return interiorAnchors_; }
     bool& PlacementShapesReady() { return shapesPopulated_; }
     LogisticsSim& Sim() { return *sim_; }
@@ -151,6 +153,7 @@ private:
     CampStyle campStyle_;
     PlaceLoreLibrary placeLore_;
     std::vector<FlagSwapEntry> flags_;
+    std::vector<std::pair<std::string, std::string>> restoreRemaps_;
     std::vector<InteriorCampAnchor> interiorAnchors_;
     bool shapesPopulated_ = false;
     std::unique_ptr<LogisticsSim> sim_;

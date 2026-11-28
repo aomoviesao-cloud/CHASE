@@ -326,6 +326,20 @@ bool Runtime::LoadData() {
             }
             LogReport("flags.json", flagsRep);
         }
+        // restore.json: what a place held a while gets back (lit street lamps, cleaned paintings, a
+        // flag by a statue), placed and taken away like the flags
+        std::vector<std::pair<std::string, std::string>> restoreRemaps;
+        if (ReadFile(DataDir() / "restore.json", text)) {
+            ConfigReport restoreRep;
+            std::vector<FlagSwapEntry> restored;
+            if (loadFlags(text, restored, restoreRep)) {
+                Log("Restore: " + std::to_string(restored.size()) + " things for places held a while");
+                flags.insert(flags.end(), restored.begin(), restored.end());
+            }
+            if (loadRestoreRemaps(text, restoreRemaps, restoreRep))
+                Log("Restore: " + std::to_string(restoreRemaps.size()) + " cleaned materials");
+            LogReport("restore.json", restoreRep);
+        }
 
         std::vector<InteriorCampAnchor> interiorAnchors;
         if (ReadFile(DataDir() / "interior_anchors.json", text)) {
@@ -351,6 +365,7 @@ bool Runtime::LoadData() {
         auto oldAnchors = std::move(anchors_);
         auto oldHeroLayouts = std::move(heroLayouts_);
         auto oldFlags = std::move(flags_);
+        auto oldRestoreRemaps = std::move(restoreRemaps_);
         auto oldInteriorAnchors = std::move(interiorAnchors_);
         const bool oldShapesPopulated = shapesPopulated_;
         auto oldSim = std::move(sim_);
@@ -367,6 +382,7 @@ bool Runtime::LoadData() {
             anchors_ = std::move(anchors);
             heroLayouts_ = std::move(heroLayouts);
             flags_ = std::move(flags);
+            restoreRemaps_ = std::move(restoreRemaps);
             interiorAnchors_ = std::move(interiorAnchors);
             shapesPopulated_ = false;
             const auto seed = static_cast<std::uint64_t>(
@@ -398,6 +414,7 @@ bool Runtime::LoadData() {
             anchors_ = std::move(oldAnchors);
             heroLayouts_ = std::move(oldHeroLayouts);
             flags_ = std::move(oldFlags);
+            restoreRemaps_ = std::move(oldRestoreRemaps);
             interiorAnchors_ = std::move(oldInteriorAnchors);
             shapesPopulated_ = oldShapesPopulated;
             sim_ = std::move(oldSim);

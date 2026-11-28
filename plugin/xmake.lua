@@ -69,7 +69,7 @@ task("dplc-package")
         for _, f in ipairs({ "roads.json", "zones.json", "balance.json", "road_pieces.json", "site_refs.json", "names.json", "sites.json", "footholds.json", "road_paths.json", "wild.json", "ground.json", "clutter.json" }) do
             os.cp(path.join(repo, "data", "DPLC", f), path.join(stage, "DPLC") .. "/")
         end
-        for _, f in ipairs({ "vignettes.json", "anchors.json", "hero_layouts.json", "flags.json", "interior_anchors.json", "chokes.json", "style.json", "features.json", "camp_style.json", "place_lore.json" }) do
+        for _, f in ipairs({ "vignettes.json", "anchors.json", "hero_layouts.json", "flags.json", "interior_anchors.json", "chokes.json", "style.json", "features.json", "camp_style.json", "place_lore.json", "restore.json" }) do
             local p = path.join(repo, "data", "DPLC", f)
             if os.isfile(p) then
                 os.cp(p, path.join(stage, "DPLC") .. "/")
@@ -94,8 +94,8 @@ task("dplc-package")
             cprint("${yellow}no compiled scripts${clear} (run `xmake dplc-papyrus` first)")
         end
 
-        -- Clean U.S. flag materials and textures (built from the game's archives by
-        -- tools/esm/clean_flags.py into out/assets; not in git).
+        -- Clean U.S. flag and restored painting materials and textures (built from the game's archives by
+        -- tools/esm/clean_flags.py and restore.py into out/assets; not in git).
         local assets = path.join(repo, "out", "assets")
         for _, sub in ipairs({ "Materials", "Textures" }) do
             if os.isdir(path.join(assets, sub)) then
