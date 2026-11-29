@@ -206,6 +206,7 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
         return
     endif
     CleanOrRestoreClutter(ctl, at[0], at[1], 3200.0, true, false)
+    DPLC:Plugin.PerfMark("HeldClutter")  ; the parts of placing a camp timed apart (perf log)
     int perPost = ctl.HELD_PER_POST
     int maxPosts = ctl.HELD_POSTS
     int maxMen = ctl.HELD_MAX
@@ -404,6 +405,7 @@ EndFunction
 ; with it, touching nothing. Men round the fire, then to their posts and beds (Watch).
 bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectReference anchor, ObjectReference[] camp, Actor[] heldMen) global
     float[] plan = DPLC:Plugin.PlanHeldCamp(aiZone, at[0], at[1], at[2], ctl.HELD_MAX)
+    DPLC:Plugin.PerfMark("HeldPlan")
     if plan.Length < 7 || plan[0] < 0.5
         return false
     endif
@@ -415,7 +417,9 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
     ObjectReference[] watchPosts = new ObjectReference[0]
     ObjectReference[] workSpots = new ObjectReference[0]
     PlacePlanned(anchor, forms, pieces, camp, watchPosts, workSpots, ctl.PCampLightsOn)
+    DPLC:Plugin.PerfMark("HeldPieces")
     StringCampPowerWires(camp)
+    DPLC:Plugin.PerfMark("HeldWires")
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     int men = Math.Ceiling(DPLC:Plugin.ZoneGarrison(aiZone))
     if men > ctl.HELD_MAX
@@ -433,7 +437,9 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
         heldMen.Add(placed[m])
         m += 1
     endwhile
+    DPLC:Plugin.PerfMark("HeldMen")
     AssignNamedSoldiers(heldMen, aiZone, "", 0, 3)
+    DPLC:Plugin.PerfMark("HeldNames")
     if heldMen.Length >= 4
         float[] roofs = DPLC:Plugin.RooftopWatchSpots(plan[1], plan[2], plan[3], plan[4], 1, 1400.0)
         if roofs && roofs.Length >= 3
@@ -453,7 +459,9 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
             endif
         endif
     endif
+    DPLC:Plugin.PerfMark("HeldRoof")
     DPLC:Watch.Settle(ctl, anchor, heldMen, watchPosts)
+    DPLC:Plugin.PerfMark("HeldSettle")
     ; captives at work, one at each work spot the camp has
     ActorBase prisoner = DPLC:MoraleAndCrowd.EnemyBase(ctl, DPLC:Plugin.ZoneFaction(aiZone))
     int k = 0
@@ -1516,7 +1524,12 @@ MatSwap Function CleanFlagSwap(DPLC:Controller ctl) global
     if !ms
         return None
     endif
-    ; the remap list lives in the scripts (cheap to set again; the esp's own list may differ)
+    ; The remap list lives in the scripts (the esp's own list may differ). Set once a game run:
+    ; the form keeps it until the game quits. Set on every pass before, ~250 calls with
+    ; restore.json's paintings (seen 2026-11-29: flags took 1-2.3 s a pass).
+    if DPLC:Plugin.CleanSwapIsSetUp()
+        return ms
+    endif
     ; restore.json's cleaned paintings join the flags (a Papyrus array holds 128)
     int extra = DPLC:Plugin.RestoreRemapCount()
     if extra > 121
@@ -1536,6 +1549,7 @@ MatSwap Function CleanFlagSwap(DPLC:Controller ctl) global
         k += 1
     endwhile
     ms.SetRemapData(maps)
+    DPLC:Plugin.MarkCleanSwapSetUp()
     return ms
 EndFunction
 
@@ -1587,21 +1601,24 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
     ctl.PFlagSwapCell = curCell
     MatSwap ms = None
     bool msAsked = false
+    ; every flag up asked in one call (IsDeleted / GetPositionX / Is3DLoaded on each ref waited
+    ; a frame per call): 0 gone or far, 1 up, 2 up with its 3D
+    int[] states = DPLC:Plugin.FlagRefStates(cleans, ctl.PTickX, ctl.PTickY, 6500.0, interior)
     int p = keys.Length - 1
     while p >= 0
         ObjectReference c = cleans[p]
-        bool drop = !c || c.IsDeleted()
-        if !drop && !interior
-            drop = DPLC:WorldData.PlayerDist(ctl, c.GetPositionX(), c.GetPositionY()) > 6500.0
+        int refState = 0
+        if p < states.Length
+            refState = states[p]
         endif
-        if drop
+        if refState == 0
             DropPlacedFlag(c, origs[p], swaps[p])
             keys.Remove(p)
             origs.Remove(p)
             cleans.Remove(p)
             swaps.Remove(p)
             dressed.Remove(p)
-        elseif !dressed[p] && c.Is3DLoaded()
+        elseif !dressed[p] && refState == 2
             ; the swap set on the ref before it was enabled is the engine's own way; this makes
             ; sure the 3D that loaded carries it
             if !msAsked
@@ -1615,8 +1632,13 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
         endif
         p -= 1
     endwhile
-    int n = DPLC:Plugin.PrepareFlagSwaps(ctl.PTickX, ctl.PTickY, 5500.0, interior)
+    ; only the rows with something to do (held and not up, or up and no longer held)
+    int n = DPLC:Plugin.PrepareFlagSwaps(ctl.PTickX, ctl.PTickY, 5500.0, interior, keys)
+    if n <= 0
+        return
+    endif
     int placed = 0
+    int[] rows = new int[0]  ; ours (covers, restored things): placed in one call below
     int i = 0
     while i < n
         int[] ids = DPLC:Plugin.FlagSwapIds(i)
@@ -1628,7 +1650,13 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
             bool heldByUs = ids[4] != 0
             bool dress = ids[5] != 0
             int idx = keys.Find(entryKey)
-            if heldByUs && idx < 0 && keys.Length < 160 && placed < 10
+            if heldByUs && idx < 0 && !isSwap
+                if keys.Length + rows.Length < 160 && placed < 10
+                    rows.Add(i)
+                    placed += 1
+                endif
+            elseif heldByUs && idx < 0 && keys.Length + rows.Length < 160 && placed < 10
+                ; a swap: the game's own ref is hidden and ours stands in its place
                 if dress && !msAsked
                     ms = CleanFlagSwap(ctl)
                     msAsked = true
@@ -1636,21 +1664,10 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
                 float[] tf = DPLC:Plugin.FlagSwapTransform(i)
                 Form cleanBase = Game.GetFormFromFile(cleanFormId, "Fallout4.esm")
                 if tf.Length >= 7 && cleanBase && (!dress || ms)
-                    ObjectReference orig = None
                     ObjectReference spawnFrom = None
-                    if isSwap
-                        orig = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
-                        if orig && !orig.IsDeleted()
-                            spawnFrom = orig
-                        endif
-                    elseif interior
-                        spawnFrom = player
-                    else
-                        ctl.PDistantCursor = DPLC:WorldData.SetMarker(ctl, ctl.PDistantCursor)
-                        if ctl.PDistantCursor
-                            ctl.PDistantCursor.SetPosition(tf[0], tf[1], tf[2])
-                            spawnFrom = ctl.PDistantCursor
-                        endif
+                    ObjectReference orig = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
+                    if orig && !orig.IsDeleted()
+                        spawnFrom = orig
                     endif
                     if spawnFrom
                         ObjectReference clean = spawnFrom.PlaceAtMe(cleanBase, 1, false, true, true)
@@ -1662,14 +1679,12 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
                             if dress
                                 clean.SetMaterialSwap(ms)
                             endif
-                            if isSwap
-                                orig.DisableNoWait()
-                            endif
+                            orig.DisableNoWait()
                             clean.EnableNoWait()
                             keys.Add(entryKey)
                             origs.Add(orig)
                             cleans.Add(clean)
-                            swaps.Add(isSwap)
+                            swaps.Add(true)
                             dressed.Add(!dress)
                             placed += 1
                         endif
@@ -1685,6 +1700,52 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
             endif
         endif
         i += 1
+    endwhile
+    if rows.Length == 0
+        return
+    endif
+    ; ours laid down by the DLL in one call, disabled; the material swap set before each is shown
+    ; (the engine's own order), then shown. PlaceAtMe + PlaceRefTransform + a cursor marker
+    ; each waited frames: ~5 a flag.
+    int[] spawned = DPLC:Plugin.SpawnFlagRefs(rows)
+    int j = 0
+    while j < rows.Length
+        int refId = 0
+        if j < spawned.Length
+            refId = spawned[j]
+        endif
+        ObjectReference clean = None
+        if refId != 0
+            clean = Game.GetForm(refId) as ObjectReference
+        endif
+        int[] rid = DPLC:Plugin.FlagSwapIds(rows[j])
+        if clean && rid.Length >= 7
+            bool wantDress = rid[5] != 0
+            if wantDress && !msAsked
+                ms = CleanFlagSwap(ctl)
+                msAsked = true
+            endif
+            if wantDress && !ms
+                clean.Delete()  ; no clean swap in DPLC.esp: the game's flag stays as it is
+            else
+                float[] tf = DPLC:Plugin.FlagSwapTransform(rows[j])
+                if tf.Length >= 7 && tf[6] > 0.05 && Math.Abs(tf[6] - 1.0) > 0.001
+                    clean.SetScale(tf[6])
+                endif
+                if wantDress
+                    clean.SetMaterialSwap(ms)
+                endif
+                clean.EnableNoWait()
+                keys.Add(rid[0])
+                origs.Add(None)
+                cleans.Add(clean)
+                swaps.Add(false)
+                dressed.Add(!wantDress)
+            endif
+        elseif clean
+            clean.Delete()
+        endif
+        j += 1
     endwhile
 EndFunction
 

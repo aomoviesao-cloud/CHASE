@@ -2425,7 +2425,13 @@ std::vector<CachedFlagSwap> g_flagSwapCache;
 
 // Main thread (bound non-threadsafe): filters loaded flags.json entries near (a_x, a_y) or
 // inside the active interior cell and caches them for FlagSwapIds / FlagSwapTransform.
-std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radius, bool a_interior) {
+// Only the entries with something to do: held by us and not up yet (a_placedKeys are the
+// entry keys the scripts have up), or up and no longer held. The scripts walked every entry
+// in reach before, held or not (restore.json put hundreds round downtown Boston): seen
+// 2026-11-29, 0.5-0.9 s a pass with nothing to place.
+std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radius, bool a_interior,
+                              std::vector<std::int32_t> a_placedKeys) {
+    std::sort(a_placedKeys.begin(), a_placedKeys.end());
     RE::TESFormID interiorCellId = 0u;
     if (a_interior) {
         auto* tes = RE::TES::GetSingleton();
@@ -2474,7 +2480,10 @@ std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radi
             const Site* s = e.siteId.empty() ? nullptr : sim.site(e.siteId);
             if (!s || s->stage < e.minStage) heldByUs = false;
         }
-        g_flagSwapCache.push_back({static_cast<std::int32_t>(i + 1), e.ref, e.cleanForm, e.swap, heldByUs,
+        const auto key = static_cast<std::int32_t>(i + 1);
+        const bool up = std::binary_search(a_placedKeys.begin(), a_placedKeys.end(), key);
+        if (heldByUs == up) continue;  // up and held, or neither: nothing to do
+        g_flagSwapCache.push_back({key, e.ref, e.cleanForm, e.swap, heldByUs,
                                    e.dress, e.cover, static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
                                    static_cast<float>(e.rx), static_cast<float>(e.ry), static_cast<float>(e.rz),
                                    static_cast<float>(e.scale)});
@@ -2490,6 +2499,15 @@ std::vector<std::int32_t> FlagSwapIds(std::monostate, std::int32_t a_index) {
     return {c.entryKeyId, static_cast<std::int32_t>(c.origRef), static_cast<std::int32_t>(c.cleanBase),
             c.isSwap ? 1 : 0, c.heldByUs ? 1 : 0, c.dress ? 1 : 0, c.cover ? 1 : 0};
 }
+
+// The clean material swap's remap list is set once a game run (the form keeps it until the
+// game quits; loading a save does not reset it). It was set again on every pass that dressed
+// a flag: with restore.json's 121 remaps that was ~250 script calls a pass.
+std::atomic<bool> g_cleanSwapSetUp{false};
+
+bool CleanSwapIsSetUp(std::monostate) { return g_cleanSwapSetUp.load(); }
+
+void MarkCleanSwapSetUp(std::monostate) { g_cleanSwapSetUp.store(true); }
 
 // restore.json's material remaps (the game's painting material -> our cleaned one), added by
 // the scripts to the clean material swap's list.
@@ -3073,6 +3091,66 @@ std::vector<std::int32_t> SpawnRefsBatch(std::monostate, std::vector<std::int32_
                                                    a_transforms[base + 4u], a_transforms[base + 5u],
                                                    disabled);
         out.push_back(static_cast<std::int32_t>(refId));
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): the state of each flag the scripts have up, in one call
+// (asking each ref IsDeleted / GetPositionX / GetPositionY / Is3DLoaded from Papyrus waits a
+// frame per call). Per ref: 0 gone (None, deleted, or outdoors farther than a_radius from
+// (a_x, a_y)), 1 up without 3D, 2 up with its 3D loaded.
+std::vector<std::int32_t> FlagRefStates(std::monostate, std::vector<RE::TESObjectREFR*> a_refs, float a_x, float a_y,
+                                        float a_radius, bool a_interior) {
+    std::vector<std::int32_t> out;
+    out.reserve(a_refs.size());
+    const float r2 = a_radius * a_radius;
+    for (auto* ref : a_refs) {
+        if (!ref || ref->IsDeleted()) {
+            out.push_back(0);
+            continue;
+        }
+        if (!a_interior) {
+            const float dx = ref->GetPositionX() - a_x;
+            const float dy = ref->GetPositionY() - a_y;
+            if (dx * dx + dy * dy > r2) {
+                out.push_back(0);
+                continue;
+            }
+        }
+        out.push_back(ref->Get3D() ? 2 : 1);
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): our clean flags (covers and restored things, not the
+// swaps of the game's own refs) for the given rows of the last PrepareFlagSwaps, each at its
+// place and turned, left disabled so the scripts set the material swap before it is shown.
+// One call for all of them instead of PlaceAtMe + PlaceRefTransform each (about five frames a
+// flag). Returns a FormID per row (0: a swap row, a bad row, or it failed); the scale is
+// left to the scripts.
+std::vector<std::int32_t> SpawnFlagRefs(std::monostate, std::vector<std::int32_t> a_rows) {
+    std::vector<CachedFlagSwap> work;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        work.reserve(a_rows.size());
+        for (const auto row : a_rows) {
+            if (row < 0 || static_cast<std::size_t>(row) >= g_flagSwapCache.size()) {
+                work.push_back({});
+                continue;
+            }
+            work.push_back(g_flagSwapCache[static_cast<std::size_t>(row)]);
+        }
+    }
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    std::vector<std::int32_t> out(work.size(), 0);
+    if (!dh) return out;
+    for (std::size_t i = 0; i < work.size() && i < 64u; ++i) {
+        const auto& c = work[i];
+        if (c.entryKeyId == 0 || c.isSwap || c.cleanBase == 0u) continue;
+        auto* form = dh->LookupForm(c.cleanBase, "Fallout4.esm");
+        auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+        out[i] = static_cast<std::int32_t>(SpawnRefNative(obj, c.x, c.y, c.z, c.rx, c.ry, c.rz, true));
     }
     return out;
 }
@@ -3880,9 +3958,13 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(RoadNavWaypoints);
     BIND_MAIN(InteriorCampAnchorHere);
     BIND_MAIN(InteriorBedsHere);
-    BIND_MAIN(RestoreRemapCount);
-    BIND_MAIN(RestoreRemapSource);
-    BIND_MAIN(RestoreRemapTarget);
+    BIND_TASK(RestoreRemapCount);  // read our data only: no frame wait (121 asked a pass)
+    BIND_TASK(RestoreRemapSource);
+    BIND_TASK(RestoreRemapTarget);
+    BIND_TASK(CleanSwapIsSetUp);
+    BIND_TASK(MarkCleanSwapSetUp);
+    BIND_MAIN(FlagRefStates);
+    BIND_MAIN(SpawnFlagRefs);
     BIND_MAIN(SpawnHeldCampBatch);
     BIND_MAIN(SpawnCheckpointBatch);
     BIND_MAIN(SpawnRefsBatch);

@@ -3555,8 +3555,9 @@ Event OnTimer(int aiTimerID)
         FlagTicks = 3
         FlagLocSeq = TickLocSeq
     endif
+    DPLC:Plugin.PerfMark("Flags")
     DPLC:AmbientWorld3D.CheckInteriorPost(self)
-    DPLC:Plugin.PerfMark("FlagsAndIntPost")
+    DPLC:Plugin.PerfMark("IntPost")
     DPLC:AmbientWorld3D.CheckRearCamps(self)
     DPLC:Plugin.PerfMark("RearCamps")
     DPLC:AmbientWorld3D.CheckPlaces(self)

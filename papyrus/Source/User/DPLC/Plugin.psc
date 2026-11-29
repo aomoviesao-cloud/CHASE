@@ -529,7 +529,11 @@ bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native
 Function UnregisterSoldier3D(Actor akActor) global native
 float[] Function SyncEnvironment() global native  ; [weatherCode 0..4, radioFreedomOn 0/1, lightsWanted 0/1, gameHour]
 bool Function IsCampLightForm(int aiFormId) global native
-int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior) global native
+int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys) global native  ; only rows with something to do: held and not up, or up and not held
+int[] Function FlagRefStates(ObjectReference[] akRefs, float afX, float afY, float afRadius, bool abInterior) global native  ; per ref: 0 gone/far, 1 up, 2 up with 3D
+int[] Function SpawnFlagRefs(int[] aiRows) global native  ; disabled clean flags for those rows (not swaps): FormID or 0 each
+bool Function CleanSwapIsSetUp() global native  ; the clean swap's remap list already set this game run
+Function MarkCleanSwapSetUp() global native
 int[] Function FlagSwapIds(int aiIndex) global native  ; [entryKey, origRefId, cleanFormId, isSwap 0/1, heldByUs 0/1, dress 0/1, cover 0/1]
 float[] Function FlagSwapTransform(int aiIndex) global native  ; [x, y, z, rxDeg, ryDeg, rzDeg, scale]
 string Function PlaceReport(string asSite) global native  ; the war's view of one place and why (also in DPLC.log)

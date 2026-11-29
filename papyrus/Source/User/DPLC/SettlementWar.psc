@@ -1520,9 +1520,11 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
         endif
         i += 1
     endwhile
-    ; When nothing was swept this pass, throttle to every 3rd tick (15 s).
+    ; When nothing was swept this pass, throttle to every 5th tick (25 s): a held sector is
+    ; looked at for a whole day after its last kill (seen 2026-11-29: Faneuil Hall asked every
+    ; 3rd tick, 17-24 alive and none to kill, 40-80 ms each).
     if totalKilled == 0
-        ctl.PZoneSweepTicks = 2
+        ctl.PZoneSweepTicks = 4
     endif
 EndFunction
 
