@@ -2094,6 +2094,98 @@ bool DefendZone(std::monostate, std::int32_t a_zone) {
     return ok;
 }
 
+// ------------------------------------------------- an attack where the player is (sim.hpp)
+
+// The sector whose attack has reached it and waits for the player there, -1 none.
+std::int32_t ZoneAttackAtHand(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().zoneAttackAtHand() : -1;
+}
+
+// The attackers' head count for a sector under attack (0 if none).
+float ZoneAttackers(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? static_cast<float>(rt.Sim().zoneAttackers(a_zone)) : 0.0f;
+}
+
+// The player left his sector's defense having killed a_share of them: the garrison fights
+// the rest in rounds.
+bool LeaveZoneDefense(std::monostate, std::int32_t a_zone, float a_share) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const bool ok = rt.Loaded() && rt.Sim().playerLeavesZoneDefense(a_zone, a_share);
+    if (ok) InvalidateMapCaches();
+    return ok;
+}
+
+std::mutex g_wakeMutex;
+std::string g_wokenFor;             // the place whose attack woke the player, for the scripts
+std::atomic<bool> g_sleepWatch{false};
+std::atomic<std::uint32_t> g_sleepWatchFrames{0u};
+
+// The place whose attack woke the player from sleep or a wait, once ("" none).
+RE::BSFixedString WokenFor(std::monostate) {
+    std::string where;
+    {
+        std::scoped_lock lock(g_wakeMutex);
+        where.swap(g_wokenFor);
+    }
+    return RE::BSFixedString(where.c_str());
+}
+
+namespace {
+// Each frame while the sleep / wait menu is open (F4SE task, main thread): the war moves on
+// with the game clock, and an attack reaching the place where the player is closes the menu.
+void SleepWatchFrame() {
+    if (!g_sleepWatch.load()) return;
+    if (++g_sleepWatchFrames > 200000u) {  // a stuck menu event: stop asking
+        g_sleepWatch = false;
+        return;
+    }
+    std::string where;
+    bool wake = false;
+    if (auto* cal = RE::Calendar::GetSingleton(); cal && cal->gameDaysPassed) {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (rt.Loaded() && rt.BalanceData().wakeFromSleep) {
+            rt.AdvanceToGameDays(cal->gameDaysPassed->GetValue());
+            wake = rt.Sim().attackAtHand(&where);
+        }
+    }
+    if (wake) {
+        g_sleepWatch = false;
+        if (where.empty()) where = "our place";
+        {
+            std::scoped_lock lock(g_wakeMutex);
+            g_wokenFor = where;
+        }
+        Log("Woken: they are at " + where + ", where the player is; the sleep / wait menu closed");
+        if (auto* queue = RE::UIMessageQueue::GetSingleton())
+            queue->AddMessage(RE::BSFixedString("SleepWaitMenu"), RE::UI_MESSAGE_TYPE::kHide);
+        return;
+    }
+    if (const auto* tasks = F4SE::GetTaskInterface())
+        tasks->AddTask([]() { SleepWatchFrame(); });
+    else
+        g_sleepWatch = false;
+}
+}  // namespace
+
+void StartSleepWatch(bool a_opening) {
+    if (!a_opening) {
+        g_sleepWatch = false;
+        return;
+    }
+    if (g_sleepWatch.exchange(true)) return;
+    g_sleepWatchFrames = 0u;
+    if (const auto* tasks = F4SE::GetTaskInterface())
+        tasks->AddTask([]() { SleepWatchFrame(); });
+    else
+        g_sleepWatch = false;
+}
+
 bool ResolveZoneBattle(std::monostate, std::int32_t a_zone, bool a_won, float a_garrisonLost) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -3318,7 +3410,12 @@ std::vector<float> PlayerSpot(std::monostate) {
     {
         auto& rt = Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
-        if (rt.Loaded()) rt.Sim().setPlayerSpot({p.x, p.y}, outdoors);
+        if (rt.Loaded()) {
+            rt.Sim().setPlayerSpot({p.x, p.y}, outdoors);
+            // inside a sector's own place (its interior): he is there for an attack on it
+            const bool interior = cell && !cell->IsExterior();
+            rt.Sim().setPlayerInsideZone(interior ? ZoneOfLocation(rt.Sim(), rt.Graph(), loc) : -1);
+        }
     }
     return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f, static_cast<float>(g_playerLocSeq & 0xFFFFu)};
 }
@@ -3922,6 +4019,9 @@ bool PlayRelayTeleportFX(std::monostate, RE::Actor* a_actor, float a_duration) {
 
 }  // namespace
 
+// main.cpp's menu sink: the sleep / wait menu opened or closed.
+void OnSleepWaitMenu(bool a_opening) { StartSleepWatch(a_opening); }
+
 void SyncLyingLowFlag(const LogisticsSim& a_sim) {
     bool any = false;
     for (const auto& b : a_sim.battles()) {
@@ -4165,6 +4265,10 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ZoneUnderAttack);
     BIND(WithdrawZone);
     BIND(DefendZone);
+    BIND(ZoneAttackAtHand);
+    BIND(ZoneAttackers);
+    BIND(LeaveZoneDefense);
+    BIND(WokenFor);
     BIND(ResolveZoneBattle);
     BIND(SettlementOccupied);
     BIND(SettlementUnderAttack);

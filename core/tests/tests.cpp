@@ -607,6 +607,80 @@ TEST(defend_withdraw_and_garrisons) {
     CHECK(held >= 30);
 }
 
+TEST(an_attack_where_the_player_is_waits_for_him) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.awaitPlayerTicks = 3;
+    auto ongoing = [](const LogisticsSim& s) {
+        int n = 0;
+        for (const auto& bt : s.battles())
+            if (bt.outcome == BattleOutcome::Ongoing && bt.kind == BattleKind::ZoneDefense) ++n;
+        return n;
+    };
+    auto held = [&](std::uint64_t seed) {
+        auto s = std::make_unique<LogisticsSim>(g, b, seed);
+        s->threat().zones().push_back(raiderZone());
+        s->threat().rebuild();
+        s->returnTroops(20.0);
+        s->lairCleared("lair");
+        s->assignGarrison(0, 6.0);
+        return s;
+    };
+
+    // Asleep in the sector: a jump of many hours, and they wait at the gate.
+    auto sim = held(3);
+    const Vec2 there = sim->threat().zones()[0].center;
+    sim->setPlayerSpot(there, true);
+    CHECK(sim->lairRespawned("lair"));
+    CHECK(sim->zoneAttackAtHand() < 0);  // not here yet
+    CHECK(!sim->attackAtHand());
+    sim->advance(b.zoneHoldHours * 8.0);
+    CHECK(sim->threat().zones()[0].underAttack);
+    CHECK(sim->threat().zones()[0].playerHeld);
+    CHECK(ongoing(*sim) == 0);
+    CHECK(sim->zoneAttackAtHand() == 0);
+    std::string where;
+    CHECK(sim->attackAtHand(&where));
+    CHECK(!where.empty());
+    // He stays and does not come out: after awaitPlayerTicks ticks the garrison fights it.
+    for (int t = 0; t < b.awaitPlayerTicks; ++t) sim->notePlayerTick();
+    sim->advance(0.5);
+    CHECK(sim->zoneAttackAtHand() < 0);
+    CHECK(ongoing(*sim) == 1 || !sim->threat().zones()[0].underAttack);
+
+    // Away from it: fought at once, as before.
+    auto away = held(3);
+    away->setPlayerSpot({-200000.0, 0.0}, true);
+    CHECK(away->lairRespawned("lair"));
+    away->advance(b.zoneHoldHours + 0.5);
+    CHECK(away->zoneAttackAtHand() < 0);
+    CHECK(ongoing(*away) == 1 || !away->threat().zones()[0].underAttack);
+
+    // Inside the place's own Location (an interior): he is there too.
+    auto inside = held(3);
+    inside->setPlayerSpot({-200000.0, 0.0}, false);
+    inside->setPlayerInsideZone(0);
+    CHECK(inside->lairRespawned("lair"));
+    inside->advance(b.zoneHoldHours * 4.0);
+    CHECK(inside->zoneAttackAtHand() == 0);
+    CHECK(ongoing(*inside) == 0);
+
+    // He fights it, then walks off having killed half: the rest come on, no more waiting.
+    const double before = inside->zoneAttackers(0);
+    CHECK(before > 0.0);
+    CHECK(inside->playerDefendsZone(0));
+    CHECK(inside->playerLeavesZoneDefense(0, -1.0));  // a load mid-fight: they wait again, unharmed
+    CHECK(inside->zoneAttackAtHand() == 0);
+    CHECK_NEAR(inside->zoneAttackers(0), before, 1e-9);
+    CHECK(inside->playerDefendsZone(0));
+    CHECK(inside->zoneAttackAtHand() < 0);
+    CHECK(inside->playerLeavesZoneDefense(0, 0.5));
+    CHECK_NEAR(inside->zoneAttackers(0), before * 0.5, before * 0.05 + 1e-9);
+    inside->advance(0.5);
+    CHECK(inside->zoneAttackAtHand() < 0);
+    CHECK(ongoing(*inside) == 1 || !inside->threat().zones()[0].underAttack);
+}
+
 TEST(war_state_survives_save_load) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();

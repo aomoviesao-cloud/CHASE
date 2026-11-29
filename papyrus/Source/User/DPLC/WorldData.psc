@@ -160,6 +160,10 @@ Function ClearSpawned(DPLC:Controller ctl) global
     DPLC:DistantFX.ClearDistantBattle(ctl)
     DPLC:DistantFX.ClearBallisticMarkers(ctl)
     DPLC:Battle3D.EndBattle3D(ctl, true)  ; a 3D battle ends with the load (the simulation fights on)
+    if ctl.PZoneDefendOn  ; a sector's defense in 3D: its attackers go, and they wait for him again
+        DPLC:Plugin.LeaveZoneDefense(ctl.PZoneDefendZone, -1.0)
+        DPLC:SettlementWar.EndZoneDefense(ctl)
+    endif
     DPLC:Battle3D.ClearFallBackGoals(ctl)
     DPLC:AmbientWorld3D.HideHeld(ctl)
     DPLC:AmbientWorld3D.RestoreAllFlags(ctl)

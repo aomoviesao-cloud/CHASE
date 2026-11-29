@@ -947,6 +947,30 @@ public:
         playerSpot_ = p;
         playerOutdoors_ = outdoors;
     }
+    // The sector whose own Location the player is inside (an interior of its place), -1 none.
+    // Not saved.
+    void setPlayerInsideZone(int zone) { playerInsideZone_ = zone; }
+
+    // An attack that reaches the place where the player is waits for him (2026-11-29: Faneuil
+    // Hall was lost while he slept inside it, fought in rounds within one jump of the clock).
+    // At the place: outdoors within the sector's radius / Balance::awaitPlayerReach of a
+    // settlement, or inside the sector's own Location. The wait ends when he fights it in 3D
+    // (playerDefending), leaves, or after Balance::awaitPlayerTicks game ticks there without
+    // fighting (notePlayerTick, once a script tick: a jump of hours counts as one).
+    bool playerAtZone(int zone) const;
+    bool playerAtSettlement(NodeIndex node) const;
+    void notePlayerTick();
+    // The sector whose attack has arrived and waits for the player now, -1 none.
+    int zoneAttackAtHand() const;
+    // An attack waits for the player somewhere he is (sector or settlement): the game wakes
+    // him from sleep or a wait. Its place's name in a_where.
+    bool attackAtHand(std::string* a_where = nullptr) const;
+    // The player left his sector's defense after killing a_share of them: the rest come on
+    // and the garrison fights them in rounds. A negative share: the game was loaded mid-fight,
+    // nothing is settled and the attack waits for him again.
+    bool playerLeavesZoneDefense(int zone, double share);
+    // The attackers' head count for a sector under attack (0 if none).
+    double zoneAttackers(int zone) const;
 
     // Live weather and Radio Freedom tactical modifiers (runtime only, not saved).
     void setWeather(WeatherKind w) { weather_ = w; }
@@ -1295,6 +1319,12 @@ private:
     std::vector<std::string> nativesGone_;  // setNativeGone (not saved)
     Vec2 playerSpot_;
     bool playerOutdoors_ = false;
+    int playerInsideZone_ = -1;
+    // runtime: script ticks an arrived attack has waited for the player, per zone / settlement
+    std::map<int, int> zoneAwaited_;
+    std::map<NodeIndex, int> nodeAwaited_;
+    bool zoneAwaitsPlayer(int zone) const;
+    bool settlementAwaitsPlayer(const SettlementState& s) const;
     GameHours nextRingOrder_ = 0.0;  // the front commander's answer to a ring (not saved)
     void resetV23();
     void stepV23(double dt);           // empty places taken, encirclement

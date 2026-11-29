@@ -392,6 +392,12 @@ bool DefendDiagDone = false
 int DefendBattle = 0         ; the battle in rounds taken into 3D, 0 for an attack not yet due
 float DefendBattleEnemy = 0.0
 bool DefendBroken = false
+; a held sector defended by the player in 3D (an attack that reached the place where he is)
+bool ZoneDefendOn = false
+int ZoneDefendZone = -1
+Actor[] ZoneDefendAttackers
+bool ZoneDefendBroken = false
+int ZoneDefendCalled = -1
 bool DefendWaveCalled = false
 int DefendWave2 = 0
 string OccupiedNode = ""
@@ -2095,6 +2101,46 @@ bool Property PDefendBroken
         DefendBroken = v
     EndFunction
 EndProperty
+bool Property PZoneDefendOn
+    bool Function Get()
+        return ZoneDefendOn
+    EndFunction
+    Function Set(bool v)
+        ZoneDefendOn = v
+    EndFunction
+EndProperty
+int Property PZoneDefendZone
+    int Function Get()
+        return ZoneDefendZone
+    EndFunction
+    Function Set(int v)
+        ZoneDefendZone = v
+    EndFunction
+EndProperty
+Actor[] Property PZoneDefendAttackers
+    Actor[] Function Get()
+        return ZoneDefendAttackers
+    EndFunction
+    Function Set(Actor[] v)
+        ZoneDefendAttackers = v
+    EndFunction
+EndProperty
+bool Property PZoneDefendBroken
+    bool Function Get()
+        return ZoneDefendBroken
+    EndFunction
+    Function Set(bool v)
+        ZoneDefendBroken = v
+    EndFunction
+EndProperty
+int Property PZoneDefendCalled
+    int Function Get()
+        return ZoneDefendCalled
+    EndFunction
+    Function Set(int v)
+        ZoneDefendCalled = v
+    EndFunction
+EndProperty
 bool Property PDefendWaveCalled
     bool Function Get()
         return DefendWaveCalled
@@ -3536,6 +3582,7 @@ Event OnTimer(int aiTimerID)
     DPLC:SettlementWar.CheckOccupied(self)
     DPLC:Plugin.PerfMark("Occupied")
     DPLC:SettlementWar.CheckDefense(self)
+    DPLC:SettlementWar.CheckZoneDefense(self)
     DPLC:Plugin.PerfMark("Defense")
     DPLC:Checkpoints3D.CheckAutoCheckpoint(self)
     DPLC:Plugin.PerfMark("AutoCheckpoint")

@@ -90,6 +90,10 @@ void ClearFootholdsRead();      // on a load / new game
 void ClearWarTransientCaches(); // on a load / new game
 void SyncLyingLowFlag(const LogisticsSim& a_sim);
 
+// Implemented in papyrus_world.cpp: the sector whose own Location (or its lair's) a_here is,
+// -1 none; under Runtime::Get().Mutex().
+int ZoneOfLocation(const LogisticsSim& a_sim, const RoadGraph& a_graph, const RE::BGSLocation* a_here);
+
 // Implemented in papyrus.cpp; registered as Runtime::SetCacheClearCallback(&ClearPapyrusCaches)
 void ClearPapyrusCaches();
 

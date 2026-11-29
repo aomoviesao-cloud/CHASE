@@ -20,4 +20,9 @@ void PerfPause();
 void PerfResume();
 void PerfSetMenuPaused(bool a_paused);
 void PerfReset();
+
+// The game's sleep / wait menu opened or closed (main.cpp's menu sink): while it is open the
+// war is moved on with the clock each frame, and an attack that reaches the place where the
+// player is wakes him (the menu is closed). papyrus_war.cpp.
+void OnSleepWaitMenu(bool a_opening);
 }  // namespace dplc::plugin

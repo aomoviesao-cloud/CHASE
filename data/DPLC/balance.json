@@ -321,6 +321,13 @@
   "checkpointLineBudget": 16,
   "checkpointLineBudgetPerTier": 10,
   "checkpointDynamicNavmesh": false,
+  // An attack that reaches the place where the player is waits for him: at most
+  // awaitPlayerTicks ticks (5 s each) while he stays and does not come out; a settlement is
+  // his place within awaitPlayerReach. wakeFromSleep: the sleep / wait menu closes when it
+  // arrives (false: it still waits, he finds it when he gets up).
+  "awaitPlayerTicks": 24,
+  "awaitPlayerReach": 2500,
+  "wakeFromSleep": true,
   // DPLC.esp's material swap for clean U.S. flags at held places (local FormID as the CK
   // shows it, without the load order byte); 0: dressed flags are not placed.
   "cleanFlagSwap": "0x0000BE77",

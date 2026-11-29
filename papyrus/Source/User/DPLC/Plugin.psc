@@ -355,6 +355,10 @@ int Function FindZone(string asZone) global native
 bool Function ZoneUnderAttack(int aiZone) global native  ; attack coming, not yet fought
 bool Function WithdrawZone(int aiZone) global native
 bool Function DefendZone(int aiZone) global native  ; the player fights it in 3D
+int Function ZoneAttackAtHand() global native  ; the sector whose attack reached it and waits for the player there, -1 none
+float Function ZoneAttackers(int aiZone) global native  ; their head count while it is under attack
+bool Function LeaveZoneDefense(int aiZone, float afShare) global native  ; he left, a_share of them dead: the garrison fights the rest
+string Function WokenFor() global native  ; the place whose attack woke him from sleep or a wait, once ("" none)
 bool Function ResolveZoneBattle(int aiZone, bool abWon, float afGarrisonLost) global native
 Function SetRecruitment(int aiSettlements, float afBonus) global native
 float Function Manpower() global native

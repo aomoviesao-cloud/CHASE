@@ -1631,6 +1631,105 @@ bool LogisticsSim::withdrawZone(int zone) {
     return true;
 }
 
+bool LogisticsSim::playerAtZone(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    if (playerInsideZone_ == zone) return true;
+    const auto& z = zones[static_cast<std::size_t>(zone)];
+    return playerOutdoors_ && distance(playerSpot_, z.center) <= z.radius;
+}
+
+bool LogisticsSim::playerAtSettlement(NodeIndex node) const {
+    if (node == kInvalidNode || node >= graph_.nodeCount()) return false;
+    return playerOutdoors_ && distance(playerSpot_, graph_.node(node).pos) <= balance_.awaitPlayerReach;
+}
+
+bool LogisticsSim::zoneAwaitsPlayer(int zone) const {
+    if (!playerAtZone(zone)) return false;
+    const auto it = zoneAwaited_.find(zone);
+    return it == zoneAwaited_.end() || it->second < balance_.awaitPlayerTicks;
+}
+
+bool LogisticsSim::settlementAwaitsPlayer(const SettlementState& s) const {
+    if (!playerAtSettlement(s.node)) return false;
+    const auto it = nodeAwaited_.find(s.node);
+    return it == nodeAwaited_.end() || it->second < balance_.awaitPlayerTicks;
+}
+
+void LogisticsSim::notePlayerTick() {
+    auto& zones = threat_.zones();
+    for (auto it = zoneAwaited_.begin(); it != zoneAwaited_.end();) {
+        const bool attacked = it->first >= 0 && static_cast<std::size_t>(it->first) < zones.size() &&
+                              zones[static_cast<std::size_t>(it->first)].underAttack;
+        it = attacked ? std::next(it) : zoneAwaited_.erase(it);
+    }
+    for (auto it = nodeAwaited_.begin(); it != nodeAwaited_.end();) {
+        const SettlementState* s = nullptr;
+        for (const auto& st : settlements_)
+            if (st.node == it->first) s = &st;
+        it = s && s->underAttack ? std::next(it) : nodeAwaited_.erase(it);
+    }
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        const int zi = static_cast<int>(i);
+        if (z.playerHeld && z.underAttack && !z.playerDefending && now_ >= z.attackDeadline && playerAtZone(zi))
+            ++zoneAwaited_[zi];
+    }
+    for (const auto& s : settlements_)
+        if (s.underAttack && !s.playerDefending && now_ >= s.attackDeadline && playerAtSettlement(s.node))
+            ++nodeAwaited_[s.node];
+}
+
+int LogisticsSim::zoneAttackAtHand() const {
+    const auto& zones = threat_.zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        const int zi = static_cast<int>(i);
+        if (z.playerHeld && z.underAttack && !z.playerDefending && now_ >= z.attackDeadline && !zoneInBattle(zi) &&
+            zoneAwaitsPlayer(zi))
+            return zi;
+    }
+    return -1;
+}
+
+bool LogisticsSim::attackAtHand(std::string* a_where) const {
+    if (const int zi = zoneAttackAtHand(); zi >= 0) {
+        if (a_where) *a_where = zoneName(zi);
+        return true;
+    }
+    for (const auto& s : settlements_) {
+        if (!s.underAttack || s.occupied || s.playerDefending || now_ < s.attackDeadline || settlementInBattle(s.node) ||
+            !settlementAwaitsPlayer(s))
+            continue;
+        if (a_where) *a_where = s.node < graph_.nodeCount() ? graph_.node(s.node).name : std::string();
+        return true;
+    }
+    return false;
+}
+
+bool LogisticsSim::playerLeavesZoneDefense(int zone, double share) {
+    auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
+    auto& z = zones[static_cast<std::size_t>(zone)];
+    if (!z.underAttack) return false;
+    if (share < 0.0) {  // the game was loaded mid-fight: nothing settled, they wait for him again
+        z.playerDefending = false;
+        zoneAwaited_.erase(zone);
+        return true;
+    }
+    z.attackPower *= 1.0 - std::clamp(share, 0.0, 1.0);
+    z.playerDefending = false;
+    zoneAwaited_[zone] = balance_.awaitPlayerTicks;  // he went: the garrison fights the rest now
+    return true;
+}
+
+double LogisticsSim::zoneAttackers(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0.0;
+    const auto& z = zones[static_cast<std::size_t>(zone)];
+    return z.underAttack ? enemyTroops(z.attackPower) : 0.0;
+}
+
 bool LogisticsSim::playerDefendsZone(int zone) {
     auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
@@ -1748,6 +1847,7 @@ void LogisticsSim::stepWar(double dt) {
                 emitZone(EventType::ZoneAttacked, zi, true);
             }
             if (z.playerDefending || now_ < z.attackDeadline || zoneInBattle(zi)) continue;
+            if (zoneAwaitsPlayer(zi)) continue;  // at the gate, where the player is: they wait for him
             // The attack arrives: the garrison and checkpoints fight it in rounds.
             Battle b;
             b.kind = BattleKind::ZoneDefense;
@@ -2220,7 +2320,7 @@ void LogisticsSim::stepSettlements(double dt) {
                 s.warnAt = 0.0;
                 emitSettlement(EventType::SettlementAttacked, s, true);
             }
-            if (!s.playerDefending && now_ >= s.attackDeadline) defendSettlement(s);
+            if (!s.playerDefending && now_ >= s.attackDeadline && !settlementAwaitsPlayer(s)) defendSettlement(s);
             continue;
         }
         // Only settlements the player owns, and only on the frontline.

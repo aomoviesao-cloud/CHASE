@@ -472,6 +472,15 @@ struct Balance {
     double checkpointDefense = 15.0; // defense of a full-strength checkpoint in the sector
     double garrisonLossOnWin = 0.2;  // share of the garrison lost holding an even fight
     double garrisonSurviveOnLoss = 0.3; // share that escapes when the sector falls
+    // An attack that reaches the place where the player is waits for him (sim.hpp
+    // playerAtZone): at most awaitPlayerTicks script ticks (5 s each) while he is there and
+    // does not come out to fight; a settlement counts as his place within awaitPlayerReach.
+    int awaitPlayerTicks = 24;
+    double awaitPlayerReach = 2500.0;
+    // While the game's sleep / wait menu is open the war moves on with the clock, and an
+    // attack that reaches the place where the player is closes the menu (wakes him). Off:
+    // the attack still waits for him, and he finds it when he gets up.
+    bool wakeFromSleep = true;
     // An army on the march loses men to snipers and stragglers in hostile land:
     // attritionPerHour (by threat) x marchAttrition, as a share of its soldiers.
     double marchAttrition = 1.0;

@@ -3798,6 +3798,19 @@ public:
 };
 
 }  // namespace
+int ZoneOfLocation(const LogisticsSim& a_sim, const RoadGraph& a_graph, const RE::BGSLocation* a_here) {
+    if (!a_here) return -1;
+    const auto& zones = a_sim.threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i)
+        if (!zones[i].skipped && LocationMatches(zones[i].location, a_here)) return static_cast<int>(i);
+    for (NodeIndex n = 0; n < a_graph.nodeCount(); ++n) {
+        const auto& node = a_graph.node(n);
+        if (node.kind != NodeKind::Lair || node.location.empty() || !LocationMatches(node.location, a_here)) continue;
+        const int zi = a_sim.zoneOfLair(n);
+        if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() && !zones[static_cast<std::size_t>(zi)].skipped) return zi;
+    }
+    return -1;
+}
 
 void RegisterWorldEventSinks() {
     static bool s_workshopRegistered = false;

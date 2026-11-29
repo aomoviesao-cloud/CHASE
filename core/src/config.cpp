@@ -666,7 +666,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     out.insideGiveUpShare = std::min(out.insideGiveUpShare, 1.0);
     readNumber(j, "insideHoldHours", out.insideHoldHours, report);
     for (const auto& [key, field, hi] : {std::tuple<const char*, int*, int>{"insideExtrasMax", &out.insideExtrasMax, 12},
-                                         {"insideSquadMax", &out.insideSquadMax, 8}}) {
+                                         {"insideSquadMax", &out.insideSquadMax, 8},
+                                         {"awaitPlayerTicks", &out.awaitPlayerTicks, 720}}) {
         if (!j.contains(key) || !j[key].is_number_integer()) continue;
         const int v = j[key].get<int>();
         *field = std::clamp(v, 0, hi);
@@ -675,6 +676,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "checkpointDefense", out.checkpointDefense, report);
     readNumber(j, "garrisonLossOnWin", out.garrisonLossOnWin, report);
     readNumber(j, "garrisonSurviveOnLoss", out.garrisonSurviveOnLoss, report);
+    readNumber(j, "awaitPlayerReach", out.awaitPlayerReach, report);
     readNumber(j, "marchAttrition", out.marchAttrition, report);
     readNumber(j, "manpowerPerSettlementDay", out.manpowerPerSettlementDay, report);
     readNumber(j, "manpowerCap", out.manpowerCap, report);
@@ -870,6 +872,8 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     }
     if (j.contains("checkpointSearch") && j["checkpointSearch"].is_boolean())
         out.checkpointSearch = j["checkpointSearch"].get<bool>();
+    if (j.contains("wakeFromSleep") && j["wakeFromSleep"].is_boolean())
+        out.wakeFromSleep = j["wakeFromSleep"].get<bool>();
     if (j.contains("checkpointHut") && j["checkpointHut"].is_boolean())
         out.checkpointHut = j["checkpointHut"].get<bool>();
     if (j.contains("checkpointDynamicNavmesh") && j["checkpointDynamicNavmesh"].is_boolean())

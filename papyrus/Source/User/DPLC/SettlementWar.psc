@@ -732,6 +732,130 @@ Function RefreshOccupiedEx(DPLC:Controller ctl, bool abAll) global
     endif
 EndFunction
 
+; ---------------------------------------------------------------- a held sector defended in 3D
+; An attack that reaches the place where the player is waits for him (the DLL; sleeping or
+; waiting there, the menu closes and wakes him). Outdoors he fights it with the garrison at
+; the camp; inside the place he is called out, and if he stays in, the garrison fights it in
+; rounds after a while (the DLL counts the ticks). Seen 2026-11-29: Faneuil Hall lost while he
+; slept inside it, the fight settled within one jump of the clock.
+Function CheckZoneDefense(DPLC:Controller ctl) global
+    string woke = DPLC:Plugin.WokenFor()
+    if woke != ""
+        DPLC:Events.Note("You wake to gunfire: they are at " + woke + "!")
+    endif
+    if ctl.PZoneDefendOn
+        FightZoneDefense(ctl)
+        return
+    endif
+    int zone = DPLC:Plugin.ZoneAttackAtHand()
+    if zone < 0
+        ctl.PZoneDefendCalled = -1
+        return
+    endif
+    string enemy = DPLC:Plugin.ZoneFaction(zone)
+    if !ctl.PTickOutdoors
+        if ctl.PZoneDefendCalled != zone
+            ctl.PZoneDefendCalled = zone
+            DPLC:Events.Note("The " + enemy + " are at " + DPLC:Plugin.ZoneName(zone) + "! Get out there.")
+        endif
+        return
+    endif
+    Actor player = DPLC:WorldData.Me(ctl)
+    ObjectReference center = ZoneDefenseCenter(ctl, zone, player)
+    if !center || !DPLC:Plugin.DefendZone(zone)
+        return
+    endif
+    int n = Math.Ceiling(DPLC:Plugin.ZoneAttackers(zone))
+    if n < ctl.ATTACKERS_MIN
+        n = ctl.ATTACKERS_MIN
+    elseif n > ctl.ATTACKERS_MAX
+        n = ctl.ATTACKERS_MAX
+    endif
+    ctl.PZoneDefendZone = zone
+    ctl.PZoneDefendBroken = false
+    ctl.PZoneDefendCalled = -1
+    ; they come from their own side and walk in on the camp
+    ctl.PZoneDefendAttackers = DPLC:MoraleAndCrowd.SpawnGroup(ctl, center, enemy, n, DPLC:MoraleAndCrowd.SideOfHome(ctl, center, enemy), 3500.0, 4500.0, player)
+    if (enemy == "institute" || enemy == "synths") && !DPLC:Plugin.FactionDestroyed(enemy)
+        TriggerRelayFX(ctl.PZoneDefendAttackers)
+    endif
+    ctl.PZoneDefendOn = true
+    DPLC:Plugin.NoteDiagnostic("Sector defense in 3D: " + DPLC:Plugin.ZoneName(zone) + ", " + ctl.PZoneDefendAttackers.Length + " of the " + enemy)
+    DPLC:Events.Note("The " + enemy + " are attacking " + DPLC:Plugin.ZoneName(zone) + "!")
+EndFunction
+
+; The camp's middle when it stands for this sector, else the player (no camp: no garrison there).
+ObjectReference Function ZoneDefenseCenter(DPLC:Controller ctl, int aiZone, Actor akPlayer) global
+    ObjectReference anchor = ctl.PHeldAnchor
+    if ctl.PHeldShown == aiZone && anchor
+        return anchor
+    endif
+    return akPlayer
+EndFunction
+
+Function FightZoneDefense(DPLC:Controller ctl) global
+    int zone = ctl.PZoneDefendZone
+    if !DPLC:Plugin.ZoneUnderAttack(zone)
+        EndZoneDefense(ctl)  ; settled meanwhile (withdrawn, lost, the sim)
+        return
+    endif
+    Actor[] attackers = ctl.PZoneDefendAttackers
+    string enemy = DPLC:Plugin.ZoneFaction(zone)
+    Actor player = DPLC:WorldData.Me(ctl)
+    ObjectReference center = ZoneDefenseCenter(ctl, zone, player)
+    bool broken = ctl.PZoneDefendBroken
+    if !broken && attackers.Length > 0 && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, attackers, enemy, false)
+        broken = true
+        ctl.PZoneDefendBroken = true
+        DPLC:MoraleAndCrowd.BreakGroup(ctl, attackers, ctl.FLEE_DEFENSE, center, DPLC:MoraleAndCrowd.SideOfHome(ctl, center, enemy), enemy == "gunners")
+        DPLC:MoraleAndCrowd.AnnounceBreak(ctl, enemy, false)
+    endif
+    int alive = DPLC:MoraleAndCrowd.StillFighting(ctl, attackers, center, broken, ctl.FLEE_DEFENSE)
+    if alive == 0
+        if broken
+            DPLC:MoraleAndCrowd.CountEscapees(ctl, attackers, center, enemy)
+        endif
+        float lost = 0.0
+        if ctl.PHeldShown == zone
+            lost = DPLC:MoraleAndCrowd.DeadIn(ctl, ctl.PHeldMen) as float
+        endif
+        DPLC:Plugin.ResolveZoneBattle(zone, true, lost)  ; ZoneHeld follows
+        DPLC:Plugin.NoteDiagnostic("Sector defense in 3D won: " + DPLC:Plugin.ZoneName(zone) + ", " + (lost as int) + " of ours dead")
+        EndZoneDefense(ctl)
+        return
+    endif
+    ; left the sector (or went inside) during the fight: the garrison fights the rest in rounds
+    bool left = !ctl.PTickOutdoors
+    if !left
+        float[] area = DPLC:Plugin.ZoneArea(zone)
+        left = area.Length >= 3 && DPLC:WorldData.PlayerDist(ctl, area[0], area[1]) > area[2] + 1500.0
+    endif
+    if left
+        float share = 0.0
+        if attackers.Length > 0
+            share = DPLC:MoraleAndCrowd.DeadIn(ctl, attackers) as float / attackers.Length as float
+        endif
+        DPLC:Plugin.LeaveZoneDefense(zone, share)
+        DPLC:Events.Note("You left " + DPLC:Plugin.ZoneName(zone) + ". The garrison fights on.")
+        EndZoneDefense(ctl)
+    endif
+EndFunction
+
+Function EndZoneDefense(DPLC:Controller ctl) global
+    Actor[] attackers = ctl.PZoneDefendAttackers
+    int k = 0
+    while k < attackers.Length
+        if attackers[k]
+            attackers[k].Delete()  ; dead or alive: no save bloat
+        endif
+        k += 1
+    endwhile
+    ctl.PZoneDefendAttackers = new Actor[0]
+    ctl.PZoneDefendOn = false
+    ctl.PZoneDefendBroken = false
+    ctl.PZoneDefendZone = -1
+EndFunction
+
 Function StartDefense(DPLC:Controller ctl, string asNode, Location akLoc, bool abForce = false) global
     if !abForce && ctl.PDefendNode != "" && ctl.PDefendNode != asNode && DPLC:Plugin.SettlementUnderAttack(ctl.PDefendNode)
         DPLC:Events.Note("Already defending " + DPLC:Plugin.NodeName(ctl.PDefendNode) + ".")

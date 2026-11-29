@@ -24,6 +24,9 @@ public:
         const auto* ui = RE::UI::GetSingleton();
         dplc::plugin::PerfSetMenuPaused(ui && ui->menuMode > 0);
 
+        if (a_event.menuName == std::string_view("SleepWaitMenu")) {
+            dplc::plugin::OnSleepWaitMenu(a_event.opening);  // an attack where he rests wakes him
+        }
         if (a_event.menuName == std::string_view("DPLCMenu")) {
             if (a_event.opening) {
                 OnDplcMenuOpen(ui);
