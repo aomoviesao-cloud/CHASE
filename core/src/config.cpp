@@ -851,6 +851,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "enemyPostPerDay", out.enemyPostPerDay, report);
     readNumber(j, "enemyPostThreat", out.enemyPostThreat, report);
     readNumber(j, "enemyPostDetour", out.enemyPostDetour, report, 1.0);
+    readNumber(j, "tollDetour", out.tollDetour, report, 1.0);
     readNumber(j, "enemyPostFort", out.enemyPostFort, report);
     readNumber(j, "enemyPostDecayPerDay", out.enemyPostDecayPerDay, report);
     readNumber(j, "warTightDays", out.warTightDays, report);
@@ -1058,6 +1059,26 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
             readNumber(d, "postsCalm", doc.postsCalm, report);
             readNumber(d, "postsTight", doc.postsTight, report);
             readNumber(d, "postScuttle", doc.postScuttle, report);
+            if (d.contains("post") && d["post"].is_object()) {  // its posts by its lore (2026-12-04)
+                const auto& p = d["post"];
+                readNumber(p, "calm", doc.postsCalm, report);
+                readNumber(p, "tight", doc.postsTight, report);
+                readNumber(p, "scuttle", doc.postScuttle, report);
+                readNumber(p, "tollShare", doc.tollShare, report);
+                doc.tollShare = std::clamp(doc.tollShare, 0.0, 0.9);
+                readNumber(p, "backDownAt", doc.backDownAt, report);
+                auto act = [&](const char* key, PostAct& to) {
+                    if (!p.contains(key) || !p[key].is_string()) return;
+                    const std::string v = p[key].get<std::string>();
+                    if (v == "toll") to = PostAct::Toll;
+                    else if (v == "rob") to = PostAct::Rob;
+                    else if (v == "none") to = PostAct::None;
+                    else report.warnings.push_back("balance: doctrine '" + faction + "' post " + key + " '" + v + "' unknown");
+                };
+                act("onConvoyCalm", doc.postCalm);
+                act("onConvoyTight", doc.postTight);
+                if (p.contains("look") && p["look"].is_string()) doc.postLook = p["look"].get<std::string>();
+            }
             readNumber(d, "infestation", doc.infestation, report);
             readNumber(d, "driftPerDay", doc.driftPerDay, report);
             readNumber(d, "nightMult", doc.nightMult, report);

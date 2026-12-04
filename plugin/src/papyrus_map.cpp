@@ -409,6 +409,15 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             it.info = node.name + "\nPost: " + (side.empty() ? std::string("ours") : Title(side)) +
                       "\nMen: " + Num(cp.troops) + "\nState: " +
                       (cp.building ? "being built" : cp.mothballed ? "idle (roads quiet)" : "manned") + "\n";
+            if (!cp.faction.empty()) {  // what it does to our convoys now (2026-12-04, by its lore)
+                const PostAct act = sim.postActNow(cp);
+                const Doctrine& d = sim.balance().doctrine(cp.faction);
+                if (act == PostAct::Toll)
+                    it.info += "Takes a toll: " + std::to_string(static_cast<int>(std::lround(d.tollShare * 100.0))) +
+                               "% of a convoy's cargo; strong escorts pass\n";
+                else if (act == PostAct::Rob)
+                    it.info += "Robs our convoys (war with us)\n";
+            }
             if (!side.empty()) it.action = "post|" + node.id;
             out.push_back(std::move(it));
         };

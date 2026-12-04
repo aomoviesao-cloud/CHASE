@@ -15,8 +15,18 @@ Function ProcessEvents(DPLC:Controller ctl) global
     int count = DPLC:Plugin.EventCount()
     int i = 0
     while i < count
-        float startedAt = Utility.GetCurrentRealTime()
         int type = DPLC:Plugin.EventType(i)
+        while i < count && (type == 0 || type >= ctl.EVENT_LOG_ONLY_FROM)  ; departures, log-only ones
+            i += 1
+            if i < count
+                type = DPLC:Plugin.EventType(i)
+            endif
+        endwhile
+        if i >= count
+            DPLC:Plugin.ClearEvents(count)
+            return
+        endif
+        float startedAt = Utility.GetCurrentRealTime()
         int convoy = DPLC:Plugin.EventCaravan(i)
         if type == ctl.EVENT_AMBUSH || type == ctl.EVENT_ZONE_ATTACKED || type == ctl.EVENT_SETTLEMENT_ATTACKED || type == ctl.EVENT_BATTLE_STARTED || type == ctl.EVENT_ENEMY_RELIEF || type == ctl.EVENT_SOLDIER_FELL
             bool urgent = type == ctl.EVENT_AMBUSH || type == ctl.EVENT_SETTLEMENT_ATTACKED || type == ctl.EVENT_ZONE_ATTACKED || type == ctl.EVENT_SOLDIER_FELL
@@ -123,6 +133,7 @@ Function ProcessEvents(DPLC:Controller ctl) global
             if convoy == ctl.PVisibleMarch
                 ; Seen in game 2026-11-08 (Kendall): the column vanished on arrival, in
                 ; the middle of a fight. It now joins the 3D battle (StartBattle3D).
+                DPLC:AmbientWorld3D.MarchersOffPackage(ctl, ctl.PMarchers)
                 ctl.PHandOver = ctl.PMarchers
                 ctl.PMarchers = new Actor[0]
                 ctl.PVisibleMarch = 0

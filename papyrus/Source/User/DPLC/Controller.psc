@@ -131,6 +131,10 @@ int Property EVENT_OUR_RELIEF = 48 AutoReadOnly
 int Property EVENT_ENEMY_REGROUP = 49 AutoReadOnly  ; survivors gather to plan a counterattack (2026-11-22)
 int Property EVENT_POST_MANNED = 50 AutoReadOnly  ; our men reached a post we took empty (2026-11-24)
 int Property EVENT_POST_RETAKEN = 51 AutoReadOnly  ; nobody of ours there in time: they took it back
+; From here on (garrison moves, restoration, materials, tolls...) the DLL logs them and the
+; scripts have nothing to do: skipped at once (2026-12-04: a hundred of them after a fast
+; travel cost seconds of the tick).
+int Property EVENT_LOG_ONLY_FROM = 52 AutoReadOnly
 
 int Property WAR_SECTOR_ALIAS = 11 AutoReadOnly  ; location alias the attack menu prints
 int Property OCCUPIED_ALIAS = 12 AutoReadOnly  ; ref collection: workshops of occupied settlements
@@ -1171,6 +1175,8 @@ ObjectReference SetAnchor  ; two persistent markers, placed once and moved
 ObjectReference SetCursor
 float TickX = 0.0
 float TickY = 0.0
+float MapX = 0.0  ; where the player is on the Commonwealth map (inside: the place he is in)
+float MapY = 0.0
 float TickZ = 0.0
 bool TickOutdoors = false
 int TickLocSeq = 0
@@ -1325,6 +1331,8 @@ float MarchLastY = 0.0
 int MarchStalls = 0
 Actor[] CrewMen
 ObjectReference[] CrewProps
+ObjectReference[] CrewSpots  ; the work furniture of each of PCrewMen, by index
+int CrewUnsnapped = 0       ; crew men not yet in their furniture (no 3D yet)
 string CrewSite = ""
 string CrewKey = ""
 string[] PlaceIds
@@ -2863,6 +2871,22 @@ float Property PTickY
         TickY = v
     EndFunction
 EndProperty
+float Property PMapX
+    float Function Get()
+        return MapX
+    EndFunction
+    Function Set(float v)
+        MapX = v
+    EndFunction
+EndProperty
+float Property PMapY
+    float Function Get()
+        return MapY
+    EndFunction
+    Function Set(float v)
+        MapY = v
+    EndFunction
+EndProperty
 float Property PTickZ
     float Function Get()
         return TickZ
@@ -3485,6 +3509,25 @@ ObjectReference[] Property PCrewProps
     EndFunction
     Function Set(ObjectReference[] v)
         CrewProps = v
+    EndFunction
+EndProperty
+ObjectReference[] Property PCrewSpots
+    ObjectReference[] Function Get()
+        if !CrewSpots
+            CrewSpots = new ObjectReference[0]
+        endif
+        return CrewSpots
+    EndFunction
+    Function Set(ObjectReference[] v)
+        CrewSpots = v
+    EndFunction
+EndProperty
+int Property PCrewUnsnapped
+    int Function Get()
+        return CrewUnsnapped
+    EndFunction
+    Function Set(int v)
+        CrewUnsnapped = v
     EndFunction
 EndProperty
 string Property PCrewSite

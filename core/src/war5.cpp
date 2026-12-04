@@ -208,16 +208,17 @@ bool LogisticsSim::notePeopleSeen(std::size_t s, int alive) {
         if (back == site.peopleBack) return false;
         site.peopleBack = back;
         if (own) {
-            if (back)
-                zoneRetaken(zi);  // its sector is back with them
-            else
+            if (back) {
+                if (!zoneRetaken(zi)) peopleBackInHeldZone(zi);  // ours: our men deal with them
+            } else {
                 syncClearedSectors();
+            }
         }
     } else if (alive > 0) {
         site.goneLooks = 0;
         if (!site.peopleGone) return false;
         site.peopleGone = false;
-        if (own) zoneRetaken(zi);
+        if (own && !zoneRetaken(zi)) peopleBackInHeldZone(zi);
     } else {
         if (site.peopleGone) return false;
         for (const auto& b : battles_)
@@ -232,6 +233,7 @@ bool LogisticsSim::notePeopleSeen(std::size_t s, int alive) {
 }
 
 void LogisticsSim::rebuildThreat() {
+    for (auto& p : threat_.enemyPosts()) p.tolling = postActNow(p) == PostAct::Toll;
     auto& hazards = threat_.hazards();
     hazards.clear();
     if (!sites_.empty()) mapProvinceSites();

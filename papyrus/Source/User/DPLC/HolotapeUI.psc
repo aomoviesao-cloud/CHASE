@@ -73,7 +73,7 @@ EndFunction
 Function RefreshOrderTargets(DPLC:Controller ctl) global
     string keep = OrderTarget(ctl)
     Actor player = DPLC:WorldData.Me(ctl)
-    ctl.POrderTargetIds = DPLC:Plugin.OrderTargets(ctl.POrderKind, ctl.PTickX, ctl.PTickY)
+    ctl.POrderTargetIds = DPLC:Plugin.OrderTargets(ctl.POrderKind, ctl.PMapX, ctl.PMapY)
     ctl.POrderIndex = 0
     if keep != "" && ctl.POrderTargetIds
         int i = ctl.POrderTargetIds.Find(keep)

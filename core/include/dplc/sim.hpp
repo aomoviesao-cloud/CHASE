@@ -80,6 +80,12 @@ struct Caravan {
     std::string restoreSite;
     std::array<double, 5> materials{};
 
+    // Enemy posts on its way (v39): the ones it already came past this trip (a toll is paid
+    // once, a post stops it once), and the post that stopped it now (its cargo, if lost, is
+    // kept at that post, not carried to a lair).
+    std::vector<CheckpointId> postsPassed;
+    NodeIndex stoppedAt = kInvalidNode;
+
     bool arrived() const { return stepIndex >= route.steps.size(); }
 };
 
@@ -236,6 +242,10 @@ enum class EventType : std::uint8_t {
                           // ours = how many of that kind are back, holdHours = how many there are
     MaterialsArrived,     // building materials reached a place: note = site id, caravan,
                           // ours = units in all, flag = sent by C.H.A.S.E. (else on a convoy of his)
+    // 2026-12-04 (posts by faction lore)
+    TollPaid,             // a convoy of ours came past a toll post: caravan, node, faction,
+                          // ours = weight taken, flag = let through unpaid (escort too strong),
+                          // round = 1 if it was sent by the player
 };
 
 // Ranks: notable soldiers rise by surviving and winning.
@@ -492,6 +502,14 @@ public:
     // Sets one up now (console tests; the simulation builds them by itself). tier < 0:
     // by the faction's sector strength.
     std::optional<CheckpointId> addEnemyPost(const std::string& nodeId, const std::string& faction, int tier = -1);
+    // Where a faction may have a post: its own ground or nobody's, no other side's living place
+    // within postReach (abWon: won from us / walking back into its own: our ground allowed).
+    bool postGroundAllows(NodeIndex node, const std::string& faction, bool abWon);
+    // What a post does to a convoy of ours there now (by warTight(faction)).
+    PostAct postActNow(const Checkpoint& post) const;
+    // A post's own defense on the escort-power scale (its men behind sandbags, as a battle on
+    // it counts them): a toll post lets an escort of Doctrine::backDownAt x this pass unpaid.
+    double postDefense(const Checkpoint& post) const;
     // The player killed its soldiers in 3D: it is ours, manned from the pool (tier
     // troops); nobody to man it = it is destroyed. False if no enemy post there.
     bool postClearedByPlayer(const std::string& nodeId);
@@ -531,6 +549,8 @@ public:
     // (swept again, returns 1); an empty lair is retaken by attack (lairRespawned, 2);
     // 0 if neither applies.
     int lairFoundRespawned(const std::string& lairId);
+    // The same for any sector we hold whose place's people are seen back (notePeopleSeen too).
+    int peopleBackInHeldZone(int zone);
     // No man's land. The player cleared a lair in game: its sector is held by nobody
     // (no threat, no enemy moves) until an assault order occupies it without a fight
     // (occupyVacant: the men stay as its garrison) or the game respawns the lair and
@@ -1326,7 +1346,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 38;  // 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 39;  // 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1334,6 +1354,7 @@ public:
 private:
     Caravan* findCaravan(CaravanId id);
     void stepCaravan(Caravan& c, double dt);
+    bool passPost(Caravan& c, NodeIndex n, GameHours when);  // a toll or a robbery at an enemy post
     // faction/attack empty/0: from the edge's dominant zone.
     void startAmbush(Caravan& c, GameHours when, const std::string& faction = {}, double attack = 0.0);
     void resolveAmbush(Caravan& c, bool won, double survival, GameHours when);
@@ -1652,6 +1673,8 @@ private:
     // restore.cpp (v38)
     void saveV38(ByteWriter& w) const;
     bool loadV38(ByteReader& r);
+    void saveV39(ByteWriter& w) const;  // convoys' posts passed, the post that stopped one
+    bool loadV39(ByteReader& r);
     void stepRestore(double dt);
     void deliverMaterials(Caravan& c, GameHours when);
     void materialsFromCargo(const Caravan& c, GameHours when);  // a convoy of his with wood, steel ...

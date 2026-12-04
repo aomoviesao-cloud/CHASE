@@ -30,6 +30,9 @@ Function CheckCrew(DPLC:Controller ctl) global
     endif
     UpdateStatus(ctl, site, st)
     if jobKey == ctl.PCrewKey
+        if ctl.PCrewUnsnapped > 0
+            SnapCrew(ctl)
+        endif
         return
     endif
     HideCrew(ctl)
@@ -66,21 +69,21 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
     if jobs.Length < 4
         return
     endif
-    ObjectReference[] props = new ObjectReference[0]
-    Actor[] men = new Actor[0]
+    ; Everything the crew uses, set on the ground in one DLL call (2026-12-04: piece by piece
+    ; from here it took 1-3 s); isSpot marks the work furniture a man goes into.
+    int[] forms = new int[0]
+    float[] xyzh = new float[0]
+    bool[] isSpot = new bool[0]
     ; the materials pile and the foreman: a few steps off the first job
     float px = jobs[0] + 220.0
     float py = jobs[1] + 120.0
     float pz = jobs[2]
-    PlacePiece(ctl, player, props, 0x0001F76D, px, py, pz, 15.0)  ; Looseplanks01
-    PlacePiece(ctl, player, props, 0x000C3884, px + 110.0, py - 40.0, pz, 0.0)  ; WoodPallet01
-    PlacePiece(ctl, player, props, 0x001E00, px - 90.0, py + 70.0, pz, 30.0)  ; CinderBlockSquare01
-    PlacePiece(ctl, player, props, 0x0022BC83, px + 40.0, py + 90.0, pz, 80.0)  ; LoadScreenToolBox01
-    PlacePiece(ctl, player, props, 0x00024855, px - 60.0, py - 110.0, pz, 110.0)  ; Sawhorse01
-    Actor foreman = WorkAt(ctl, player, soldier, props, 0x00183AD4, px + 60.0, py - 160.0, pz)  ; NPCClipboardWithPen
-    if foreman
-        men.Add(foreman)
-    endif
+    AddPiece(forms, xyzh, isSpot, 0x0001F76D, px, py, pz, 15.0, false)  ; Looseplanks01
+    AddPiece(forms, xyzh, isSpot, 0x000C3884, px + 110.0, py - 40.0, pz, 0.0, false)  ; WoodPallet01
+    AddPiece(forms, xyzh, isSpot, 0x001E00, px - 90.0, py + 70.0, pz, 30.0, false)  ; CinderBlockSquare01
+    AddPiece(forms, xyzh, isSpot, 0x0022BC83, px + 40.0, py + 90.0, pz, 80.0, false)  ; LoadScreenToolBox01
+    AddPiece(forms, xyzh, isSpot, 0x00024855, px - 60.0, py - 110.0, pz, 110.0, false)  ; Sawhorse01
+    AddPiece(forms, xyzh, isSpot, 0x00183AD4, px + 60.0, py - 160.0, pz, Utility.RandomFloat(0.0, 360.0), true)  ; NPCClipboardWithPen
     ; waiting for materials: the foreman alone, the crew stood down
     int j = 0
     while !waiting && j + 3 < jobs.Length
@@ -90,32 +93,86 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
             tool = 0x000D96C9  ; NPCStandHammerVertical (a flag by a statue)
         elseif kind == 2
             tool = 0x000D96CD  ; NPCStandWrenchVertical (a lamp)
-            PlacePiece(ctl, player, props, 0x000E7D9B, jobs[j] + 60.0, jobs[j + 1] - 50.0, jobs[j + 2], 0.0)  ; StepLadderOpen
+            AddPiece(forms, xyzh, isSpot, 0x000E7D9B, jobs[j] + 60.0, jobs[j + 1] - 50.0, jobs[j + 2], 0.0, false)  ; StepLadderOpen
         elseif kind == 3
             tool = 0x0011E6C7  ; NPCPaintWall (a painting)
         endif
-        Actor man = WorkAt(ctl, player, soldier, props, tool, jobs[j] + 70.0, jobs[j + 1] + 70.0, jobs[j + 2])
-        if man
-            men.Add(man)
-        endif
+        AddPiece(forms, xyzh, isSpot, tool, jobs[j] + 70.0, jobs[j + 1] + 70.0, jobs[j + 2], Utility.RandomFloat(0.0, 360.0), true)
         j += 4
     endwhile
     if !waiting && (afStatus[4] < afStatus[5] || afStatus[6] < afStatus[7])
         ; boards or flags still to do: one sweeps up round the first job
-        Actor sweeper = WorkAt(ctl, player, soldier, props, 0x000366B6, jobs[0] - 180.0, jobs[1] - 60.0, jobs[2])  ; NPCPushBroomSweep
-        if sweeper
-            men.Add(sweeper)
-        endif
+        AddPiece(forms, xyzh, isSpot, 0x000366B6, jobs[0] - 180.0, jobs[1] - 60.0, jobs[2], Utility.RandomFloat(0.0, 360.0), true)  ; NPCPushBroomSweep
     endif
+    int[] ids = DPLC:Plugin.SpawnGroundedBatch(forms, xyzh)
+    ObjectReference[] props = new ObjectReference[0]
+    ObjectReference[] spots = new ObjectReference[0]
+    Actor[] men = new Actor[0]
+    int i2 = 0
+    while i2 < ids.Length
+        ObjectReference piece = None
+        if ids[i2] != 0
+            piece = Game.GetForm(ids[i2]) as ObjectReference
+        endif
+        if piece
+            props.Add(piece)
+            if isSpot[i2]
+                Actor man = piece.PlaceActorAtMe(soldier)
+                if man
+                    men.Add(man)
+                    spots.Add(piece)
+                endif
+            endif
+        endif
+        i2 += 1
+    endwhile
     DPLC:AmbientWorld3D.AssignNamedSoldiers(men, -1, asSite, 0, 2)
     ctl.PCrewMen = men
+    ctl.PCrewSpots = spots
     ctl.PCrewProps = props
     ctl.PCrewSite = asSite
+    ctl.PCrewUnsnapped = men.Length
+    Utility.Wait(0.3)  ; their 3D comes a moment after they are placed
+    SnapCrew(ctl)
     string what = "working"
     if waiting
         what = "waiting for materials"
     endif
-    DPLC:Plugin.NoteDiagnostic("Crew at " + DPLC:Plugin.RestoreName(asSite) + ": " + men.Length + " men, " + props.Length + " pieces, " + what)
+    DPLC:Plugin.NoteDiagnostic("Crew at " + DPLC:Plugin.RestoreName(asSite) + ": " + men.Length + " men, " + props.Length + " pieces, " + what + ", " + ctl.PCrewUnsnapped + " not at work yet")
+EndFunction
+
+; Each man into his work furniture once his 3D is there (a man without it cannot be snapped:
+; "Cannot call SnapIntoInteraction on actors without 3D", 11 times in the 2026-12-04 play);
+; those not yet loaded are tried again on the next crew pass.
+Function SnapCrew(DPLC:Controller ctl) global
+    Actor[] men = ctl.PCrewMen
+    ObjectReference[] spots = ctl.PCrewSpots
+    int left = 0
+    int k = 0
+    while k < men.Length && k < spots.Length
+        Actor man = men[k]
+        ObjectReference spot = spots[k]
+        if man && spot && !man.IsDead()
+            if man.GetFurnitureReference() != spot
+                if man.Is3DLoaded() && spot.Is3DLoaded()
+                    man.SnapIntoInteraction(spot)
+                else
+                    left += 1
+                endif
+            endif
+        endif
+        k += 1
+    endwhile
+    ctl.PCrewUnsnapped = left
+EndFunction
+
+Function AddPiece(int[] aiForms, float[] afXYZH, bool[] abSpot, int aiForm, float x, float y, float z, float afHeading, bool abSpot2) global
+    aiForms.Add(aiForm)
+    afXYZH.Add(x)
+    afXYZH.Add(y)
+    afXYZH.Add(z)
+    afXYZH.Add(afHeading)
+    abSpot.Add(abSpot2)
 EndFunction
 
 ; The bar at the top of the HUD (DPLCStatus.swf, the game's own workshop resource bar) while
@@ -194,43 +251,6 @@ Function AddJob(float[] afJobs, float[] afItems, int aiRow) global
     afJobs.Add(afItems[aiRow + 3])
 EndFunction
 
-; A piece of the game's (a static, a pallet) set on the ground at (x, y), turned afAngle.
-Function PlacePiece(DPLC:Controller ctl, Actor akPlayer, ObjectReference[] akProps, int aiForm, float x, float y, float z, float afAngle) global
-    Form base = Game.GetFormFromFile(aiForm, "Fallout4.esm")
-    if !base
-        return
-    endif
-    ObjectReference piece = akPlayer.PlaceAtMe(base, 1, false, true)  ; out of sight until set
-    if piece
-        DPLC:Plugin.PlaceRefTransform(piece, x, y, z, 0.0, 0.0, afAngle)
-        DPLC:Ground.Settle(piece)
-        piece.EnableNoWait()
-        akProps.Add(piece)
-    endif
-EndFunction
-
-; One of ours at the game's work furniture aiTool set at (x, y): he works there.
-Actor Function WorkAt(DPLC:Controller ctl, Actor akPlayer, ActorBase akSoldier, ObjectReference[] akProps, int aiTool, float x, float y, float z) global
-    Form tool = Game.GetFormFromFile(aiTool, "Fallout4.esm")
-    if !tool
-        return None
-    endif
-    ObjectReference spot = akPlayer.PlaceAtMe(tool, 1, false, true)
-    if !spot
-        return None
-    endif
-    DPLC:Plugin.PlaceRefTransform(spot, x, y, z, 0.0, 0.0, Utility.RandomFloat(0.0, 360.0))
-    DPLC:Ground.Settle(spot)
-    spot.EnableNoWait()
-    akProps.Add(spot)
-    Actor man = spot.PlaceActorAtMe(akSoldier)
-    if man
-        man.MoveTo(spot)
-        man.SnapIntoInteraction(spot)
-    endif
-    return man
-EndFunction
-
 Function HideCrew(DPLC:Controller ctl) global
     Actor[] men = ctl.PCrewMen
     int k = 0
@@ -254,6 +274,8 @@ Function HideCrew(DPLC:Controller ctl) global
         k += 1
     endwhile
     ctl.PCrewMen = new Actor[0]
+    ctl.PCrewSpots = new ObjectReference[0]
+    ctl.PCrewUnsnapped = 0
     ctl.PCrewProps = new ObjectReference[0]
     ctl.PCrewSite = ""
     ctl.PCrewKey = ""

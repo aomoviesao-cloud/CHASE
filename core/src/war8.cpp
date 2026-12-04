@@ -93,6 +93,7 @@ void LogisticsSim::stepClaims() {
                 const auto& zone = zones[z];
                 if (zone.playerHeld || zone.vacant || zone.skipped || zone.activity <= 0.0 || friendHoldsZone(zone)) continue;
                 if (pass == 0 && !sameId(zone.faction, c.lostTo)) continue;
+                if (!postGroundAllows(c.node, zone.faction, true)) continue;  // not where another side lives
                 const double d = distance(zone.center, at);
                 if (d <= best) {
                     best = d;

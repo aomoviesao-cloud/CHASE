@@ -62,21 +62,47 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
     };
     auto route = graph_.findRoute(a, b, speed, cost);
     // An enemy post or occupied settlement on the way: go round it if that costs at most
-    // enemyPostDetour x the weighted route cost, else push through.
-    auto held = [&](NodeIndex n) {
-        return n != a && n != b && (threat_.enemyPostAt(n) != nullptr || isOccupied(n));
+    // enemyPostDetour x the weighted route cost, else push through. A post that only takes a
+    // toll is paid through unless going round is nearly free (tollDetour; 2026-12-04).
+    auto toll = [&](NodeIndex n) {
+        const Checkpoint* p = n != a && n != b ? threat_.enemyPostAt(n) : nullptr;
+        return p && postActNow(*p) == PostAct::Toll;
     };
-    auto through = [&](const Route& r) {
+    auto danger = [&](NodeIndex n) {
+        return n != a && n != b && ((threat_.enemyPostAt(n) != nullptr && !toll(n)) || isOccupied(n));
+    };
+    auto through = [&](const Route& r, auto&& held) {
         return std::any_of(r.steps.begin(), r.steps.end(), [&](const RouteStep& s) { return held(s.to); });
     };
-    if (!route || !through(*route)) return route;
+    if (!route) return route;
     const double inf = std::numeric_limits<double>::infinity();
-    auto avoid = graph_.findRoute(a, b, speed, [&](EdgeIndex e, double h) {
-        const RoadEdge& edge = graph_.edge(e);
-        return held(edge.a) || held(edge.b) ? inf : cost(e, h);
-    });
-    if (avoid && !through(*avoid) && avoid->cost <= route->cost * balance_.enemyPostDetour + kEps) return avoid;
+    auto avoiding = [&](auto&& held) {
+        return graph_.findRoute(a, b, speed, [&](EdgeIndex e, double h) {
+            const RoadEdge& edge = graph_.edge(e);
+            return held(edge.a) || held(edge.b) ? inf : cost(e, h);
+        });
+    };
+    if (through(*route, danger)) {
+        auto avoid = avoiding(danger);
+        if (avoid && !through(*avoid, danger) && avoid->cost <= route->cost * balance_.enemyPostDetour + kEps) route = avoid;
+    }
+    if (through(*route, toll)) {
+        auto either = [&](NodeIndex n) { return danger(n) || toll(n); };
+        auto avoid = avoiding(either);
+        if (avoid && !through(*avoid, either) && avoid->cost <= route->cost * balance_.tollDetour + kEps) route = avoid;
+    }
     return route;
+}
+
+PostAct LogisticsSim::postActNow(const Checkpoint& post) const {
+    if (post.troops <= 0.0 || post.building) return PostAct::None;
+    const Doctrine& d = balance_.doctrine(post.faction);
+    return warTight(post.faction) ? d.postTight : d.postCalm;
+}
+
+double LogisticsSim::postDefense(const Checkpoint& post) const {
+    const double perMan = (balance_.escortSoldierPower + balance_.escortPerLevel) * balance_.doctrine(post.faction).unitPower;
+    return std::max(0.0, post.troops) * (1.0 + balance_.enemyPostFort * post.strength) * perMan;
 }
 
 double escortPower(const Balance& b, const EscortSpec& e) {
@@ -798,11 +824,36 @@ void LogisticsSim::emitPost(EventType type, NodeIndex node, const std::string& f
     e.flag = flag;
     e.ours = ours;
     emit(std::move(e));
+    // A post gone or taken: what it took from our convoys (tolls, robbed cargo) is left lying
+    // there for whoever comes (road loot: the player picks it up).
+    if ((type == EventType::EnemyPostGone || type == EventType::CheckpointCaptured) && node < graph_.nodeCount() &&
+        graph_.node(node).kind != NodeKind::Lair)
+        for (auto& l : loot_)
+            if (l.lair == node) l.lair = kInvalidNode;
+}
+
+// A faction may have a post only where it can stand (2026-12-04: the Gunners set one up at Hyde
+// Park round the raiders still living there, and their set killed two to make room): on ground
+// that is its own or nobody's on the War Map, and never within postReach of a place whose own
+// people of another side still live there. abWon: it won this post from us in a fight, or
+// walks back into one of its own we left empty: our ground does not stop it then.
+bool LogisticsSim::postGroundAllows(NodeIndex n, const std::string& faction, bool abWon) {
+    if (n == kInvalidNode || n >= graph_.nodeCount() || faction.empty()) return false;
+    const Vec2 p = graph_.node(n).pos;
+    ensureProvinces();
+    const std::string holder = provinceOwnerName(provinceAt(p));
+    if (!holder.empty() && !sameId(holder, faction) && !(abWon && sameId(holder, "minutemen"))) return false;
+    for (const auto& s : sites_) {
+        if (s.skipped || s.off() || s.native.empty() || sameId(s.native, faction) || s.cleared()) continue;
+        if (distance(s.pos, p) <= balance_.postReach) return false;
+    }
+    return true;
 }
 
 std::optional<CheckpointId> LogisticsSim::addEnemyPost(const std::string& nodeId, const std::string& faction, int tier) {
     const NodeIndex n = graph_.find(nodeId);
     if (n == kInvalidNode || faction.empty() || siteTaken(n) || isOccupied(n)) return std::nullopt;
+    if (!postGroundAllows(n, faction, false)) return std::nullopt;
     const NodeKind kind = graph_.node(n).kind;
     if (kind == NodeKind::Settlement || kind == NodeKind::Lair) return std::nullopt;
     // Fed by the faction's nearest sector it still holds.
@@ -849,6 +900,7 @@ bool LogisticsSim::buildEnemyPost(const std::string& faction, bool tight) {
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
         const RoadNode& node = graph_.node(n);
         if (node.kind == NodeKind::Settlement || node.kind == NodeKind::Lair || siteTaken(n) || isOccupied(n)) continue;
+        if (!postGroundAllows(n, faction, false)) continue;
         double reach = -1.0;  // how deep in its land (1 = at a sector's centre)
         for (const auto& z : zones) {
             if (z.playerHeld || z.activity <= 0.0 || !sameId(z.faction, faction)) continue;
@@ -887,6 +939,21 @@ void LogisticsSim::stepEnemyPosts(double dt) {
                          !zones[it->zone].playerHeld && zones[it->zone].activity > 0.0;
         bool busy = false;
         for (const auto& b : battles_) busy |= b.node == it->node && b.outcome == BattleOutcome::Ongoing;
+        // Another side's place by it has its people back (raiders come home to Hyde Park round
+        // a Gunner post): the post is left, nobody sits in another gang's yard (2026-12-04).
+        if (!busy && it->node < graph_.nodeCount()) {
+            const Vec2 at = graph_.node(it->node).pos;
+            bool crowded = false;
+            for (const auto& s : sites_)  // seen back (saved), not merely not yet known cleared after a load
+                crowded |= !s.skipped && !s.off() && !s.native.empty() && !sameId(s.native, it->faction) && s.peopleBack &&
+                           !s.peopleGone && distance(s.pos, at) <= balance_.postReach;
+            if (crowded) {
+                emitPost(EventType::EnemyPostGone, it->node, it->faction, false);
+                it = posts.erase(it);
+                changed = true;
+                continue;
+            }
+        }
         if (!fed && !busy) {
             it->strength -= balance_.enemyPostDecayPerDay * dt / 24.0;
             changed = true;
@@ -925,7 +992,9 @@ void LogisticsSim::losePost(std::size_t index, const std::string& faction, int z
     Checkpoint cp = cps[index];
     cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(index));
     const Doctrine& d = balance_.doctrine(faction);
-    const bool takeOver = !factionDestroyed(faction) && (d.postsCalm > 0.0 || d.postsTight > 0.0);  // armies keep posts
+    // armies keep posts, where they can stand (else it is wrecked)
+    const bool takeOver = !factionDestroyed(faction) && (d.postsCalm > 0.0 || d.postsTight > 0.0) &&
+                          postGroundAllows(cp.node, faction, true);
     SimEvent e;
     e.type = EventType::CheckpointLost;
     e.time = now_;
@@ -1207,7 +1276,12 @@ DispatchResult LogisticsSim::dispatchBuild(DispatchOrder order, const std::strin
 double LogisticsSim::routeWinChance(const Route& route, double defense) const {
     defense = std::max(0.0, defense);
     double worst = 0.0;  // the strongest attack on the way (startAmbush's, without guns or Glowing Ones)
-    for (const auto& step : route.steps) {
+    for (std::size_t i = 0; i < route.steps.size(); ++i) {
+        const auto& step = route.steps[i];
+        // a post on the way that robs our convoys stops this one too (not at its end)
+        if (i + 1 < route.steps.size())
+            if (const Checkpoint* p = threat_.enemyPostAt(step.to); p && postActNow(*p) == PostAct::Rob)
+                worst = std::max(worst, std::max(0.1, postDefense(*p)));
         const double threat = threat_.edgeThreat(step.edge);
         if (rateAt(balance_.ambushPerHour, threat) <= 0.0) continue;  // nobody ambushes there
         worst = std::max(worst, std::max(0.1, threat_.edgeSample(step.edge).value * balance_.attackPerStrength));
@@ -1502,15 +1576,23 @@ bool LogisticsSim::lairRespawned(const std::string& lairId) {
 }
 
 int LogisticsSim::lairFoundRespawned(const std::string& lairId) {
-    const int zi = zoneOfLair(graph_.find(lairId));
-    if (zi < 0) return 0;
+    return peopleBackInHeldZone(zoneOfLair(graph_.find(lairId)));
+}
+
+// The game brought a place's people back in a sector we hold (respawned, or never cleared):
+// one rule for lairs and places (2026-12-04: Northern Star's raiders came back round our camp
+// and nothing happened). A garrison there deals with them (they are found dead when the
+// player comes: a sweep); with nobody there it is an attack on the sector.
+int LogisticsSim::peopleBackInHeldZone(int zi) {
+    if (zi < 0 || static_cast<std::size_t>(zi) >= threat_.zones().size()) return 0;
     auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
     if (!z.playerHeld || z.underAttack || z.sweepPending) return 0;
     if (z.garrison >= 1.0) {
         z.sweepPending = true;
         return 1;
     }
-    return lairRespawned(lairId) ? 2 : 0;
+    startZoneAttack(zi, 1.0);
+    return 2;
 }
 
 bool LogisticsSim::isFrontline(int zone) const {
@@ -2479,11 +2561,80 @@ void LogisticsSim::stepCaravan(Caravan& c, double dt) {
             // better known.
             if (routeMemory_.size() < graph_.edgeCount()) routeMemory_.resize(graph_.edgeCount(), 0.0);
             routeMemory_[step.edge] = std::min(1.0, routeMemory_[step.edge] + balance_.routeMemoryPerUse);
+            const NodeIndex reached = step.to;
             ++c.stepIndex;
+            if (!c.arrived() && passPost(c, reached, sliceStart + slice)) return;  // stopped at a post
         }
     }
 
     if (c.state == CaravanState::EnRoute && c.arrived()) deliver(c, now_ + (dt - budget));
+}
+
+// A convoy of ours comes to an enemy post on its way (2026-12-04, posts by faction lore): by the
+// faction's doctrine it pays a toll (a share of each cargo stack, kept at the post; an escort
+// strong enough is let through unpaid) or is stopped and robbed (an ambush at the post, its
+// cargo kept there if lost). Once per post per trip; armies on the march are fights, not
+// customers. True when it was stopped.
+bool LogisticsSim::passPost(Caravan& c, NodeIndex n, GameHours when) {
+    if (c.march || n == kInvalidNode) return false;
+    const Checkpoint* post = threat_.enemyPostAt(n);
+    if (!post) return false;
+    if (std::find(c.postsPassed.begin(), c.postsPassed.end(), post->id) != c.postsPassed.end()) return false;
+    const PostAct act = postActNow(*post);
+    if (act == PostAct::None) return false;
+    c.postsPassed.push_back(post->id);
+    const Doctrine& d = balance_.doctrine(post->faction);
+    const bool byPlayer = !c.materialsRun && !c.ammoRun && !c.build && c.label != "Supply run";
+    if (act == PostAct::Rob) {
+        c.stoppedAt = n;
+        startAmbush(c, when, post->faction, std::max(0.1, postDefense(*post)));
+        return true;
+    }
+    // a toll
+    const double escort = c.escortPower + balance_.carrier(c.carrier).armor * c.carrierCount;
+    SimEvent e;
+    e.type = EventType::TollPaid;
+    e.caravan = c.id;
+    e.time = when;
+    e.node = n;
+    e.pos = graph_.node(n).pos;
+    e.faction = post->faction;
+    e.round = byPlayer ? 1 : 0;
+    if (escort >= postDefense(*post) * d.backDownAt) {
+        e.flag = true;  // hired guns pick no fight they would lose over a toll
+        emit(std::move(e));
+        return false;
+    }
+    Cargo taken;
+    double weight = 0.0;
+    for (auto& s : c.cargo.stacks()) {
+        const std::uint32_t cut = std::min(s.count, rng_.stochasticRound(s.count * d.tollShare));
+        if (cut == 0) continue;
+        CargoStack t = s;
+        t.count = cut;
+        taken.add(t);
+        s.count -= cut;
+        weight += static_cast<double>(cut) * s.unitWeight;
+    }
+    c.cargo.compact();
+    if (c.materialsRun)
+        for (auto& m : c.materials) {
+            weight += m * d.tollShare;
+            m *= 1.0 - d.tollShare;
+        }
+    if (!taken.empty()) {  // kept at the post: ours again when the post is taken or gone
+        LootEntry entry;
+        entry.faction = post->faction;
+        entry.lair = n;
+        entry.pos = graph_.node(n).pos;
+        entry.cargo = std::move(taken);
+        entry.created = when;
+        entry.expires = when + balance_.lootExpiryDays * 24.0;
+        loot_.push_back(std::move(entry));
+    }
+    e.ours = weight;
+    emit(std::move(e));
+    return false;
 }
 
 void LogisticsSim::applyAttrition(Caravan& c, double rate, double dt) {
@@ -2590,6 +2741,7 @@ void LogisticsSim::resolveAmbush(Caravan& c, bool won, double survival, GameHour
     c.state = CaravanState::EnRoute;
     c.attackerZone = -1;
     c.attackerFaction.clear();
+    c.stoppedAt = kInvalidNode;
     // The escort pays for the win (unless 3D resolution already reported survival); survivors march on.
     if (c.escortPower > 0.0 || c.escortTroops + c.escortSynths > 0.0) {
         const double kept = byPlayer
@@ -2634,7 +2786,9 @@ void LogisticsSim::raid(Caravan& c, GameHours when) {
     entry.faction = faction;
     // Creatures carry nothing off: the cargo stays where the convoy fell.
     entry.lair = d.infestation > 0.0 ? kInvalidNode : graph_.nearestNode(pos, NodeKind::Lair, faction);
-    if (entry.lair != kInvalidNode) {
+    if (c.stoppedAt != kInvalidNode && threat_.enemyPostAt(c.stoppedAt) != nullptr) {
+        entry.lair = c.stoppedAt;  // robbed at a post: kept there (ours again when it is taken)
+    } else if (entry.lair != kInvalidNode) {
         const int lzi = zoneOfLair(entry.lair);
         if (lzi >= 0 && static_cast<std::size_t>(lzi) < threat_.zones().size()) {
             const auto& lz = threat_.zones()[static_cast<std::size_t>(lzi)];
@@ -4834,6 +4988,43 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV36(w);
     saveV37(w);
     saveV38(w);
+    saveV39(w);
+}
+
+void LogisticsSim::saveV39(ByteWriter& w) const {
+    std::uint32_t n = 0;
+    for (const auto& c : caravans_) n += (!c.postsPassed.empty() || c.stoppedAt != kInvalidNode) ? 1u : 0u;
+    w.u32(n);
+    for (const auto& c : caravans_) {
+        if (c.postsPassed.empty() && c.stoppedAt == kInvalidNode) continue;
+        w.u32(c.id);
+        w.str(c.stoppedAt != kInvalidNode && c.stoppedAt < graph_.nodeCount() ? graph_.node(c.stoppedAt).id : std::string());
+        w.u32(static_cast<std::uint32_t>(c.postsPassed.size()));
+        for (const auto id : c.postsPassed) w.u32(id);
+    }
+}
+
+bool LogisticsSim::loadV39(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t cid = 0, k = 0;
+        std::string at;
+        if (!r.u32(cid) || !r.str(at) || !r.count(k)) return false;
+        std::vector<CheckpointId> passed;
+        for (std::uint32_t j = 0; j < k; ++j) {
+            std::uint32_t id = 0;
+            if (!r.u32(id)) return false;
+            passed.push_back(id);
+        }
+        for (auto& c : caravans_)
+            if (c.id == cid) {
+                c.postsPassed = std::move(passed);
+                c.stoppedAt = at.empty() ? kInvalidNode : graph_.find(at);
+                break;
+            }
+    }
+    return true;
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -5286,6 +5477,7 @@ bool LogisticsSim::load(ByteReader& r) {
     }
     if (version >= 37 && !loadV37(r)) return fail();
     if (version >= 38 && !loadV38(r)) return fail();
+    if (version >= 39 && !loadV39(r)) return fail();
     if (version < 38) {  // a save from before restoring by materials: nothing back yet
         for (auto& [id, p] : restorePlaces_) {
             p.done.fill(0);

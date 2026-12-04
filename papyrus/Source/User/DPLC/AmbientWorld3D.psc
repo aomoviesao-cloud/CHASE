@@ -175,20 +175,69 @@ Function WalkMarchersToLeg(DPLC:Controller ctl, float[] afAt) global
     endif
     ctl.PMarchGoal.SetPosition(gx, gy, gz)
     DPLC:Ground.Settle(ctl.PMarchGoal)
+    ; The walk: the Fleeing alias's package (CK part Q: to the linked reference), which the
+    ; game keeps them on; a PathToReference order is dropped by their own package after a few
+    ; steps (2026-12-04: a column met on the road still stood, 400 units in ten looks). A man
+    ; in a fight is taken off it and fights.
+    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
     Var[] args = new Var[2]
     args[0] = ctl.PMarchGoal
     args[1] = 1.0
+    Actor[] men = ctl.PMarchers
     int k = 0
-    while ctl.PMarchers && k < ctl.PMarchers.Length
-        if ctl.PMarchers[k] && !ctl.PMarchers[k].IsDead() && !ctl.PMarchers[k].IsInCombat()
-            ctl.PMarchers[k].CallFunctionNoWait("PathToReference", args)
+    while k < men.Length
+        Actor m = men[k]
+        if m && !m.IsDead()
+            if m.IsInCombat()
+                if crowd && crowd.Find(m) >= 0
+                    crowd.RemoveRef(m)
+                    m.SetLinkedRef(None)
+                    m.EvaluatePackage()
+                endif
+            elseif crowd
+                m.SetLinkedRef(ctl.PMarchGoal)
+                if crowd.Find(m) < 0
+                    crowd.AddRef(m)
+                endif
+                m.EvaluatePackage()
+            else
+                m.CallFunctionNoWait("PathToReference", args)
+            endif
+        endif
+        k += 1
+    endwhile
+EndFunction
+
+; Off the walking package (handed to a battle, or taken away): back on their own, they fight.
+Function MarchersOffPackage(DPLC:Controller ctl, Actor[] akMen) global
+    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
+    if !crowd
+        return
+    endif
+    int k = 0
+    while k < akMen.Length
+        Actor m = akMen[k]
+        if m && crowd.Find(m) >= 0
+            crowd.RemoveRef(m)
+            if !m.IsDead()
+                m.SetLinkedRef(None)
+                m.EvaluatePackage()
+            endif
         endif
         k += 1
     endwhile
 EndFunction
 
 Function HideMarchers(DPLC:Controller ctl) global
+    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
     int k = 0
+    while crowd && k < ctl.PMarchers.Length
+        if ctl.PMarchers[k] && crowd.Find(ctl.PMarchers[k]) >= 0
+            crowd.RemoveRef(ctl.PMarchers[k])
+        endif
+        k += 1
+    endwhile
+    k = 0
     while ctl.PMarchers && k < ctl.PMarchers.Length
         if ctl.PMarchers[k]
             if !ctl.PMarchers[k].IsDead()
@@ -1495,91 +1544,18 @@ Function SyncCampLights(DPLC:Controller ctl, bool abOn) global
 EndFunction
 
 Function StringCampPowerWires(ObjectReference[] akRefs) global
-    if !akRefs || akRefs.Length < 2
+    if akRefs.Length < 2
         return
     endif
-    ObjectReference[] lights = new ObjectReference[0]
-    float[] lightZOffs = new float[0]
-    ObjectReference[] hubs = new ObjectReference[0]
-    float[] hubZOffs = new float[0]
-    int i = 0
-    while i < akRefs.Length
-        ObjectReference r = akRefs[i]
-        if r && !r.IsDeleted()
-            Form base = r.GetBaseObject()
-            if base
-                int fid = base.GetFormID()
-                if fid == 0x000B3918 || fid == 0x000B3919
-                    lights.Add(r)
-                    lightZOffs.Add(130.0)
-                elseif fid == 0x0008E7C5 || fid == 0x0015A0A7
-                    lights.Add(r)
-                    lightZOffs.Add(42.0)
-                elseif fid == 0x00030386
-                    hubs.Add(r)
-                    hubZOffs.Add(105.0)
-                elseif fid == 0x00058837
-                    hubs.Add(r)
-                    hubZOffs.Add(135.0)
-                elseif fid == 0x000192E0
-                    hubs.Add(r)
-                    hubZOffs.Add(230.0)
-                elseif fid == 0x00064130
-                    hubs.Add(r)
-                    hubZOffs.Add(175.0)
-                elseif fid == 0x001A90C4
-                    hubs.Add(r)
-                    hubZOffs.Add(140.0)
-                endif
-            endif
+    ; one DLL call (2026-12-04: three script calls per camp piece took 0.5-0.9 s)
+    int[] ids = DPLC:Plugin.StringCampWires(akRefs)
+    int k = 0
+    while k < ids.Length && akRefs.Length < 128
+        ObjectReference wire = Game.GetForm(ids[k]) as ObjectReference
+        if wire
+            akRefs.Add(wire)
         endif
-        i += 1
-    endwhile
-    if lights.Length == 0 || hubs.Length == 0
-        return
-    endif
-    int wires = 0
-    int l = 0
-    while l < lights.Length && wires < 4 && akRefs.Length < 128
-        ObjectReference lt = lights[l]
-        float lx = lt.GetPositionX()
-        float ly = lt.GetPositionY()
-        float lz = lt.GetPositionZ()
-        int bestHub = -1
-        float bestDist = 950.1
-        int h = 0
-        while h < hubs.Length
-            ObjectReference hb = hubs[h]
-            float dx = hb.GetPositionX() - lx
-            float dy = hb.GetPositionY() - ly
-            float d = Math.Sqrt(dx * dx + dy * dy)
-            if d >= 80.0 && d <= 950.0 && d < bestDist
-                bestDist = d
-                bestHub = h
-            endif
-            h += 1
-        endwhile
-        if bestHub >= 0
-            ObjectReference chosen = hubs[bestHub]
-            float hx = chosen.GetPositionX()
-            float hy = chosen.GetPositionY()
-            float hz = chosen.GetPositionZ() + hubZOffs[bestHub]
-            float slack = bestDist * 0.08
-            if slack < 12.0
-                slack = 12.0
-            elseif slack > 38.0
-                slack = 38.0
-            endif
-            int wireId = DPLC:Plugin.SpawnPowerWire(hx, hy, hz, lx, ly, lz + lightZOffs[l], slack)
-            if wireId != 0
-                ObjectReference wire = Game.GetForm(wireId) as ObjectReference
-                if wire && akRefs.Length < 128
-                    akRefs.Add(wire)
-                    wires += 1
-                endif
-            endif
-        endif
-        l += 1
+        k += 1
     endwhile
 EndFunction
 

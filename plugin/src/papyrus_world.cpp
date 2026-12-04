@@ -1256,7 +1256,7 @@ std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::Camp
                        std::to_string(plan.pieces.size()) + " pieces, " + std::to_string(plan.missing) + " of " +
                        std::to_string(plan.wanted) + " left out"
                  : plan.why) +
-        "; " + std::to_string(fromEsm) + " + " + std::to_string(obstacles.size() - fromEsm) + " obstacles (esm + " +
+        "; " + std::to_string(fromEsm) + " + " + std::to_string(obstacles.size() - std::min(obstacles.size(), fromEsm)) + " obstacles (esm + " +
         std::to_string(scanned) + " loaded refs), " + std::to_string(static_cast<int>(ms)) + " ms");
     if (plan.ok && !plan.brief.reasons.empty()) {
         // the sergeant's thinking: what the place is, what stands round it, the war
@@ -3666,6 +3666,50 @@ float RaycastGround(std::monostate, float a_x, float a_y, float a_z, float a_up,
     return std::clamp(hitZ, a_z - down, a_z + up);
 }
 
+// Main thread (bound non-threadsafe): Fallout4.esm forms set on the ground in one call, one
+// [x, y, z, heading] each (at most 40): the known ground below z (ground.json), else a physics
+// ray down from just above z (floors inside), else z. Nothing is set where the ground is under
+// water. Shown at once. A FormID per piece, 0 where it was left out. (2026-12-04: a work crew
+// placed piece by piece from the scripts took 1-3 s: five calls, a frame each, per piece.)
+std::vector<std::int32_t> SpawnGroundedBatch(std::monostate, std::vector<std::int32_t> a_forms, std::vector<float> a_xyzh) {
+    constexpr float kUnknown = -1000000.0f;
+    const std::size_t count = std::min({a_forms.size(), a_xyzh.size() / 4u, std::size_t{40}});
+    std::vector<std::int32_t> out;
+    out.reserve(count);
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return out;
+    for (std::size_t i = 0; i < count; ++i) {
+        const float x = a_xyzh[i * 4u], y = a_xyzh[i * 4u + 1u], z = a_xyzh[i * 4u + 2u], h = a_xyzh[i * 4u + 3u];
+        auto* form = a_forms[i] != 0 ? dh->LookupForm(static_cast<std::uint32_t>(a_forms[i]), "Fallout4.esm") : nullptr;
+        auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+        if (!obj || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+            out.push_back(0);
+            continue;
+        }
+        float gz = kUnknown;
+        bool wet = false;
+        {
+            auto& rt = Runtime::Get();
+            std::scoped_lock lock(rt.Mutex());
+            const Vec2 p{static_cast<double>(x), static_cast<double>(y)};
+            const auto& ground = rt.Ground();
+            if (const auto g = ground.at(p, static_cast<double>(z) + 50.0)) {
+                const auto water = ground.waterAt(p);
+                wet = water && *g < *water + 10.0;
+                gz = static_cast<float>(*g);
+            }
+        }
+        if (wet) {
+            out.push_back(0);
+            continue;
+        }
+        if (gz <= kUnknown + 1.0f) gz = RaycastGround({}, x, y, z, 150.0f, 1500.0f);
+        if (gz <= kUnknown + 1.0f) gz = z;
+        out.push_back(static_cast<std::int32_t>(SpawnRefNative(obj, x, y, gz, 0.0f, 0.0f, h, false)));
+    }
+    return out;
+}
+
 // Main thread (bound non-threadsafe): live Havok 3D line-of-sight check between two points.
 bool HasLineOfSight3D(std::monostate, float a_x1, float a_y1, float a_z1, float a_x2, float a_y2, float a_z2) {
     if (!std::isfinite(a_x1) || !std::isfinite(a_y1) || !std::isfinite(a_z1) ||
@@ -3929,6 +3973,53 @@ std::int32_t SpawnPowerWire(std::monostate, float a_x1, float a_y1, float a_z1,
         ref->RebuildBendableSpline(false, nullptr);
     }
     return static_cast<std::int32_t>(refId);
+}
+
+// Main thread (bound non-threadsafe): a camp's wires in one call: each of its lights (at most 4)
+// to the nearest hub (generator, pylon...) 80-950 away, as StringCampPowerWires did with three
+// script calls per camp piece (2026-12-04: 0.5-0.9 s of each camp placing). FormIDs of the
+// wires spawned.
+std::vector<std::int32_t> StringCampWires(std::monostate, std::vector<RE::TESObjectREFR*> a_refs) {
+    struct End { RE::NiPoint3 at; float zOff; };
+    std::vector<End> lights, hubs;
+    for (auto* r : a_refs) {
+        if (!r || r->IsDeleted()) continue;
+        const auto* base = r->GetObjectReference();
+        if (!base) continue;
+        const RE::TESFormID fid = base->GetFormID();
+        const RE::NiPoint3 p = r->data.location;
+        switch (fid) {
+            case 0x000B3918: case 0x000B3919: lights.push_back({p, 130.0f}); break;
+            case 0x0008E7C5: case 0x0015A0A7: lights.push_back({p, 42.0f}); break;
+            case 0x00030386: hubs.push_back({p, 105.0f}); break;
+            case 0x00058837: hubs.push_back({p, 135.0f}); break;
+            case 0x000192E0: hubs.push_back({p, 230.0f}); break;
+            case 0x00064130: hubs.push_back({p, 175.0f}); break;
+            case 0x001A90C4: hubs.push_back({p, 140.0f}); break;
+            default: break;
+        }
+    }
+    std::vector<std::int32_t> out;
+    if (lights.empty() || hubs.empty()) return out;
+    for (const auto& lt : lights) {
+        if (out.size() >= 4u || a_refs.size() + out.size() >= 128u) break;
+        const End* best = nullptr;
+        float bestDist = 950.1f;
+        for (const auto& hb : hubs) {
+            const float dx = hb.at.x - lt.at.x, dy = hb.at.y - lt.at.y;
+            const float d = std::sqrt(dx * dx + dy * dy);
+            if (d >= 80.0f && d <= 950.0f && d < bestDist) {
+                bestDist = d;
+                best = &hb;
+            }
+        }
+        if (!best) continue;
+        const float slack = std::clamp(bestDist * 0.08f, 12.0f, 38.0f);
+        const auto id = SpawnPowerWire({}, best->at.x, best->at.y, best->at.z + best->zOff, lt.at.x, lt.at.y,
+                                       lt.at.z + lt.zOff, slack);
+        if (id != 0) out.push_back(id);
+    }
+    return out;
 }
 
 std::uint32_t GetArsenalBenchFormId() {
@@ -4215,6 +4306,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SpawnActorsBatch);
     BIND_MAIN(SyncWorkshopsNative);
     BIND_MAIN(RaycastGround);
+    BIND_MAIN(SpawnGroundedBatch);
     BIND_MAIN(HasLineOfSight3D);
     BIND_MAIN(PlaySound3DAt);
     BIND_MAIN(PlayDelayedArtilleryBoom);
@@ -4222,6 +4314,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SetLinkedRefNative);
     BIND_TASK(RooftopWatchSpots);
     BIND_MAIN(SpawnPowerWire);
+    BIND_MAIN(StringCampWires);
 #undef BIND_MAIN
 #undef BIND_TASK
 }

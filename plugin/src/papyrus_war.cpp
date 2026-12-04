@@ -1884,7 +1884,7 @@ std::int32_t SendReliefWith(std::monostate, std::int32_t a_kind, RE::BSFixedStri
                                         static_cast<std::uint32_t>(std::max(0, a_officer)));
     if (id) {
         Log("Relief #" + std::to_string(id) + " sent: kind " + std::to_string(a_kind) + " to '" + a_target.c_str() +
-            "', " + std::to_string(static_cast<int>(a_men)) + " men from '" + from + "'");
+            "', " + std::to_string(static_cast<int>(a_men)) + " men from " + (from.empty() ? "the reserve" : "'" + from + "'"));
         InvalidateMapCaches();
     }
     return static_cast<std::int32_t>(id);
@@ -3076,17 +3076,31 @@ std::vector<std::int32_t> PostGroundFoes(std::monostate, float a_x, float a_y, f
     if (!player) return {};
     const auto* owner = std::string_view(a_owner.c_str()).empty() ? nullptr : NativeFaction(a_owner.c_str());
     const auto* ours = RE::TESForm::GetFormByID<RE::TESFaction>(0x00068043);  // MinutemenFaction
+    int kept = 0;
     ForLoadedActors([&](RE::Actor* a) {
         const float dx = a->data.location.x - a_x, dy = a->data.location.y - a_y;
         if (dx * dx + dy * dy > a_radius * a_radius) return;
         const auto* npc = a->GetNPC();
         if (!npc || npc->IsUnique() || npc->IsEssential() || npc->IsProtected() || Gone(a) || Calmed(a) || IsOurAlly(a)) return;
         if (!a->GetHostileToActor(player) || (owner && OfFaction(a, owner)) || (ours && OfFaction(a, ours))) return;
+        // An enemy's post never takes a place's own people (one rule with the sweeps; 2026-12-04:
+        // the Gunners' set at Hyde Park killed two of its raiders). Strays only.
+        if (owner && !MadeInPlay(a)) {
+            if (const auto* here = a->GetCurrentLocation()) {
+                bool placed = false;
+                for (const auto& k : KnownPlaceLocs()) placed = placed || Within(here, k.loc);
+                if (placed) {
+                    ++kept;
+                    return;
+                }
+            }
+        }
         out.push_back(a);
     });
-    if (!out.empty())
+    if (!out.empty() || kept > 0)
         Log("Post ground at " + std::to_string(static_cast<int>(a_x)) + ", " + std::to_string(static_cast<int>(a_y)) +
-            " (" + std::string(owner ? a_owner.c_str() : "ours") + "): " + std::to_string(out.size()) + " others found dead");
+            " (" + std::string(owner ? a_owner.c_str() : "ours") + "): " + std::to_string(out.size()) + " others found dead" +
+            (kept > 0 ? ", " + std::to_string(kept) + " of a place there left alone" : ""));
     return IdsOf(out);
 }
 
@@ -3337,7 +3351,7 @@ std::int32_t LookAtClearedSites(std::monostate) {
         }
         ++changed;
         Log(alive[i] > 0 ? looks[i].name + ": " + std::to_string(alive[i]) + " of its " + looks[i].native +
-                               " stand outdoors again: theirs again"
+                               " stand outdoors again (theirs again, or our men there deal with them)"
                          : looks[i].name + ": none of its " + looks[i].native + " left outdoors: cleared");
     }
     if (changed > 0) {
@@ -3477,9 +3491,34 @@ std::uint32_t g_playerLocSeq = 0;
 
 // [x, y, z, outdoors (1: in the Commonwealth worldspace), locSeq (0..65535)] of the player;
 // runs on the main thread (bound false).
+// Where the player is on the Commonwealth map. Outdoors: where he stands. Inside: the place he
+// is in (its Location, or the nearest parent Location a known place has), else the sector whose
+// place it is, else where he last stood outdoors. (2026-12-04: inside East Boston Prep the War
+// Map put him near Greenetech: an interior cell's own coordinates were drawn as the map's.)
+namespace {
+Vec2 g_lastOutdoorSpot{};
+bool g_haveOutdoorSpot = false;
+
+std::optional<Vec2> PlaceOfLocation(Runtime& a_rt, const RE::BGSLocation* a_loc) {
+    static std::unordered_map<RE::TESFormID, Vec2> s_byLocation;
+    static bool s_built = false;
+    if (!s_built) {
+        for (const auto& s : a_rt.Sim().sites()) {
+            if (s.location.empty()) continue;
+            if (const auto* f = ResolveFormString(s.location)) s_byLocation.try_emplace(f->GetFormID(), s.pos);
+        }
+        s_built = true;
+    }
+    for (int depth = 0; a_loc && depth < 8; ++depth, a_loc = a_loc->parentLoc) {
+        if (auto it = s_byLocation.find(a_loc->GetFormID()); it != s_byLocation.end()) return it->second;
+    }
+    return std::nullopt;
+}
+}  // namespace
+
 std::vector<float> PlayerSpot(std::monostate) {
     auto* player = RE::PlayerCharacter::GetSingleton();
-    if (!player) return {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    if (!player) return {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     const auto* cell = player->GetParentCell();
     const bool outdoors = cell && cell->IsExterior() && cell->worldSpace && cell->worldSpace->GetFormID() == 0x3C;
     const auto& p = player->data.location;
@@ -3489,6 +3528,11 @@ std::vector<float> PlayerSpot(std::monostate) {
         g_lastPlayerLocId = locId;
         ++g_playerLocSeq;
     }
+    Vec2 map{p.x, p.y};
+    if (outdoors) {
+        g_lastOutdoorSpot = map;
+        g_haveOutdoorSpot = true;
+    }
     {
         auto& rt = Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
@@ -3496,10 +3540,23 @@ std::vector<float> PlayerSpot(std::monostate) {
             rt.Sim().setPlayerSpot({p.x, p.y}, outdoors);
             // inside a sector's own place (its interior): he is there for an attack on it
             const bool interior = cell && !cell->IsExterior();
-            rt.Sim().setPlayerInsideZone(interior ? ZoneOfLocation(rt.Sim(), rt.Graph(), loc) : -1);
+            const int insideZone = interior ? ZoneOfLocation(rt.Sim(), rt.Graph(), loc) : -1;
+            rt.Sim().setPlayerInsideZone(insideZone);
+            if (!outdoors) {
+                if (const auto at = PlaceOfLocation(rt, loc))
+                    map = *at;
+                else if (insideZone >= 0)
+                    map = rt.Sim().threat().zones()[static_cast<std::size_t>(insideZone)].center;
+                else if (g_haveOutdoorSpot)
+                    map = g_lastOutdoorSpot;
+            }
+        } else if (!outdoors && g_haveOutdoorSpot) {
+            map = g_lastOutdoorSpot;
         }
     }
-    return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f, static_cast<float>(g_playerLocSeq & 0xFFFFu)};
+    // [0..2] where he stands (in his own cell), [3] outdoors, [4] location changes, [5..6] on the map
+    return {p.x, p.y, p.z, outdoors ? 1.0f : 0.0f, static_cast<float>(g_playerLocSeq & 0xFFFFu),
+            static_cast<float>(map.x), static_cast<float>(map.y)};
 }
 
 std::mutex g_namedSoldiersMutex;
@@ -3542,6 +3599,30 @@ std::string SafeRefLocationName(RE::TESObjectREFR* a_ref) {
     return {};
 }
 
+// A place in disguise (Thicket, East Boston Prep) is found out once the player kills one of its
+// people there: one rule for every disguised place (2026-12-04: he shot his way through East
+// Boston Prep and the window still called it settlers'; only a quest stage revealed it).
+void RevealDisguisedOnKill(RE::TESObjectREFR* a_dying) {
+    auto* actor = a_dying ? a_dying->As<RE::Actor>() : nullptr;
+    if (!actor) return;
+    const RE::BGSLocation* loc = actor->GetCurrentLocation();
+    if (!loc) return;
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return;
+    auto& sim = rt.Sim();
+    const auto& sites = sim.sites();
+    for (std::size_t i = 0; i < sites.size(); ++i) {
+        if (!sites[i].disguised || !sim.isSiteDisguised(i) || sites[i].location.empty()) continue;
+        const auto* form = ResolveFormString(sites[i].location);
+        const auto* target = form ? form->As<RE::BGSLocation>() : nullptr;
+        if (!target || !Within(loc, target)) continue;
+        sim.revealDisguisedSite(sites[i].id);
+        Log("Disguise found out: " + sites[i].name + " (the player killed one of its people there)");
+        InvalidateMapCaches();
+    }
+}
+
 class NamedSoldierDeathSink final : public RE::BSTEventSink<RE::TESDeathEvent> {
 public:
     RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent& a_event,
@@ -3552,6 +3633,7 @@ public:
         RE::TESObjectREFR* killerRef = a_event.actorKiller.get();
         const std::uint32_t dyingId = dyingRef ? dyingRef->GetFormID() : 0u;
         const std::uint32_t killerId = killerRef ? killerRef->GetFormID() : 0u;
+        if (killerId == 0x00000014u) RevealDisguisedOnKill(dyingRef);
 
         std::uint32_t dyingSoldierId = 0u;
         std::uint32_t killerSoldierId = 0u;

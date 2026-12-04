@@ -330,6 +330,13 @@ Function ReadPlayerSpot(DPLC:Controller ctl) global
         ctl.PTickX = spot[0]
         ctl.PTickY = spot[1]
         ctl.PTickZ = spot[2]
+        if spot.Length >= 7
+            ctl.PMapX = spot[5]
+            ctl.PMapY = spot[6]
+        else
+            ctl.PMapX = spot[0]
+            ctl.PMapY = spot[1]
+        endif
         bool nowOut = spot[3] > 0.5
         if nowOut != ctl.PTickOutdoors
             ctl.PZoneSweepTicks = 0

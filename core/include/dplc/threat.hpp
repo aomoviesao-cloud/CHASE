@@ -74,6 +74,9 @@ struct Checkpoint {
     GameHours retakeAt = 0.0;
     GameHours menAt = 0.0;   // our men sent there arrive then (0: none sent)
     double menComing = 0.0;
+    // Runtime (set by the sim before each rebuild, not saved): an enemy post that takes a
+    // toll now adds no ambush danger to its road; it takes its cut instead (2026-12-04).
+    bool tolling = false;
     // Only a finished, manned post covers roads, warns, relays, spots and gets raided.
     bool manned() const { return !mothballed && !building && !unclaimed; }
 };

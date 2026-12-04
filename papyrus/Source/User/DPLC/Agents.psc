@@ -36,7 +36,7 @@ EndFunction
 Function RefreshTargets(DPLC:Controller ctl) global
     int mission = ctl.PSpyMissionNow
     if mission == 2
-        ctl.PSpyTargets = DPLC:Plugin.OrderTargets(ctl.ORDER_LIBERATE, ctl.PTickX, ctl.PTickY)
+        ctl.PSpyTargets = DPLC:Plugin.OrderTargets(ctl.ORDER_LIBERATE, ctl.PMapX, ctl.PMapY)
     elseif mission == 5
         ctl.PSpyTargets = new string[0]
     else

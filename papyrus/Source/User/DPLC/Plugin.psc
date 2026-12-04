@@ -566,6 +566,9 @@ float[] Function InteriorBedsHere() global native  ; [x, y, z, heading] per bed 
 int[] Function SpawnHeldCampBatch(bool abLightsOn) global native
 int[] Function SpawnCheckpointBatch(bool abLightsOn) global native
 int[] Function SpawnRefsBatch(int[] aiForms, float[] afTransforms, bool abLightsOn) global native
+; Fallout4.esm forms set on the real ground below each [x, y, z, heading] (at most 40) in one
+; call, shown at once; 0 for a piece left out (unknown form, ground under water).
+int[] Function SpawnGroundedBatch(int[] aiForms, float[] afXYZH) global native
 ; One actor of akBase per [x, y, z, heading] (at most 30) in one call; with abOnGround z goes to
 ; the real ground where it is known. [FormID or 0, 1 if on known ground] per actor; empty when
 ; balance.json nativeActorSpawn is off (place them one by one then).
@@ -585,6 +588,7 @@ bool Function PlayRelayTeleportFX(Actor akActor, float afDuration = 2.0) global 
 bool Function SetLinkedRefNative(ObjectReference akRef, ObjectReference akTarget) global native
 float[] Function RooftopWatchSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native
 int Function SpawnPowerWire(float afX1, float afY1, float afZ1, float afX2, float afY2, float afZ2, float afSlack = 24.0) global native
+int[] Function StringCampWires(ObjectReference[] akRefs) global native  ; a camp's wires in one call: their FormIDs
 
 ; ---- tick cost cuts
 bool Function AnyClearedSiteNear(float afX, float afY) global native  ; LookAtClearedSites has something to look at from here (no frame wait)

@@ -681,12 +681,16 @@ TEST(places_are_restored_with_materials_brought_by_convoy) {
     CHECK(sent);
     CHECK(ship.restoreMaterialsOnTheWay("plaza") > 0.0);
     CHECK(ship.materialsReserve()[MatWood] < woodBefore);
-    bool arrived = false;
+    bool arrived = false, handed = false;
     for (int h = 0; h < 48 && !arrived; ++h) {
         ship.advance(1.0);
-        for (const auto& e : ship.drainEvents()) arrived |= e.type == EventType::MaterialsArrived && e.note == "plaza" && e.flag;
+        for (const auto& e : ship.drainEvents()) {
+            arrived |= e.type == EventType::MaterialsArrived && e.note == "plaza" && e.flag;
+            handed |= e.type == EventType::Delivered || e.type == EventType::Cancelled;
+        }
     }
     CHECK(arrived);
+    CHECK(!handed);  // no cargo to hand to a workbench: the game layer is not told to
     for (int h = 0; h < 6; ++h) ship.advance(1.0);
     CHECK(ship.restoredCount("plaza", RestoreBoards) >= 1);
 
@@ -8869,6 +8873,191 @@ TEST(a_place_whose_people_are_gone_is_cleared) {
     CHECK(sim.notePeopleSeen(0, 2));
     CHECK(!sim.sites()[0].cleared());
     CHECK(!sim.threat().zones()[0].vacant);
+}
+
+// A place's people seen back in a sector we hold (respawned after the game cleared it): our
+// garrison there deals with them (a sweep), with nobody there it is an attack on the sector.
+// Never just "theirs again" with our camp still standing round them (2026-12-04 Northern Star).
+TEST(people_back_in_a_held_sector_mean_a_fight) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    for (const double garrison : {4.0, 0.0}) {
+        LogisticsSim sim(g, b, 188);
+        InfluenceZone camp = raiderZone();
+        camp.location = "Fallout4.esm|0x5";
+        sim.threat().zones() = {camp};
+        sim.threat().rebuild();
+        Site den;
+        den.id = "den";
+        den.name = "Den";
+        den.pos = {40000, 0};
+        den.location = "Fallout4.esm|0x5";
+        den.native = "raiders";
+        den.people = {{40000, 500}};
+        den.folkOut = 3;
+        den.clearedInGame = true;
+        sim.sites() = {den};
+        auto& z = sim.threat().zones()[0];
+        z.playerHeld = true;
+        z.garrison = garrison;
+        sim.markProvincesStale();
+        sim.ensureProvinces();
+        CHECK(sim.notePeopleSeen(0, 5));
+        if (garrison > 0.0) {
+            CHECK(sim.threat().zones()[0].sweepPending);
+            CHECK(!sim.threat().zones()[0].underAttack);
+        } else {
+            CHECK(sim.threat().zones()[0].underAttack);
+        }
+    }
+}
+
+// Restoring: only a place that is ours, its own people gone; never a settlement with a
+// workbench, where the player and Sim Settlements build (2026-12-04: East Boston Prep was
+// being restored round its raiders, Sanctuary's lamps were put up by our crew).
+TEST(restoring_only_where_the_place_itself_is_ours) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 189);
+    InfluenceZone ours = raiderZone();
+    ours.playerHeld = true;
+    sim.threat().zones() = {ours};
+    sim.threat().rebuild();
+    Site school;
+    school.id = "school";
+    school.name = "School";
+    school.pos = {40000, 1000};
+    school.native = "raiders";
+    Site home;
+    home.id = "home";
+    home.name = "Home";
+    home.pos = g.node(g.find("sanctuary")).pos;
+    home.owner = "us";
+    sim.sites() = {school, home};
+    sim.setRestoreTotals("school", RestoreBoards, 2);
+    sim.setRestoreTotals("home", RestoreLamp, 2);
+    CHECK(!sim.restoreHeld("school"));  // its raiders are still there
+    sim.sites()[0].peopleGone = true;
+    CHECK(sim.restoreHeld("school"));
+    CHECK(!sim.restoreHeld("home"));  // a settlement: never, whoever holds it
+}
+
+// Posts by faction lore (2026-12-04): a post only where its faction can stand; the Gunners take
+// a toll while things are calm (strong escorts pass unpaid) and rob our convoys when the war
+// with us is hot; what they took is kept at the post and left lying there when it is taken.
+TEST(posts_by_faction_lore) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    b.enemyPostPerDay = 0.0;
+    for (auto& d : b.doctrines)
+        if (d.faction == "gunners") {
+            d.postsCalm = 2.0;
+            d.postsTight = 4.0;
+            d.postScuttle = 0.0;
+            d.postCalm = PostAct::Toll;
+            d.postTight = PostAct::Rob;
+            d.tollShare = 0.5;
+            d.backDownAt = 1.5;
+        }
+    Balance noDetour = b;  // the long way round is too long: they come to the post
+    noDetour.enemyPostDetour = 1.0;
+    noDetour.riskAversion = 0.0;
+    auto fresh = [&](unsigned seed, const Balance* with = nullptr) {
+        auto sim = std::make_unique<LogisticsSim>(g, with ? *with : b, seed);
+        InfluenceZone gz = gunnerZone("gz", {40000, 0});
+        gz.radius = 30000;
+        sim->threat().zones() = {gz};
+        sim->threat().rebuild();
+        sim->setOwnedSettlements({"sanctuary", "depot"});
+        return sim;
+    };
+    // where it can stand
+    {
+        auto sim = fresh(400);
+        Site den;
+        den.id = "den";
+        den.name = "Den";
+        den.pos = g.node(g.find("c")).pos;
+        den.native = "raiders";
+        sim->sites() = {den};
+        sim->markProvincesStale();
+        CHECK(!sim->addEnemyPost("c", "gunners", 0));  // the raiders still live there
+        sim->sites()[0].peopleGone = true;
+        sim->markProvincesStale();
+        CHECK(sim->addEnemyPost("c", "gunners", 0));
+    }
+    const NodeIndex bridge = g.find("bridge");
+    // a toll, once, kept at the post
+    {
+        auto sim = fresh(401);
+        CHECK(sim->addEnemyPost("bridge", "gunners", 0));
+        CHECK(sim->postActNow(*sim->threat().enemyPostAt(bridge)) == PostAct::Toll);
+        auto o = order("sanctuary", "depot", someCargo(500, 4));
+        o.escortPower = 0.0;
+        CHECK(sim->dispatch(o));
+        bool tolled = false;
+        for (int h = 0; h < 48; ++h) {
+            sim->advance(1.0);
+            for (const auto& e : sim->drainEvents())
+                if (e.type == EventType::TollPaid) {
+                    CHECK(!tolled);  // once
+                    tolled = !e.flag && e.ours > 0.0 && e.node == bridge && e.faction == "gunners";
+                }
+        }
+        CHECK(tolled);
+        bool kept = false;
+        for (const auto& l : sim->loot()) kept |= l.lair == bridge && !l.cargo.empty();
+        CHECK(kept);
+        CHECK(sim->postClearedByPlayer("bridge"));  // taken: what they took lies there
+        for (const auto& l : sim->loot()) CHECK(l.lair != bridge);
+    }
+    // a strong escort passes unpaid
+    {
+        auto sim = fresh(402);
+        CHECK(sim->addEnemyPost("bridge", "gunners", 0));
+        auto o = order("sanctuary", "depot", someCargo(500, 4));
+        o.escortPower = 1000.0;
+        CHECK(sim->dispatch(o));
+        bool through = false;
+        for (int h = 0; h < 48; ++h) {
+            sim->advance(1.0);
+            for (const auto& e : sim->drainEvents()) through |= e.type == EventType::TollPaid && e.flag;
+        }
+        CHECK(through);
+        CHECK(sim->loot().empty());
+    }
+    // the war is hot: they stop it at the post
+    {
+        auto sim = fresh(403, &noDetour);
+        CHECK(sim->addEnemyPost("bridge", "gunners", 0));
+        CHECK(sim->addEnemyPost("n2", "gunners", 0));
+        CHECK(sim->postClearedByPlayer("n2"));  // we hurt them: the war is tight for them
+        CHECK(sim->warTight("gunners"));
+        CHECK(sim->postActNow(*sim->threat().enemyPostAt(bridge)) == PostAct::Rob);
+        auto o = order("sanctuary", "depot", someCargo(500, 4));
+        o.escortPower = 0.0;
+        const auto id = sim->dispatch(o);
+        CHECK(id);
+        bool stopped = false;
+        for (int h = 0; h < 48 && !stopped; ++h) {
+            sim->advance(1.0);
+            for (const auto& e : sim->drainEvents()) stopped |= e.type == EventType::AmbushStarted && e.faction == "gunners";
+        }
+        CHECK(stopped);
+        bool atPost = false;
+        for (const auto& c : sim->caravans()) atPost |= c.id == id.id && c.stoppedAt == bridge;
+        CHECK(atPost);
+        // saved (v39): the post that stopped it and the posts it came past
+        ByteWriter w;
+        sim->save(w);
+        auto back = fresh(404, &noDetour);
+        ByteReader r(w.data());
+        CHECK(back->load(r) && r.atEnd());
+        bool kept = false;
+        for (const auto& c : back->caravans()) kept |= c.id == id.id && c.stoppedAt == bridge && c.postsPassed.size() == 1;
+        CHECK(kept);
+    }
 }
 
 // A settlement under attack takes reinforcements from the reserve; those left when it holds

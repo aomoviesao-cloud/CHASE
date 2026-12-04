@@ -307,7 +307,9 @@ CampBrief thinkCamp(const CampFacts& f, const CampStyle& s) {
             ": the men sleep in rows like quarters, heads to the wall");
     } else if (f.deck) {
         b.beds = BedLayout::WallRow;
-        why("on a wreck's deck: bedrolls along the rail and the deckhouse, off the open deck");
+        // only a ship is a wreck (2026-12-04: Hyde Park's wooden decks were called one)
+        why(b.lore == "ship" ? "on a wreck's deck: bedrolls along the rail and the deckhouse, off the open deck"
+                             : "on a deck: bedrolls along its rail and walls, off the open boards");
     } else if (fewMen && !walls) {
         b.beds = BedLayout::Ring;
         why("a few men in the open: bedrolls round the fire, side on to it, as travellers camp");

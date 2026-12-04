@@ -80,7 +80,18 @@ int LogisticsSim::restoredCount(const std::string& site, int kind) const {
 bool LogisticsSim::restoreHeld(const std::string& site) const {
     const Site* s = this->site(site);
     if (!s) return false;
+    // A settlement with a workbench is where the player (and Sim Settlements) build: our crews
+    // stay out of it, whoever holds it (2026-12-04).
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
+        const RoadNode& node = graph_.node(n);
+        if (node.kind != NodeKind::Settlement) continue;
+        if (distance(node.pos, s->pos) <= kOwnReach || (!s->location.empty() && sameId(s->location, node.location))) return false;
+    }
     if (s->owner == "us") return true;
+    // Its own people still there (raiders in East Boston Prep, a town's folk): not ours to put
+    // back together, however deep in our ground it stands (2026-12-04: East Boston Prep and
+    // Commonwealth Bank were being restored round their raiders).
+    if (!s->native.empty() && !s->cleared()) return false;
     const Vec2 p = s->pos;
     for (const auto& z : threat_.zones())
         if (!z.skipped && z.playerHeld && distance(z.center, p) <= z.radius) return true;
@@ -286,13 +297,8 @@ void LogisticsSim::deliverMaterials(Caravan& c, GameHours when) {
     if (ours) {
         for (int m = 0; m < MaterialCount; ++m) it->second.stock[static_cast<std::size_t>(m)] += c.materials[static_cast<std::size_t>(m)];
         ++stats_.delivered;
-        SimEvent d;
-        d.type = EventType::Delivered;
-        d.caravan = c.id;
-        d.time = when;
-        d.pos = graph_.node(c.destination).pos;
-        d.node = c.destination;
-        emit(std::move(d));
+        // No Delivered event: the game layer would hand its (empty) cargo to a workbench and
+        // say "cargo lost" where there is none (2026-12-04: 66 such notices in one play).
         SimEvent e;
         e.type = EventType::MaterialsArrived;
         e.caravan = c.id;
@@ -307,13 +313,7 @@ void LogisticsSim::deliverMaterials(Caravan& c, GameHours when) {
             auto& r = materialsReserve_[static_cast<std::size_t>(m)];
             r = std::min(balance_.restoreReserveCap, r + c.materials[static_cast<std::size_t>(m)]);
         }
-        SimEvent e;
-        e.type = EventType::Cancelled;
-        e.caravan = c.id;
-        e.time = when;
-        e.pos = graph_.node(c.destination).pos;
-        e.node = c.origin;
-        emit(std::move(e));
+        (void)when;
     }
     returnTroops(c.escortTroops);
     returnSynths(c.escortSynths);

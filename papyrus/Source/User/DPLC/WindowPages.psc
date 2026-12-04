@@ -146,7 +146,7 @@ Function RenderPosts(DPLC:Controller ctl) global
     if ctl.PChosenTier >= count
         ctl.PChosenTier = -1
     endif
-    ctl.POwnPostIds = DPLC:Plugin.OwnCheckpoints(ctl.PTickX, ctl.PTickY)
+    ctl.POwnPostIds = DPLC:Plugin.OwnCheckpoints(ctl.PMapX, ctl.PMapY)
     if ctl.POwnPostIndex < 0 || ctl.POwnPostIndex >= ctl.POwnPostIds.Length
         ctl.POwnPostIndex = 0
     endif

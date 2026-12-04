@@ -103,7 +103,7 @@
   // worst road of its route with autoConvoyMinWin or more (none on quiet roads), at most
   // autoConvoyMaxEscort; autoConvoyKeepMen stay in the reserve. Too few men, or a road
   // too deadly: the convoy waits autoConvoyRetryHours.
-  "autoConvoyMinWin": 0.35,
+  "autoConvoyMinWin": 0.6,
   "autoConvoyRetryHours": 6,
   "autoConvoyMaxEscort": 10,
   "autoConvoyKeepMen": 2,
@@ -1091,8 +1091,15 @@
   // residual: threat left in a lost sector; retreatShare: strength that regroups
   // in the faction's nearest sector (organized armies); routResidual: stragglers
   // after a decisive defeat; attackPerDay: frontline counterattacks per day;
-  // postsCalm / postsTight: checkpoints of its own while quiet / when the war is
-  // tight for it; postScuttle: chance it blows a post up as it loses it.
+  // post (its posts by its lore): calm / tight: checkpoints of its own while quiet / when
+  // the war is tight for it (warTightDays after we hurt it); scuttle: chance it blows a post
+  // up as it loses it; onConvoyCalm / onConvoyTight: what a post does to a convoy of ours
+  // there: "none" (only a danger to the road round it), "toll" (takes tollShare of each
+  // cargo stack and lets it pass; an escort of backDownAt x the post's own defense passes
+  // unpaid; the toll sits at the post till we take it), "rob" (stops it: an ambush at the
+  // post, the cargo kept there); look: its kit for the post's 3D set (style.json factions).
+  // Factions without one build no posts. (Old keys postsCalm / postsTight / postScuttle
+  // are still read.)
   // salvageWeapons / salvageSupplies / captives: what taking its sector gives (x
   // strength / 3); plans: weights of its plans when it attacks us: [assault, flank,
   // swarm, siege, infiltration].
@@ -1101,7 +1108,8 @@
                      "salvageWeapons": 8, "salvageSupplies": 40, "captives": 2, "plans": [0.4, 0.1, 0.4, 0, 0.1],
                      "relief": 0.0},
     "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2,
-                     "postsCalm": 2, "postsTight": 4, "postScuttle": 0.5,
+                     "post": {"calm": 2, "tight": 4, "scuttle": 0.5, "onConvoyCalm": "toll", "onConvoyTight": "rob",
+                              "tollShare": 0.10, "backDownAt": 1.5, "look": "gunners"},
                      "salvageWeapons": 15, "salvageSupplies": 60, "captives": 3, "plans": [0.3, 0.35, 0.1, 0.15, 0.1],
                      "relief": 0.25, "feint": 0.3, "noSurrender": true, "noPrisoners": true},
     // Only when the Brotherhood is our enemy (quest factions); the rest is built in.

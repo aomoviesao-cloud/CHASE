@@ -507,7 +507,11 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     if others.Length > 0
         DPLC:SettlementWar.KillAll(ctl, others)
     endif
-    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + " (" + owner + "): stage " + stage + ", tier " + tier + ", " + ctl.PSetRefs.Length + " refs (" + skipped + " left out), heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
+    string ownerText = owner
+    if ownerText == ""
+        ownerText = "ours"
+    endif
+    DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + " (" + ownerText + "): stage " + stage + ", tier " + tier + ", " + ctl.PSetRefs.Length + " refs (" + skipped + " left out), heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
 EndFunction
 
 Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global

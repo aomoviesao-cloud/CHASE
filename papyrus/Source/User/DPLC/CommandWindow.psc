@@ -453,7 +453,7 @@ EndFunction
 
 Function SetOrderKind(DPLC:Controller ctl, int aiKind) global
     ctl.POrderKind = aiKind
-    ctl.POrderTargetIds = DPLC:Plugin.OrderTargets(aiKind, ctl.PTickX, ctl.PTickY)
+    ctl.POrderTargetIds = DPLC:Plugin.OrderTargets(aiKind, ctl.PMapX, ctl.PMapY)
     ctl.POrderIndex = 0
     int[] plans = DPLC:Plugin.OrderPlans(aiKind)
     if plans.Length > 0 && plans.Find(ctl.POrderPlan) < 0
@@ -715,8 +715,8 @@ Function RenderMap(DPLC:Controller ctl) global
     args[5] = Rows(ctl, DPLC:Plugin.MapData(3))
     args[6] = Rows(ctl, DPLC:Plugin.MapData(4))
     args[7] = Rows(ctl, b)
-    args[8] = ctl.PTickX
-    args[9] = ctl.PTickY
+    args[8] = ctl.PMapX
+    args[9] = ctl.PMapY
     args[10] = sel
     string[] provinces = DPLC:Plugin.MapProvinces()
     args[11] = Rows(ctl, provinces)

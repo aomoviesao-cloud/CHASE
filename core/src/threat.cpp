@@ -56,7 +56,7 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
     // Enemy posts add to it (a post where their sector is weak still guards its road).
     double posts = 0.0, strongest = 0.0;
     for (const auto& post : enemyPosts_) {
-        if (post.node == kInvalidNode || post.node >= graph_.nodeCount()) continue;
+        if (post.node == kInvalidNode || post.node >= graph_.nodeCount() || post.tolling) continue;
         const double v = balance_.enemyPostThreat * std::clamp(post.strength, 0.0, 2.0) *
                          falloff(distance(p, graph_.node(post.node).pos), balance_.checkpointRange * 0.5);
         posts += v;

@@ -22,6 +22,12 @@ struct CarrierSpec {
     double armor = 1.0;        // added to escort defense
 };
 
+// What a faction's post does to a convoy of ours that comes to it (balance.json doctrine
+// "post": "onConvoyCalm" / "onConvoyTight"). None: today's way, the post only makes the road
+// round it dangerous. Toll: it takes a share of the cargo and lets it pass (strong escorts pass
+// unpaid). Rob: it stops the convoy and fights for the cargo (an ambush at the post).
+enum class PostAct : std::uint8_t { None, Toll, Rob };
+
 // How a hostile faction fights for its sectors (balance.json "doctrine").
 struct Doctrine {
     std::string faction;
@@ -104,6 +110,18 @@ struct Doctrine {
     // (x Balance::reliefRange: a radio net, vertibirds, the relay).
     std::array<double, 6> defense{1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
     double reliefRangeMult = 1.0;
+    // Its posts by its lore (doctrine "post" block, 2026-12-04; postsCalm / postsTight /
+    // postScuttle may sit in it as "calm", "tight", "scuttle"): what a post does to our convoys
+    // while the war with it is calm and while it is tight (Balance::warTightDays after we hurt
+    // it), the share of each cargo stack a toll takes, and from what escort strength (x the
+    // post's own defense) a toll post lets a convoy through unpaid. postLook: its look kit for
+    // the 3D set (style.json "factions"), "" the common one. (Kept last: the built-in table
+    // below fills the fields in order.)
+    PostAct postCalm = PostAct::None;
+    PostAct postTight = PostAct::None;
+    double tollShare = 0.1;
+    double backDownAt = 1.5;
+    std::string postLook;
 };
 
 // What a checkpoint costs and gives, by the danger of its site.
@@ -858,6 +876,9 @@ struct Balance {
     double enemyPostPerDay = 0.0;      // off unless balance.json sets it (0.5 there)
     double enemyPostThreat = 1.5;
     double enemyPostDetour = 1.5;
+    // A post that only takes a toll is paid through: convoys go round it only when that costs
+    // at most tollDetour x the time (2026-12-04).
+    double tollDetour = 1.2;
     double enemyPostFort = 0.5;        // its defenders fight x (1 + this x strength)
     double enemyPostDecayPerDay = 0.25;
     double warTightDays = 5.0;
