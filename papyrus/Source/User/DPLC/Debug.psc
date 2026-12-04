@@ -495,6 +495,16 @@ Function Place(string asSite) global
     Debug.MessageBox(DPLC:Plugin.PlaceReport(asSite))
 EndFunction
 
+; Test of a place's 3D view on the screen (2026-12-05, the Places plan in 3D, not yet in the
+; window): shows the place's biggest building model in a screen-attached renderer, turned
+; afYaw degrees; abShow false takes it away. Every step is logged ("Plan3D: ..."). Try it
+; with a save made first: if it is not safe on this build, it crashes here, not in play.
+;     cgf "DPLC:Debug.Plan3D" "faneuil_hall" 30 true
+;     cgf "DPLC:Debug.Plan3D" "faneuil_hall" 0 false
+Function Plan3D(string asSite, float afYaw = 30.0, bool abShow = true) global
+    Debug.Notification(DPLC:Plugin.Plan3DTest(asSite, afYaw, abShow))
+EndFunction
+
 ; Exports dynamically placed references near the player as a hero_layouts.json entry
 ; written to DPLC.log.
 ;     cgf "DPLC:Debug.ExportLayout" "drumlin_diner" 1500

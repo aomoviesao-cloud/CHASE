@@ -863,6 +863,84 @@ std::int32_t CheckpointSoldier(std::monostate, RE::BSFixedString a_faction) {
     return static_cast<std::int32_t>(set && set->soldier ? set->soldier : b.checkpointSoldier);
 }
 
+// Console test of a place's 3D view (2026-12-05; the Places plan in 3D, not yet in the window).
+// Only mapped engine calls (IDs.h): BSModelDB::Demand for the model, a new NiNode to hold it,
+// Interface3D::Renderer (the game's own UI 3D renderer, as Container3D uses) attached to the
+// screen. The model: the biggest building standing at the place (features.json walls, its base's
+// own .nif). Every step logged. Main thread (bound non-threadsafe).
+namespace {
+RE::NiPointer<RE::NiNode> g_plan3DRoot;
+RE::Interface3D::Renderer* g_plan3DRenderer = nullptr;
+}  // namespace
+
+RE::BSFixedString Plan3DTest(std::monostate, RE::BSFixedString a_site, float a_yaw, bool a_show) {
+    const RE::BSFixedString rendererName("DPLCPlan3D");
+    if (!a_show) {
+        if (g_plan3DRenderer) {
+            g_plan3DRenderer->Disable();
+            g_plan3DRenderer->MainScreen_SetScreenAttached3D(nullptr);
+        }
+        g_plan3DRoot.reset();
+        Log("Plan3D: hidden");
+        return "Plan3D: hidden";
+    }
+    std::string modelPath;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return "Plan3D: not loaded";
+        const Site* s = rt.Sim().site(a_site.c_str());
+        if (!s) return "Plan3D: no such place";
+        double best = 0.0;
+        for (const auto* w : rt.Features().wallsNear(s->pos, 2500.0)) {
+            const double area = w->shape.halfX * w->shape.halfY;
+            if (area <= best || w->base == 0) continue;
+            const auto* form = RE::TESForm::GetFormByID(w->base);
+            const auto* model = form ? form->As<RE::TESModel>() : nullptr;
+            const char* path = model ? model->GetModel() : nullptr;
+            if (!path || !*path) continue;
+            best = area;
+            modelPath = path;
+        }
+    }
+    if (modelPath.empty()) return "Plan3D: no building model found there";
+    Log("Plan3D: model " + modelPath);
+    RE::BSModelDB::DBTraits::ArgsType args{};
+    args.loadLevel = 0;
+    args.prepareAfterLoad = 1;
+    args.useErrorMarker = 1;
+    args.performProcess = 1;
+    args.loadTextures = 1;
+    RE::NiPointer<RE::NiNode> model;
+    const auto err = RE::BSModelDB::Demand(("Meshes\\" + modelPath).c_str(), &model, args);
+    if (!model) {
+        Log("Plan3D: model not loaded (error " + std::to_string(static_cast<int>(err)) + ")");
+        return "Plan3D: model not loaded";
+    }
+    Log("Plan3D: model loaded");
+    if (!g_plan3DRenderer) g_plan3DRenderer = RE::Interface3D::Renderer::GetByName(rendererName);
+    if (!g_plan3DRenderer)
+        g_plan3DRenderer = RE::Interface3D::Renderer::Create(rendererName, RE::UI_DEPTH_PRIORITY::kStandard3DModel, 60.0f, true);
+    if (!g_plan3DRenderer) {
+        Log("Plan3D: no renderer");
+        return "Plan3D: no renderer";
+    }
+    Log("Plan3D: renderer ready");
+    g_plan3DRoot.reset(new RE::NiNode(1));
+    g_plan3DRoot->AttachChild(model.get(), true);
+    // in front of the camera, small, turned by the yaw (screen-attached: units are the
+    // camera's; to be tuned once it is seen)
+    g_plan3DRoot->local.translate = RE::NiPoint3{0.0f, 600.0f, 0.0f};
+    g_plan3DRoot->local.scale = 0.05f;
+    g_plan3DRoot->local.rotate.FromEulerAnglesXYZ(0.0f, 0.0f, a_yaw * 0.0174533f);
+    RE::NiUpdateData update{};
+    g_plan3DRoot->Update(update);
+    g_plan3DRenderer->MainScreen_SetScreenAttached3D(g_plan3DRoot.get());
+    g_plan3DRenderer->Enable(true);
+    Log("Plan3D: shown");
+    return "Plan3D: shown";
+}
+
 // A faction's own things laid round its post (balance.json checkpointFactions "dressing"),
 // FormIDs; and whether its "post" is a nest (creatures: no barricades).
 std::vector<std::int32_t> CheckpointDressing(std::monostate, RE::BSFixedString a_faction) {
@@ -4219,6 +4297,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(CheckpointSetRanges);
     BIND_TASK(CheckpointSoldier);
     BIND_TASK(CheckpointDressing);
+    BIND_MAIN(Plan3DTest);
     BIND_TASK(CheckpointIsNest);
     BIND_MAIN(PlanCheckpointSet);
     BIND_TASK(CheckpointSetPiece);
