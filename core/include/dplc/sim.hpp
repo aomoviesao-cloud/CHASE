@@ -659,6 +659,28 @@ public:
     const std::vector<OurReliefInfo>& ourReliefs() const { return ourReliefs_; }
     // Hours for relief from `fromZone` (-1: the reserve) to reach a point.
     double reliefHours(int fromZone, Vec2 to) const;
+    // What sending relief would do (the Relief page): kind/target as sendRelief.
+    // where: "Sanctuary -> Red Rocket" for a convoy (its route), else the place's name;
+    // hoursLeft: until the attack is settled without help (-1: already fighting, rounds
+    // decide); winAlone / winWith: the chance to hold without / with the advised men (a
+    // battle under way: a rough share of strength); available: men at the source;
+    // advised: the fewest that bring it to reliefAdviceWin (all there are when none do);
+    // inTime: they arrive before it is settled.
+    struct ReliefAdvice {
+        bool ok = false;
+        std::string where;
+        std::string enemy;
+        double hoursLeft = -1.0;
+        bool fighting = false;
+        double winAlone = 0.0;
+        double available = 0.0;
+        double hoursThere = 0.0;
+        bool inTime = true;
+        int advised = 0;
+        double winWith = 0.0;
+    };
+    // men >= 0: winWith is for that many (capped at those available) instead of the advised.
+    ReliefAdvice reliefAdvice(int kind, const std::string& target, int fromZone, int men = -1) const;
 
     // ----- enemy plans (war2.cpp) -----
     // The plan an enemy uses against one of our defenses (EnemyPlan in battle.hpp).

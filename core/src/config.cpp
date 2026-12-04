@@ -698,6 +698,7 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "unseenWarningHours", out.unseenWarningHours, report);
     readNumber(j, "ourReliefSpeed", out.ourReliefSpeed, report, 100.0);
     readNumber(j, "reliefWayLoss", out.reliefWayLoss, report);
+    readNumber(j, "reliefAdviceWin", out.reliefAdviceWin, report);
     readNumber(j, "frontOrderHours", out.frontOrderHours, report, 1.0);
     readNumber(j, "frontShare", out.frontShare, report);
     readNumber(j, "garrisonFront", out.garrisonFront, report);

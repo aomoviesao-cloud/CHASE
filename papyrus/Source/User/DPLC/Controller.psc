@@ -834,6 +834,7 @@ int Property PSpyJobCount
     EndFunction
 EndProperty
 int ReliefOfficer = 0  ; the named soldier to lead relief (0: none)
+string ReliefAdviceKey = ""  ; kind|target|source the men count was last set to the war's advice for
 int SoldierIndex = 0  ; the Soldiers tab: soldier, post, record page
 int DutyIndex = 0
 int RecordSkip = 0
@@ -2558,6 +2559,14 @@ int Property PSpyAgentPick
     EndFunction
     Function Set(int v)
         SpyAgentPick = v
+    EndFunction
+EndProperty
+string Property PReliefAdviceKey
+    string Function Get()
+        return ReliefAdviceKey
+    EndFunction
+    Function Set(string v)
+        ReliefAdviceKey = v
     EndFunction
 EndProperty
 int Property PReliefOfficer

@@ -183,6 +183,8 @@ string[] Function MapProvincesBefore() global native  ; the grid as last seen, o
 int Function SendSpyBy(int aiMission, string asTarget, int aiAgent) global native  ; aiAgent 0: the best free one
 float Function SpyChanceFor(int aiMission, int aiSoldier) global native  ; -1 if he is not free
 int Function SendReliefWith(int aiKind, string asTarget, float afMen, string asFrom, int aiOfficer) global native
+float[] Function ReliefAdvice(int aiKind, string asTarget, string asFrom, float afMen) global native  ; [ok, hours left (-1 fighting), win alone, men there, hours to get there, in time, advised men, win with afMen (< 0: the advised)]
+string Function ReliefWhere(int aiKind, string asTarget, int aiPart) global native  ; part 0: the convoy's route or the place, 1: who attacks; "" if nothing to help
 int[] Function SoldierIds() global native  ; active by rank, captured, the last fallen
 string[] Function SoldierRows() global native  ; as SoldierIds; "+ " picked for the next order
 string Function SoldierName(int aiId) global native  ; "Sgt. Walter Nash"

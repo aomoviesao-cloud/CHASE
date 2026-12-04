@@ -566,6 +566,7 @@ struct Balance {
     // at most).
     double ourReliefSpeed = 9000.0;
     double reliefWayLoss = 0.04;
+    double reliefAdviceWin = 0.75;  // the Relief page advises the fewest men that reach this chance to hold
     // The War Map's provinces: provinceSide x provinceSide cells (128 the most). Each
     // cell is the ground of the nearest site within provinceSiteReach world units, and
     // a site goes with the sector (or our settlement) nearest it for its size.

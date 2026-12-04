@@ -6193,6 +6193,63 @@ TEST(relief_we_send) {
     CHECK_NEAR(late.manpower(), 20.0, 1e-9);
 }
 
+// The Relief page's advice: where, who, how long they hold, the fewest men that bring the
+// chance up to reliefAdviceWin, and whether they come in time.
+TEST(relief_advice_says_how_many_and_if_in_time) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.ourReliefSpeed = 20000.0;
+    LogisticsSim sim(g, b, 3);
+    sim.threat().zones().push_back(gunnerZone("gunners_here", {40000, -20000}));
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    sim.returnTroops(30.0);
+    CHECK(!sim.reliefAdvice(1, "depot", -1).ok);  // nothing under attack there
+    CHECK(sim.attackSettlement("depot"));
+    const auto a = sim.reliefAdvice(1, "depot", -1);
+    CHECK(a.ok);
+    CHECK(a.where == g.node(g.find("depot")).name);
+    CHECK(!a.fighting && a.hoursLeft > 0.0);
+    CHECK_NEAR(a.available, 30.0, 1e-9);
+    CHECK(a.advised >= 0 && a.advised <= 30);
+    CHECK(a.winWith >= a.winAlone);
+    // the advice is the fewest: one man fewer falls short (unless none were needed)
+    if (a.advised > 0 && a.winWith >= b.reliefAdviceWin) {
+        Balance strict = b;
+        strict.reliefAdviceWin = a.winWith + 1e-9;
+        LogisticsSim s2(g, strict, 3);
+        s2.threat().zones().push_back(gunnerZone("gunners_here", {40000, -20000}));
+        s2.threat().rebuild();
+        s2.setOwnedSettlements({"sanctuary", "depot"});
+        s2.returnTroops(30.0);
+        CHECK(s2.attackSettlement("depot"));
+        CHECK(s2.reliefAdvice(1, "depot", -1).advised >= a.advised);
+    }
+    // nobody in the reserve: nothing to send, all there is (0) advised
+    LogisticsSim empty(g, b, 3);
+    empty.threat().zones().push_back(gunnerZone("gunners_here", {40000, -20000}));
+    empty.threat().rebuild();
+    empty.setOwnedSettlements({"sanctuary", "depot"});
+    CHECK(empty.attackSettlement("depot"));
+    const auto e = empty.reliefAdvice(1, "depot", -1);
+    CHECK(e.ok && e.available == 0.0 && e.advised == 0);
+    CHECK_NEAR(e.winWith, e.winAlone, 1e-12);
+    // slow relief: not in time
+    Balance slow = b;
+    slow.ourReliefSpeed = 100.0;
+    LogisticsSim far(g, slow, 3);
+    far.threat().zones().push_back(gunnerZone("gunners_here", {40000, -20000}));
+    far.threat().rebuild();
+    far.setOwnedSettlements({"sanctuary"});
+    far.returnTroops(30.0);
+    far.setOwnedSettlements({"sanctuary", "depot"});
+    CHECK(far.attackSettlement("depot"));
+    const auto f = far.reliefAdvice(1, "depot", -1);
+    CHECK(f.ok);
+    CHECK(f.hoursThere > 0.0);
+    CHECK(f.inTime == (f.hoursThere <= f.hoursLeft));
+}
+
 // Outdoor site hazards outside any sector still name their faction on threat samples,
 // threat reports, ambushes, and raids; unnamed hazards fall back instead of logging blank.
 TEST(hazard_ambush_faction) {

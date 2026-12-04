@@ -2051,6 +2051,122 @@ double LogisticsSim::reliefHours(int fromZone, Vec2 to) const {
     return std::max(0.25, distance(from, to) * 1.3 / std::max(100.0, balance_.ourReliefSpeed));
 }
 
+LogisticsSim::ReliefAdvice LogisticsSim::reliefAdvice(int kind, const std::string& target, int fromZone, int men) const {
+    ReliefAdvice a;
+    const auto& zones = threat_.zones();
+    Vec2 to;
+    double defense = 0.0, attack = 0.0;  // before the fight (power)
+    double ours = 0.0, theirs = 0.0;     // a battle under way (troops)
+    const Battle* fight = nullptr;
+    if (kind == 0) {
+        const Caravan* c = nullptr;
+        try {
+            c = caravan(static_cast<CaravanId>(std::stoul(target)));
+        } catch (...) {
+            return a;
+        }
+        if (!c || c->state != CaravanState::UnderAttack) return a;
+        to = caravanPos(*c);
+        a.where = graph_.node(c->origin).name + " -> " + graph_.node(c->destination).name;
+        a.enemy = c->attackerFaction;
+        a.hoursLeft = std::max(0.0, c->attackDeadline - now_);
+        const CarrierSpec& spec = balance_.carrier(c->carrier);
+        defense = c->escortPower + spec.armor * c->carrierCount;
+        attack = std::max(0.1, c->attackPower);
+    } else if (kind == 1) {
+        const SettlementState* s = settlement(target);
+        if (!s || s->occupied) return a;
+        to = graph_.node(s->node).pos;
+        a.where = graph_.node(s->node).name;
+        a.enemy = s->attacker;
+        for (const auto& b : battles_)
+            if (b.node == s->node && b.kind == BattleKind::SettlementDefense && b.outcome == BattleOutcome::Ongoing) fight = &b;
+        if (!fight) {
+            if (!s->underAttack) return a;
+            a.hoursLeft = std::max(0.0, s->attackDeadline - now_);
+            defense = settlementDefense(*s);
+            attack = std::max(0.1, s->attackPower);
+        }
+    } else {
+        const int zi = findZone(target);
+        if (zi < 0 || !zones[static_cast<std::size_t>(zi)].playerHeld || zi == fromZone) return a;
+        const auto& z = zones[static_cast<std::size_t>(zi)];
+        to = z.center;
+        a.where = zoneName(zi);
+        a.enemy = z.faction;
+        for (const auto& b : battles_)
+            if (b.zone == zi && b.kind == BattleKind::ZoneDefense && b.outcome == BattleOutcome::Ongoing) fight = &b;
+        if (!fight) {
+            if (!z.underAttack) return a;
+            a.hoursLeft = std::max(0.0, z.attackDeadline - now_);
+            defense = zoneDefense(zi);
+            attack = std::max(0.1, z.attackPower);
+        }
+    }
+    if (fight) {
+        a.fighting = true;
+        a.hoursLeft = -1.0;
+        a.enemy = fight->faction;
+        ours = fight->ours();
+        theirs = fight->enemy;
+    }
+    // Where they leave from (as sendRelief) and what the way costs them (as arriveRelief).
+    Vec2 from = to;
+    if (fromZone >= 0) {
+        if (static_cast<std::size_t>(fromZone) >= zones.size()) return a;
+        const auto& src = zones[static_cast<std::size_t>(fromZone)];
+        if (!src.playerHeld || src.underAttack || zoneInBattle(fromZone)) return a;
+        a.available = std::floor(src.garrison);
+        from = src.center;
+    } else {
+        a.available = std::floor(manpower_);
+        double best = -1.0;
+        for (NodeIndex n : ownedSettlements_) {
+            if (n >= graph_.nodeCount() || isOccupied(n)) continue;
+            const double d = distance(graph_.node(n).pos, to);
+            if (best < 0.0 || d < best) {
+                best = d;
+                from = graph_.node(n).pos;
+            }
+        }
+    }
+    double lossShare = 0.0;
+    for (const auto& z : zones) {
+        if (z.playerHeld || z.skipped || z.vacant || z.activity <= 0.0) continue;
+        const Vec2 ab{to.x - from.x, to.y - from.y};
+        const double len2 = ab.x * ab.x + ab.y * ab.y;
+        double t = len2 > 0.0 ? ((z.center.x - from.x) * ab.x + (z.center.y - from.y) * ab.y) / len2 : 0.0;
+        t = std::clamp(t, 0.0, 1.0);
+        const Vec2 nearest{from.x + ab.x * t, from.y + ab.y * t};
+        if (distance(nearest, z.center) > z.radius) continue;
+        lossShare += balance_.reliefWayLoss * z.strength * z.activity * (1.0 - z.suppression);
+    }
+    const double reach = 1.0 - std::clamp(lossShare, 0.0, 0.5);  // share of them that get there
+    a.hoursThere = reliefHours(fromZone, to);
+    a.inTime = a.hoursLeft < 0.0 || a.hoursThere <= a.hoursLeft;
+    auto chance = [&](double sent) {
+        const double got = std::floor(sent * reach);
+        if (fight) {
+            const double o = ours + got;
+            return o + theirs > 0.0 ? o / (o + theirs) : 0.0;
+        }
+        const double d = defense + got * balance_.troopPower;
+        return d + attack > 0.0 ? d / (d + attack) : 0.0;
+    };
+    a.winAlone = chance(0.0);
+    a.ok = true;
+    const int most = static_cast<int>(std::max(0.0, a.available));
+    a.advised = most;
+    for (int m = 1; m <= most; ++m) {
+        if (chance(m) >= balance_.reliefAdviceWin) {
+            a.advised = m;
+            break;
+        }
+    }
+    a.winWith = chance(men >= 0 ? std::min(men, most) : a.advised);
+    return a;
+}
+
 std::uint32_t LogisticsSim::sendRelief(int kind, const std::string& target, double men, int fromZone,
                                        std::uint32_t officer) {
     men = std::floor(men);

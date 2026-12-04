@@ -265,30 +265,57 @@ Function RenderRelief(DPLC:Controller ctl) global
     if ctl.PReliefMen < 1 && can >= 1.0
         ctl.PReliefMen = 1
     endif
+    ; 2026-12-04 (testers: "the convoy help page is confusing"): the facts first, one per row,
+    ; and the men set to what the war advises when the target or the source changes.
     string info = "RELIEF\n"
     int pick = -1
     if ctl.PReliefTargets.Length == 0
-        info += "Nothing of this kind is under attack that we know of.\n(An attack nobody saw coming is known only when it is almost there.)\n"
+        info += "Nothing of this kind is under attack that we know of.\n"
     else
         pick = ctl.PReliefTargetIndex
         string target = ctl.PReliefTargets[pick]
-        info += "To: " + targetNames[pick] + "\n"
-        info += "From: " + sourceNames[ctl.PReliefSourceIndex] + " (" + (can as int) + " men)\n"
-        info += "Men: " + ctl.PReliefMen + "\n"
+        float[] adv = DPLC:Plugin.ReliefAdvice(kind, target, from, -1.0)
+        string route = DPLC:Plugin.ReliefWhere(kind, target, 0)
+        string attacker = DPLC:Plugin.ReliefWhere(kind, target, 1)
+        string adviceKey = kind + "|" + target + "|" + from
+        if adv.Length >= 8 && adv[0] > 0.5 && ctl.PReliefAdviceKey != adviceKey
+            ctl.PReliefAdviceKey = adviceKey
+            ctl.PReliefMen = adv[6] as int  ; what the war advises, until he changes it
+        endif
+        if kind == 0 && route != ""
+            info += "Route: " + route + "\n"
+        else
+            info += "To: " + targetNames[pick] + "\n"
+        endif
+        if attacker != ""
+            info += "Attacked by: " + attacker + "\n"
+        endif
+        if adv.Length >= 8 && adv[0] > 0.5
+            if adv[1] < 0.0
+                info += "Holds out: fighting now\n"
+            else
+                info += "Holds out: " + Tenths(adv[1]) + " h\n"
+            endif
+            info += "Alone: " + Pct(adv[2]) + " to hold\n"
+            string when = Tenths(adv[4]) + " h"
+            if adv[5] > 0.5
+                when += " (in time)"
+            else
+                when += " (TOO LATE)"
+            endif
+            info += "From: " + sourceNames[ctl.PReliefSourceIndex] + " (" + (adv[3] as int) + " men)\n"
+            info += "There in: " + when + "\n"
+            info += "Men: " + ctl.PReliefMen + " (advised " + (adv[6] as int) + ")\n"
+            float[] mine = DPLC:Plugin.ReliefAdvice(kind, target, from, ctl.PReliefMen as float)
+            if mine.Length >= 8
+                info += "With them: " + Pct(mine[7]) + " to hold\n"
+            endif
+        endif
         ctl.PReliefOfficer = DPLC:Soldiers.StillFree(ctl.PReliefOfficer)
         if ctl.PReliefOfficer > 0
-            info += "Officer: " + DPLC:Plugin.SoldierName(ctl.PReliefOfficer) + " (fewer lost on the way; joins the fight)\n"
-        else
-            info += "Officer: none (O picks a named soldier)\n"
+            info += "Officer: " + DPLC:Plugin.SoldierName(ctl.PReliefOfficer) + "\n"
         endif
-        float hours = DPLC:Plugin.ReliefHoursTo(kind, target, from)
-        if hours >= 0.0
-            info += "There in about " + (((hours * 10.0) as int) as float / 10.0) + " h.\n"
-        endif
-        info += "\nThey march by the roads; enemy ground on the way costs men. Before the attack they stay to hold the place; in the fight they join it; to a convoy they break the ambush or come too late."
-        if from != ""
-            info += " The sector they leave is that much weaker until they are back."
-        endif
+        info += "\nEnemy ground on the way costs men."
     endif
     string[] going = DPLC:Plugin.OurReliefRows()
     if going.Length > 0
@@ -312,6 +339,15 @@ Function RenderRelief(DPLC:Controller ctl) global
     DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Relief", info, "Help", ReliefKindNames(), kind, "Target", targetNames, pick, "From", sourceNames, ctl.PReliefSourceIndex, b)
 EndFunction
 
+string Function Tenths(float afValue) global
+    int t = Math.Floor(afValue * 10.0 + 0.5)
+    return (t / 10) + "." + (t % 10)
+EndFunction
+
+string Function Pct(float afChance) global
+    return (Math.Floor(afChance * 100.0 + 0.5) as int) + "%"
+EndFunction
+
 string Function SendRelief(DPLC:Controller ctl) global
     if !ctl.PReliefTargets || ctl.PReliefTargets.Length == 0
         return "Nothing to send them to."
@@ -332,7 +368,15 @@ string Function SendRelief(DPLC:Controller ctl) global
         endif
         return ctl.PReliefMen + " men are on their way."
     endif
-    return "Refused: they would come too late, or there are no men to send."
+    float[] adv = DPLC:Plugin.ReliefAdvice(ctl.PReliefKind, target, from, ctl.PReliefMen as float)
+    if adv.Length >= 8 && adv[0] > 0.5
+        if adv[3] < 1.0
+            return "Refused: no men to spare at " + ReliefSourceName(ctl, from) + "."
+        elseif adv[5] < 0.5
+            return "Refused: they would take " + Tenths(adv[4]) + " h, the fight is settled in " + Tenths(adv[1]) + " h. Send from nearer."
+        endif
+    endif
+    return "Refused: that fight is over, or the men are busy."
 EndFunction
 
 ; ---------------------------------------------------------------- rows and buttons

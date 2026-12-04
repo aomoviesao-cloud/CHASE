@@ -1756,6 +1756,19 @@ std::vector<RE::BSFixedString> ReliefTargetNames(std::monostate, std::int32_t a_
             const int z = sim.findZone(id);
             if (z >= 0) name = sim.zoneName(z);
         }
+        // who attacks and how long it holds, so the rows can be told apart at a glance
+        const auto a = sim.reliefAdvice(a_kind, id, -1);
+        if (a.ok) {
+            std::string tail = a.enemy;
+            if (a.fighting) {
+                tail += tail.empty() ? "fighting" : ", fighting";
+            } else if (a.hoursLeft >= 0.0) {
+                char h[16];
+                std::snprintf(h, sizeof(h), "%.1f h", a.hoursLeft);
+                tail += (tail.empty() ? "" : ", ") + std::string(h);
+            }
+            if (!tail.empty()) name += " (" + tail + ")";
+        }
         out.emplace_back(name.c_str());
     }
     return out;
@@ -1823,6 +1836,39 @@ float ReliefHoursTo(std::monostate, std::int32_t a_kind, RE::BSFixedString a_tar
     if (!reliefTargetPos(rt.Sim(), a_kind, a_target.c_str(), to)) return -1.0f;
     const std::string from = a_from.c_str();
     return static_cast<float>(rt.Sim().reliefHours(from.empty() ? -1 : rt.Sim().findZone(from), to));
+}
+
+// What sending help would do: [ok, hoursLeft (-1 fighting now), winAlone, available,
+// hoursThere, inTime, advised men, winWith]; ok 0 when there is nothing to help.
+std::vector<float> ReliefAdvice(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, RE::BSFixedString a_from,
+                                float a_men) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {0.0f};
+    const std::string from = a_from.c_str();
+    const int fromZone = from.empty() ? -1 : rt.Sim().findZone(from);
+    if (!from.empty() && fromZone < 0) return {0.0f};
+    const auto a = rt.Sim().reliefAdvice(a_kind, a_target.c_str(), fromZone, static_cast<int>(std::floor(a_men)));
+    if (!a.ok) return {0.0f};
+    return {1.0f,
+            static_cast<float>(a.hoursLeft),
+            static_cast<float>(a.winAlone),
+            static_cast<float>(a.available),
+            static_cast<float>(a.hoursThere),
+            a.inTime ? 1.0f : 0.0f,
+            static_cast<float>(a.advised),
+            static_cast<float>(a.winWith)};
+}
+
+// Where the help would go (a_part 0: "Sanctuary -> Red Rocket" for a convoy, its route, else
+// the place) or who attacks there (a_part 1); "" when there is nothing to help.
+RE::BSFixedString ReliefWhere(std::monostate, std::int32_t a_kind, RE::BSFixedString a_target, std::int32_t a_part) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const auto a = rt.Sim().reliefAdvice(a_kind, a_target.c_str(), -1);
+    if (!a.ok) return "";
+    return (a_part == 1 ? a.enemy : a.where).c_str();
 }
 
 // Sends it: the relief id, 0 if refused.
@@ -4276,6 +4322,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(ReliefHoursTo);
     BIND(SendRelief);
     BIND(SendReliefWith);
+    BIND(ReliefAdvice);
+    BIND(ReliefWhere);
     BIND(OurReliefRows);
     BIND(SetFrontStance);
     BIND(FrontStanceNow);
