@@ -601,11 +601,27 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     ctl.PBattle3DLastSally = ctl.PBattle3DStartTime
     ctl.PReserve3D = new Actor[0]
     ClearFallBackGoals(ctl)
+    ; Where the fight stands (2026-12-04, testers: "we came late and our men spawned in front
+    ; of us"): our men are on the side they marched from (our nearest settlement), not on the
+    ; player's side, and as close in as the rounds have already brought them.
     float fromPlayer = DPLC:DistantFX.HeadingOf(ctl, ctl.PTickX - afState[0], ctl.PTickY - afState[1])
-    ctl.PBattle3DOurSide = fromPlayer
-    float flankSide = fromPlayer + 90.0
+    float[] sceneNow = DPLC:Plugin.BattleScene(aiBattle)
+    float ourSide = fromPlayer
+    float progress = 0.0
+    if sceneNow.Length >= 5
+        if sceneNow[0] >= 0.0
+            ourSide = sceneNow[0]
+        endif
+        progress = sceneNow[1]
+    endif
+    float near = 1.0 - 0.55 * progress  ; spawn distances shrink as the fight has gone on
+    ctl.PBattle3DOurSide = ourSide
+    float flankSide = ourSide + 90.0
     if Utility.RandomInt(0, 1) == 1
-        flankSide = fromPlayer - 90.0
+        flankSide = ourSide - 90.0
+    endif
+    if sceneNow.Length >= 5
+        DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D scene: our side " + (ourSide as int) + " (player from " + (fromPlayer as int) + "), " + ((progress * 100.0) as int) + "% fought, " + (sceneNow[4] as int) + " rounds, dead ours " + (sceneNow[2] as int) + " theirs " + (sceneNow[3] as int))
     endif
 
     ; Theirs at the target; a ready enemy facing a flank keeps a guard on that side.
@@ -645,20 +661,23 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     endif
     int front = ourCount - held - ctl.POur3D.Length
     if ctl.PBattle3DPlan == ctl.PLAN_ENCIRCLE
-        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, 0.0, 180.0, 1800.0, 2400.0))
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, 0.0, 180.0, 1800.0 * near, 2400.0 * near))
     elseif ctl.PBattle3DPlan == ctl.PLAN_SIEGE
-        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, 0.0, 180.0, 3000.0, 3600.0))
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, 0.0, 180.0, 3000.0 * near, 3600.0 * near))
     elseif ctl.PBattle3DPlan == ctl.PLAN_AMBUSH
-        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, fromPlayer, 40.0, 900.0, 1400.0))
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, ourSide, 40.0, 900.0, 1400.0))
     elseif ctl.PBattle3DPlan == ctl.PLAN_NIGHT
-        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, fromPlayer, 30.0, 1200.0, 1600.0))
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, ourSide, 30.0, 1200.0 * near, 1600.0 * near))
     else
-        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, fromPlayer, 25.0, 1800.0, 2500.0))
+        AddAll(ctl, ctl.POur3D, SpawnOurs(ctl, front, ourSide, 25.0, 1800.0 * near, 2500.0 * near))
     endif
     if ctl.PBattle3DPlan == ctl.PLAN_FLANK
-        ctl.PReserve3D = SpawnOurs(ctl, held, flankSide, 20.0, 2200.0, 2800.0)
+        ctl.PReserve3D = SpawnOurs(ctl, held, flankSide, 20.0, 2200.0 * near, 2800.0 * near)
     elseif ctl.PBattle3DPlan == ctl.PLAN_FEINT
-        ctl.PReserve3D = SpawnOurs(ctl, held, fromPlayer, 20.0, 2800.0, 3300.0)
+        ctl.PReserve3D = SpawnOurs(ctl, held, ourSide, 20.0, 2800.0, 3300.0)
+    endif
+    if sceneNow.Length >= 5 && progress >= 0.1
+        LayFallen(ctl, ourSide, sceneNow[2], sceneNow[3], 1800.0 * near)
     endif
     DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.POur3D, DPLC:Plugin.BattleZone(aiBattle), DPLC:Plugin.BattlePlace(aiBattle), aiBattle, 3)
 
@@ -900,9 +919,107 @@ Actor[] Function SpawnOurs(DPLC:Controller ctl, int aiCount, float afSide, float
             j += 1
         endwhile
     endif
-    AddAll(ctl, out, DPLC:Ground.SpawnMen(soldier, exact, ctl.PBattle3DMarker, false))
+    ; never in front of his face: a spot near the player goes out to SPAWN_CLEAR from him
+    ; (then set on the ground like the loose ones)
+    float[] keep = new float[0]
+    ClearOfPlayer(ctl, exact, keep, open)
+    AddAll(ctl, out, DPLC:Ground.SpawnMen(soldier, keep, ctl.PBattle3DMarker, false))
     AddAll(ctl, out, DPLC:Ground.SpawnMen(soldier, open, ctl.PBattle3DMarker, true))
     return out
+EndFunction
+
+; afExact spots (x, y, z, heading) far enough from the player go to afKeep; the others are
+; pushed out to SPAWN_CLEAR from him, away from him, and go to afOpen (set on the ground).
+; afOpen's own spots are pushed out in place.
+Function ClearOfPlayer(DPLC:Controller ctl, float[] afExact, float[] afKeep, float[] afOpen) global
+    float px = ctl.PTickX
+    float py = ctl.PTickY
+    float clear = ctl.SPAWN_CLEAR
+    int k = 0
+    while k + 3 < afExact.Length
+        float dx = afExact[k] - px
+        float dy = afExact[k + 1] - py
+        float d = Math.Sqrt(dx * dx + dy * dy)
+        if d >= clear
+            DPLC:Ground.AddSpot(afKeep, afExact[k], afExact[k + 1], afExact[k + 2], afExact[k + 3])
+        else
+            if d < 1.0
+                dx = 0.0
+                dy = 1.0
+                d = 1.0
+            endif
+            DPLC:Ground.AddSpot(afOpen, px + dx / d * clear, py + dy / d * clear, afExact[k + 2], afExact[k + 3])
+        endif
+        k += 4
+    endwhile
+    k = 0
+    while k + 3 < afOpen.Length
+        float ox = afOpen[k] - px
+        float oy = afOpen[k + 1] - py
+        float od = Math.Sqrt(ox * ox + oy * oy)
+        if od < clear
+            if od < 1.0
+                ox = 0.0
+                oy = 1.0
+                od = 1.0
+            endif
+            afOpen[k] = px + ox / od * clear
+            afOpen[k + 1] = py + oy / od * clear
+        endif
+        k += 4
+    endwhile
+EndFunction
+
+; The fallen of the rounds before he came (some of each side, not all), lying between our
+; line and theirs. Bodies go with the battle's other dead (deleted when he has left).
+Function LayFallen(DPLC:Controller ctl, float afOurSide, float afOursLost, float afTheirsLost, float afOurLine) global
+    int ours = Math.Floor(afOursLost + 0.5)
+    int theirs = Math.Floor(afTheirsLost + 0.5)
+    if ours > ctl.FALLEN_MAX
+        ours = ctl.FALLEN_MAX
+    endif
+    if theirs > ctl.FALLEN_MAX
+        theirs = ctl.FALLEN_MAX
+    endif
+    if ours + theirs <= 0
+        return
+    endif
+    float[] spots = new float[0]
+    float cx = ctl.PBattle3DMarker.GetPositionX()
+    float cy = ctl.PBattle3DMarker.GetPositionY()
+    float cz = ctl.PBattle3DMarker.GetPositionZ()
+    int k = 0
+    while k < ours  ; ours fell going in: on our side, short of the target
+        float a = afOurSide + Utility.RandomFloat(-30.0, 30.0)
+        float d = afOurLine * Utility.RandomFloat(0.45, 0.85)
+        DPLC:Ground.AddSpot(spots, cx + d * Math.Sin(a), cy + d * Math.Cos(a), cz, Utility.RandomFloat(0.0, 360.0))
+        k += 1
+    endwhile
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    Actor[] fallen = DPLC:Ground.SpawnMen(soldier, spots, ctl.PBattle3DMarker, true)
+    float[] theirSpots = new float[0]
+    k = 0
+    while k < theirs  ; theirs fell holding: near the target, facing us
+        float ta = afOurSide + Utility.RandomFloat(-50.0, 50.0)
+        float td = afOurLine * Utility.RandomFloat(0.1, 0.4)
+        DPLC:Ground.AddSpot(theirSpots, cx + td * Math.Sin(ta), cy + td * Math.Cos(ta), cz, Utility.RandomFloat(0.0, 360.0))
+        k += 1
+    endwhile
+    AddAll(ctl, fallen, DPLC:Ground.SpawnMen(DPLC:MoraleAndCrowd.EnemyBase(ctl, ctl.PBattle3DFaction), theirSpots, ctl.PBattle3DMarker, true))
+    int laid = 0
+    k = 0
+    while k < fallen.Length
+        if fallen[k]
+            fallen[k].Kill()
+            if !ctl.PDead3D
+                ctl.PDead3D = new Actor[0]
+            endif
+            ctl.PDead3D.Add(fallen[k])
+            laid += 1
+        endif
+        k += 1
+    endwhile
+    DPLC:Plugin.NoteDiagnostic("Battle #" + ctl.PBattle3DId + " 3D: " + laid + " fallen laid (" + ours + " ours, " + theirs + " theirs)")
 EndFunction
 
 Function AddAll(DPLC:Controller ctl, Actor[] akInto, Actor[] akFrom) global

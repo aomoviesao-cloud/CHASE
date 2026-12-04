@@ -382,6 +382,18 @@ std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
             static_cast<float>(std::min(b->enemyInside, b->enemy))};  // [7]: of [4], inside their place
 }
 
+// How a battle stands when the player comes on it: [ourHeading (< 0 unknown), progress 0..1,
+// ours dead, theirs dead, rounds fought]; empty if it is over.
+std::vector<float> BattleScene(std::monostate, std::int32_t a_battle) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto s = rt.Sim().battleScene(static_cast<std::uint32_t>(a_battle));
+    if (!s) return {};
+    return {static_cast<float>(s->ourHeading), static_cast<float>(s->progress), static_cast<float>(s->oursLost),
+            static_cast<float>(s->theirsLost), static_cast<float>(s->round)};
+}
+
 bool HasLyingLowBattle(std::monostate) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -4135,6 +4147,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EventMarch);
     BIND(ConvoyTroops);
     BIND(BattleState);
+    BIND(BattleScene);
     BIND(HasLyingLowBattle);
     BIND(BattlePlanInfo);
     BIND(BattleNote);

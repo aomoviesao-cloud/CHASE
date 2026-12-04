@@ -1077,6 +1077,18 @@ public:
     bool leaveInside(std::uint32_t battle);
     const std::vector<Battle>& battles() const { return battles_; }
     const Battle* battle(std::uint32_t id) const;
+    // How a battle stands when the player comes on it (for the 3D scene): ourHeading = game
+    // degrees from the fight toward the side our men came from (our nearest settlement, the
+    // way armies march from; < 0 unknown); progress 0 (just begun) .. 1 (closing in on the
+    // last of them); the dead so far on each side; rounds fought.
+    struct BattleScene {
+        double ourHeading = -1.0;
+        double progress = 0.0;
+        double oursLost = 0.0;
+        double theirsLost = 0.0;
+        int round = 0;
+    };
+    std::optional<BattleScene> battleScene(std::uint32_t id) const;
 
     // Holotape orders. Kinds of order: Post attacks
     // an enemy checkpoint (node id), Diversion feints at an enemy sector.

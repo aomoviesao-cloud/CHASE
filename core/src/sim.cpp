@@ -2825,6 +2825,22 @@ const Battle* LogisticsSim::battle(std::uint32_t id) const {
     return nullptr;
 }
 
+std::optional<LogisticsSim::BattleScene> LogisticsSim::battleScene(std::uint32_t id) const {
+    const Battle* b = battle(id);
+    if (!b || b->outcome != BattleOutcome::Ongoing) return std::nullopt;
+    BattleScene s;
+    s.ourHeading = ourSideOf(b->pos);
+    s.round = b->round;
+    s.oursLost = std::max(0.0, b->startMinutemen + b->startSynths - b->ours());
+    s.theirsLost = std::max(0.0, b->startEnemy - b->enemy);
+    // How far it has gone: by rounds fought (six rounds is a long fight) or by the share of
+    // theirs already down, whichever is further.
+    const double byRounds = static_cast<double>(b->round) / 6.0;
+    const double byLosses = b->startEnemy > 0.0 ? s.theirsLost / b->startEnemy : 0.0;
+    s.progress = std::clamp(std::max(byRounds, byLosses), 0.0, 1.0);
+    return s;
+}
+
 bool LogisticsSim::zoneInBattle(int zone) const {
     for (const auto& b : battles_)
         if (b.zone == zone && b.outcome == BattleOutcome::Ongoing &&

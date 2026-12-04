@@ -2842,6 +2842,51 @@ TEST(armies_lose_men_on_the_march) {
     }
 }
 
+TEST(a_battle_scene_says_where_our_men_are_and_how_far_it_went) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.riskAversion = 0.0;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    b.ambushPerHour = {0, 0, 0, 0, 0, 0};
+    LogisticsSim sim(g, b, 31);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.returnTroops(30.0);
+    CHECK(!sim.battleScene(12345));
+    using K = LogisticsSim::OrderKind;
+    std::uint32_t at = 0;
+    CHECK(sim.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal, &at).has_value());
+    std::uint32_t battle = 0;
+    for (int h = 0; h < 30 && battle == 0; ++h) {
+        sim.advance(1.0);
+        for (const auto& e : sim.drainEvents())
+            if (e.type == EventType::MarchArrived) battle = e.battle;
+    }
+    CHECK(battle > 0);
+    const auto s0 = sim.battleScene(battle);
+    CHECK(s0.has_value());
+    if (!s0) return;
+    // our side is toward Sanctuary, where the army marched from
+    const Vec2 p = sim.battle(battle)->pos;
+    const Vec2 home = g.node(g.find("sanctuary")).pos;
+    double want = std::atan2(home.x - p.x, home.y - p.y) * 180.0 / 3.14159265358979323846;
+    if (want < 0.0) want += 360.0;
+    CHECK_NEAR(s0->ourHeading, want, 1e-6);
+    CHECK(s0->progress >= 0.0 && s0->progress <= 1.0);
+    // rounds go on: it only goes further, and the dead are counted
+    double last = s0->progress;
+    for (int h = 0; h < 4; ++h) {
+        sim.advance(1.0);
+        const auto s = sim.battleScene(battle);
+        if (!s) break;  // over
+        CHECK(s->progress >= last - 1e-9);
+        CHECK(s->oursLost >= 0.0 && s->theirsLost >= 0.0);
+        CHECK(s->round >= s0->round);
+        last = s->progress;
+    }
+}
+
 TEST(armies_march_and_battles_in_3d) {
     RoadGraph g = makeGraph();
     Balance b;

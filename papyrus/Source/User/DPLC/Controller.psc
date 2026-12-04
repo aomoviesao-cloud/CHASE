@@ -244,7 +244,9 @@ float HeldY = 0.0
 ; the target (up to BATTLE3D_MAX each, the losses scaled to the real numbers), both
 ; sides with morale in 3D. All of theirs dead or run = won; all of ours = lost (or
 ; routed); walking away (BATTLE3D_LEAVE) hands the rest back to the rounds.
-float Property BATTLE3D_TAKE = 4500.0 AutoReadOnly
+float Property BATTLE3D_TAKE = 6000.0 AutoReadOnly  ; 4500 until 2026-12-04: the fight starts before he is on it
+float Property SPAWN_CLEAR = 1400.0 AutoReadOnly  ; none of our men placed nearer the player than this
+int Property FALLEN_MAX = 3 AutoReadOnly  ; bodies laid per side for the rounds fought before he came
 float Property BATTLE3D_LEAVE = 8000.0 AutoReadOnly
 int Property BATTLE3D_MAX = 9 AutoReadOnly
 int Battle3DId = 0

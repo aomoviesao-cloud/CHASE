@@ -247,6 +247,7 @@ float Function ConvoyTroops(int aiConvoy) global native
 ; Battles fought in 3D: state [x, y, kind, ours, enemy, morale] (empty = over), the
 ; enemy, taking it (rounds wait), the result (0 left, 1 won, 2 lost, 3 our men ran).
 float[] Function BattleState(int aiBattle) global native
+float[] Function BattleScene(int aiBattle) global native  ; [our side heading (< 0 unknown), progress 0..1, ours dead, theirs dead, rounds]; empty if over
 bool Function HasLyingLowBattle() global native
 string Function BattleFactionOf(int aiBattle) global native
 bool Function TakeBattle3D(int aiBattle) global native
