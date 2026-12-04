@@ -2682,6 +2682,15 @@ bool InQuest(RE::Actor* a_actor) {
     return a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
 }
 
+// One rule for every sweep and every count built on one: a place's people are those placed
+// in a plugin file. A reference made while the game runs (0xFF...) is not one of them: our
+// own battle attackers, squads, camp men and occupiers, or another mod's spawns. Seen
+// 2026-11-29: the USS Riptide's zone sweep killed 6 of the 8 raiders spawned to attack Back
+// Street Apparel in 3D and the defense counted as won.
+bool MadeInPlay(const RE::Actor* a_actor) {
+    return (a_actor->GetFormID() >> 24) == 0xFF;
+}
+
 std::vector<std::int32_t> IdsOf(const std::vector<RE::Actor*>& a_actors) {
     std::vector<std::int32_t> out;
     out.reserve(a_actors.size());
@@ -2729,9 +2738,13 @@ std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, 
     std::vector<RE::Actor*> out;
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!a_lair || !player) return {};
-    int inside = 0, named = 0, quest = 0, friendly = 0;
+    int inside = 0, named = 0, quest = 0, friendly = 0, made = 0;
     ForLoadedActors([&](RE::Actor* a) {
         if (!Within(a->GetCurrentLocation(), a_lair)) return;
+        if (MadeInPlay(a)) {
+            ++made;
+            return;
+        }
         ++inside;
         if (IsOurAlly(a)) {
             ++friendly;
@@ -2763,11 +2776,12 @@ std::vector<std::int32_t> SweepTargets(std::monostate, RE::BGSLocation* a_lair, 
         }
         out.push_back(a);
     });
-    if (inside > 0) {
+    if (inside > 0 || made > 0) {
         const std::string line = "Sweep " + std::string(RE::TESFullName::GetFullName(*a_lair)) + ": " +
                                  std::to_string(inside) + " alive inside, " + std::to_string(out.size()) +
                                  " to kill (" + std::to_string(quest) + " of them in quests), skipped " +
-                                 std::to_string(named) + " named/essential, " + std::to_string(friendly) + " not hostile";
+                                 std::to_string(named) + " named/essential, " + std::to_string(friendly) + " not hostile" +
+                                 (made > 0 ? ", " + std::to_string(made) + " made in play" : "");
         static std::string last;
         if (line != last) Log(line);
         last = line;
@@ -2781,11 +2795,15 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
     if (!a_faction) return {};
     const RE::NiPoint3 c{a_x, a_y, 0.0f};
     auto* player = RE::PlayerCharacter::GetSingleton();
-    int inside = 0, others = 0;
+    int inside = 0, others = 0, made = 0;
     ForLoadedActors([&](RE::Actor* a) {
         const float dx = a->data.location.x - c.x, dy = a->data.location.y - c.y;
         if (dx * dx + dy * dy > a_radius * a_radius) return;
         if (IsOurAlly(a)) return;
+        if (MadeInPlay(a)) {
+            ++made;
+            return;
+        }
         auto* npc = a->GetNPC();
         const bool mine = OfFaction(a, a_faction);
         if (!npc || !(mine || (IsTurret(a) && player && a->GetHostileToActor(player)))) return;
@@ -2802,11 +2820,12 @@ std::vector<std::int32_t> SweepTargetsNear(std::monostate, float a_x, float a_y,
         if (InQuest(a) && (a->IsDisabled() || (!mine && !(player && a->GetHostileToActor(player))))) return;
         out.push_back(a);
     });
-    if (inside > 0 || others > 0) {
+    if (inside > 0 || others > 0 || made > 0) {
         const std::string line = "Sweep around " + std::to_string(static_cast<int>(a_x)) + ", " +
                                  std::to_string(static_cast<int>(a_y)) + ": " + std::to_string(inside) +
                                  " of the faction there, " + std::to_string(out.size()) + " to kill" +
-                                 (others > 0 ? ", " + std::to_string(others) + " left to other places" : "");
+                                 (others > 0 ? ", " + std::to_string(others) + " left to other places" : "") +
+                                 (made > 0 ? ", " + std::to_string(made) + " made in play" : "");
         static std::string last;
         if (line != last) Log(line);
         last = line;
@@ -2827,13 +2846,17 @@ std::vector<std::int32_t> SweepTargetsZone(std::monostate, float a_x, float a_y,
     const bool playerInLoc = a_lair && Within(player->GetCurrentLocation(), a_lair);
     if (!outdoors && !playerInLoc) return {};
     const float r2 = a_radius * a_radius;
-    int seen = 0, named = 0, quest = 0, skipped = 0, others = 0;
+    int seen = 0, named = 0, quest = 0, skipped = 0, others = 0, made = 0;
     ForLoadedActors([&](RE::Actor* a) {
         const bool mine = a_faction && OfFaction(a, a_faction);
         const bool inLoc = a_lair && (Within(a->GetCurrentLocation(), a_lair) || (!outdoors && playerInLoc));
         const float dx = a->data.location.x - a_x, dy = a->data.location.y - a_y;
         const bool inArea = outdoors && a_faction && a_radius > 0.0f && (dx * dx + dy * dy <= r2);
         if (!inLoc && !inArea) return;
+        if (MadeInPlay(a)) {
+            ++made;
+            return;
+        }
         // within the circle only: one standing in another place we know is that place's
         if (!inLoc && OtherPlacesPerson(a, a_lair, a_x, a_y)) {
             ++others;
@@ -2874,7 +2897,7 @@ std::vector<std::int32_t> SweepTargetsZone(std::monostate, float a_x, float a_y,
         }
         out.push_back(a);
     });
-    if (seen > 0 || others > 0) {
+    if (seen > 0 || others > 0 || made > 0) {
         const std::string label = a_lair ? std::string(RE::TESFullName::GetFullName(*a_lair))
                                          : (std::to_string(static_cast<int>(a_x)) + ", " +
                                             std::to_string(static_cast<int>(a_y)));
@@ -2882,7 +2905,8 @@ std::vector<std::int32_t> SweepTargetsZone(std::monostate, float a_x, float a_y,
                                  std::to_string(seen) + " alive, " + std::to_string(out.size()) + " to kill (" +
                                  std::to_string(quest) + " in quests), skipped " + std::to_string(named) +
                                  " named, " + std::to_string(skipped) + " calmed/other" +
-                                 (others > 0 ? ", " + std::to_string(others) + " left to other places" : "");
+                                 (others > 0 ? ", " + std::to_string(others) + " left to other places" : "") +
+                                 (made > 0 ? ", " + std::to_string(made) + " made in play" : "");
         static std::string last;
         if (line != last) Log(line);
         last = line;
