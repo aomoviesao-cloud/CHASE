@@ -11,3 +11,5 @@ vcpkg_installed/
 .xmake/
 vsxmake*/
 data/DPLC/world.bin
+
+__pycache__/
