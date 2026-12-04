@@ -495,7 +495,7 @@ int Property WINDOW_RELIEF = 8 AutoReadOnly
 int Property WINDOW_SOLDIERS = 9 AutoReadOnly  ; DPLC:Soldiers (2026-11-22)
 int Property WINDOW_PLACES = 10 AutoReadOnly  ; DPLC:PlacesPage (2026-12-04): places being put back together
 int Property WINDOW_TABS = 11 AutoReadOnly
-int Property PLAN_PICK_LIST = 9 AutoReadOnly  ; the window's click list for a spot picked on a place's plan (set to the SWF's)
+int Property PLAN_PICK_LIST = 20 AutoReadOnly  ; the window's click list for a spot picked on a place's plan (ShowPlan in the SWF)
 int Property SOLDIER_RECORD_LINES = 10 AutoReadOnly  ; record lines a page in the Soldiers tab
 ; The Relief tab: what to help, from where, how many.
 int ReliefKind = 0

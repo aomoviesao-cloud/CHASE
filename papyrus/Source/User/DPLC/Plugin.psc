@@ -257,6 +257,7 @@ string[] Function RestorePlacesHeld() global native  ; held places with restore 
 float[] Function RestoreItems(string asSite, int aiMax) global native  ; rows [x, y, z, kind, back, next] in the crew's order
 string[] Function RestorePlan(string asSite) global native  ; [walls, streets, items, centre, radius] for the Places page's plan
 string Function RestoreCostText(int aiKind) global native  ; "Wood 8, Steel 2": what one more of that kind takes
+string Function MapRestoreMarks() global native  ; "x,y,state;" for the War Map (1 at work, 2 waiting, 3 done)
 float[] Function BattleScene(int aiBattle) global native  ; [our side heading (< 0 unknown), progress 0..1, ours dead, theirs dead, rounds]; empty if over
 bool Function HasLyingLowBattle() global native
 string Function BattleFactionOf(int aiBattle) global native

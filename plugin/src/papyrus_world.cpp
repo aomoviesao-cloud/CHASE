@@ -2549,6 +2549,24 @@ std::vector<float> RestoreItems(std::monostate, RE::BSFixedString a_site, std::i
     return out;
 }
 
+// The War Map's marks for places of ours being put back together: "x,y,state;" in world
+// coordinates, state 1 the crew at work, 2 waiting for materials, 3 all put back.
+RE::BSFixedString MapRestoreMarks(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const auto& sim = rt.Sim();
+    std::string out;
+    char buf[64];
+    for (const auto& [id, p] : sim.restorePlaces()) {
+        if (!sim.restoreHeld(id)) continue;
+        const int state = sim.nextRestoreKind(p) < 0 ? 3 : (p.waiting ? 2 : 1);
+        std::snprintf(buf, sizeof(buf), "%d,%d,%d;", static_cast<int>(p.pos.x), static_cast<int>(p.pos.y), state);
+        out += buf;
+    }
+    return out.c_str();
+}
+
 // What one more thing of a kind takes ("Wood 8, Steel 2"), the game's workshop costs.
 RE::BSFixedString RestoreCostText(std::monostate, std::int32_t a_kind) {
     const auto cost = LogisticsSim::restoreCost(a_kind);
@@ -4176,6 +4194,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(RestoreItems);
     BIND_TASK(RestorePlan);
     BIND_TASK(RestoreCostText);
+    BIND_TASK(MapRestoreMarks);
     BIND_TASK(FlagSwapIds);
     BIND_TASK(FlagSwapTransform);
     BIND_TASK(CleanFlagSwapId);

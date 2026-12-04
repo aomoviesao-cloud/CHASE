@@ -45,8 +45,12 @@ package
    //     Start, or empty)
    //   root1.Pad(code): a controller button from Papyrus (F4SE key codes 266-281),
    //     used when the game does not hand the menu its own controller events
+   //   root1.ShowPlan(title, info, walls, streets, items, selected, buttons): a place
+   //     being restored, seen from above (see "place plan" below)
+   //   root1.SetRestoreMarks(rows): restoration on the war map (see "war map")
    //   f4se.SendExternalEvent("DPLC_Menu", list, index)
-   //     list 1..3 = a row, 0 = a button, -1 = the window is ready, -2 = close
+   //     list 1..3 = a row, 0 = a button, -1 = the window is ready, -2 = close,
+   //     -3 = a tab, 10..15 = the war map, 20 = an item on the place plan
    // Controller: up/down move in the column in focus, left/right or LB/RB change
    // column, A picks, B closes, the other buttons as their hints show.
    public class Workshop_CaravanMenu extends IMenu
@@ -428,7 +432,7 @@ package
       private function PlaceInfo(param1:Boolean, param2:Boolean) : void
       {
          this.infoX = INFO_X;
-         if (!this.mapMode && !param2)
+         if (!this.mapMode && !this.planMode && !param2)
          {
             this.infoX = param1 ? LIST_X[1] : LIST_X[2];
          }
@@ -494,12 +498,12 @@ package
          g.clear();
          g.lineStyle(2, 0xFFFFFF, 1);
          this.Bracket(g, LIST_X[0] - 8, 1216, 104, 0);
-         if (this.mapMode)  // one frame round the map, one round the card
+         if (this.mapMode || this.planMode)  // one frame round the map (or plan), one round the card
          {
             this.Bracket(g, MAP_X - 8, MAP_X + MAP_W + 8, FRAME_TOP, 8);
             this.Bracket(g, MAP_X - 8, MAP_X + MAP_W + 8, FRAME_BOTTOM, -8);
          }
-         var i:int = this.mapMode ? 3 : 0;
+         var i:int = (this.mapMode || this.planMode) ? 3 : 0;
          while (i < 4)
          {
             var x:Number = i < 3 ? LIST_X[i] - 8 : this.infoX - 8;
@@ -596,7 +600,7 @@ package
             this.info.removeChildAt(0);
          }
          var lines:Array = param1.split("\n");
-         var compact:Boolean = this.mapMode && lines.length > 10;
+         var compact:Boolean = (this.mapMode || this.planMode) && lines.length > 10;
          var maxH:Number = FRAME_BOTTOM - LIST_Y - 6;
          var tailIdx:int = -1;
          if (lines.length >= 3 && String(lines[lines.length - 1]) != "" && String(lines[lines.length - 2]) == "")
@@ -862,7 +866,7 @@ package
          }
          this.otherKeyAt = getTimer();
          this.enterAt = -1;  // an Enter just before belongs to this key
-         if (this.mapMode && code >= 37 && code <= 40)
+         if ((this.mapMode || this.planMode) && code >= 37 && code <= 40)
          {
             this.lastNative = getTimer();
             this.MapPad(code == 37 ? "LEFT" : code == 38 ? "UP" : code == 39 ? "RIGHT" : "DOWN");
@@ -1307,6 +1311,11 @@ package
                me.BuildSites(null);  // again, now with the icons
                me.DrawMarks();
             }
+            if (me.planMode)
+            {
+               me.BuildPlanIcons();  // the plan's items with the Pip-Boy's icons
+               me.planDirty = true;
+            }
          });
          this.iconLoader.contentLoaderInfo.addEventListener(IOErrorEvent.IO_ERROR, function(e:Event):void { me.iconSource = "none"; });
          try
@@ -1360,6 +1369,12 @@ package
          if (this.mapView == null)
          {
             this.MapSetup();
+         }
+         this.planMode = false;  // any page shown goes over the plan (ShowPlan turns it on again)
+         if (this.planView != null)
+         {
+            this.planView.visible = false;
+            this.planTip.visible = false;
          }
          this.mapMode = param1;
          if (param1)
@@ -3719,8 +3734,79 @@ package
             this.AddMark(2, i, Number(b[i][1]), Number(b[i][2]), "", "Battle at " + String(b[i][7]), 0.6, true);
             i++;
          }
+         this.AddRestoreMarks();
          this.AddMark(-1, 0, this.playerX, this.playerY, "PlayerLocMarker", "You", 0.9, false);
          this.PlaceMarks();
+      }
+
+      // Places being restored (SetRestoreMarks "x,y,state;..." in world units, sent after
+      // ShowMap): a word under the place's name, and the pulsing ring while the crew is
+      // at work. Kept here so they come back with every rebuild of the markers; not
+      // clickable (layer -3: PickAt takes layers 0 and up only).
+      private var restoreRows:Array = [];
+      private var restoreKey:String = "";
+      private static const RESTORE_WORDS:Array = ["", "RESTORING", "NEEDS MATERIALS", "RESTORED"];
+
+      public function SetRestoreMarks(param1:String) : void
+      {
+         var src:String = param1 == null ? "" : param1;
+         if (src == this.restoreKey)
+         {
+            return;  // nothing new: the markers stay as they are
+         }
+         this.restoreKey = src;
+         this.restoreRows = [];
+         var rows:Array = src == "" ? [] : src.split(";");
+         var k:int = 0;
+         while (k < rows.length)
+         {
+            var n:Array = String(rows[k]).split(",");
+            if (n.length >= 3)
+            {
+               var x:Number = Number(n[0]);
+               var y:Number = Number(n[1]);
+               var st:int = int(Number(n[2]));
+               if (isFinite(x) && isFinite(y) && st >= 1 && st <= 3)
+               {
+                  this.restoreRows.push([x, y, st]);
+               }
+            }
+            k++;
+         }
+         if (this.mapMode && this.mapIcons != null)
+         {
+            this.DrawMarks();
+         }
+      }
+
+      private function AddRestoreMarks() : void
+      {
+         var i:int = 0;
+         while (i < this.restoreRows.length)
+         {
+            var r:Array = this.restoreRows[i];
+            var st:int = int(r[2]);
+            // under the place's name (names sit 20 px below the point), always shown, a
+            // high rank so other names give way to it
+            this.AddLabel(-3, i, Number(r[0]), Number(r[1]), String(RESTORE_WORDS[st]), st == 1, 34, 1, 0);
+            if (st == 1)
+            {
+               var clip:Sprite = new Sprite();
+               var ring:Shape = new Shape();
+               ring.graphics.lineStyle(2, 0xFFFFFF, 1);
+               this.Ring(ring.graphics, 16, 16, 16);
+               ring.x = -16;
+               ring.y = -16;
+               clip.addChild(ring);
+               clip.mouseEnabled = false;
+               clip.mouseChildren = false;
+               this.pulse.push(ring);
+               this.mapIcons.addChild(clip);
+               var at:Point = this.W2T(Number(r[0]), Number(r[1]));
+               this.marks.push({"layer": -3, "index": i, "tx": at.x, "ty": at.y, "clip": clip, "label": false});
+            }
+            i++;
+         }
       }
 
       // The game's places (DPLC:Plugin.MapSites "name|x|y|kind|holder|role|stage") with
@@ -4205,11 +4291,21 @@ package
 
       public function MapZoom(param1:Number) : void
       {
+         if (this.planMode)
+         {
+            this.PlanZoomAt(param1 > 0 ? 1.4 : 1 / 1.4, MAP_W / 2, MAP_H / 2);
+            return;
+         }
          this.ZoomAt(param1 > 0 ? 1.4 : 1 / 1.4, MAP_W / 2, MAP_H / 2);
       }
 
       public function MapCentre() : void
       {
+         if (this.planMode)  // the whole plan again
+         {
+            this.PlanFitAll();
+            return;
+         }
          var at:Point = this.W2T(this.playerX, this.playerY);
          this.offX = MAP_W / 2 - at.x * this.mapScale;
          this.offY = MAP_H / 2 - at.y * this.mapScale;
@@ -4415,6 +4511,10 @@ package
       // cross in the middle, LT/RT or Q/E zoom (as their button hints say).
       private function MapPad(param1:String) : Boolean
       {
+         if (this.planMode)
+         {
+            return this.PlanPad(param1);
+         }
          if (!this.mapMode)
          {
             return false;
@@ -4446,6 +4546,781 @@ package
             return false;
          }
          return true;
+      }
+
+      // ---- place plan
+      //   root1.ShowPlan(title, info, walls, streets, items, selected, buttons)
+      //     a place the Minutemen are restoring, seen from above like a blueprint, from
+      //     the game's own data. walls, streets = "cx,cy,hx,hy,h;..." boxes in game units
+      //     round the plan's centre (x east, y north; hx, hy half sizes; h the heading in
+      //     degrees clockwise from north, the box's own +y along it); streets drawn
+      //     fainter, under the walls; both may be empty (an interior: a grid only).
+      //     items = "x,y,kind,state;..." (kind 0 a flag by a statue, 1 boards over a
+      //     floor hole, 2 a lamp, 3 a painting; state 0 still to do, 1 the crew's job
+      //     now, 2 done). selected = an item to zoom on and mark, -1 none. info and
+      //     buttons as Show's; the tabs stay.
+      //   The whole plan fits the view when it is first shown or the place changes; a
+      //   new selected item zooms on it. The wheel, MapZoom(steps) and drag move it;
+      //   MapCentre() shows the whole plan again; arrows / d-pad pan, A picks under the
+      //   cross. A click on an item zooms on it and sends ("DPLC_Menu", 20, item index);
+      //   a click elsewhere zooms in there.
+      private static const PLAN_LIST:int = 20;
+      // the Pip-Boy map's own icons: a minuteman statue, pick and shovel, a lantern,
+      // a framed screen
+      private static const PLAN_ICONS:Array = ["SancHillsMarker", "QuarryMarker", "RailroadFactionMarker", "DriveInMarker"];
+      private static const PLAN_KINDS:Array = ["Flag by the statue", "Boards over a floor hole", "Lamp", "Painting"];
+      private static const PLAN_STATES:Array = ["to do", "the crew's job now", "done"];
+      private static const PLAN_MAX_SCALE:Number = 2.5;  // view pixels a game unit, closest
+      private static const PLAN_FOCUS_SPAN:Number = 700; // game units seen top to bottom on a picked item
+      private static const PLAN_ICON:Number = 0.85;
+      private var planMode:Boolean = false;
+      private var planView:Sprite;
+      private var planGrid:Shape;
+      private var planStreets:Sprite;   // street fills, a shape each (the fill rule, see FillShape)
+      private var planWalls:Shape;      // street edges and walls
+      private var planIcons:Sprite;
+      private var planTip:TextField;
+      private var planCross:Shape;
+      private var planWallBoxes:Array = [];    // corners [x0 y0 .. x3 y3], game units
+      private var planStreetBoxes:Array = [];
+      private var planItems:Array = [];        // {x, y, kind, state, clip, box}
+      private var planShapes:Array = [];
+      private var planPulse:Array = [];
+      private var planSel:int = -1;
+      private var planScale:Number = 0.2;      // view pixels a game unit
+      private var planFit:Number = 0.2;        // the scale the whole plan fits at
+      private var planOffX:Number = 0;         // the plan's centre in the view
+      private var planOffY:Number = 0;
+      private var planBox:Array = [-512, -512, 512, 512];  // x0 y0 x1 y1, game units
+      private var planKey:String = "";
+      private var planDirty:Boolean = false;
+      private var planDragFrom:Point;
+      private var planDragged:Boolean = false;
+
+      private function PlanSetup() : void
+      {
+         this.planView = new Sprite();
+         this.planView.x = MAP_X;
+         this.planView.y = MAP_Y;
+         var back:Shape = new Shape();
+         back.graphics.beginFill(0, 0);  // only to catch the mouse
+         back.graphics.drawRect(0, 0, MAP_W, MAP_H);
+         back.graphics.endFill();
+         this.planView.addChild(back);
+         this.planGrid = new Shape();
+         this.planView.addChild(this.planGrid);
+         this.planStreets = new Sprite();
+         this.planStreets.mouseEnabled = false;
+         this.planStreets.mouseChildren = false;
+         this.planView.addChild(this.planStreets);
+         this.planWalls = new Shape();
+         this.planView.addChild(this.planWalls);
+         this.planIcons = new Sprite();
+         this.planView.addChild(this.planIcons);
+         this.planCross = new Shape();
+         this.planCross.graphics.lineStyle(1, 0xFFFFFF, 0.8);
+         this.planCross.graphics.moveTo(MAP_W / 2 - 10, MAP_H / 2);
+         this.planCross.graphics.lineTo(MAP_W / 2 + 10, MAP_H / 2);
+         this.planCross.graphics.moveTo(MAP_W / 2, MAP_H / 2 - 10);
+         this.planCross.graphics.lineTo(MAP_W / 2, MAP_H / 2 + 10);
+         this.planCross.visible = false;
+         this.planView.addChild(this.planCross);
+         this.planTip = this.MakeText(0, 0, 300, 26, false, 16);
+         this.planTip.visible = false;
+         this.planView.addChild(this.planTip);
+         this.planView.scrollRect = new Rectangle(0, 0, MAP_W, MAP_H);  // where the game honours it
+         this.planView.visible = false;
+         this.addChild(this.planView);
+         this.planView.transform.colorTransform = this.Tint(1);  // white lines in the HUD colour
+         var me:Workshop_CaravanMenu = this;
+         this.planView.addEventListener(MouseEvent.MOUSE_DOWN, function(e:MouseEvent):void { me.planDragFrom = new Point(e.stageX, e.stageY); me.planDragged = false; });
+         this.planView.addEventListener(MouseEvent.MOUSE_MOVE, function(e:MouseEvent):void { me.OnPlanDrag(e); });
+         this.planView.addEventListener(MouseEvent.MOUSE_UP, function(e:MouseEvent):void { me.OnPlanUp(e); });
+         this.planView.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { me.planDragFrom = null; me.planTip.visible = false; });
+         this.planView.addEventListener(MouseEvent.MOUSE_WHEEL, function(e:MouseEvent):void { me.PlanZoomAt(e.delta > 0 ? 1.25 : 0.8, me.planView.mouseX, me.planView.mouseY); });
+         this.addEventListener(Event.ENTER_FRAME, this.OnPlanFrame);
+      }
+
+      public function ShowPlan(param1:String, param2:String, param3:String, param4:String, param5:String, param6:Number, param7:Array) : void
+      {
+         this.shownOnce = true;
+         var first:Boolean = !this.planMode;
+         this.SetMapMode(false);  // the map off (sets up the icons on a first show)
+         if (this.planView == null)
+         {
+            this.PlanSetup();
+         }
+         this.planMode = true;
+         this.planView.visible = true;
+         var i:int = 0;
+         while (i < 3)
+         {
+            (this.lists[i] as BSScrollingList).visible = false;
+            (this.heads[i] as TextField).visible = false;
+            i++;
+         }
+         this.PlaceInfo(false, true);  // the card in its column beside the plan
+         var title:String = param1 == null ? "" : param1;
+         GlobalFunc.SetText(this.Header_tf, title.toUpperCase(), false);
+         this.FillInfo(param2 == null ? "" : param2);
+         var walls:String = param3 == null ? "" : param3;
+         var streets:String = param4 == null ? "" : param4;
+         this.planWallBoxes = PlanBoxes(walls);
+         this.planStreetBoxes = PlanBoxes(streets);
+         this.ParsePlanItems(param5 == null ? "" : param5);
+         var sel:int = isNaN(param6) ? -1 : int(param6);
+         if (sel < 0 || sel >= this.planItems.length)
+         {
+            sel = -1;
+         }
+         // the view fits again only for a new place or a new pick; the same page drawn
+         // again (after a button) keeps where the player dragged and zoomed to
+         var key:String = title + "#" + walls + "#" + streets + "#" + this.planItems.length;
+         var newPlace:Boolean = first || key != this.planKey;
+         var newPick:Boolean = sel >= 0 && sel != this.planSel;
+         this.planKey = key;
+         this.planSel = sel;
+         this.PlanBounds();
+         this.BuildPlanIcons();
+         if (newPlace || newPick)
+         {
+            if (sel >= 0)
+            {
+               this.PlanFocus(sel, false);
+            }
+            else
+            {
+               this.PlanFitAll();
+            }
+         }
+         else
+         {
+            this.PlanClamp();
+         }
+         this.RedrawPlan();
+         this.DrawFrames();
+         this.SetButtons(param7);
+         if (stage != null)
+         {
+            stage.focus = this;
+         }
+      }
+
+      // "cx,cy,hx,hy,h;..." -> each box's four corners (game units).
+      private static function PlanBoxes(param1:String) : Array
+      {
+         var out:Array = [];
+         if (param1 == "")
+         {
+            return out;
+         }
+         var rows:Array = param1.split(";");
+         var k:int = 0;
+         while (k < rows.length)
+         {
+            var n:Array = String(rows[k]).split(",");
+            if (n.length >= 5)
+            {
+               var cx:Number = Number(n[0]);
+               var cy:Number = Number(n[1]);
+               var hx:Number = Math.abs(Number(n[2]));
+               var hy:Number = Math.abs(Number(n[3]));
+               var h:Number = Number(n[4]) * Math.PI / 180;
+               if (isFinite(cx) && isFinite(cy) && isFinite(hx) && isFinite(hy) && isFinite(h))
+               {
+                  var fx:Number = Math.sin(h);   // the box's own +y (along the heading)
+                  var fy:Number = Math.cos(h);
+                  var rx:Number = Math.cos(h);   // its own +x (to the right of it)
+                  var ry:Number = -Math.sin(h);
+                  out.push([cx - rx * hx - fx * hy, cy - ry * hx - fy * hy,
+                            cx + rx * hx - fx * hy, cy + ry * hx - fy * hy,
+                            cx + rx * hx + fx * hy, cy + ry * hx + fy * hy,
+                            cx - rx * hx + fx * hy, cy - ry * hx + fy * hy]);
+               }
+            }
+            k++;
+         }
+         return out;
+      }
+
+      private function ParsePlanItems(param1:String) : void
+      {
+         this.planItems = [];
+         if (param1 == "")
+         {
+            return;
+         }
+         var rows:Array = param1.split(";");
+         var k:int = 0;
+         while (k < rows.length)
+         {
+            var n:Array = String(rows[k]).split(",");
+            if (n.length >= 2 && String(rows[k]) != "")
+            {
+               var x:Number = Number(n[0]);
+               var y:Number = Number(n[1]);
+               if (!isFinite(x) || !isFinite(y))
+               {
+                  x = 0;  // kept (indices must match Papyrus's), at the centre
+                  y = 0;
+               }
+               var kind:int = n.length > 2 ? int(Number(n[2])) : -1;
+               var st:int = n.length > 3 ? int(Number(n[3])) : 0;
+               this.planItems.push({"x": x, "y": y, "kind": kind, "state": Math.max(0, Math.min(2, st)), "clip": null, "box": null});
+            }
+            k++;
+         }
+      }
+
+      // The box round everything, with a margin; the scale the whole of it fits at.
+      private function PlanBounds() : void
+      {
+         var x0:Number = Infinity;
+         var y0:Number = Infinity;
+         var x1:Number = -Infinity;
+         var y1:Number = -Infinity;
+         var sets:Array = [this.planWallBoxes, this.planStreetBoxes];
+         var s:int = 0;
+         while (s < 2)
+         {
+            var boxes:Array = sets[s];
+            var b:int = 0;
+            while (b < boxes.length)
+            {
+               var c:Array = boxes[b];
+               var k:int = 0;
+               while (k < 8)
+               {
+                  x0 = Math.min(x0, c[k]);
+                  x1 = Math.max(x1, c[k]);
+                  y0 = Math.min(y0, c[k + 1]);
+                  y1 = Math.max(y1, c[k + 1]);
+                  k += 2;
+               }
+               b++;
+            }
+            s++;
+         }
+         var i:int = 0;
+         while (i < this.planItems.length)
+         {
+            var it:Object = this.planItems[i];
+            x0 = Math.min(x0, it.x);
+            x1 = Math.max(x1, it.x);
+            y0 = Math.min(y0, it.y);
+            y1 = Math.max(y1, it.y);
+            i++;
+         }
+         if (!(x1 >= x0))  // nothing at all
+         {
+            x0 = y0 = -512;
+            x1 = y1 = 512;
+         }
+         var w:Number = Math.max(512, (x1 - x0) * 1.1);  // a lone item is not shown huge
+         var hgt:Number = Math.max(512, (y1 - y0) * 1.1);
+         var mx:Number = (x0 + x1) / 2;
+         var my:Number = (y0 + y1) / 2;
+         this.planBox = [mx - w / 2, my - hgt / 2, mx + w / 2, my + hgt / 2];
+         this.planFit = Math.min(PLAN_MAX_SCALE, Math.min(MAP_W / w, MAP_H / hgt));
+      }
+
+      private function PlanMaxScale() : Number
+      {
+         return Math.max(PLAN_MAX_SCALE, this.planFit);
+      }
+
+      // The view stays on the plan: its box always covers the middle of the view.
+      private function PlanClamp() : void
+      {
+         var s:Number = this.planScale;
+         this.planOffX = Math.max(MAP_W / 2 - this.planBox[2] * s, Math.min(MAP_W / 2 - this.planBox[0] * s, this.planOffX));
+         this.planOffY = Math.max(MAP_H / 2 + this.planBox[1] * s, Math.min(MAP_H / 2 + this.planBox[3] * s, this.planOffY));
+         this.planDirty = true;
+      }
+
+      private function PlanCentreOn(param1:Number, param2:Number, param3:Number) : void
+      {
+         this.planScale = Math.max(this.planFit * 0.5, Math.min(this.PlanMaxScale(), param3));
+         this.planOffX = MAP_W / 2 - param1 * this.planScale;
+         this.planOffY = MAP_H / 2 + param2 * this.planScale;
+         this.PlanClamp();
+      }
+
+      private function PlanFitAll() : void
+      {
+         this.PlanCentreOn((this.planBox[0] + this.planBox[2]) / 2, (this.planBox[1] + this.planBox[3]) / 2, this.planFit);
+      }
+
+      // param2: never zoom out from a closer view
+      private function PlanFocus(param1:int, param2:Boolean) : void
+      {
+         var it:Object = this.planItems[param1];
+         var s:Number = Math.max(this.planFit * 2, MAP_H / PLAN_FOCUS_SPAN);
+         if (param2)
+         {
+            s = Math.max(s, this.planScale);
+         }
+         this.PlanCentreOn(it.x, it.y, s);
+      }
+
+      private function PlanZoomAt(param1:Number, param2:Number, param3:Number) : void
+      {
+         var before:Number = this.planScale;
+         this.planScale = Math.max(this.planFit * 0.5, Math.min(this.PlanMaxScale(), this.planScale * param1));
+         var f:Number = this.planScale / before;
+         this.planOffX = param2 - (param2 - this.planOffX) * f;
+         this.planOffY = param3 - (param3 - this.planOffY) * f;
+         this.PlanClamp();
+      }
+
+      private function PlanPan(param1:Number, param2:Number) : void
+      {
+         this.planOffX += param1;
+         this.planOffY += param2;
+         this.PlanClamp();
+      }
+
+      private function OnPlanDrag(param1:MouseEvent) : void
+      {
+         if (this.planDragFrom == null || !param1.buttonDown)
+         {
+            return;
+         }
+         var dx:Number = param1.stageX - this.planDragFrom.x;
+         var dy:Number = param1.stageY - this.planDragFrom.y;
+         if (Math.abs(dx) + Math.abs(dy) > 3)
+         {
+            this.planDragged = true;
+         }
+         if (this.planDragged)
+         {
+            this.planDragFrom = new Point(param1.stageX, param1.stageY);
+            this.PlanPan(dx, dy);
+         }
+      }
+
+      private function OnPlanUp(param1:MouseEvent) : void
+      {
+         var was:Boolean = this.planDragged;
+         var down:Boolean = this.planDragFrom != null;  // pressed on the plan, not elsewhere
+         this.planDragFrom = null;
+         this.planDragged = false;
+         if (down && !was)
+         {
+            this.PlanPickAt(this.planView.mouseX, this.planView.mouseY);
+         }
+      }
+
+      // An item near the point: picked, zoomed on, sent; else a closer look there.
+      private function PlanPickAt(param1:Number, param2:Number) : void
+      {
+         var best:int = -1;
+         var near:Number = 18;
+         var i:int = 0;
+         while (i < this.planItems.length)
+         {
+            var it:Object = this.planItems[i];
+            var dx:Number = this.planOffX + it.x * this.planScale - param1;
+            var dy:Number = this.planOffY - it.y * this.planScale - param2;
+            var d:Number = Math.sqrt(dx * dx + dy * dy);
+            if (d < near)
+            {
+               near = d;
+               best = i;
+            }
+            i++;
+         }
+         if (best >= 0)
+         {
+            this.PlanMarkPick(best);
+            this.PlanFocus(best, true);
+            this.Send(PLAN_LIST, best);
+            return;
+         }
+         var wx:Number = (param1 - this.planOffX) / this.planScale;
+         var wy:Number = (this.planOffY - param2) / this.planScale;
+         this.PlanCentreOn(wx, wy, this.planScale * 1.6);
+      }
+
+      private function PlanMarkPick(param1:int) : void
+      {
+         this.planSel = param1;
+         var i:int = 0;
+         while (i < this.planItems.length)
+         {
+            var box:Shape = this.planItems[i].box as Shape;
+            if (box != null)
+            {
+               box.visible = i == param1;
+            }
+            i++;
+         }
+      }
+
+      private function PlanPad(param1:String) : Boolean
+      {
+         this.planCross.visible = this.onPad;
+         var step:Number = 60;
+         if (param1 == "UP")
+         {
+            this.PlanPan(0, step);
+         }
+         else if (param1 == "DOWN")
+         {
+            this.PlanPan(0, -step);
+         }
+         else if (param1 == "LEFT")
+         {
+            this.PlanPan(step, 0);
+         }
+         else if (param1 == "RIGHT")
+         {
+            this.PlanPan(-step, 0);
+         }
+         else if (param1 == "A")
+         {
+            this.PlanPickAt(MAP_W / 2, MAP_H / 2);
+         }
+         else
+         {
+            return false;
+         }
+         return true;
+      }
+
+      // An item's icon: the Pip-Boy map's own marker for its kind, or a plain line
+      // sign while that page has not loaded.
+      private function PlanIcon(param1:int) : DisplayObject
+      {
+         var name:String = param1 >= 0 && param1 < PLAN_ICONS.length ? String(PLAN_ICONS[param1]) : "";
+         if (name != "" && this.iconDomain != null && this.iconDomain.hasDefinition(name))
+         {
+            try
+            {
+               var cls:Class = this.iconDomain.getDefinition(name) as Class;
+               var mc:MovieClip = new cls() as MovieClip;
+               try
+               {
+                  mc.gotoAndStop("Discovered");
+               }
+               catch (e1:Error)
+               {
+                  mc.gotoAndStop(1);
+               }
+               mc.scaleX = mc.scaleY = PLAN_ICON;
+               mc.mouseEnabled = false;
+               mc.mouseChildren = false;
+               return mc;
+            }
+            catch (e2:Error)
+            {
+            }
+         }
+         var sh:Shape = new Shape();
+         var g:Graphics = sh.graphics;
+         g.lineStyle(2, 0xFFFFFF, 1);
+         if (param1 == 0)  // a pole and a pennant
+         {
+            g.moveTo(-4, 9);
+            g.lineTo(-4, -9);
+            g.lineTo(7, -5);
+            g.lineTo(-4, -1);
+         }
+         else if (param1 == 1)  // boards
+         {
+            g.moveTo(-8, -5);
+            g.lineTo(8, -5);
+            g.moveTo(-8, 0);
+            g.lineTo(8, 0);
+            g.moveTo(-8, 5);
+            g.lineTo(8, 5);
+         }
+         else if (param1 == 2)  // a light
+         {
+            g.moveTo(5, 0);
+            var k:int = 1;
+            while (k <= 12)
+            {
+               var a:Number = k / 12 * Math.PI * 2;
+               g.lineTo(Math.cos(a) * 5, Math.sin(a) * 5);
+               k++;
+            }
+            g.moveTo(0, -9);
+            g.lineTo(0, -7);
+            g.moveTo(0, 7);
+            g.lineTo(0, 9);
+            g.moveTo(-9, 0);
+            g.lineTo(-7, 0);
+            g.moveTo(7, 0);
+            g.lineTo(9, 0);
+         }
+         else if (param1 == 3)  // a frame
+         {
+            g.moveTo(-9, -7);
+            g.lineTo(9, -7);
+            g.lineTo(9, 7);
+            g.lineTo(-9, 7);
+            g.lineTo(-9, -7);
+            g.moveTo(-5, -3);
+            g.lineTo(5, -3);
+            g.lineTo(5, 3);
+            g.lineTo(-5, 3);
+            g.lineTo(-5, -3);
+         }
+         else
+         {
+            FillPaths(g, [[0, -7, 7, 0, 0, 7, -7, 0]], 0xFFFFFF, 0.6, null, null);
+         }
+         return sh;
+      }
+
+      private function BuildPlanIcons() : void
+      {
+         if (this.planIcons == null)
+         {
+            return;
+         }
+         while (this.planIcons.numChildren > 0)
+         {
+            this.planIcons.removeChildAt(0);
+         }
+         this.planPulse = [];
+         var me:Workshop_CaravanMenu = this;
+         var i:int = 0;
+         while (i < this.planItems.length)
+         {
+            var it:Object = this.planItems[i];
+            var clip:Sprite = new Sprite();
+            clip.addChild(this.PlanIcon(int(it.kind)));
+            if (it.state == 1)  // the crew's job now: the war map's pulsing ring
+            {
+               var ring:Shape = new Shape();
+               ring.graphics.lineStyle(2, 0xFFFFFF, 1);
+               this.Ring(ring.graphics, 16, 16, 16);
+               ring.x = -16;
+               ring.y = -16;
+               clip.addChild(ring);
+               this.planPulse.push(ring);
+            }
+            var box:Shape = new Shape();  // picked: the war map's square
+            box.graphics.lineStyle(2, 0xFFFFFF, 1);
+            box.graphics.moveTo(-15, -15);
+            box.graphics.lineTo(15, -15);
+            box.graphics.lineTo(15, 15);
+            box.graphics.lineTo(-15, 15);
+            box.graphics.lineTo(-15, -15);
+            box.visible = i == this.planSel;
+            clip.addChild(box);
+            it.box = box;
+            clip.alpha = it.state == 0 ? GlobalFunc.DIMMED_ALPHA : 1;
+            clip.mouseChildren = false;
+            clip.buttonMode = true;
+            var kind:int = int(it.kind);
+            var tip:String = (kind >= 0 && kind < PLAN_KINDS.length ? String(PLAN_KINDS[kind]) : "Job") + ": " + String(PLAN_STATES[int(it.state)]);
+            clip.addEventListener(MouseEvent.ROLL_OVER, this.PlanTipOn(tip, clip));
+            clip.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { me.planTip.visible = false; });
+            it.clip = clip;
+            this.planIcons.addChild(clip);
+            i++;
+         }
+         this.planDirty = true;
+      }
+
+      private function PlanTipOn(param1:String, param2:Sprite) : Function
+      {
+         var me:Workshop_CaravanMenu = this;
+         return function(e:MouseEvent):void {
+            GlobalFunc.SetText(me.planTip, param1, false);
+            me.planTip.x = Math.min(MAP_W - 300, param2.x + 14);
+            me.planTip.y = Math.max(0, param2.y - 26);
+            me.planTip.visible = true;
+         };
+      }
+
+      private function OnPlanFrame(param1:Event) : void
+      {
+         if (!this.planMode)
+         {
+            return;
+         }
+         if (this.planDirty)
+         {
+            this.RedrawPlan();
+         }
+         if (this.planPulse.length > 0)
+         {
+            var a:Number = 0.35 + 0.65 * Math.abs(Math.sin(getTimer() / 350));
+            var k:int = 0;
+            while (k < this.planPulse.length)
+            {
+               (this.planPulse[k] as DisplayObject).alpha = a;
+               k++;
+            }
+         }
+      }
+
+      // A box's corners in view space, cut to the view; null when none of it shows.
+      private function PlanViewPoly(param1:Array) : Array
+      {
+         var s:Number = this.planScale;
+         var p:Array = [];
+         var x0:Number = Infinity;
+         var y0:Number = Infinity;
+         var x1:Number = -Infinity;
+         var y1:Number = -Infinity;
+         var k:int = 0;
+         while (k < 8)
+         {
+            var vx:Number = this.planOffX + param1[k] * s;
+            var vy:Number = this.planOffY - param1[k + 1] * s;
+            p.push(vx, vy);
+            x0 = Math.min(x0, vx);
+            x1 = Math.max(x1, vx);
+            y0 = Math.min(y0, vy);
+            y1 = Math.max(y1, vy);
+            k += 2;
+         }
+         if (x1 < 0 || y1 < 0 || x0 > MAP_W || y0 > MAP_H)
+         {
+            return null;
+         }
+         if (x0 < 0 || y0 < 0 || x1 > MAP_W || y1 > MAP_H)
+         {
+            p = ClipSide(p, 0, 0, 1);
+            p = ClipSide(p, 0, MAP_W, -1);
+            p = ClipSide(p, 1, 0, 1);
+            p = ClipSide(p, 1, MAP_H, -1);
+         }
+         return p.length < 6 ? null : p;
+      }
+
+      // Everything in view space, cut to the view (this menu clips nothing: see the war
+      // map's notes): a grid, the streets, the walls, then the items moved to their spots.
+      private function RedrawPlan() : void
+      {
+         this.planDirty = false;
+         if (this.planView == null)
+         {
+            return;
+         }
+         var s:Number = this.planScale;
+         var empty:Boolean = this.planWallBoxes.length == 0 && this.planStreetBoxes.length == 0;
+         // the grid: lines at least 36 px apart, every fourth one stronger
+         var g:Graphics = this.planGrid.graphics;
+         g.clear();
+         var step:Number = 64;
+         while (step * s < 36)
+         {
+            step *= 2;
+         }
+         var faint:Number = empty ? 0.12 : 0.06;
+         var gx:Number = Math.ceil(-this.planOffX / s / step) * step;
+         var gxEnd:Number = (MAP_W - this.planOffX) / s;
+         while (gx <= gxEnd)
+         {
+            var vx:Number = this.planOffX + gx * s;
+            g.lineStyle(1, 0xFFFFFF, Math.round(gx / step) % 4 == 0 ? faint * 2 : faint);
+            g.moveTo(vx, 0);
+            g.lineTo(vx, MAP_H);
+            gx += step;
+         }
+         var gy:Number = Math.ceil((this.planOffY - MAP_H) / s / step) * step;
+         var gyEnd:Number = this.planOffY / s;
+         while (gy <= gyEnd)
+         {
+            var vy:Number = this.planOffY - gy * s;
+            g.lineStyle(1, 0xFFFFFF, Math.round(gy / step) % 4 == 0 ? faint * 2 : faint);
+            g.moveTo(0, vy);
+            g.lineTo(MAP_W, vy);
+            gy += step;
+         }
+         // the streets: a faint fill each (a shape each: fills start at the shape's corner
+         // in this menu, and overlapping streets in one fill would cancel out)
+         var used:int = 0;
+         var i:int = 0;
+         var w:Graphics = this.planWalls.graphics;
+         w.clear();
+         w.lineStyle(1, 0xFFFFFF, 0.3);
+         while (i < this.planStreetBoxes.length)
+         {
+            var sp:Array = this.PlanViewPoly(this.planStreetBoxes[i]);
+            if (sp != null)
+            {
+               var sh:Shape;
+               if (used < this.planShapes.length)
+               {
+                  sh = this.planShapes[used] as Shape;
+               }
+               else
+               {
+                  sh = new Shape();
+                  this.planShapes.push(sh);
+                  this.planStreets.addChild(sh);
+               }
+               FillShape(sh, [sp], 0xFFFFFF, 0.1, null, null);
+               sh.visible = true;
+               used++;
+               this.PlanEdges(w, this.planStreetBoxes[i], true);
+            }
+            i++;
+         }
+         while (used < this.planShapes.length)
+         {
+            (this.planShapes[used] as Shape).graphics.clear();
+            (this.planShapes[used] as Shape).visible = false;
+            used++;
+         }
+         // the walls: outlines, like a blueprint
+         w.lineStyle(1.5, 0xFFFFFF, 0.95);
+         i = 0;
+         while (i < this.planWallBoxes.length)
+         {
+            this.PlanEdges(w, this.planWallBoxes[i], false);
+            i++;
+         }
+         // the items
+         i = 0;
+         while (i < this.planItems.length)
+         {
+            var it:Object = this.planItems[i];
+            var clip:Sprite = it.clip as Sprite;
+            if (clip != null)
+            {
+               clip.x = this.planOffX + it.x * s;
+               clip.y = this.planOffY - it.y * s;
+               clip.visible = clip.x >= 6 && clip.y >= 6 && clip.x <= MAP_W - 6 && clip.y <= MAP_H - 6;
+            }
+            i++;
+         }
+      }
+
+      // A box's four sides, cut to the view; param3: dashed
+      private function PlanEdges(param1:Graphics, param2:Array, param3:Boolean) : void
+      {
+         var s:Number = this.planScale;
+         var k:int = 0;
+         while (k < 4)
+         {
+            var j:int = (k + 1) % 4;
+            var ax:Number = this.planOffX + param2[k * 2] * s;
+            var ay:Number = this.planOffY - param2[k * 2 + 1] * s;
+            var bx:Number = this.planOffX + param2[j * 2] * s;
+            var by:Number = this.planOffY - param2[j * 2 + 1] * s;
+            if (param3)
+            {
+               this.DashedLine(param1, ax, ay, bx, by, 10);
+            }
+            else
+            {
+               var seg:Array = ClipSeg(ax, ay, bx, by);
+               if (seg != null)
+               {
+                  param1.moveTo(seg[0], seg[1]);
+                  param1.lineTo(seg[2], seg[3]);
+               }
+            }
+            k++;
+         }
       }
 
       // ---- controller
@@ -4581,6 +5456,10 @@ package
          if (this.mapCross != null)
          {
             this.mapCross.visible = param1 && this.mapMode;  // the cross A picks under
+         }
+         if (this.planCross != null)
+         {
+            this.planCross.visible = param1 && this.planMode;
          }
          if (param1 != this.onPad)
          {

@@ -146,6 +146,7 @@ bool Function Button(DPLC:Controller ctl, int aiIndex) global
         ctl.PPlaceItem = -1
     elseif aiIndex == 2
         ctl.PPlaceItem = -1
+        UI.Invoke(ctl.WINDOW_MENU, "root1.MapCentre")  ; the plan fitted whole again
     else
         DPLC:CommandWindow.CloseWindow(ctl)
         return true

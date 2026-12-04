@@ -726,6 +726,9 @@ Function RenderMap(DPLC:Controller ctl) global
     args[15] = Rows(ctl, DPLC:Plugin.MapProvincesBefore())  ; the ground as last seen: the change is played back
     float gathered = Utility.GetCurrentRealTime() - renderStart
     UI.Invoke(ctl.WINDOW_MENU, "root1.ShowMap", args)
+    Var[] marks = new Var[1]  ; places of ours being put back together (2026-12-04)
+    marks[0] = DPLC:Plugin.MapRestoreMarks()
+    UI.Invoke(ctl.WINDOW_MENU, "root1.SetRestoreMarks", marks)
     ; where the time goes (seen 2026-11-15: slow to open, stutters): logged when slow
     int showMs = UI.Get(ctl.WINDOW_MENU, "root1.mapShowMs") as int
     int lightMs = UI.Get(ctl.WINDOW_MENU, "root1.mapLightMs") as int
