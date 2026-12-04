@@ -95,8 +95,13 @@ task("dplc-package")
         end
 
         -- Clean U.S. flag and restored painting materials and textures (built from the game's archives by
-        -- tools/esm/clean_flags.py and restore.py into out/assets; not in git).
+        -- tools/esm/clean_flags.py and restore.py into out/assets; not in git), and the supply crate's
+        -- model (tools/art: Meshes/DPLC/ChaseCrate.nif with its textures and material).
         local assets = path.join(repo, "out", "assets")
+        if os.isdir(path.join(assets, "Meshes")) then
+            os.cp(path.join(assets, "Meshes"), stage)
+            table.insert(roots, "Meshes")
+        end
         for _, sub in ipairs({ "Materials", "Textures" }) do
             if os.isdir(path.join(assets, sub)) then
                 os.cp(path.join(assets, sub), stage)
