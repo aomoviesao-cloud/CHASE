@@ -98,6 +98,7 @@ def body(p, size, flags):
 
 land, water = {}, {}
 default_water = 0.0
+NO_WATER = -1.0e9  # a cell without water (world.bin readers: below -1e8 means none)
 bases, refs = {}, []
 cell = None
 
@@ -119,14 +120,21 @@ def walk(start, end, world):
                 if t == b'DNAM':
                     default_water = struct.unpack_from('<2f', v)[1]
         elif typ == b'CELL' and world == 0x3C:
-            cell, wat = None, None
+            cell, wat, cflags = None, None, None
             for t, v in subs(body(p, size, flags)):
                 if t == b'XCLC':
                     cell = struct.unpack_from('<2i', v)
                 elif t == b'XCLW':
                     wat = struct.unpack_from('<f', v)[0]
-            if cell and wat is not None and abs(wat) < 1e6:
-                water[cell] = wat
+                elif t == b'DATA' and v:
+                    cflags = struct.unpack_from('<H', v)[0] if len(v) >= 2 else v[0]
+            if cell:
+                # a cell whose "has water" flag (DATA 0x2) is off has none; one with it at its
+                # own height, or the world's default when XCLW is missing or the largest float
+                if cflags is not None and not cflags & 0x2:
+                    water[cell] = NO_WATER
+                elif wat is not None and abs(wat) < 1e6:
+                    water[cell] = wat
         elif typ == b'LAND' and world == 0x3C and cell and cell not in land:
             for t, v in subs(body(p, size, flags)):
                 if t == b'VHGT':

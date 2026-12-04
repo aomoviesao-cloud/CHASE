@@ -2628,6 +2628,11 @@ TEST(checkpoint_set_stands_on_the_road_and_clear_of_objects) {
     CHECK(vb.checkpointFaction("Gunners") && vb.checkpointFaction("Gunners")->soldier == 0x22B62F);
     CHECK(vb.checkpointFaction("gunners")->swaps.size() == 1 && vb.checkpointFaction("gunners")->swaps[0].second == 0);
     CHECK(!vb.checkpointFaction("raiders"));
+    Balance db;
+    CHECK(loadBalance(R"({"checkpointFactions": {"mirelurks": {"soldier": "0x1", "nest": true,
+        "dressing": ["0x0017184E", "0x0017184F"]}}})", db, vrep));
+    CHECK(db.checkpointFaction("mirelurks") && db.checkpointFaction("mirelurks")->nest &&
+          db.checkpointFaction("mirelurks")->dressing.size() == 2);
 
     // road_pieces.json
     std::vector<std::uint32_t> forms;

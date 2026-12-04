@@ -96,15 +96,21 @@ def read_esm(esm):
                 if ob:
                     bases[fid] = (edid, ob)
             elif world == COMMONWEALTH and typ == b'CELL':
-                cell, wat = None, None
+                cell, wat, cflags = None, None, None
                 for t, v in subs(body(p, size, flags)):
                     if t == b'XCLC':
                         cell = struct.unpack_from('<2i', v)
                     elif t == b'XCLW':
                         wat = struct.unpack_from('<f', v)[0]
+                    elif t == b'DATA' and v:
+                        cflags = struct.unpack_from('<H', v)[0] if len(v) >= 2 else v[0]
                 state['cell'] = cell
-                if cell and wat is not None and abs(wat) < 1e6:
-                    water[cell] = wat
+                if cell:
+                    # "has water" (DATA 0x2) off: none; else its own height or the default
+                    if cflags is not None and not cflags & 0x2:
+                        water[cell] = None
+                    elif wat is not None and abs(wat) < 1e6:
+                        water[cell] = wat
             elif world == COMMONWEALTH and typ == b'LAND' and state['cell'] and state['cell'] not in land:
                 for t, v in subs(body(p, size, flags)):
                     if t == b'VHGT':
@@ -284,6 +290,8 @@ def main():
                     continue
                 tot += 1
                 wet += 1 if (w is not None and h < w) else 0
+        if tot and wet / tot >= 0.25:
+            print(f"  {z['id']}: {wet}/{tot} points under water", file=sys.stderr)
         if tot and wet / tot >= 0.6:
             wet_zones.append({'id': z['id'], 'pos': [cx, cy, 0.0]})
     if wet_zones:

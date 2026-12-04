@@ -352,11 +352,13 @@ std::optional<bool> GroundMap::onSurface(Vec2 p, double z, double tolerance) con
 }
 
 std::optional<double> GroundMap::waterAt(Vec2 p) const {
-    if (world)
-        if (auto v = world->waterAt(p)) return v;
+    // world.bin knows this cell: its word wins, water or none (a cell with no water must not
+    // fall back to ground.json's grid level)
+    if (world && world->landAt(p)) return world->waterAt(p);
     const double span = step * (n - 1);
     for (const auto& g : grids)
-        if (p.x >= g.x0 && p.y >= g.y0 && p.x <= g.x0 + span && p.y <= g.y0 + span) return g.water;
+        if (p.x >= g.x0 && p.y >= g.y0 && p.x <= g.x0 + span && p.y <= g.y0 + span)
+            return g.water < -1.0e8 ? std::nullopt : std::optional<double>(g.water);
     return std::nullopt;
 }
 

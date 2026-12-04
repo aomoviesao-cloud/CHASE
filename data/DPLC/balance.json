@@ -308,9 +308,14 @@
   "checkpointFactions": {
     "gunners": {"soldier": "0x0022B62F", "swap": {"0x0016BD74": "0", "0x0016BD71": "0", "0x0021C948": "0x0021C962"}},
     "raiders": {"soldier": "0x0022B62E", "swap": {"0x0016BD74": "0x001EDF02", "0x0016BD71": "0x001EDEF8", "0x00064130": "0x002039EC", "0x001939CA": "0x00038C1E", "0x00060CB4": "0x00038C1E"}},
-    "brotherhood": {"soldier": "0x0007533C", "swap": {"0x0016BD74": "0x0017FE26", "0x0016BD71": "0x0017FE2C", "0x0021C948": "0x000E0F8C"}},
+    "brotherhood": {"soldier": "0x0007533C", "swap": {"0x0016BD74": "0x0017FE26", "0x0016BD71": "0x0017FE2C", "0x0021C948": "0x000E0F8C"},
+                    "dressing": ["0x00092A1D", "0x00092A1F"]},
     "institute": {"soldier": "0x0007533A", "swap": {"0x0016BD74": "0x001824DE", "0x0016BD71": "0x001824E1", "0x00060CB4": "0x001E7820"}},
-    "supermutants": {"soldier": "0x000D2289", "swap": {"0x0016BD74": "0x002039E4", "0x0016BD71": "0x002039E4"}},
+    "supermutants": {"soldier": "0x000D2289", "swap": {"0x0016BD74": "0x002039E4", "0x0016BD71": "0x002039E4"},
+                     "dressing": ["0x000F467C", "0x000F4682", "0x001B5F36", "0x001B5F37"]},
+    // nests across a road: no barricades, their creatures and their own things
+    "mirelurks": {"soldier": "0x0005A9C1", "nest": true, "dressing": ["0x0017184E", "0x0017184F"]},
+    "ghouls": {"soldier": "0x00075337", "nest": true},
     "forged": {"soldier": "0x0013101C", "swap": {"0x0016BD74": "0x001EDF02", "0x0016BD71": "0"}},
     "triggermen": {"soldier": "0x00083AD6", "swap": {"0x0016BD74": "0", "0x0016BD71": "0"}}
   },
@@ -1127,10 +1132,13 @@
     // multiply; glowingChance: a Glowing One; burnShare: cargo burnt; roaming 1: no home.
     "ghouls":       {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "learning": 0,
                      "infestation": 1, "driftPerDay": 0.1, "nightMult": 2.0, "glowingChance": 0.15,
-                     "noRout": true, "noSurrender": true},
+                     "noRout": true, "noSurrender": true,
+                     // a nest across a road: whoever comes is set upon (the cargo stays there)
+                     "post": {"calm": 1, "tight": 1, "scuttle": 0, "onConvoyCalm": "rob", "onConvoyTight": "rob"}},
     "mirelurks":    {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "attackMult": 1.1, "learning": 0,
                      "infestation": 1, "driftPerDay": 0.1, "growthPerDay": 0.05,
-                     "noRout": true, "noSurrender": true},
+                     "noRout": true, "noSurrender": true,
+                     "post": {"calm": 1, "tight": 1, "scuttle": 0, "onConvoyCalm": "rob", "onConvoyTight": "rob"}},
     "deathclaws":   {"residual": 0, "routResidual": 0, "attackPerDay": 0, "attackMult": 2.0, "learning": 0,
                      "infestation": 1, "nightMult": 1.5, "roaming": 1,
                      "noRout": true, "noSurrender": true},

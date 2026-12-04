@@ -71,6 +71,8 @@ float[] Function PlanCheckpointSet(string asNode, int aiTier, bool abBuilding) g
 float[] Function CheckpointSetPiece(int aiIndex) global native  ; [placed, x, y, heading, form, z, angle X, angle Y]
 float[] Function CheckpointSetRanges() global native  ; [spawn, despawn]
 int Function CheckpointSoldier(string asFaction) global native  ; Fallout4.esm NPC form id ("" ours)
+int[] Function CheckpointDressing(string asFaction) global native  ; its own things round its post (Fallout4.esm)
+bool Function CheckpointIsNest(string asFaction) global native  ; creatures: a nest, no barricades
 ; Enemy checkpoints. CheckpointStage,
 ; CheckpointTierAt and CheckpointTroopsAt answer for theirs too.
 string Function CheckpointFaction(string asNode) global native  ; "" ours (or none), else e.g. "gunners"

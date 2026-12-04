@@ -863,6 +863,23 @@ std::int32_t CheckpointSoldier(std::monostate, RE::BSFixedString a_faction) {
     return static_cast<std::int32_t>(set && set->soldier ? set->soldier : b.checkpointSoldier);
 }
 
+// A faction's own things laid round its post (balance.json checkpointFactions "dressing"),
+// FormIDs; and whether its "post" is a nest (creatures: no barricades).
+std::vector<std::int32_t> CheckpointDressing(std::monostate, RE::BSFixedString a_faction) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* set = a_faction.empty() ? nullptr : Runtime::Get().BalanceData().checkpointFaction(a_faction.c_str());
+    std::vector<std::int32_t> out;
+    if (set)
+        for (const auto f : set->dressing) out.push_back(static_cast<std::int32_t>(f));
+    return out;
+}
+
+bool CheckpointIsNest(std::monostate, RE::BSFixedString a_faction) {
+    std::scoped_lock lock(Runtime::Get().Mutex());
+    const auto* set = a_faction.empty() ? nullptr : Runtime::Get().BalanceData().checkpointFaction(a_faction.c_str());
+    return set && set->nest;
+}
+
 // Main thread (bound non-threadsafe): walks loaded cells and refs.
 // The last plan, for PlanCheckpointSetForms right after (the plan scans every reference
 // within 3000 and was made twice per set: half of a 6 s tick, seen 2026-11-21).
@@ -4201,6 +4218,8 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(SetPieceOffsetsFor);
     BIND_TASK(CheckpointSetRanges);
     BIND_TASK(CheckpointSoldier);
+    BIND_TASK(CheckpointDressing);
+    BIND_TASK(CheckpointIsNest);
     BIND_MAIN(PlanCheckpointSet);
     BIND_TASK(CheckpointSetPiece);
     BIND_MAIN(PlanCheckpointSetForms);

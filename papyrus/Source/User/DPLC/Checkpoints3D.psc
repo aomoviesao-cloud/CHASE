@@ -304,7 +304,14 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
     ObjectReference[] watchPosts = new ObjectReference[0]  ; the guard post and tower: someone stands watch there
     int skipped = 0
     bool batchDone = false
-    if grounded
+    ; a creatures' nest across the road (2026-12-05): no barricades, its own things and its
+    ; creatures only
+    bool nest = owner != "" && DPLC:Plugin.CheckpointIsNest(owner)
+    if nest
+        pieces = 0
+        batchDone = true
+    endif
+    if grounded && !nest
         int[] spawned = DPLC:Plugin.SpawnCheckpointBatch(ctl.PCampLightsOn)
         if spawned && spawned.Length > 0
             int lim = spawned.Length
@@ -450,7 +457,7 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
         endif
         ; Someone always on watch (2026-11-22): a set with no guard post or tower gets an
         ; invisible place to stand watch at the first guard spot, facing the road.
-        if watchPosts.Length == 0 && ctl.PSetSoldiers.Length > 0 && spots > 1
+        if watchPosts.Length == 0 && ctl.PSetSoldiers.Length > 0 && spots > 1 && !nest
             float wx = plan[first]
             float wy = plan[first + 1]
             ; its height from the ground data when known (as Ground.Settle would find it from
@@ -494,7 +501,10 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
             endif
         endif
     endif
-    if tier >= 1 && stage == 2
+    if owner != "" && stage == 2
+        DressPost(ctl, owner, plan[0], plan[1], z, plan[3])
+    endif
+    if tier >= 1 && stage == 2 && !nest
         DPLC:AmbientWorld3D.StringCampPowerWires(ctl.PSetRefs)
     endif
     ctl.PSetNode = asNode
@@ -512,6 +522,52 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
         ownerText = "ours"
     endif
     DPLC:Plugin.NoteDiagnostic("Checkpoint set at " + asNode + " (" + ownerText + "): stage " + stage + ", tier " + tier + ", " + ctl.PSetRefs.Length + " refs (" + skipped + " left out), heading " + plan[3] + ", mirrored " + plan[4] + ", road spot " + (plan[0] as int) + ", " + (plan[1] as int) + ", " + (z as int))
+EndFunction
+
+; A faction's own things round its post, by its lore (balance.json checkpointFactions
+; "dressing": super mutants' meat bags, the Brotherhood's searchlights, a nest's broken eggs):
+; to each side of the road beyond the line, on the real ground, never on water, in one DLL
+; call; tracked with the set.
+Function DressPost(DPLC:Controller ctl, string asFaction, float afX, float afY, float afZ, float afHeading) global
+    int[] kinds = DPLC:Plugin.CheckpointDressing(asFaction)
+    if kinds.Length == 0
+        return
+    endif
+    int[] forms = new int[0]
+    float[] xyzh = new float[0]
+    int n = 4 + kinds.Length
+    if n > 8
+        n = 8
+    endif
+    int i = 0
+    while i < n
+        float side = 1.0
+        if i % 2 == 1
+            side = -1.0
+        endif
+        float across = side * Utility.RandomFloat(520.0, 820.0)  ; off the road, beyond the line
+        float along = Utility.RandomFloat(-450.0, 450.0)
+        ; the road's heading: along = (sin h, cos h), across = (cos h, -sin h)
+        float x = afX + along * Math.Sin(afHeading) + across * Math.Cos(afHeading)
+        float y = afY + along * Math.Cos(afHeading) - across * Math.Sin(afHeading)
+        forms.Add(kinds[i % kinds.Length])
+        xyzh.Add(x)
+        xyzh.Add(y)
+        xyzh.Add(afZ + 200.0)
+        xyzh.Add(Utility.RandomFloat(0.0, 360.0))
+        i += 1
+    endwhile
+    int[] ids = DPLC:Plugin.SpawnGroundedBatch(forms, xyzh)
+    int k = 0
+    while k < ids.Length
+        if ids[k] != 0
+            ObjectReference piece = Game.GetForm(ids[k]) as ObjectReference
+            if piece && ctl.PSetRefs.Length < 128
+                ctl.PSetRefs.Add(piece)
+            endif
+        endif
+        k += 1
+    endwhile
 EndFunction
 
 Function ClearCheckpointSet(DPLC:Controller ctl, bool abKeepDead = false) global

@@ -945,6 +945,10 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
                     std::uint32_t id = 0;
                     if (parseHexForm(from, id) && id) set.swaps.emplace_back(id, readFormId(to));
                 }
+            if (f.contains("dressing") && f["dressing"].is_array())
+                for (const auto& d : f["dressing"])
+                    if (const auto id = readFormId(d)) set.dressing.push_back(id);
+            if (f.contains("nest") && f["nest"].is_boolean()) set.nest = f["nest"].get<bool>();
             sets.push_back(std::move(set));
         }
         out.checkpointFactions = std::move(sets);

@@ -239,6 +239,11 @@ struct Balance {
         std::string faction;
         std::uint32_t soldier = 0;
         std::vector<std::pair<std::uint32_t, std::uint32_t>> swaps;
+        // Its own things laid round its post by its lore (2026-12-05): super mutants' meat
+        // bags, the Brotherhood's searchlights, a nest's broken eggs. Fallout4.esm statics.
+        std::vector<std::uint32_t> dressing;
+        // A nest, not a post (creatures): no barricades, only the dressing and its creatures.
+        bool nest = false;
     };
     std::vector<FactionSet> checkpointFactions{
         {"gunners", 0x22B62F, {{0x16BD74, 0}, {0x21C948, 0x21C962}}},  // LvlGunnerNoLegendary; Gunner barriers

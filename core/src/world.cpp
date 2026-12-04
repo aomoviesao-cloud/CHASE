@@ -122,6 +122,7 @@ std::optional<double> WorldMap::landAt(Vec2 p) const {
 std::optional<double> WorldMap::waterAt(Vec2 p) const {
     const auto it = cells_.find(key(cellOf(p.x, kCell), cellOf(p.y, kCell)));
     if (it == cells_.end()) return std::nullopt;
+    if (it->second.water < -1.0e8) return std::nullopt;  // a cell with no water (world.py NO_WATER)
     return it->second.water;
 }
 
