@@ -19,6 +19,7 @@ add_library(dplc_core STATIC
     src/war6.cpp
     src/war7.cpp
     src/war8.cpp
+    src/restore.cpp
     src/world.cpp
     src/camp.cpp
     src/camp_mind.cpp

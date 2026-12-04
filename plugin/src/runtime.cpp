@@ -395,6 +395,20 @@ bool Runtime::LoadData() {
             sim_->setRoadPaths(std::move(roadPaths));
             sim_->updateZoneActivity();  // quest-faction zones start inactive
             sim_->threat().rebuild();
+            // restore.json: how many things of each kind each place has, and each one's turn
+            // (its place in the crew's work: the n-th of its kind at its site)
+            {
+                std::map<std::string, std::array<int, RestoreKindCount>> totals;
+                for (auto& f : flags_) {
+                    if (f.restoreKind < 0 || f.restoreKind >= RestoreKindCount || f.siteId.empty()) continue;
+                    auto& t = totals[f.siteId];
+                    f.restoreOrdinal = t[static_cast<std::size_t>(f.restoreKind)]++;
+                }
+                for (const auto& [site, t] : totals)
+                    for (int k = 0; k < RestoreKindCount; ++k)
+                        if (t[static_cast<std::size_t>(k)] > 0) sim_->setRestoreTotals(site, k, t[static_cast<std::size_t>(k)]);
+                Log("Restore: " + std::to_string(totals.size()) + " places to put back together");
+            }
             if (!snapshot.empty()) {
                 if (!Load(snapshot)) {
                     Log("LoadData: failed to restore simulation snapshot after reload; starting fresh");

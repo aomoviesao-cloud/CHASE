@@ -699,6 +699,11 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "ourReliefSpeed", out.ourReliefSpeed, report, 100.0);
     readNumber(j, "reliefWayLoss", out.reliefWayLoss, report);
     readNumber(j, "reliefAdviceWin", out.reliefAdviceWin, report);
+    readNumber(j, "restoreHoursPerItem", out.restoreHoursPerItem, report, 0.05);
+    readNumber(j, "restoreSafeRange", out.restoreSafeRange, report);
+    readNumber(j, "restoreReserveCap", out.restoreReserveCap, report);
+    readNumber(j, "restoreRunHours", out.restoreRunHours, report);
+    readNumber(j, "restoreDropReach", out.restoreDropReach, report);
     readNumber(j, "frontOrderHours", out.frontOrderHours, report, 1.0);
     readNumber(j, "frontShare", out.frontShare, report);
     readNumber(j, "garrisonFront", out.garrisonFront, report);
@@ -1314,6 +1319,10 @@ bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, Con
         e.dress = readBool(fj, "dress", false);
         e.coverOf = fj.contains("coverOf") ? readFormId(fj["coverOf"]) : 0;
         e.minStage = std::max(0.0, readDouble(fj, "minStage", 0.0));
+        {
+            const std::string kind = readString(fj, "kind");  // restore.json only
+            e.restoreKind = kind == "statue" ? 0 : kind == "boards" ? 1 : kind == "lamp" ? 2 : kind == "painting" ? 3 : -1;
+        }
 
         if (e.cover && (e.swap || e.ref != 0)) {
             // a precombined flag is never disabled: a cover names no ref and swaps nothing

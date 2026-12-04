@@ -682,6 +682,24 @@ struct Balance {
     // from the reserve) and siteSupplyPerStage supplies a day (x difficulty); without
     // supplies it falls back siteDecayPerDay. Enemy sites grow at siteEnemyGrowth.
     double siteGrowthPerDay = 0.6;
+    // Restoring places we hold (restore.cpp): the crew puts one thing back every
+    // restoreHoursPerItem while the materials for it are there and no fight is within
+    // restoreSafeRange; our settlements gather materials into a reserve (per settlement a day,
+    // wood / steel / glass / copper / cloth, at most restoreReserveCap each); C.H.A.S.E. sends a
+    // convoy with what the next restoreRunItems things need, at most one every
+    // restoreRunHours a place. Materials on a convoy of his reach the held place within
+    // restoreDropReach of where it unloads.
+    double restoreHoursPerItem = 1.5;
+    double restoreSafeRange = 6000.0;
+    std::array<double, 5> materialsPerSettlementDay{6.0, 3.0, 1.0, 1.0, 2.0};
+    std::array<double, 5> materialsReserveStart{24.0, 12.0, 4.0, 4.0, 10.0};
+    double restoreReserveCap = 200.0;
+    int restoreRunItems = 3;
+    double restoreRunHours = 6.0;
+    double restoreDropReach = 3000.0;
+    // the scrap items of each material (wood, steel, glass, copper, cloth) in Fallout4.esm: a
+    // convoy of his carrying them brings that much
+    std::array<std::uint32_t, 5> materialItems{0x000731A3, 0x000731A4, 0x00069085, 0x0006907C, 0x000AEC5F};
     double siteEnemyGrowth = 0.4;
     double siteMaxStage = 3.0;
     double siteSupplyPerStage = 0.4;

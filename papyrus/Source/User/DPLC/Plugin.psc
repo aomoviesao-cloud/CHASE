@@ -249,6 +249,12 @@ float Function ConvoyTroops(int aiConvoy) global native
 ; Battles fought in 3D: state [x, y, kind, ours, enemy, morale] (empty = over), the
 ; enemy, taking it (rounds wait), the result (0 left, 1 won, 2 lost, 3 our men ran).
 float[] Function BattleState(int aiBattle) global native
+; restoring places we hold (2026-12-04)
+string Function RestoreHere(float afX, float afY, float afRadius, bool abInterior) global native  ; the held place being restored where he is, "" none
+float[] Function RestoreStatus(string asSite) global native  ; [held, next kind, waiting, work 0..1, done/total x4 (flags, boards, lamps, paintings), stock x5 (wood, steel, glass, copper, cloth), on the way, reserve x5]
+string Function RestoreName(string asSite) global native
+string[] Function RestorePlacesHeld() global native  ; held places with restore things, those at work first
+float[] Function RestoreItems(string asSite, int aiMax) global native  ; rows [x, y, z, kind, back, next] in the crew's order
 float[] Function BattleScene(int aiBattle) global native  ; [our side heading (< 0 unknown), progress 0..1, ours dead, theirs dead, rounds]; empty if over
 bool Function HasLyingLowBattle() global native
 string Function BattleFactionOf(int aiBattle) global native

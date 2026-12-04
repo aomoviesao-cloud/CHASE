@@ -5,6 +5,7 @@
 //
 // The game layer drives it with advance(deltaGameHours) and drains events.
 
+#include <array>
 #include <map>
 #include <optional>
 #include <set>
@@ -73,7 +74,32 @@ struct Caravan {
     bool ammoRun = false;
     double ammoShells = 0.0;
 
+    // Building materials for a place being restored (v38): restoreSite = the site id,
+    // materials by Material (wood, steel, glass, copper, cloth).
+    bool materialsRun = false;
+    std::string restoreSite;
+    std::array<double, 5> materials{};
+
     bool arrived() const { return stepIndex >= route.steps.size(); }
+};
+
+// Restoring places we hold (v38, restore.cpp): what the work needs and what is put back.
+enum Material : int { MatWood = 0, MatSteel, MatGlass, MatCopper, MatCloth, MaterialCount };
+enum RestoreKind : int { RestoreStatue = 0, RestoreBoards, RestoreLamp, RestorePainting, RestoreKindCount };
+const char* materialName(int m);      // "Wood" ...
+const char* restoreKindName(int k);   // "flags" (by statues), "boards", "lamps", "paintings"
+int restoreKindOf(const std::string& kind);  // restore.json "kind" -> RestoreKind, -1 unknown
+// One place being restored: how many of each kind it has, how many are back, the materials
+// on hand there and the work time saved up toward the next one.
+struct RestorePlace {
+    std::string site;
+    Vec2 pos;
+    std::array<int, RestoreKindCount> total{};
+    std::array<int, RestoreKindCount> done{};
+    std::array<double, MaterialCount> stock{};
+    double work = 0.0;
+    GameHours nextRunAt = 0.0;
+    bool waiting = false;  // work stopped for want of materials (not saved)
 };
 
 struct DispatchOrder {
@@ -205,6 +231,11 @@ enum class EventType : std::uint8_t {
     GarrisonMoved,        // men moved in or out of a held sector by the automatic garrisons or a
                           // feint's bait: zone, ours = men (> 0 in, < 0 out), holdHours = the
                           // garrison after the move, flag = frontline, note = why
+    // 2026-12-04 (save v38, restore.cpp)
+    Restored,             // one more thing put back at a place: note = site id, round = RestoreKind,
+                          // ours = how many of that kind are back, holdHours = how many there are
+    MaterialsArrived,     // building materials reached a place: note = site id, caravan,
+                          // ours = units in all, flag = sent by C.H.A.S.E. (else on a convoy of his)
 };
 
 // Ranks: notable soldiers rise by surviving and winning.
@@ -681,6 +712,29 @@ public:
     };
     // men >= 0: winWith is for that many (capped at those available) instead of the advised.
     ReliefAdvice reliefAdvice(int kind, const std::string& target, int fromZone, int men = -1) const;
+
+    // ----- restoring places we hold (restore.cpp, v38) -----
+    // A place held a while gets its things back (restore.json: flags by statues, boarded
+    // floors, lit lamps, cleaned paintings), one at a time, by a work crew using materials
+    // that convoys bring: C.H.A.S.E. sends them from the materials our settlements gather,
+    // or the player sends wood, steel, glass, copper or cloth on a convoy of his own.
+    // The game layer tells how many of each kind each place has (restore.json), once a load.
+    void setRestoreTotals(const std::string& site, int kind, int total);
+    const RestorePlace* restorePlace(const std::string& site) const;
+    const std::map<std::string, RestorePlace>& restorePlaces() const { return restorePlaces_; }
+    // How many of `kind` are back at the site (0 unknown).
+    int restoredCount(const std::string& site, int kind) const;
+    // The place is ours now (a sector, foothold, post or settlement of ours round it).
+    bool restoreHeld(const std::string& site) const;
+    // What one more of `kind` needs (vanilla workshop costs).
+    static std::array<double, MaterialCount> restoreCost(int kind);
+    // The next kind the crew would put back (-1: all done), and whether the materials for
+    // it are there.
+    int nextRestoreKind(const RestorePlace& p) const;
+    void addRestoreMaterials(const std::string& site, int material, double amount);
+    const std::array<double, MaterialCount>& materialsReserve() const { return materialsReserve_; }
+    // Materials on their way to the site (convoys of C.H.A.S.E.), units in all.
+    double restoreMaterialsOnTheWay(const std::string& site) const;
 
     // ----- enemy plans (war2.cpp) -----
     // The plan an enemy uses against one of our defenses (EnemyPlan in battle.hpp).
@@ -1272,7 +1326,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 37;  // 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 38;  // 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1595,6 +1649,14 @@ private:
     bool loadV36(ByteReader& r);
     void saveV37(ByteWriter& w) const;
     bool loadV37(ByteReader& r);
+    // restore.cpp (v38)
+    void saveV38(ByteWriter& w) const;
+    bool loadV38(ByteReader& r);
+    void stepRestore(double dt);
+    void deliverMaterials(Caravan& c, GameHours when);
+    void materialsFromCargo(const Caravan& c, GameHours when);  // a convoy of his with wood, steel ...
+    std::map<std::string, RestorePlace> restorePlaces_;
+    std::array<double, MaterialCount> materialsReserve_{};
     void stepRegroups();
     // war7.cpp: survivors of our beaten attack walk home (from `at`); theirs too (owner).
     void retreatOurs(Vec2 at, double men, double synths);

@@ -42,6 +42,7 @@ LogisticsSim::LogisticsSim(RoadGraph& graph, const Balance& balance, std::uint64
     baseEdges_ = graph_.edgeCount();
     weapons_ = balance_.armoryStartWeapons;
     supplies_ = balance_.armoryStartSupplies;
+    materialsReserve_ = balance_.materialsReserveStart;
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
         if (graph_.node(n).kind == NodeKind::Settlement) settlements_.push_back({n});
     rebuildThreat();
@@ -2406,6 +2407,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepSites(dt);  // sites develop (war4.cpp)
         stepV23(dt);    // empty places taken, encirclement (war5.cpp)
         stepV25(dt);    // mercy/fear decay, POW exchange, artillery arsenal/batteries, synth fear
+        stepRestore(dt);  // places we hold put back together (restore.cpp)
     }
 }
 
@@ -2711,6 +2713,10 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
         finished_.push_back(c.id);
         return;
     }
+    if (c.materialsRun) {
+        deliverMaterials(c, when);  // restore.cpp
+        return;
+    }
     if (c.ammoRun) {
         if (isOccupied(c.destination)) {
             const NodeIndex castleNode = graph_.find(balance_.artilleryNode);
@@ -2802,6 +2808,7 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
                      c.cargo.countOf(CargoCategory::Ammo) / balance_.ammoPerSupply +
                          c.cargo.countOf(CargoCategory::Aid) * balance_.aidSupply);
     }
+    materialsFromCargo(c, when);  // wood, steel ... for a place being restored near there
     SimEvent e;
     e.type = EventType::Delivered;
     e.caravan = c.id;
@@ -4464,6 +4471,14 @@ void LogisticsSim::reset() {
     manpower_ = 0.0;
     weapons_ = balance_.armoryStartWeapons;
     supplies_ = balance_.armoryStartSupplies;
+    materialsReserve_ = balance_.materialsReserveStart;
+    for (auto& [id, p] : restorePlaces_) {  // the data's totals stay; nothing is back yet
+        p.done.fill(0);
+        p.stock.fill(0.0);
+        p.work = 0.0;
+        p.nextRunAt = 0.0;
+        p.waiting = false;
+    }
     lastSalvage_ = {};
     resetV18();
     resetV19();
@@ -4818,6 +4833,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV35(w);
     saveV36(w);
     saveV37(w);
+    saveV38(w);
 }
 
 bool LogisticsSim::load(ByteReader& r) {
@@ -5269,6 +5285,16 @@ bool LogisticsSim::load(ByteReader& r) {
         s.goneLooks = 0;
     }
     if (version >= 37 && !loadV37(r)) return fail();
+    if (version >= 38 && !loadV38(r)) return fail();
+    if (version < 38) {  // a save from before restoring by materials: nothing back yet
+        for (auto& [id, p] : restorePlaces_) {
+            p.done.fill(0);
+            p.stock.fill(0.0);
+            p.work = 0.0;
+            p.nextRunAt = 0.0;
+        }
+        materialsReserve_ = balance_.materialsReserveStart;
+    }
     refreshAway();  // war7.cpp: places whose leader is at another of his places
     if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp

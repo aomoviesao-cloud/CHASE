@@ -76,8 +76,13 @@ struct FlagSwapEntry {
     bool cover = false;
     bool dress = false;
     std::uint32_t coverOf = 0;
-    // shown only once the place is this settled (its site's stage: days held, supplies):
-    // restore.json's lit street lamps, cleaned paintings, a flag by a statue
+    // restore.json (2026-12-04): what kind of thing the crew puts back (RestoreKind in sim.hpp:
+    // 0 flag by a statue, 1 boards, 2 lamp, 3 painting; -1 not a restored thing) and its turn
+    // among the things of its kind at its site (set when the data is loaded). Shown once the
+    // crew has put back more than restoreOrdinal of that kind there. minStage is no longer
+    // used (it waited on the site's stage, which never grew for most places).
+    int restoreKind = -1;
+    int restoreOrdinal = -1;
     double minStage = 0.0;
 };
 

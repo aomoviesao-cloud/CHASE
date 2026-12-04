@@ -607,6 +607,109 @@ TEST(defend_withdraw_and_garrisons) {
     CHECK(held >= 30);
 }
 
+// Restoring a place we hold: one thing at a time while its materials are on hand, in order
+// (flags, boards, lamps, paintings); nothing while it is not ours; C.H.A.S.E. sends what the
+// next things need from the reserve; a convoy of his with scrap wood counts; saved and loaded.
+TEST(places_are_restored_with_materials_brought_by_convoy) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.ambushPerHour = {0, 0, 0, 0, 0, 0};
+    b.restoreRunHours = 1e6;  // no convoy of C.H.A.S.E. until the last part of the test
+    LogisticsSim sim(g, b, 5);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    Site plaza;
+    plaza.id = "plaza";
+    plaza.name = "Plaza";
+    plaza.pos = {40000, 2000};
+    sim.sites().push_back(plaza);
+    sim.setRestoreTotals("plaza", RestoreStatue, 1);
+    sim.setRestoreTotals("plaza", RestoreBoards, 2);
+    sim.setRestoreTotals("nowhere", RestoreLamp, 3);  // no such site: never held
+    CHECK(!sim.restoreHeld("plaza"));
+    sim.addRestoreMaterials("plaza", MatCloth, 5.0);
+    sim.advance(3.0);
+    CHECK(sim.restoredCount("plaza", RestoreStatue) == 0);  // not ours: no crew
+    CHECK(sim.lairCleared("lair"));
+    CHECK(sim.restoreHeld("plaza"));
+    CHECK(!sim.restoreHeld("nowhere"));
+    sim.drainEvents();
+    sim.advance(b.restoreHoursPerItem + 0.1);
+    CHECK(sim.restoredCount("plaza", RestoreStatue) == 1);
+    bool told = false;
+    for (const auto& e : sim.drainEvents())
+        told |= e.type == EventType::Restored && e.note == "plaza" && e.round == RestoreStatue && e.ours == 1.0;
+    CHECK(told);
+    // boards need wood 8 + steel 2 each: one board's worth, one board
+    sim.addRestoreMaterials("plaza", MatWood, 8.0);
+    sim.addRestoreMaterials("plaza", MatSteel, 2.0);
+    sim.advance(b.restoreHoursPerItem * 3);
+    CHECK(sim.restoredCount("plaza", RestoreBoards) == 1);
+    CHECK(sim.restorePlace("plaza")->waiting);  // the second board waits for materials
+    CHECK(sim.nextRestoreKind(*sim.restorePlace("plaza")) == RestoreBoards);
+
+    // saved and loaded: what is back and what is on hand stay
+    sim.addRestoreMaterials("plaza", MatWood, 3.0);
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b, 6);
+    back.threat().zones().push_back(raiderZone());
+    back.sites().push_back(plaza);
+    back.setRestoreTotals("plaza", RestoreStatue, 1);
+    back.setRestoreTotals("plaza", RestoreBoards, 2);
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.restoredCount("plaza", RestoreStatue) == 1 && back.restoredCount("plaza", RestoreBoards) == 1);
+    CHECK_NEAR(back.restorePlace("plaza")->stock[MatWood], 3.0, 1e-9);
+    CHECK_NEAR(back.materialsReserve()[MatWood], sim.materialsReserve()[MatWood], 1e-9);
+
+    // C.H.A.S.E. sends a convoy from Sanctuary with what is missing, and it arrives
+    Balance runs = b;
+    runs.restoreRunHours = 6.0;
+    LogisticsSim ship(g, runs, 7);
+    ship.threat().zones().push_back(raiderZone());
+    ship.threat().rebuild();
+    ship.sites().push_back(plaza);
+    ship.setOwnedSettlements({"sanctuary"});
+    ship.returnTroops(20.0);
+    ship.setRestoreTotals("plaza", RestoreBoards, 2);
+    CHECK(ship.lairCleared("lair"));
+    const double woodBefore = ship.materialsReserve()[MatWood];
+    ship.advance(0.5);
+    bool sent = false;
+    for (const auto& c : ship.caravans()) sent |= c.materialsRun && c.restoreSite == "plaza";
+    CHECK(sent);
+    CHECK(ship.restoreMaterialsOnTheWay("plaza") > 0.0);
+    CHECK(ship.materialsReserve()[MatWood] < woodBefore);
+    bool arrived = false;
+    for (int h = 0; h < 48 && !arrived; ++h) {
+        ship.advance(1.0);
+        for (const auto& e : ship.drainEvents()) arrived |= e.type == EventType::MaterialsArrived && e.note == "plaza" && e.flag;
+    }
+    CHECK(arrived);
+    for (int h = 0; h < 6; ++h) ship.advance(1.0);
+    CHECK(ship.restoredCount("plaza", RestoreBoards) >= 1);
+
+    // a convoy of his unloading scrap wood next to the place: the crew gets it
+    LogisticsSim mine(g, b, 8);
+    mine.threat().zones().push_back(raiderZone());
+    mine.threat().rebuild();
+    mine.sites().push_back(plaza);
+    mine.setRestoreTotals("plaza", RestorePainting, 1);
+    CHECK(mine.lairCleared("lair"));
+    Cargo wood;
+    wood.add({b.materialItems[MatWood], CargoCategory::Materials, 1.0f, 5});
+    CHECK(mine.dispatch(order("sanctuary", "bridge", wood)));
+    bool got = false;
+    for (int h = 0; h < 48 && !got; ++h) {
+        mine.advance(1.0);
+        for (const auto& e : mine.drainEvents()) got |= e.type == EventType::MaterialsArrived && !e.flag;
+    }
+    CHECK(got);
+    for (int h = 0; h < 3; ++h) mine.advance(1.0);
+    CHECK(mine.restoredCount("plaza", RestorePainting) == 1);
+}
+
 TEST(automatic_garrison_moves_are_reported) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();

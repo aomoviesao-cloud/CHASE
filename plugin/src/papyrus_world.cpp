@@ -2423,6 +2423,132 @@ struct CachedFlagSwap {
 };
 std::vector<CachedFlagSwap> g_flagSwapCache;
 
+// ---------------------------------------------------------------- restoring places (2026-12-04)
+
+namespace {
+// The place being restored where the player is: outdoors the held place with restore entries
+// nearest (a_x, a_y) within a_radius; inside, the held place whose entries are in this cell.
+std::string RestoreSiteAt(Runtime& rt, float a_x, float a_y, float a_radius, RE::TESFormID a_cell) {
+    const auto& sim = rt.Sim();
+    std::string best;
+    double bestDist = 0.0;
+    for (const auto& e : rt.Flags()) {
+        if (e.restoreKind < 0 || e.siteId.empty()) continue;
+        double d = 0.0;
+        if (a_cell != 0) {
+            if (!e.interior || e.cellForm != a_cell) continue;
+        } else {
+            if (e.interior) continue;
+            d = distance({e.x, e.y}, {static_cast<double>(a_x), static_cast<double>(a_y)});
+            if (d > a_radius) continue;
+        }
+        if (!best.empty() && d >= bestDist) continue;
+        if (!sim.restoreHeld(e.siteId)) continue;
+        best = e.siteId;
+        bestDist = d;
+    }
+    return best;
+}
+}  // namespace
+
+// The held place being restored where the player stands ("" none). a_interior: the cell he
+// is in decides (main thread: reads TES).
+RE::BSFixedString RestoreHere(std::monostate, float a_x, float a_y, float a_radius, bool a_interior) {
+    RE::TESFormID cell = 0u;
+    if (a_interior) {
+        auto* tes = RE::TES::GetSingleton();
+        if (!tes || !tes->interiorCell) return "";
+        cell = tes->interiorCell->GetFormID();
+    }
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    return RestoreSiteAt(rt, a_x, a_y, a_radius, cell).c_str();
+}
+
+// One place's restoration: [held, next kind (-1 all done), waiting for materials, work toward
+// the next 0..1, then done/total for flags, boards, lamps, paintings (8), then the stock of
+// wood, steel, glass, copper, cloth (5), then materials on the way, then the reserve of each
+// material (5)]; empty if the place is unknown.
+std::vector<float> RestoreStatus(std::monostate, RE::BSFixedString a_site) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    const auto& sim = rt.Sim();
+    const RestorePlace* p = sim.restorePlace(a_site.c_str());
+    if (!p) return {};
+    std::vector<float> out;
+    out.push_back(sim.restoreHeld(p->site) ? 1.0f : 0.0f);
+    out.push_back(static_cast<float>(sim.nextRestoreKind(*p)));
+    out.push_back(p->waiting ? 1.0f : 0.0f);
+    out.push_back(static_cast<float>(std::clamp(p->work / std::max(0.05, rt.BalanceData().restoreHoursPerItem), 0.0, 1.0)));
+    for (int k = 0; k < RestoreKindCount; ++k) {
+        out.push_back(static_cast<float>(p->done[static_cast<std::size_t>(k)]));
+        out.push_back(static_cast<float>(p->total[static_cast<std::size_t>(k)]));
+    }
+    for (int m = 0; m < MaterialCount; ++m) out.push_back(static_cast<float>(p->stock[static_cast<std::size_t>(m)]));
+    out.push_back(static_cast<float>(sim.restoreMaterialsOnTheWay(p->site)));
+    for (int m = 0; m < MaterialCount; ++m) out.push_back(static_cast<float>(sim.materialsReserve()[static_cast<std::size_t>(m)]));
+    return out;
+}
+
+// The site's name ("" unknown).
+RE::BSFixedString RestoreName(std::monostate, RE::BSFixedString a_site) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return "";
+    const Site* s = rt.Sim().site(a_site.c_str());
+    return s ? s->name.c_str() : a_site;
+}
+
+// Held places with things still to put back (or all back), for the Places page: site ids,
+// those still at work first.
+std::vector<RE::BSFixedString> RestorePlacesHeld(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    std::vector<std::string> busy, done;
+    for (const auto& [id, p] : sim.restorePlaces()) {
+        if (!sim.restoreHeld(id)) continue;
+        (sim.nextRestoreKind(p) >= 0 ? busy : done).push_back(id);
+    }
+    for (const auto& id : busy) out.emplace_back(id.c_str());
+    for (const auto& id : done) out.emplace_back(id.c_str());
+    return out;
+}
+
+// The things of a place for its plan and its crew: rows of [x, y, z, kind, back (0/1), next
+// (1: the crew's current job)] for every restore entry of the site, in the crew's order
+// (a_max rows at most, 0 all). Interior entries are in their cell's own coordinates.
+std::vector<float> RestoreItems(std::monostate, RE::BSFixedString a_site, std::int32_t a_max) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<float> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    const std::string site = a_site.c_str();
+    const RestorePlace* p = sim.restorePlace(site);
+    if (!p) return out;
+    const int next = sim.nextRestoreKind(*p);
+    struct Row { int kind, ordinal; const FlagSwapEntry* e; };
+    std::vector<Row> rows;
+    for (const auto& e : rt.Flags())
+        if (e.restoreKind >= 0 && e.siteId == site) rows.push_back({e.restoreKind, e.restoreOrdinal, &e});
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return a.kind != b.kind ? a.kind < b.kind : a.ordinal < b.ordinal;
+    });
+    for (const auto& r : rows) {
+        if (a_max > 0 && out.size() / 6 >= static_cast<std::size_t>(a_max)) break;
+        const bool back = r.ordinal < p->done[static_cast<std::size_t>(r.kind)];
+        const bool isNext = r.kind == next && r.ordinal == p->done[static_cast<std::size_t>(r.kind)];
+        out.insert(out.end(), {static_cast<float>(r.e->x), static_cast<float>(r.e->y), static_cast<float>(r.e->z),
+                               static_cast<float>(r.kind), back ? 1.0f : 0.0f, isNext ? 1.0f : 0.0f});
+    }
+    return out;
+}
+
 // Main thread (bound non-threadsafe): filters loaded flags.json entries near (a_x, a_y) or
 // inside the active interior cell and caches them for FlagSwapIds / FlagSwapTransform.
 // Only the entries with something to do: held by us and not up yet (a_placedKeys are the
@@ -2475,10 +2601,11 @@ std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radi
             }
             if (!heldByUs && sim.ourPostAt(e.zoneId) != nullptr) heldByUs = true;
         }
-        // restored things come with time: a place held a while (its stage)
-        if (heldByUs && e.minStage > 0.0) {
-            const Site* s = e.siteId.empty() ? nullptr : sim.site(e.siteId);
-            if (!s || s->stage < e.minStage) heldByUs = false;
+        // restored things: up once the place is ours and its crew has put this one back
+        // (2026-12-04: they waited on the site's stage, which never grew for most places)
+        if (e.restoreKind >= 0) {
+            heldByUs = !e.siteId.empty() && e.restoreOrdinal >= 0 && sim.restoreHeld(e.siteId) &&
+                       e.restoreOrdinal < sim.restoredCount(e.siteId, e.restoreKind);
         }
         const auto key = static_cast<std::int32_t>(i + 1);
         const bool up = std::binary_search(a_placedKeys.begin(), a_placedKeys.end(), key);
@@ -3964,6 +4091,11 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SyncEnvironment);
     BIND_TASK(IsCampLightForm);
     BIND_MAIN(PrepareFlagSwaps);
+    BIND_MAIN(RestoreHere);  // reads the interior cell
+    BIND_TASK(RestoreStatus);
+    BIND_TASK(RestoreName);
+    BIND_TASK(RestorePlacesHeld);
+    BIND_TASK(RestoreItems);
     BIND_TASK(FlagSwapIds);
     BIND_TASK(FlagSwapTransform);
     BIND_TASK(CleanFlagSwapId);
