@@ -211,6 +211,12 @@ int SiteNotes = 0  ; site notices this tick
 float Property MARCH_SHOW = 5000.0 AutoReadOnly
 float Property MARCH_HIDE = 8000.0 AutoReadOnly
 int Property MARCH_MAX = 8 AutoReadOnly
+; Seen 2026-12-04 (testers): a column met on the road stood still. A path to a crossroads
+; thousands of units off (often outside the loaded cells) fails at once and nothing asked
+; again. Each leg is now at most MARCH_LEG ahead of the lead man, from where he stands,
+; and a column that has not moved MARCH_STALL_MOVE since the last tick is asked again.
+float Property MARCH_LEG = 1800.0 AutoReadOnly
+float Property MARCH_STALL_MOVE = 120.0 AutoReadOnly
 int VisibleMarch = 0
 Actor[] Marchers
 Actor[] HandOver   ; the column that just arrived, waiting to join the 3D battle
@@ -1307,6 +1313,9 @@ bool FlagSwapInterior = false
 Cell FlagSwapCell
 float[] MarchWaypoints
 int MarchWaypointIndex = 0
+float MarchLastX = 0.0
+float MarchLastY = 0.0
+int MarchStalls = 0
 Cell IntPostCell
 ObjectReference[] IntPostPieces
 Actor[] IntPostMen
@@ -3405,6 +3414,30 @@ int Property PMarchWaypointIndex
     EndFunction
     Function Set(int v)
         MarchWaypointIndex = v
+    EndFunction
+EndProperty
+float Property PMarchLastX
+    float Function Get()
+        return MarchLastX
+    EndFunction
+    Function Set(float v)
+        MarchLastX = v
+    EndFunction
+EndProperty
+float Property PMarchLastY
+    float Function Get()
+        return MarchLastY
+    EndFunction
+    Function Set(float v)
+        MarchLastY = v
+    EndFunction
+EndProperty
+int Property PMarchStalls
+    int Function Get()
+        return MarchStalls
+    EndFunction
+    Function Set(int v)
+        MarchStalls = v
     EndFunction
 EndProperty
 Cell Property PIntPostCell

@@ -6,28 +6,52 @@ Function CheckMarchers(DPLC:Controller ctl) global
     bool outdoors = ctl.PTickOutdoors
     if ctl.PVisibleMarch != 0
         float[] at = DPLC:Plugin.ConvoyPosition(ctl.PVisibleMarch)
-        bool gone = at.Length < 5 || !outdoors || (ctl.PActiveSOS == ctl.PVisibleMarch && ctl.PActiveSOSEngaged)
-        if !gone && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) > ctl.MARCH_HIDE
+        Actor lead = MarchLead(ctl)
+        bool gone = at.Length < 5 || !outdoors || (ctl.PActiveSOS == ctl.PVisibleMarch && ctl.PActiveSOSEngaged) || !lead
+        ; out of sight only when both the war's column and the men he sees are far (the men
+        ; may lag behind the war's position: never take them away in front of him)
+        if !gone && DPLC:WorldData.PlayerDist(ctl, at[0], at[1]) > ctl.MARCH_HIDE && lead.GetDistance(player) > ctl.MARCH_HIDE
             gone = true
         endif
         if gone
             HideMarchers(ctl)
         elseif at[3] != ctl.PMarchGoalX || at[4] != ctl.PMarchGoalY
             MarchOn(ctl, at)  ; the next crossroads on its route
-        elseif ctl.PMarchWaypoints && ctl.PMarchWaypointIndex * 3 + 2 < ctl.PMarchWaypoints.Length && ctl.PMarchGoal
-            bool reached = false
-            int m = 0
-            while !reached && ctl.PMarchers && m < ctl.PMarchers.Length
-                Actor walker = ctl.PMarchers[m]
-                if walker && !walker.IsDead() && walker.GetDistance(ctl.PMarchGoal) <= 350.0
-                    reached = true
+        elseif ctl.PMarchGoal
+            if lead.GetDistance(ctl.PMarchGoal) <= 350.0
+                if WaypointReached(ctl, lead)
+                    ctl.PMarchWaypointIndex += 1  ; else the leg was cut short: the rest of it now
                 endif
-                m += 1
-            endwhile
-            if reached
-                ctl.PMarchWaypointIndex += 1
-                WalkMarchersToLeg(ctl, at)
+                ctl.PMarchStalls = 0
+                if ctl.PMarchWaypointIndex * 3 + 2 >= ctl.PMarchWaypoints.Length
+                    MarchOn(ctl, at)  ; out of waypoints short of the crossroads: new ones from here
+                else
+                    WalkMarchersToLeg(ctl, at)
+                endif
+            elseif !lead.IsInCombat()
+                float dx = lead.GetPositionX() - ctl.PMarchLastX
+                float dy = lead.GetPositionY() - ctl.PMarchLastY
+                if dx * dx + dy * dy < ctl.MARCH_STALL_MOVE * ctl.MARCH_STALL_MOVE
+                    ctl.PMarchStalls += 1
+                    if ctl.PMarchStalls == 1 || ctl.PMarchStalls % 5 == 0
+                        DPLC:Plugin.NoteDiagnostic("March #" + ctl.PVisibleMarch + ": stood still at " + (lead.GetPositionX() as int) + ", " + (lead.GetPositionY() as int) + " (" + ctl.PMarchStalls + "), walking on")
+                    endif
+                    if ctl.PMarchStalls % 3 == 0
+                        ctl.PMarchWaypointIndex += 1  ; that leg will not do: the next one
+                        if ctl.PMarchWaypointIndex * 3 + 2 >= ctl.PMarchWaypoints.Length
+                            MarchOn(ctl, at)
+                            ctl.PMarchLastX = lead.GetPositionX()
+                            ctl.PMarchLastY = lead.GetPositionY()
+                            return
+                        endif
+                    endif
+                    WalkMarchersToLeg(ctl, at)
+                endif
             endif
+        endif
+        if lead
+            ctl.PMarchLastX = lead.GetPositionX()
+            ctl.PMarchLastY = lead.GetPositionY()
         endif
         return
     endif
@@ -72,13 +96,50 @@ Function ShowMarchers(DPLC:Controller ctl, int aiMarch, float[] afAt) global
     ctl.PVisibleMarch = aiMarch
     ctl.PMarchGoalX = 0.0
     ctl.PMarchGoalY = 0.0
+    ctl.PMarchStalls = 0
+    ctl.PMarchLastX = cx
+    ctl.PMarchLastY = cy
+    DPLC:Plugin.NoteDiagnostic("March #" + aiMarch + " shown: " + ctl.PMarchers.Length + " men at " + (cx as int) + ", " + (cy as int) + ", next crossroads " + (afAt[3] as int) + ", " + (afAt[4] as int))
     MarchOn(ctl, afAt)
+EndFunction
+
+; The lead man stands at the waypoint itself (not only at the end of a leg cut short).
+bool Function WaypointReached(DPLC:Controller ctl, Actor akLead) global
+    float[] wps = ctl.PMarchWaypoints
+    int wi = ctl.PMarchWaypointIndex * 3
+    if wi < 0 || wi + 2 >= wps.Length
+        return true
+    endif
+    float dx = akLead.GetPositionX() - wps[wi]
+    float dy = akLead.GetPositionY() - wps[wi + 1]
+    return dx * dx + dy * dy <= 450.0 * 450.0
+EndFunction
+
+; The first of the column still standing (the one the others follow), None if none is.
+Actor Function MarchLead(DPLC:Controller ctl) global
+    Actor[] men = ctl.PMarchers
+    int k = 0
+    while k < men.Length
+        if men[k] && !men[k].IsDead()
+            return men[k]
+        endif
+        k += 1
+    endwhile
+    return None
 EndFunction
 
 Function MarchOn(DPLC:Controller ctl, float[] afAt) global
     ctl.PMarchGoalX = afAt[3]
     ctl.PMarchGoalY = afAt[4]
-    ctl.PMarchWaypoints = DPLC:Plugin.RoadNavWaypoints(afAt[0], afAt[1], afAt[3], afAt[4], 4)
+    ; from where the men are, not from the war's position (they may lag behind it)
+    float fx = afAt[0]
+    float fy = afAt[1]
+    Actor lead = MarchLead(ctl)
+    if lead
+        fx = lead.GetPositionX()
+        fy = lead.GetPositionY()
+    endif
+    ctl.PMarchWaypoints = DPLC:Plugin.RoadNavWaypoints(fx, fy, afAt[3], afAt[4], 6)
     ctl.PMarchWaypointIndex = 0
     WalkMarchersToLeg(ctl, afAt)
 EndFunction
@@ -93,10 +154,24 @@ Function WalkMarchersToLeg(DPLC:Controller ctl, float[] afAt) global
     float gz = afAt[2]
     float[] wps = ctl.PMarchWaypoints
     int wi = ctl.PMarchWaypointIndex * 3
-    if wps && wi >= 0 && wi + 2 < wps.Length
+    if wi >= 0 && wi + 2 < wps.Length
         gx = wps[wi]
         gy = wps[wi + 1]
         gz = wps[wi + 2]
+    endif
+    ; a short leg: at most MARCH_LEG ahead of the lead man (a path into cells that are not
+    ; loaded fails at once and the column stands)
+    Actor lead = MarchLead(ctl)
+    if lead
+        float lx = lead.GetPositionX()
+        float ly = lead.GetPositionY()
+        float d = Math.Sqrt((gx - lx) * (gx - lx) + (gy - ly) * (gy - ly))
+        if d > ctl.MARCH_LEG
+            float f = ctl.MARCH_LEG / d
+            gx = lx + (gx - lx) * f
+            gy = ly + (gy - ly) * f
+            gz = lead.GetPositionZ()
+        endif
     endif
     ctl.PMarchGoal.SetPosition(gx, gy, gz)
     DPLC:Ground.Settle(ctl.PMarchGoal)
