@@ -498,6 +498,8 @@ Function PagesRow(DPLC:Controller ctl, int aiList, int aiIndex) global
         DPLC:Agents.Row(ctl, aiList, aiIndex)
     elseif screen == ctl.WINDOW_SOLDIERS
         DPLC:Soldiers.Row(ctl, aiList, aiIndex)
+    elseif screen == ctl.WINDOW_PLACES
+        DPLC:PlacesPage.Row(ctl, aiList, aiIndex)
     elseif screen == ctl.WINDOW_GARRISONS
         if aiList == 1
             ctl.PGarrisonIndex = aiIndex
@@ -541,6 +543,8 @@ bool Function PagesButton(DPLC:Controller ctl, int aiIndex) global
         return DPLC:Agents.Button(ctl, aiIndex)
     elseif screen == ctl.WINDOW_SOLDIERS
         return DPLC:Soldiers.Button(ctl, aiIndex)
+    elseif screen == ctl.WINDOW_PLACES
+        return DPLC:PlacesPage.Button(ctl, aiIndex)
     elseif screen == ctl.WINDOW_GARRISONS
         if aiIndex <= 5
             note = MoveGarrison(ctl, aiIndex)

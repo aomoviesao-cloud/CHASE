@@ -2549,6 +2549,84 @@ std::vector<float> RestoreItems(std::monostate, RE::BSFixedString a_site, std::i
     return out;
 }
 
+// What one more thing of a kind takes ("Wood 8, Steel 2"), the game's workshop costs.
+RE::BSFixedString RestoreCostText(std::monostate, std::int32_t a_kind) {
+    const auto cost = LogisticsSim::restoreCost(a_kind);
+    std::string s;
+    for (int m = 0; m < MaterialCount; ++m) {
+        const double c = cost[static_cast<std::size_t>(m)];
+        if (c <= 0.0) continue;
+        if (!s.empty()) s += ", ";
+        s += std::string(materialName(m)) + " " + std::to_string(static_cast<int>(c));
+    }
+    return s.c_str();
+}
+
+// A place's plan seen from above, for the Places page: [walls, streets, items, centre "x,y",
+// radius]. Walls and streets "cx,cy,hx,hy,heading;" (features.json), items "x,y,kind,state;"
+// (state 0 to do, 1 the crew's current job, 2 back), all relative to the centre (the middle
+// of the place's things). A place whose things are indoors has no walls or streets.
+std::vector<RE::BSFixedString> RestorePlan(std::monostate, RE::BSFixedString a_site) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    const std::string site = a_site.c_str();
+    const RestorePlace* p = sim.restorePlace(site);
+    if (!p) return out;
+    const int next = sim.nextRestoreKind(*p);
+    struct Row { double x, y; int kind, ordinal; bool interior; };
+    std::vector<Row> rows;
+    for (const auto& e : rt.Flags())
+        if (e.restoreKind >= 0 && e.siteId == site) rows.push_back({e.x, e.y, e.restoreKind, e.restoreOrdinal, e.interior});
+    if (rows.empty()) return out;
+    // outdoors if any of its things are outdoors (those are drawn; indoor ones need their cell)
+    bool outdoors = false;
+    for (const auto& r : rows) outdoors |= !r.interior;
+    double cx = 0.0, cy = 0.0;
+    int n = 0;
+    for (const auto& r : rows)
+        if (r.interior != outdoors) {
+            cx += r.x;
+            cy += r.y;
+            ++n;
+        }
+    cx /= std::max(1, n);
+    cy /= std::max(1, n);
+    double radius = 0.0;
+    std::string items;
+    char buf[96];
+    for (const auto& r : rows) {
+        if (r.interior == outdoors) continue;
+        const int done = p->done[static_cast<std::size_t>(r.kind)];
+        const int state = r.ordinal < done ? 2 : (r.kind == next && r.ordinal == done ? 1 : 0);
+        std::snprintf(buf, sizeof(buf), "%d,%d,%d,%d;", static_cast<int>(r.x - cx), static_cast<int>(r.y - cy), r.kind, state);
+        items += buf;
+        radius = std::max(radius, distance({r.x, r.y}, {cx, cy}));
+    }
+    radius = std::clamp(radius + 1200.0, 1500.0, 6000.0);
+    std::string walls, streets;
+    if (outdoors) {
+        auto boxes = [&](const std::vector<Footprint>& fs, std::string& to) {
+            for (const auto& f : fs) {
+                std::snprintf(buf, sizeof(buf), "%d,%d,%d,%d,%d;", static_cast<int>(f.center.x - cx), static_cast<int>(f.center.y - cy),
+                              static_cast<int>(f.halfX), static_cast<int>(f.halfY), static_cast<int>(f.heading));
+                to += buf;
+            }
+        };
+        boxes(rt.Features().wallShapesNear({cx, cy}, radius), walls);
+        boxes(rt.Features().streetsNear({cx, cy}, radius), streets);
+    }
+    std::snprintf(buf, sizeof(buf), "%d,%d", static_cast<int>(cx), static_cast<int>(cy));
+    out.emplace_back(walls.c_str());
+    out.emplace_back(streets.c_str());
+    out.emplace_back(items.c_str());
+    out.emplace_back(buf);
+    out.emplace_back(std::to_string(static_cast<int>(radius)).c_str());
+    return out;
+}
+
 // Main thread (bound non-threadsafe): filters loaded flags.json entries near (a_x, a_y) or
 // inside the active interior cell and caches them for FlagSwapIds / FlagSwapTransform.
 // Only the entries with something to do: held by us and not up yet (a_placedKeys are the
@@ -4096,6 +4174,8 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(RestoreName);
     BIND_TASK(RestorePlacesHeld);
     BIND_TASK(RestoreItems);
+    BIND_TASK(RestorePlan);
+    BIND_TASK(RestoreCostText);
     BIND_TASK(FlagSwapIds);
     BIND_TASK(FlagSwapTransform);
     BIND_TASK(CleanFlagSwapId);

@@ -28,6 +28,7 @@ Function CheckCrew(DPLC:Controller ctl) global
             jobKey = site + "|" + (st[1] as int) + "|" + done + "|" + (st[2] > 0.5)
         endif
     endif
+    UpdateStatus(ctl, site, st)
     if jobKey == ctl.PCrewKey
         return
     endif
@@ -115,6 +116,75 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         what = "waiting for materials"
     endif
     DPLC:Plugin.NoteDiagnostic("Crew at " + DPLC:Plugin.RestoreName(asSite) + ": " + men.Length + " men, " + props.Length + " pieces, " + what)
+EndFunction
+
+; The bar at the top of the HUD (DPLCStatus.swf, the game's own workshop resource bar) while
+; he is at a place of ours being put back together: how many of each kind are back, the crew,
+; the materials on hand. Sent only when it changes; cleared when he leaves.
+Function UpdateStatus(DPLC:Controller ctl, string asSite, float[] st) global
+    string title = ""
+    string rows = ""
+    string mats = ""
+    if asSite != "" && st.Length >= 23 && st[0] > 0.5
+        title = DPLC:Plugin.RestoreName(asSite)
+        string[] icons = new string[4]
+        icons[0] = "Happy"   ; flags
+        icons[1] = "Safety"  ; boards
+        icons[2] = "Power"   ; lamps
+        icons[3] = "Happy"   ; paintings
+        string[] kinds = DPLC:PlacesPage.KindNames()
+        int k = 0
+        while k < 4
+            int total = st[5 + k * 2] as int
+            if total > 0
+                if rows != ""
+                    rows += ";"
+                endif
+                rows += icons[k] + "|" + kinds[k] + "|" + (st[4 + k * 2] as int) + "/" + total
+            endif
+            k += 1
+        endwhile
+        string crew = "done"
+        if st[1] >= 0.0
+            crew = "at work"
+            if st[2] > 0.5
+                crew = "waiting"
+            endif
+        endif
+        rows += ";People|Crew|" + crew
+        mats = DPLC:PlacesPage.MaterialsText(st, 12)
+        if st[17] >= 1.0
+            mats += "   on the way " + (st[17] as int)
+        endif
+    endif
+    string text = title + "#" + rows + "#" + mats
+    if text == ctl.PStatusText
+        return
+    endif
+    if ctl.PStatusPath == "" || !(UI.Get("HUDMenu", ctl.PStatusPath + ".alive") as bool)
+        ctl.PStatusPath = ""
+        if title == ""
+            ctl.PStatusText = text  ; nothing to show and nothing up
+            return
+        endif
+        if !ctl.PStatusLoading
+            ctl.PStatusLoading = true
+            UI.Load("HUDMenu", "root1", "DPLCStatus.swf", ctl, "OnStatusLoaded")
+        endif
+        return  ; shown on the next pass, once it is loaded
+    endif
+    ctl.PStatusText = text
+    if title == ""
+        UI.Invoke("HUDMenu", ctl.PStatusPath + ".Clear")
+        return
+    endif
+    Var[] a = new Var[2]
+    a[0] = title
+    a[1] = rows
+    UI.Invoke("HUDMenu", ctl.PStatusPath + ".SetStatus", a)
+    Var[] m = new Var[1]
+    m[0] = mats
+    UI.Invoke("HUDMenu", ctl.PStatusPath + ".SetMaterials", m)
 EndFunction
 
 Function AddJob(float[] afJobs, float[] afItems, int aiRow) global

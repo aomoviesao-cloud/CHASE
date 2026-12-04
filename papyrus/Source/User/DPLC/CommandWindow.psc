@@ -225,6 +225,9 @@ int Function HandleClick(DPLC:Controller ctl, int aiList, int aiIndex) global
             return 1
         endif
         return 0
+    elseif aiList == ctl.PLAN_PICK_LIST && ctl.PWindowScreen == ctl.WINDOW_PLACES  ; a spot picked on a place's plan
+        DPLC:PlacesPage.PlanPick(ctl, aiIndex)
+        return 1
     elseif aiList == 15  ; local site card opened in SWF: clear stale marker selection without redraw
         ctl.PMapSelLayer = -1
         ctl.PMapSelIndex = -1
@@ -288,7 +291,7 @@ Function WindowRender(DPLC:Controller ctl) global
         ctl.PWindowScreen = screen
     endif
     ; the tabs (2026-11-21: every holotape menu has its page here)
-    string[] tabs = new string[10]
+    string[] tabs = new string[11]
     tabs[0] = "Orders"
     tabs[1] = "Battles"
     tabs[2] = "Map"
@@ -299,6 +302,7 @@ Function WindowRender(DPLC:Controller ctl) global
     tabs[7] = "Agents"
     tabs[8] = "Relief"
     tabs[9] = "Soldiers"
+    tabs[10] = "Places"
     Var[] args = new Var[2]
     args[0] = Rows(ctl, tabs)
     args[1] = screen as float
@@ -321,6 +325,8 @@ Function WindowRender(DPLC:Controller ctl) global
         DPLC:Agents.RenderRelief(ctl)
     elseif screen == ctl.WINDOW_SOLDIERS
         DPLC:Soldiers.Render(ctl)
+    elseif screen == ctl.WINDOW_PLACES
+        DPLC:PlacesPage.Render(ctl)
     else
         RenderOrder(ctl)
     endif

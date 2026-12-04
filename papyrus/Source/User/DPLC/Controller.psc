@@ -493,7 +493,9 @@ int Property WINDOW_REPORTS = 6 AutoReadOnly
 int Property WINDOW_AGENTS = 7 AutoReadOnly  ; DPLC:Agents (2026-11-22)
 int Property WINDOW_RELIEF = 8 AutoReadOnly
 int Property WINDOW_SOLDIERS = 9 AutoReadOnly  ; DPLC:Soldiers (2026-11-22)
-int Property WINDOW_TABS = 10 AutoReadOnly
+int Property WINDOW_PLACES = 10 AutoReadOnly  ; DPLC:PlacesPage (2026-12-04): places being put back together
+int Property WINDOW_TABS = 11 AutoReadOnly
+int Property PLAN_PICK_LIST = 9 AutoReadOnly  ; the window's click list for a spot picked on a place's plan (set to the SWF's)
 int Property SOLDIER_RECORD_LINES = 10 AutoReadOnly  ; record lines a page in the Soldiers tab
 ; The Relief tab: what to help, from where, how many.
 int ReliefKind = 0
@@ -1325,6 +1327,12 @@ Actor[] CrewMen
 ObjectReference[] CrewProps
 string CrewSite = ""
 string CrewKey = ""
+string[] PlaceIds
+int PlaceIndex = 0
+int PlaceItem = -1
+string StatusPath = ""  ; where DPLCStatus.swf ended up in the HUD ("" not loaded)
+string StatusText = ""  ; what it shows now
+bool StatusLoading = false
 Cell IntPostCell
 ObjectReference[] IntPostPieces
 Actor[] IntPostMen
@@ -3495,6 +3503,73 @@ string Property PCrewKey
         CrewKey = v
     EndFunction
 EndProperty
+string[] Property PPlaceIds
+    string[] Function Get()
+        if !PlaceIds
+            PlaceIds = new string[0]
+        endif
+        return PlaceIds
+    EndFunction
+    Function Set(string[] v)
+        PlaceIds = v
+    EndFunction
+EndProperty
+int Property PPlaceIndex
+    int Function Get()
+        return PlaceIndex
+    EndFunction
+    Function Set(int v)
+        PlaceIndex = v
+    EndFunction
+EndProperty
+int Property PPlaceItem
+    int Function Get()
+        return PlaceItem
+    EndFunction
+    Function Set(int v)
+        PlaceItem = v
+    EndFunction
+EndProperty
+string Property PStatusPath
+    string Function Get()
+        return StatusPath
+    EndFunction
+    Function Set(string v)
+        StatusPath = v
+    EndFunction
+EndProperty
+string Property PStatusText
+    string Function Get()
+        return StatusText
+    EndFunction
+    Function Set(string v)
+        StatusText = v
+    EndFunction
+EndProperty
+bool Property PStatusLoading
+    bool Function Get()
+        return StatusLoading
+    EndFunction
+    Function Set(bool v)
+        StatusLoading = v
+    EndFunction
+EndProperty
+
+; F4SE UI.Load's answer for the HUD status bar (DPLCStatus.swf, Restore3D.UpdateStatus).
+Function OnStatusLoaded(bool abSuccess, string asMenuName, string asSourceVar, string asDestVar, string asAssetPath)
+    StatusLoading = false
+    StatusText = ""
+    if abSuccess
+        StatusPath = asDestVar + ".WorkshopBase_mc"
+        Var[] color = new Var[1]
+        color[0] = DPLC:Plugin.HudColor() as float
+        UI.Invoke("HUDMenu", StatusPath + ".SetColor", color)
+        DPLC:Plugin.NoteDiagnostic("Status bar loaded at " + StatusPath)
+    else
+        StatusPath = ""
+        DPLC:Plugin.NoteDiagnostic("Status bar did not load")
+    endif
+EndFunction
 Cell Property PIntPostCell
     Cell Function Get()
         return IntPostCell

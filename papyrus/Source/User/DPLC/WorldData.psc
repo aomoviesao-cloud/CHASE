@@ -185,6 +185,9 @@ Function ClearSpawned(DPLC:Controller ctl) global
     DPLC:SettlementWar.LowerBarricade(ctl)
     DPLC:AmbientWorld3D.HideMarchers(ctl)
     DPLC:Restore3D.HideCrew(ctl)
+    ctl.PStatusPath = ""  ; the HUD bar is not in a loaded game: loaded again when needed
+    ctl.PStatusText = ""
+    ctl.PStatusLoading = false
     int h = 0
     while ctl.PHandOver && h < ctl.PHandOver.Length
         if ctl.PHandOver[h]
