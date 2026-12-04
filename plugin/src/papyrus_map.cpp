@@ -416,7 +416,9 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
                     it.info += "Takes a toll: " + std::to_string(static_cast<int>(std::lround(d.tollShare * 100.0))) +
                                "% of a convoy's cargo; strong escorts pass\n";
                 else if (act == PostAct::Rob)
-                    it.info += "Robs our convoys (war with us)\n";
+                    it.info += "Stops and robs our convoys\n";
+                else if (act == PostAct::Search)
+                    it.info += "Searches our convoys, takes weapons\n";
             }
             if (!side.empty()) it.action = "post|" + node.id;
             out.push_back(std::move(it));

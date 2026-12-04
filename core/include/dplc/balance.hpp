@@ -26,7 +26,9 @@ struct CarrierSpec {
 // "post": "onConvoyCalm" / "onConvoyTight"). None: today's way, the post only makes the road
 // round it dangerous. Toll: it takes a share of the cargo and lets it pass (strong escorts pass
 // unpaid). Rob: it stops the convoy and fights for the cargo (an ambush at the post).
-enum class PostAct : std::uint8_t { None, Toll, Rob };
+// Search: it goes through the cargo and takes the weapons (tollShare of each weapon stack: the
+// Brotherhood takes tech off the road), then lets it pass.
+enum class PostAct : std::uint8_t { None, Toll, Rob, Search };
 
 // How a hostile faction fights for its sectors (balance.json "doctrine").
 struct Doctrine {
@@ -122,6 +124,9 @@ struct Doctrine {
     double tollShare = 0.1;
     double backDownAt = 1.5;
     std::string postLook;
+    // x Balance::enemyPostDecayPerDay when its post is cut off from its sector: a raiders'
+    // post nobody feeds rots fast and its men drift off (postRot 2).
+    double postRot = 1.0;
 };
 
 // What a checkpoint costs and gives, by the danger of its site.

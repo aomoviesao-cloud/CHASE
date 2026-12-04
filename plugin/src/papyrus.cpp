@@ -748,12 +748,16 @@ void LogWarEvent(const LogisticsSim& sim, const SimEvent& e) {
         case EventType::TollPaid: {
             const std::string who = e.faction.empty() ? std::string("They") : std::string(1, static_cast<char>(std::toupper(
                                                                                      static_cast<unsigned char>(e.faction[0])))) + e.faction.substr(1);
-            line = "Toll: convoy #" + std::to_string(e.caravan) + " at " + nodeName(e.node) + ", " + e.faction +
+            const bool search = e.note == "search";
+            line = std::string(search ? "Search: " : "Toll: ") + "convoy #" + std::to_string(e.caravan) + " at " +
+                   nodeName(e.node) + ", " + e.faction +
                    (e.flag ? " let it through (escort too strong)" : " took " + Num(e.ours) + " lbs");
             if (e.round == 1) {  // a convoy the player sent: he is told, once per post
-                std::string told = e.flag ? who + " at " + nodeName(e.node) + " let convoy #" + std::to_string(e.caravan) +
+                std::string told = e.flag   ? who + " at " + nodeName(e.node) + " let convoy #" + std::to_string(e.caravan) +
                                                 " through: its escort was too strong."
-                                          : who + " at " + nodeName(e.node) + " took a toll from convoy #" +
+                                   : search ? who + " at " + nodeName(e.node) + " searched convoy #" +
+                                                std::to_string(e.caravan) + " and took weapons."
+                                            : who + " at " + nodeName(e.node) + " took a toll from convoy #" +
                                                 std::to_string(e.caravan) + ".";
                 if (const auto* tasks = F4SE::GetTaskInterface())
                     tasks->AddTask([told = std::move(told)]() { RE::SendHUDMessage::ShowHUDMessage(told.c_str(), nullptr, true, false); });

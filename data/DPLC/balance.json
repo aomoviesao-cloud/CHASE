@@ -1106,14 +1106,21 @@
   "doctrine": {
     "raiders":      {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.8,
                      "salvageWeapons": 8, "salvageSupplies": 40, "captives": 2, "plans": [0.4, 0.1, 0.4, 0, 0.1],
-                     "relief": 0.0},
+                     "relief": 0.0,
+                     // a shakedown gate of junk: a quarter of the cargo, a strong escort and they
+                     // back off; robbery once we hurt them; nobody feeds it: it rots and scatters
+                     "post": {"calm": 1, "tight": 2, "scuttle": 0, "onConvoyCalm": "toll", "onConvoyTight": "rob",
+                              "tollShare": 0.25, "backDownAt": 1.0, "rot": 2.0, "look": "raiders"}},
     "gunners":      {"residual": 0.1, "retreatShare": 0.5, "routResidual": 0.6, "attackPerDay": 0.25, "attackMult": 1.2,
                      "post": {"calm": 2, "tight": 4, "scuttle": 0.5, "onConvoyCalm": "toll", "onConvoyTight": "rob",
                               "tollShare": 0.10, "backDownAt": 1.5, "look": "gunners"},
                      "salvageWeapons": 15, "salvageSupplies": 60, "captives": 3, "plans": [0.3, 0.35, 0.1, 0.15, 0.1],
                      "relief": 0.25, "feint": 0.3, "noSurrender": true, "noPrisoners": true},
     // Only when the Brotherhood is our enemy (quest factions); the rest is built in.
-    "brotherhood":  {"relief": 0.3, "feint": 0.25},
+    "brotherhood":  {"relief": 0.3, "feint": 0.25,
+                     // checkpoints that search the road and take tech; they do not back down
+                     "post": {"calm": 2, "tight": 3, "scuttle": 0.3, "onConvoyCalm": "search", "onConvoyTight": "rob",
+                              "tollShare": 0.5, "backDownAt": 99, "look": "brotherhood"}},
     // Creatures: infestation 1 = no counterattacks or
     // posts, cargo stays on the road, a taken sector creeps back at driftPerDay unless
     // a post of ours stands in it; nightMult: ambushes at night; growthPerDay: nests
@@ -1135,7 +1142,10 @@
                      "plans": [0.5, 0.1, 0.3, 0, 0.1], "relief": 0.0},
     "supermutants": {"residual": 0.3, "retreatShare": 0.0, "routResidual": 0.3, "attackPerDay": 0.20, "attackMult": 1.5,
                      "salvageWeapons": 6, "salvageSupplies": 20, "captives": 2, "plans": [0.6, 0, 0.4, 0, 0],
-                     "relief": 0.0},
+                     "relief": 0.0,
+                     // a forward camp on the road: they take no caps, they fall on whoever comes
+                     "post": {"calm": 1, "tight": 2, "scuttle": 0, "onConvoyCalm": "rob", "onConvoyTight": "rob",
+                              "look": "supermutants"}},
     // Triggermen: urban mobsters with submachine guns.
     "triggermen":   {"residual": 0.3, "retreatShare": 0.1, "routResidual": 0.3, "attackPerDay": 0.10, "attackMult": 0.9, "learning": 0.4,
                      "salvageWeapons": 10, "salvageSupplies": 35, "captives": 1, "plans": [0.4, 0.2, 0.2, 0, 0.2],

@@ -233,7 +233,10 @@ bool LogisticsSim::notePeopleSeen(std::size_t s, int alive) {
 }
 
 void LogisticsSim::rebuildThreat() {
-    for (auto& p : threat_.enemyPosts()) p.tolling = postActNow(p) == PostAct::Toll;
+    for (auto& p : threat_.enemyPosts()) {
+        const PostAct act = postActNow(p);
+        p.tolling = act == PostAct::Toll || act == PostAct::Search;
+    }
     auto& hazards = threat_.hazards();
     hazards.clear();
     if (!sites_.empty()) mapProvinceSites();

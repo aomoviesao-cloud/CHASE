@@ -66,7 +66,8 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
     // toll is paid through unless going round is nearly free (tollDetour; 2026-12-04).
     auto toll = [&](NodeIndex n) {
         const Checkpoint* p = n != a && n != b ? threat_.enemyPostAt(n) : nullptr;
-        return p && postActNow(*p) == PostAct::Toll;
+        const PostAct act = p ? postActNow(*p) : PostAct::None;
+        return act == PostAct::Toll || act == PostAct::Search;  // they let it pass, at a price
     };
     auto danger = [&](NodeIndex n) {
         return n != a && n != b && ((threat_.enemyPostAt(n) != nullptr && !toll(n)) || isOccupied(n));
@@ -95,7 +96,7 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
 }
 
 PostAct LogisticsSim::postActNow(const Checkpoint& post) const {
-    if (post.troops <= 0.0 || post.building) return PostAct::None;
+    if (post.troops <= 0.0 || post.building || isFriendlyNative(post.faction)) return PostAct::None;
     const Doctrine& d = balance_.doctrine(post.faction);
     return warTight(post.faction) ? d.postTight : d.postCalm;
 }
@@ -955,7 +956,7 @@ void LogisticsSim::stepEnemyPosts(double dt) {
             }
         }
         if (!fed && !busy) {
-            it->strength -= balance_.enemyPostDecayPerDay * dt / 24.0;
+            it->strength -= balance_.enemyPostDecayPerDay * std::max(0.0, balance_.doctrine(it->faction).postRot) * dt / 24.0;
             changed = true;
             if (it->strength < 0.25) {
                 emitPost(EventType::EnemyPostGone, it->node, it->faction, false);
@@ -973,7 +974,7 @@ void LogisticsSim::stepEnemyPosts(double dt) {
                 std::none_of(factions.begin(), factions.end(), [&](const std::string& f) { return sameId(f, z.faction); }))
                 factions.push_back(z.faction);
         for (const auto& f : factions) {
-            if (factionDestroyed(f)) continue;
+            if (factionDestroyed(f) || isFriendlyNative(f)) continue;  // only those at war with us
             const Doctrine& d = balance_.doctrine(f);
             const bool tight = warTight(f);
             const double cap = tight ? d.postsTight : d.postsCalm;
@@ -2590,7 +2591,8 @@ bool LogisticsSim::passPost(Caravan& c, NodeIndex n, GameHours when) {
         startAmbush(c, when, post->faction, std::max(0.1, postDefense(*post)));
         return true;
     }
-    // a toll
+    // a toll, or a search for weapons
+    const bool search = act == PostAct::Search;
     const double escort = c.escortPower + balance_.carrier(c.carrier).armor * c.carrierCount;
     SimEvent e;
     e.type = EventType::TollPaid;
@@ -2600,6 +2602,7 @@ bool LogisticsSim::passPost(Caravan& c, NodeIndex n, GameHours when) {
     e.pos = graph_.node(n).pos;
     e.faction = post->faction;
     e.round = byPlayer ? 1 : 0;
+    if (search) e.note = "search";
     if (escort >= postDefense(*post) * d.backDownAt) {
         e.flag = true;  // hired guns pick no fight they would lose over a toll
         emit(std::move(e));
@@ -2608,6 +2611,7 @@ bool LogisticsSim::passPost(Caravan& c, NodeIndex n, GameHours when) {
     Cargo taken;
     double weight = 0.0;
     for (auto& s : c.cargo.stacks()) {
+        if (search && s.category != CargoCategory::Weapons) continue;
         const std::uint32_t cut = std::min(s.count, rng_.stochasticRound(s.count * d.tollShare));
         if (cut == 0) continue;
         CargoStack t = s;
@@ -2617,7 +2621,7 @@ bool LogisticsSim::passPost(Caravan& c, NodeIndex n, GameHours when) {
         weight += static_cast<double>(cut) * s.unitWeight;
     }
     c.cargo.compact();
-    if (c.materialsRun)
+    if (c.materialsRun && !search)
         for (auto& m : c.materials) {
             weight += m * d.tollShare;
             m *= 1.0 - d.tollShare;
@@ -2786,7 +2790,7 @@ void LogisticsSim::raid(Caravan& c, GameHours when) {
     entry.faction = faction;
     // Creatures carry nothing off: the cargo stays where the convoy fell.
     entry.lair = d.infestation > 0.0 ? kInvalidNode : graph_.nearestNode(pos, NodeKind::Lair, faction);
-    if (c.stoppedAt != kInvalidNode && threat_.enemyPostAt(c.stoppedAt) != nullptr) {
+    if (c.stoppedAt != kInvalidNode && d.infestation <= 0.0 && threat_.enemyPostAt(c.stoppedAt) != nullptr) {
         entry.lair = c.stoppedAt;  // robbed at a post: kept there (ours again when it is taken)
     } else if (entry.lair != kInvalidNode) {
         const int lzi = zoneOfLair(entry.lair);

@@ -9027,6 +9027,40 @@ TEST(posts_by_faction_lore) {
         CHECK(through);
         CHECK(sim->loot().empty());
     }
+    // a search (the Brotherhood's way): only the weapons are taken
+    {
+        Balance searching = b;
+        for (auto& d : searching.doctrines)
+            if (d.faction == "gunners") d.postCalm = PostAct::Search;
+        auto sim = fresh(405, &searching);
+        CHECK(sim->addEnemyPost("bridge", "gunners", 0));
+        auto o = order("sanctuary", "depot", someCargo(500, 4));
+        o.escortPower = 0.0;
+        CHECK(sim->dispatch(o));
+        for (int h = 0; h < 48; ++h) sim->advance(1.0);
+        bool onlyWeapons = false;
+        for (const auto& l : sim->loot())
+            if (l.lair == bridge) {
+                onlyWeapons = !l.cargo.empty();
+                for (const auto& s : l.cargo.stacks()) onlyWeapons = onlyWeapons && s.category == CargoCategory::Weapons;
+            }
+        CHECK(onlyWeapons);
+    }
+    // a friendly faction's post does nothing to us, and friendly factions build none
+    {
+        Balance friendly = b;
+        for (auto& d : friendly.doctrines)
+            if (d.faction == "brotherhood") {
+                d.postCalm = PostAct::Search;
+                d.postsCalm = 2.0;
+            }
+        LogisticsSim sim(g, friendly, 406);
+        Checkpoint p;
+        p.node = bridge;
+        p.faction = "brotherhood";
+        p.troops = 3.0;
+        CHECK(sim.postActNow(p) == PostAct::None);
+    }
     // the war is hot: they stop it at the post
     {
         auto sim = fresh(403, &noDetour);

@@ -1067,11 +1067,13 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
                 readNumber(p, "tollShare", doc.tollShare, report);
                 doc.tollShare = std::clamp(doc.tollShare, 0.0, 0.9);
                 readNumber(p, "backDownAt", doc.backDownAt, report);
+                readNumber(p, "rot", doc.postRot, report);
                 auto act = [&](const char* key, PostAct& to) {
                     if (!p.contains(key) || !p[key].is_string()) return;
                     const std::string v = p[key].get<std::string>();
                     if (v == "toll") to = PostAct::Toll;
                     else if (v == "rob") to = PostAct::Rob;
+                    else if (v == "search") to = PostAct::Search;
                     else if (v == "none") to = PostAct::None;
                     else report.warnings.push_back("balance: doctrine '" + faction + "' post " + key + " '" + v + "' unknown");
                 };
