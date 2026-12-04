@@ -729,6 +729,10 @@ void LogWarEvent(const LogisticsSim& sim, const SimEvent& e) {
             line = "Post retaken: " + nodeName(e.node) + " by " + e.faction +
                    (e.ours > 0.0 ? ", our " + std::to_string(static_cast<int>(std::lround(e.ours))) + " men turn back" : "");
             break;
+        case EventType::GarrisonMoved:
+            line = "Garrison: " + Num(std::fabs(e.ours)) + " men " + (e.ours > 0.0 ? "into " : "out of ") +
+                   zoneName(e.zone) + ", now " + Num(e.holdHours) + " (" + e.note + ")";
+            break;
         default:
             return;
     }

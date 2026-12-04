@@ -1006,12 +1006,29 @@ void LogisticsSim::stepFronts(double dt) {
                 }
             }
             if (!z.playerHeld || z.skipped || z.underAttack || cutOff(zi) || feintBaitPending) continue;
-            const double target = isFrontline(zi) ? balance_.garrisonFront : 2.0;
+            const bool front = isFrontline(zi);
+            const double target = front ? balance_.garrisonFront : 2.0;
+            double moved = 0.0;
             if (z.garrison < target && manpower_ >= 1.0) {
                 const double move = std::min(target - z.garrison, std::floor(manpower_ * 0.5));
-                if (move >= 1.0) assignGarrison(zi, move);
+                if (move >= 1.0) moved = assignGarrison(zi, move);
             } else if (z.garrison > target + 1.0) {
-                assignGarrison(zi, -(z.garrison - target));
+                moved = assignGarrison(zi, -(z.garrison - target));
+            }
+            if (moved != 0.0) {
+                SimEvent e;
+                e.type = EventType::GarrisonMoved;
+                e.time = now_;
+                e.zone = zi;
+                e.pos = z.center;
+                e.faction = z.faction;
+                e.ours = moved;
+                e.holdHours = z.garrison;
+                e.flag = front;
+                e.note = std::string(front ? "frontline" : "rear") + ", keeps " +
+                         std::to_string(static_cast<int>(target)) + ", reserve " +
+                         std::to_string(static_cast<int>(manpower_));
+                emit(std::move(e));
             }
         }
     }

@@ -563,6 +563,20 @@ double LogisticsSim::planFeint(const std::string& faction, int key, int fromZone
             real.garrison -= moved;
             zones[static_cast<std::size_t>(key)].garrison += moved;
             f.baited = true;
+            for (const int zi : {f.realKey, key}) {
+                const auto& z = zones[static_cast<std::size_t>(zi)];
+                SimEvent e;
+                e.type = EventType::GarrisonMoved;
+                e.time = now_;
+                e.zone = zi;
+                e.pos = z.center;
+                e.faction = z.faction;
+                e.ours = zi == key ? moved : -moved;
+                e.holdHours = z.garrison;
+                e.flag = isFrontline(zi);
+                e.note = "feint bait: " + zoneName(f.realKey) + " -> " + zoneName(key);
+                emit(std::move(e));
+            }
         }
     }
     feints_.push_back(f);

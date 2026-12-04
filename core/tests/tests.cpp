@@ -607,6 +607,47 @@ TEST(defend_withdraw_and_garrisons) {
     CHECK(held >= 30);
 }
 
+TEST(automatic_garrison_moves_are_reported) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    auto moves = [](LogisticsSim& s) {
+        std::vector<SimEvent> out;
+        for (auto& e : s.drainEvents())
+            if (e.type == EventType::GarrisonMoved) out.push_back(e);
+        return out;
+    };
+    LogisticsSim sim(g, b, 3);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(20.0);
+    CHECK(sim.lairCleared("lair"));
+    sim.assignGarrison(0, 6.0);
+    sim.drainEvents();
+
+    // Off: nothing moves, nothing is said.
+    sim.advance(2.0);
+    CHECK(moves(sim).empty());
+    CHECK_NEAR(sim.threat().zones()[0].garrison, 6.0, 1e-9);
+
+    // On, no enemy left near it (a rear sector keeps 2): 4 men go back, and it is said.
+    sim.setAutoGarrison(true);
+    sim.advance(1.0);
+    const auto m = moves(sim);
+    CHECK(m.size() == 1);
+    if (!m.empty()) {
+        CHECK(m[0].zone == 0);
+        CHECK_NEAR(m[0].ours, -4.0, 1e-9);
+        CHECK_NEAR(m[0].holdHours, 2.0, 1e-9);
+        CHECK(!m[0].flag);
+        CHECK(m[0].note.find("rear") != std::string::npos);
+    }
+    CHECK_NEAR(sim.threat().zones()[0].garrison, 2.0, 1e-9);
+
+    // Settled: no more moves, no more lines.
+    sim.advance(3.0);
+    CHECK(moves(sim).empty());
+}
+
 TEST(an_attack_where_the_player_is_waits_for_him) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();

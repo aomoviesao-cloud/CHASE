@@ -201,6 +201,10 @@ enum class EventType : std::uint8_t {
     PostManned,           // our men reached a post we took empty: ours = men
     PostRetaken,          // a post we took empty, nobody of ours there in time: faction took it
                           // back; ours = our men on the way who turn back
+    // 2026-12-04 (no save change: events are not saved)
+    GarrisonMoved,        // men moved in or out of a held sector by the automatic garrisons or a
+                          // feint's bait: zone, ours = men (> 0 in, < 0 out), holdHours = the
+                          // garrison after the move, flag = frontline, note = why
 };
 
 // Ranks: notable soldiers rise by surviving and winning.
