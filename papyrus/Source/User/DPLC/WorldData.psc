@@ -184,6 +184,7 @@ Function ClearSpawned(DPLC:Controller ctl) global
     ctl.PAgentNextMoveAt = 0.0
     DPLC:SettlementWar.LowerBarricade(ctl)
     DPLC:AmbientWorld3D.HideMarchers(ctl)
+    DPLC:Restore3D.HideCrew(ctl)
     int h = 0
     while ctl.PHandOver && h < ctl.PHandOver.Length
         if ctl.PHandOver[h]

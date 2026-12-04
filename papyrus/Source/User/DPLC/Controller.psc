@@ -215,6 +215,8 @@ int Property MARCH_MAX = 8 AutoReadOnly
 ; thousands of units off (often outside the loaded cells) fails at once and nothing asked
 ; again. Each leg is now at most MARCH_LEG ahead of the lead man, from where he stands,
 ; and a column that has not moved MARCH_STALL_MOVE since the last tick is asked again.
+float Property CREW_REACH = 3500.0 AutoReadOnly  ; a place being restored within this: its crew is out
+int Property CREW_MAX = 3 AutoReadOnly  ; men at work at once (the foreman and a sweeper besides)
 float Property MARCH_LEG = 1800.0 AutoReadOnly
 float Property MARCH_STALL_MOVE = 120.0 AutoReadOnly
 int VisibleMarch = 0
@@ -1319,6 +1321,10 @@ int MarchWaypointIndex = 0
 float MarchLastX = 0.0
 float MarchLastY = 0.0
 int MarchStalls = 0
+Actor[] CrewMen
+ObjectReference[] CrewProps
+string CrewSite = ""
+string CrewKey = ""
 Cell IntPostCell
 ObjectReference[] IntPostPieces
 Actor[] IntPostMen
@@ -3451,6 +3457,44 @@ int Property PMarchStalls
         MarchStalls = v
     EndFunction
 EndProperty
+Actor[] Property PCrewMen
+    Actor[] Function Get()
+        if !CrewMen
+            CrewMen = new Actor[0]
+        endif
+        return CrewMen
+    EndFunction
+    Function Set(Actor[] v)
+        CrewMen = v
+    EndFunction
+EndProperty
+ObjectReference[] Property PCrewProps
+    ObjectReference[] Function Get()
+        if !CrewProps
+            CrewProps = new ObjectReference[0]
+        endif
+        return CrewProps
+    EndFunction
+    Function Set(ObjectReference[] v)
+        CrewProps = v
+    EndFunction
+EndProperty
+string Property PCrewSite
+    string Function Get()
+        return CrewSite
+    EndFunction
+    Function Set(string v)
+        CrewSite = v
+    EndFunction
+EndProperty
+string Property PCrewKey
+    string Function Get()
+        return CrewKey
+    EndFunction
+    Function Set(string v)
+        CrewKey = v
+    EndFunction
+EndProperty
 Cell Property PIntPostCell
     Cell Function Get()
         return IntPostCell
@@ -3641,12 +3685,17 @@ Event OnTimer(int aiTimerID)
     DPLC:AmbientWorld3D.CheckHeldSectors(self)
     DPLC:Plugin.PerfMark("HeldSectors")
     FlagTicks -= 1
-    if FlagTicks <= 0 || FlagLocSeq != TickLocSeq
+    bool restorePass = FlagTicks <= 0 || FlagLocSeq != TickLocSeq
+    if restorePass
         DPLC:AmbientWorld3D.CheckCapturedFlags(self)
         FlagTicks = 3
         FlagLocSeq = TickLocSeq
     endif
     DPLC:Plugin.PerfMark("Flags")
+    if restorePass  ; the crew where things are being put back (same pass as the restored things)
+        DPLC:Restore3D.CheckCrew(self)
+        DPLC:Plugin.PerfMark("Crew")
+    endif
     DPLC:AmbientWorld3D.CheckInteriorPost(self)
     DPLC:Plugin.PerfMark("IntPost")
     DPLC:AmbientWorld3D.CheckRearCamps(self)
