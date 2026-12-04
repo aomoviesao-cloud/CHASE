@@ -242,6 +242,18 @@ TEST(post_search_balance_switches) {
     CHECK(b.checkpointLineBudgetPerTier == 4);
 }
 
+// Each faction's own look is read from style.json "factions": the share of each family round
+// its people; a faction not measured answers -1 (any family).
+TEST(style_knows_each_factions_look) {
+    StyleLibrary lib;
+    ConfigReport rep;
+    CHECK(loadStyle(R"({"families": {"junk_wall": {"forms": ["0x1"]}},
+        "factions": {"raiders": {"shack_wall": 0.4, "junk_wall": 0.22}, "gunners": {"sandbag_wall": 0.32}}})", lib, rep));
+    CHECK_NEAR(lib.share("raiders", "junk_wall"), 0.22, 1e-9);
+    CHECK_NEAR(lib.share("gunners", "junk_wall"), 0.0, 1e-9);
+    CHECK_NEAR(lib.share("minutemen", "junk_wall"), -1.0, 1e-9);
+}
+
 // A wreck's deck (from the navmesh) is ground to stand on, above the water and the river bed.
 TEST(site_deck_is_ground) {
     GroundMap g;

@@ -10,7 +10,8 @@ beside it, and which other families stand with them. The planner uses these to l
 runs and to score how close a layout is to the game's own; nothing is copied.
 
 usage:
-  style.py <Fallout4.esm> <road_pieces.json> <style.json>
+  style.py <Fallout4.esm> <road_pieces.json> <style.json> [sites.json]
+  (with sites.json: each faction's own share of the families round its people, "factions")
 """
 import collections
 import json
@@ -256,16 +257,56 @@ def main():
         print(f"{fam:16s} {out[fam]['count']:5d} pieces, pitch {out[fam]['pitch']}, stagger {out[fam]['stagger']}, "
               f"jitter {out[fam]['jitter']}, run {out[fam]['run']}, gaps {out[fam]['gaps']}, "
               f"across {out[fam]['acrossRoad']} along {out[fam]['alongRoad']}", file=sys.stderr)
+    # Each faction's own look (2026-12-04, posts by faction lore): which families stand where its
+    # people stand in Fallout4.esm (sites.json "people", tied to their place's "native"), as a
+    # share of the barriers round them. The Gunners' come out military, the raiders' junk.
+    factions = {}
+    sites_path = sys.argv[4] if len(sys.argv) > 4 else None
+    if sites_path:
+        sites = json.loads(strip_comments(open(sites_path, encoding='utf-8').read()))
+        sites = sites['sites'] if isinstance(sites, dict) else sites
+        people = collections.defaultdict(list)
+        for s in sites:
+            native = s.get('native', '')
+            for q in s.get('people', []):
+                if native and isinstance(q, (list, tuple)) and len(q) >= 2:
+                    people[(int(q[0] // 1024), int(q[1] // 1024))].append((q[0], q[1], native))
+        counts = collections.defaultdict(collections.Counter)
+        for p in pieces:
+            gx, gy = int(p['x'] // 1024), int(p['y'] // 1024)
+            best = None
+            for dx in (-2, -1, 0, 1, 2):
+                for dy in (-2, -1, 0, 1, 2):
+                    for (x, y, native) in people.get((gx + dx, gy + dy), ()):
+                        d = math.hypot(x - p['x'], y - p['y'])
+                        if d <= 1500 and (best is None or d < best[0]):
+                            best = (d, native)
+            if best:
+                counts[best[1]][p['fam']] += 1
+        for native, c in sorted(counts.items()):
+            total = sum(c.values())
+            if total < 10:
+                continue
+            factions[native] = {fam: round(n / total, 3) for fam, n in c.most_common()}
+            print(f"{native:14s} {total:5d} barriers: {factions[native]}", file=sys.stderr)
     with open(out_path, 'w', encoding='utf-8') as f:
         f.write('{\n  "comment": "tools/esm/style.py: how Fallout4.esm lays barriers, per family. pitch: centre '
                 'distance to the next piece in a run / piece length [p10, median, p90]; stagger: sideways step / '
                 'piece width [median, p90]; jitter: turn between neighbours in degrees [median, p90]; run: pieces per '
                 'run [median, p90, max]; gaps: open gaps inside a line [p25, median, p75]; acrossRoad/alongRoad: share '
-                'of runs near a road crossing it / beside it",\n  "families": {\n')
+                'of runs near a road crossing it / beside it; factions: share of each family among the barriers '
+                'within 1500 of a faction\'s own people",\n  "families": {\n')
         items = list(out.items())
         for k, (fam, v) in enumerate(items):
             f.write(f'    "{fam}": ' + json.dumps(v, separators=(', ', ': ')) + (',\n' if k + 1 < len(items) else '\n'))
-        f.write('  }\n}\n')
+        f.write('  }')
+        if factions:
+            f.write(',\n  "factions": {\n')
+            fitems = list(factions.items())
+            for k, (fac, v) in enumerate(fitems):
+                f.write(f'    "{fac}": ' + json.dumps(v, separators=(', ', ': ')) + (',\n' if k + 1 < len(fitems) else '\n'))
+            f.write('  }')
+        f.write('\n}\n')
 
 
 if __name__ == '__main__':

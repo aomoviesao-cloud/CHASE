@@ -289,8 +289,22 @@ bool loadStyle(const std::string& text, StyleLibrary& out, ConfigReport& report)
                 }
         lib.families[fam] = s;
     }
+    if (j.contains("factions") && j["factions"].is_object())  // each faction's own look
+        for (const auto& [fac, fj] : j["factions"].items()) {
+            if (!fj.is_object()) continue;
+            auto& shares = lib.factions[fac];
+            for (const auto& [fam, v] : fj.items())
+                if (v.is_number()) shares[fam] = v.get<double>();
+        }
     out = std::move(lib);
     return true;
+}
+
+double StyleLibrary::share(const std::string& faction, const std::string& family) const {
+    const auto f = factions.find(faction);
+    if (f == factions.end()) return -1.0;
+    const auto s = f->second.find(family);
+    return s == f->second.end() ? 0.0 : s->second;
 }
 
 namespace {
@@ -611,11 +625,20 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
     for (const auto& k : kit) watchCount += k.role == CampRole::Watch ? 1 : 0;
 
     // A line between wooden walls is built of the game's own wooden barricades, between junk
-    // walls of junk walls (style.json's families, most used first); not by the Gunners, whose
-    // look is their military barricades.
+    // walls of junk walls (style.json's families, most used first), by a faction that builds
+    // with them: its own look measured round its people in the game (style.json "factions",
+    // share >= kOwnLook; 2026-12-04, posts by faction lore: was "not by the Gunners"; measured,
+    // the Gunners' are sandbag walls first, the raiders' shack and junk walls).
+    constexpr double kOwnLook = 0.2;
     const SiteFeatures* site = order.features;
     std::vector<CampItem> woodItems, junkItems;
-    if (site && po.faction != "gunners") {
+    const std::string look = po.faction.empty() ? std::string() : po.faction;
+    auto builds = [&](const char* family) {
+        if (look.empty()) return true;  // ours: as before
+        const double s = style.share(look, family);
+        return s < 0.0 ? look != "gunners" : s >= kOwnLook;
+    };
+    if (site) {
         auto fill = [&](const char* family, std::size_t n, std::vector<CampItem>& out) {
             const auto it = style.formsOf.find(family);
             if (it == style.formsOf.end()) return;
@@ -626,8 +649,8 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
                     out.push_back({CampRole::Barrier, form, roleTilt(CampRole::Barrier), s, 0.0});
             }
         };
-        fill("barricade_wall", 2, woodItems);
-        fill("junk_wall", 3, junkItems);
+        if (builds("barricade_wall")) fill("barricade_wall", 2, woodItems);
+        if (builds("junk_wall")) fill("junk_wall", 3, junkItems);
     }
     // what the walls at a line's end are made of: 1 wood, 2 junk, 0 anything else
     auto materialAt = [&](Vec2 p) {

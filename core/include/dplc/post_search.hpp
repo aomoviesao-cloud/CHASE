@@ -71,6 +71,11 @@ struct StyleLibrary {
     std::unordered_map<std::string, BarrierStyle> families;
     std::unordered_map<std::uint32_t, std::string> familyOf;  // form -> family
     std::unordered_map<std::string, std::vector<std::uint32_t>> formsOf;  // family -> forms, most used first
+    // Each faction's own look (style.json "factions", 2026-12-04): the share of each family
+    // among the barriers Bethesda stood round that faction's people.
+    std::unordered_map<std::string, std::unordered_map<std::string, double>> factions;
+    // A faction's share of a family; -1 when the faction has no measured look (then any).
+    double share(const std::string& faction, const std::string& family) const;
     // The style of a form's family, else a plain default.
     BarrierStyle forForm(std::uint32_t form) const;
     bool empty() const { return families.empty(); }
