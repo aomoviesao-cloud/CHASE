@@ -114,6 +114,14 @@ task("dplc-package")
         else
             cprint("${yellow}no command window${clear} (run `xmake dplc-ui` first)")
         end
+        -- The HUD status widget (ui/hud/, built by `xmake dplc-hud`).
+        local hud = path.join(repo, "out", "ui", "DPLCStatus.swf")
+        if os.isfile(hud) then
+            os.cp(hud, path.join(stage, "Interface") .. "/")
+            if not table.contains(roots, "Interface") then
+                table.insert(roots, "Interface")
+            end
+        end
 
         -- A local install keeps the esp loose (the CK edits it in Data); a
         -- player needs it in the archive, with the CK-compiled terminal fragments.
@@ -259,4 +267,73 @@ task("dplc-ui")
         -- outlines in Workshop_CaravanMenu.as come from the same texture, taken out with
         -- tools/esm/ba2_dds.py: tools/map/worldmap.py <dds> <png> <the .as file>.
         cprint("${bright green}built${clear} -> %s", path.join(out, "DPLCMenu.swf"))
+    end)
+
+-- `xmake dplc-hud --game="<Fallout 4 folder>" --ffdec="<JPEXS FFDec folder>"` (or
+-- XSE_FO4_GAME_PATH / FFDEC_PATH; Java from --java, JAVA_HOME or PATH): builds the HUD
+-- status widget on the game's own workshop resource bar. Takes Interface/Workshop.swf
+-- out of "Fallout4 - Interface.ba2" (into out/vanilla-ui, as dplc-ui), turns it into
+-- XML with FFDec, replaces the inside of its root sprite (the Workshop class, sprite
+-- 146) with ui/hud/layout.xml (only the bar's pieces), turns it back into a SWF and
+-- compiles ui/hud/scripts/Workshop.as into it: out/ui/DPLCStatus.swf (installed to
+-- Data/Interface by dplc-package). Papyrus loads it into the HUD: see ui/hud/README.md.
+task("dplc-hud")
+    set_menu({
+        usage = "xmake dplc-hud [options]",
+        description = "Build the DPLC HUD status widget from the game's workshop resource bar.",
+        options = {
+            { "g", "game", "kv", nil, "Fallout 4 install folder (default: XSE_FO4_GAME_PATH)." },
+            { nil, "ffdec", "kv", nil, "JPEXS FFDec folder (default: FFDEC_PATH)." },
+            { nil, "java", "kv", nil, "java executable (default: JAVA_HOME\\bin\\java, then java on PATH)." }
+        }
+    })
+    on_run(function()
+        import("core.base.option")
+        local game = option.get("game") or os.getenv("XSE_FO4_GAME_PATH")
+        local ffdec = option.get("ffdec") or os.getenv("FFDEC_PATH")
+        if not game or not ffdec then
+            raise("Pass --game=\"<Fallout 4 folder>\" and --ffdec=\"<FFDec folder>\".")
+        end
+        local java = option.get("java")
+        if not java and os.getenv("JAVA_HOME") then
+            java = path.join(os.getenv("JAVA_HOME"), "bin", "java.exe")
+        end
+        java = java or "java"
+        local jar = path.join(ffdec, "ffdec-cli.jar")
+        local repo = path.directory(os.projectdir())
+        local vanilla = path.join(repo, "out", "vanilla-ui")
+        local base = path.join(vanilla, "Interface", "Workshop.swf")
+        if not os.isfile(base) then
+            local archive2 = path.join(game, "Tools", "Archive2", "Archive2.exe")
+            if not os.isfile(archive2) then
+                raise("%s not found. Install the Fallout 4 Creation Kit.", archive2)
+            end
+            os.mkdir(vanilla)
+            os.execv(archive2, { path.join(game, "Data", "Fallout4 - Interface.ba2"), "-extract=" .. vanilla, "-quiet" })
+        end
+        local work = path.join(repo, "out", "ui", "hud")
+        os.mkdir(work)
+        local xml = path.join(work, "Workshop.xml")
+        os.execv(java, { "-jar", jar, "-swf2xml", base, xml })
+        local text = io.readfile(xml)
+        -- What layout.xml and Workshop.as count on in the game's file.
+        for _, want in ipairs({ 'spriteId="146"', "<item>Workshop</item>", 'name="PowerCentered"',
+                                'name="HappinessBarBrackets_mc"', 'name="BedsLabel_tf"', 'name="BedsValue_tf"',
+                                'name="HappyBarBackground1_mc"', 'name="ResourceCount_tf"' }) do
+            if not text:find(want, 1, true) then
+                raise("%s: %s not found; the game's Workshop.swf changed, check ui/hud/layout.xml.", base, want)
+            end
+        end
+        local sprite = text:find('spriteId="146"', 1, true)
+        local open = text:find("<subTags>", sprite, true)
+        local close = text:find("</subTags>", open, true)
+        local layout = (io.readfile(path.join(repo, "ui", "hud", "layout.xml")):gsub("<!%-%-.-%-%->", ""))
+        text = text:sub(1, open + #"<subTags>" - 1) .. "\n" .. layout .. text:sub(close)
+        local patched = path.join(work, "DPLCStatus-base.xml")
+        io.writefile(patched, text)
+        local swf = path.join(work, "DPLCStatus-base.swf")
+        os.execv(java, { "-jar", jar, "-xml2swf", patched, swf })
+        local out = path.join(repo, "out", "ui", "DPLCStatus.swf")
+        os.execv(java, { "-jar", jar, "-importScript", swf, out, path.join(repo, "ui", "hud") })
+        cprint("${bright green}built${clear} -> %s", out)
     end)
