@@ -318,6 +318,73 @@ def stencils(name, w, h):
     return bridges(m) if m.getbbox() else m
 
 
+def fittings(name):
+    """The steel fittings over a face, in its pixels (x0, top, x1, bottom), as chase_crate_blender
+    lays them: corner caps 8 cm round each corner (the lid's 4 cm down onto the body), the
+    latch levers on the front, the hinges on the back, the handle mounts on the sides."""
+    g = 8.0 * PX
+    out = []
+    if name in ("front", "back", "left", "right"):
+        w = (BODY_W if name in ("front", "back") else BODY_D) * PX
+        h = BODY_H * PX
+        lid_over = ((LID_W - BODY_W) / 2 if name in ("front", "back") else (LID_D - BODY_D) / 2) * PX
+        for x0, x1 in ((0, g - lid_over), (w - g + lid_over, w)):
+            out.append((x0, 0, x1, 4.0 * PX))          # the lid cap's skirt
+        for x0, x1 in ((0, g), (w - g, w)):
+            out.append((x0, h - g, x1, h))             # the bottom caps
+        mid = w / 2
+        if name == "front":
+            for sx in (-0.29, 0.29):
+                cx = mid + sx * BODY_W * PX
+                out.append((cx - 3 * PX, 2 * PX, cx + 3 * PX, 12 * PX))   # latch levers
+        elif name == "back":
+            for sx in (-0.29, 0.29):
+                cx = mid + sx * BODY_W * PX
+                out.append((cx - 6 * PX, 0, cx + 6 * PX, 7 * PX))         # hinges
+        else:
+            top = (BODY_H - BODY_H * 0.62 - 7.0) * PX
+            for my in (-9.0, 9.0):
+                cx = mid + my * PX
+                out.append((cx - 2.5 * PX, top, cx + 2.5 * PX, top + 7 * PX))  # handle mounts
+    elif name == "lid_top":
+        w, h = LID_W * PX, LID_D * PX
+        for x0, x1 in ((0, g), (w - g, w)):
+            for y0, y1 in ((0, g), (h - g, h)):
+                out.append((x0, y0, x1, y1))
+    return out
+
+
+def stains(name, w, h, rng):
+    """Rust from the fittings on the paint: a halo where water sits round each one and, on the
+    upright faces, runs down from its lower edge, thin, tapering, longest under the biggest."""
+    m = Image.new("L", (w, h), 0)
+    upright = name in ("front", "back", "left", "right")
+    for x0, top, x1, bot in fittings(name):
+        halo = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(halo).rectangle((x0 - 5, top - 5, x1 + 5, bot + 5), fill=150)
+        m = ImageChops.lighter(m, halo.filter(ImageFilter.GaussianBlur(6)))
+        if not upright or bot >= h - 2:
+            continue
+        runs = Image.new("L", (w, h), 0)
+        dr = ImageDraw.Draw(runs)
+        for _ in range(rng.randint(2, 4)):
+            x = rng.uniform(x0 + 2, x1 - 2)
+            ln = rng.uniform(40, 90) + (x1 - x0) * rng.uniform(0.8, 2.0)
+            wd = rng.uniform(2.5, 6.0)
+            dr.polygon([(x - wd, bot), (x + wd, bot), (x + 0.8, bot + ln), (x - 0.8, bot + ln)],
+                       fill=rng.randint(140, 210))
+        # a run fades as it goes: darker at the fitting, gone at its foot
+        fade = Image.new("L", (w, h), 255)
+        fd = ImageDraw.Draw(fade)
+        for yy in range(int(bot), h):
+            fd.line((0, yy, w, yy), fill=max(0, int(255 - (yy - bot) * 255 / 260)))
+        runs = ImageChops.multiply(runs, fade)
+        m = ImageChops.lighter(m, runs.filter(ImageFilter.GaussianBlur(1.6)))
+    if m.getbbox():
+        m = ImageChops.multiply(m, chips(w, h, 6, rng).point(lambda v: min(255, int(v * 1.6))))
+    return m
+
+
 def wear(mask, rng, amount=0.35):
     """Paint worn off a stencil in places."""
     w, h = mask.size
@@ -338,24 +405,37 @@ def main():
     for name, (x, y, w, h) in REGIONS.items():
         if name == "metal":
             # bare steel: the rust texture greyed, with rust kept where it is strongest
-            # dark iron, as the footlocker's fittings: the rust texture darkened and greyed,
-            # rust kept in its darkest pits, the body's green paint left on in patches
+            # the fittings: pressed steel painted with the crate, the paint gone in chips; each
+            # chip bare dark iron in the middle, rust round it and spreading under the paint
             r = tile(src["rust_d"], w, h, 0.8)
-            grey = match_colour(r.convert("L").convert("RGB"), STEEL)
-            m = r.convert("L").point(lambda v: 255 if v < 60 else 0).filter(ImageFilter.GaussianBlur(3))
-            steel = Image.composite(match_colour(r, (78, 52, 36)), grey, m)
             green = tile_panels({"fl_d": src["fl_d"]}, w, h, rng)["fl_d"]
-            left = chips(w, h, 14, rng).point(lambda v: 255 if v > 150 else 0).filter(ImageFilter.GaussianBlur(1))
-            steel = Image.composite(green, steel, left)
-            d.paste(steel, (x, y))
+            green = ImageChops.multiply(green, Image.new("RGB", (w, h), (225, 225, 225)))  # oilier, darker
+            iron = match_colour(r.convert("L").convert("RGB"), STEEL)
+            rust_col = ImageChops.multiply(r, Image.new("RGB", (w, h), (235, 215, 200)))
+            bare = chips(w, h, 11, rng).point(lambda v: 255 if v > 186 else 0)
+            rusted = ImageChops.lighter(
+                chips(w, h, 7, rng).point(lambda v: 255 if v > 178 else 0),
+                bare.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(4)).point(lambda v: 255 if v > 60 else 0))
+            rusted = rusted.filter(ImageFilter.GaussianBlur(1.2))
+            bare = bare.filter(ImageFilter.GaussianBlur(0.8))
+            metal = Image.composite(rust_col, green, rusted)
+            metal = Image.composite(iron, metal, bare.point(lambda v: int(v * 0.85)))
+            d.paste(metal, (x, y))
             n.paste(tile(src["rust_n"], w, h, 0.8), (x, y))
-            s.paste(Image.composite(Image.new("RGB", (w, h), (35, 45, 0)), Image.new("RGB", (w, h), (80, 90, 0)), left), (x, y))
+            spec = Image.composite(Image.new("RGB", (w, h), (20, 25, 0)), Image.new("RGB", (w, h), (55, 70, 0)), rusted)
+            spec = Image.composite(Image.new("RGB", (w, h), (95, 110, 0)), spec, bare)
+            s.paste(spec, (x, y))
             continue
         layers = tile_panels(painted, w, h, rng)
         face = layers["fl_d"]  # the footlocker's own green, its own chips
         # rust where the paint wore through: chips by the edges
         rust = tile(src["rust_d"], w, h, 0.7)
-        em = edge_mask(w, h, 60 if h > 60 else 10, rng)
+        if name == "paint":
+            # the straps: the region is stretched over their thin sides too, so an edge band
+            # would show as a bright line along them: only the odd chip
+            em = chips(w, h, 8, rng).point(lambda v: 255 if v > 175 else 0).filter(ImageFilter.GaussianBlur(0.8))
+        else:
+            em = edge_mask(w, h, 60 if h > 60 else 10, rng)
         face = Image.composite(rust, face, em)
         # the markings, sprayed through the plate: a faint overspray round them, the paint
         # taking the panel's grain and losing chips where the panel has lost them
@@ -369,6 +449,12 @@ def main():
             paint = ImageChops.multiply(Image.new("RGB", (w, h), STENCIL),
                                         lum.point(lambda v, m=mean: max(0, min(255, int(225 + (v - m) * 1.4)))).convert("RGB"))
             face = Image.composite(paint, face, ImageChops.lighter(spray, sm.point(lambda v: int(v * 0.92))))
+        # rust run from the fittings, over the paint and the markings
+        st = stains(name, w, h, rng)
+        if st.getbbox():
+            stain_col = ImageChops.multiply(rust, Image.new("RGB", (w, h), (200, 150, 120)))
+            face = Image.composite(stain_col, face, st)
+            em = ImageChops.lighter(em, st)
         d.paste(face, (x, y))
         n.paste(layers["fl_n"], (x, y))
         spec = Image.composite(Image.new("RGB", (w, h), (25, 30, 0)), layers["fl_s"], em)
