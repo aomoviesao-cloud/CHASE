@@ -73,7 +73,7 @@ struct View {
 View g_view;
 std::string g_planSite;
 RE::Interface3D::Renderer* g_renderer = nullptr;
-bool g_transpose = false;  // flipped from the console if the camera turns the wrong way
+bool g_transpose = true;   // the engine turns by the matrix's columns: built by rows, the view looked up from under the place (2026-12-05)
 bool g_clone = true;       // show copies of the models (switched off from the console if they show nothing)
 float g_rect[4] = {0, 0, 0, 0};  // the viewport last set (stage coordinates)
 // What the view uses, each switchable from the console (Plan3DOption) to find what a crash
@@ -87,6 +87,7 @@ bool g_optViewport = false;  // Renderer::SetViewport moves the menu's own movie
 bool g_optTerrain = true;   // the land round an outside (the game's terrain LOD)
 bool g_optLights = true;
 bool g_optProbe = false;  // the console test's ship at the box's middle (a check that the renderer draws)
+bool g_optBg = true;      // a plain dark background behind the 3D (0: the live world, as before)
 bool g_optHud = false;    // the HUD shown while the view is open (tried 2026-12-05: no help)
 int g_optMaxMeshes = 2500;  // pieces at most (the scene files hold the biggest first)
 int g_frameNo = 0;
@@ -276,7 +277,6 @@ const std::string& PlanSite() { return g_planSite; }
 bool IsOpen() { return g_view.open; }
 
 std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cell, float a_x0, float a_y0, float a_x1, float a_y1) {
-    Close();
     View v;
     v.site = g_planSite;
     std::vector<std::string> lod;  // the outside's terrain LOD blocks (relative to Meshes\)
@@ -312,12 +312,9 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
             if (e.restoreKind >= 0 && e.siteId == v.site && (v.outside ? !e.interior : (e.interior && e.cellForm == v.cell)))
                 v.things.push_back({static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z), e.restoreKind, e.restoreOrdinal});
     }
-    if (!v.outside) {
-        if (const auto* cellForm = RE::TESForm::GetFormByID(v.cell); cellForm) {
-            if (const auto* cell = cellForm->As<RE::TESObjectCELL>(); cell && cell->IsAttached())
-                return "You are in there: look round it yourself.";
-        }
-    }
+    // (a room the player is in opens too: every piece is a copy of its model, nothing is taken
+    // from the world)
+
     // the pieces: the site's scene file, read now (some 80 KB; not kept)
     const auto readStarted = std::chrono::steady_clock::now();
     SiteScene scene;
@@ -335,6 +332,7 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     }
     const std::vector<ScenePiece>* pieces = v.outside ? &scene.outside : scene.cell(v.cell);
     const std::size_t want = pieces ? std::min(pieces->size(), static_cast<std::size_t>(std::max(0, g_optMaxMeshes))) : 0;
+    Close();  // the view before goes only now: a view that cannot open leaves it as it was
     auto* renderer = GetRenderer();
     if (!renderer) return "The 3D view is not available.";
     v.root.reset(NewNode(2));
@@ -472,6 +470,10 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     }
     Log("Plan3D: step enable (deferred " + std::to_string(g_optDeferred) + ", lights " + std::to_string(g_optLights) +
         ", viewport " + std::to_string(g_optViewport) + ", terrain " + std::to_string(g_optTerrain) + ", copies " + std::to_string(g_clone) + ")");
+    // behind the place: a plain dark ground, not the world where the player stands (the window
+    // masks it round the box)
+    renderer->MainScreen_SetBackgroundMode(g_optBg ? RE::Interface3D::BackgroundMode::kSolidColor : RE::Interface3D::BackgroundMode::kLive);
+    renderer->Offscreen_SetBackgroundColor(RE::NiColorA{0.05f, 0.06f, 0.07f, 1.0f});
     renderer->Enable(true);
     LogRenderer(g_optTop ? "ours (top)" : "ours", renderer);
     LogRenderer("FlatScreenModel", RE::Interface3D::Renderer::GetByName(RE::BSFixedString("FlatScreenModel")));
@@ -635,9 +637,10 @@ std::string Option(const std::string& a_name, int a_value) {
     else if (a_name == "probe") g_optProbe = on;
     else if (a_name == "top") g_optTop = on;
     else if (a_name == "hud") g_optHud = on;
+    else if (a_name == "bg") g_optBg = on;
     else if (a_name == "copies") g_clone = on;
     else if (a_name == "meshes") g_optMaxMeshes = std::clamp(a_value, 0, static_cast<int>(kMaxMeshes));  // 0: the probe alone
-    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe, top, hud (0/1), meshes (count)";
+    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe, top, hud, bg (0/1), meshes (count)";
     const std::string s = "Plan3D option " + a_name + " = " + std::to_string(a_value) + " (next open)";
     Log(s);
     return s;

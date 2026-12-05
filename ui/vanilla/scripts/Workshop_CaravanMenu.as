@@ -5214,7 +5214,7 @@ package
       private function PlanPickAt(param1:Number, param2:Number) : void
       {
          var best:int = -1;
-         var near:Number = 18;
+         var near:Number = this.planInside ? 28 : 18;  // the 3D's marks: a wider reach (hard to hit, 2026-12-05)
          var i:int = 0;
          if (this.planInside)  // a thing's mark under the point
          {
