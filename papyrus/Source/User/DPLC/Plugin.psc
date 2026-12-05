@@ -192,6 +192,7 @@ string Function ReliefWhere(int aiKind, string asTarget, int aiPart) global nati
 int[] Function SoldierIds() global native  ; active by rank, captured, the last fallen
 string[] Function SoldierRows() global native  ; as SoldierIds; "+ " picked for the next order
 string Function SoldierName(int aiId) global native  ; "Sgt. Walter Nash"
+bool Function SoldierIsFemale(int aiId) global native  ; a woman's first name (names.json)
 bool Function SoldierFree(int aiId) global native
 int[] Function FreeSoldierIds() global native
 string Function SoldierProfile(int aiId, int aiSkip, int aiLines) global native
@@ -383,6 +384,7 @@ bool Function WithdrawZone(int aiZone) global native
 bool Function DefendZone(int aiZone) global native  ; the player fights it in 3D
 int Function ZoneAttackAtHand() global native  ; the sector whose attack reached it and waits for the player there, -1 none
 float Function ZoneAttackers(int aiZone) global native  ; their head count while it is under attack
+string[] Function ZoneAttackLines() global native  ; our sectors under attack, a line each (who, how many, when)
 bool Function LeaveZoneDefense(int aiZone, float afShare) global native  ; he left, a_share of them dead: the garrison fights the rest
 string Function WokenFor() global native  ; the place whose attack woke him from sleep or a wait, once ("" none)
 bool Function ResolveZoneBattle(int aiZone, bool abWon, float afGarrisonLost) global native

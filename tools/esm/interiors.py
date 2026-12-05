@@ -111,8 +111,10 @@ def main():
                         b6 = struct.unpack_from("<6h", sv)
                         across = math.hypot(b6[3] - b6[0], b6[4] - b6[1], b6[5] - b6[2])
                 low = model.lower()
-                # editor markers draw nothing in game (and are hidden there)
-                if model and not low.startswith("markers\\") and "marker" not in low.rsplit("\\", 1)[-1]:
+                # editor markers draw nothing in game (and are hidden there); decals (flat stains
+                # laid on surfaces) draw magenta or as stray lines in the UI 3D renderer (2026-12-06)
+                leaf = low.rsplit("\\", 1)[-1]
+                if model and not low.startswith("markers\\") and "marker" not in leaf and "decal" not in leaf and "clutergendust" not in leaf and "cluttergendust" not in leaf:
                     statics[fid] = (model, across)
             elif typ == b"CELL":
                 c = {"edid": "", "name": "", "interior": False, "xlcn": None, "box": None, "world": world}
@@ -258,12 +260,14 @@ def main():
             rows.append(r)
         return rows
 
-    def stuck_groups(refs, radius):
+    def stuck_groups(refs, radius, top=None):
         """The damage nothing can cover (STUCK, in a precombined mesh) in groups: [x, y, z, pieces]
         each, the biggest STUCK_MARKS groups of STUCK_MIN pieces or more."""
         groups = []
         for base, pos, scale, fid in refs:
             if fid not in xcri or fid in fixed or not STUCK.search(statics[base][0].rsplit("\\", 1)[-1]):
+                continue
+            if top is not None and pos[2] > top:  # outside, out of a crew's reach: no mark either
                 continue
             for g in groups:
                 if math.hypot(g[0] - pos[0], g[1] - pos[1]) <= radius and abs(g[2] - pos[2]) < 300.0:
@@ -365,7 +369,7 @@ def main():
         scene = {"outside": scene_rows(outside["refs"], models, model_index),
                  "cells": {k: scene_rows(v, models, model_index) for k, v in room_refs.items()}}
         scene["models"] = models
-        scene["stuck"] = {"outside": stuck_groups(outside["refs"], STUCK_GROUP[0]),
+        scene["stuck"] = {"outside": stuck_groups(outside["refs"], STUCK_GROUP[0], float(s.get("z", 0.0)) + 500.0),
                           "cells": {k: stuck_groups(v, STUCK_GROUP[1]) for k, v in room_refs.items()}}
         stuck_count += len(scene["stuck"]["outside"]) + sum(len(v) for v in scene["stuck"]["cells"].values())
         path = os.path.join(scene_dir, s["id"] + ".json")

@@ -55,6 +55,7 @@ WALL_DMG_EDID = re.compile(r"^HitExt\w*Wall\w*Dmg", re.I)
 CONC_PATCH = re.compile(r"^Bld(Conc(Bg|Md)|Deco(Bg|Md)|Wlp(Bg(Mid|Top)|Md)|WoodB(Bg|Md)|WoodPBg(Bot|Top)|BrickBgWallMid)", re.I)
 # the game's plywood blockers (upright, ~100 x 168): PlywoodDoor01, BldgPlywoodDoorCity01
 PLYWOOD = (0x0002F3BF, 0x001AE928)
+REACH_UP = 400.0        # outdoors: a crew works no higher than this over the land (two storeys)
 WALL_PATCHES_PER_PLACE = 40
 BOARDED_PANELS_PER_PLACE = 12
 SHEETS_PER_PANEL = 12
@@ -427,6 +428,15 @@ def main():
         d = math.degrees(rad) % 360.0
         return 0.0 if d > 359.95 or d < 0.05 else d
 
+    def reachable(r, z=None):
+        """A crew on the ground can get at it: indoors always (the floors have stairs); outdoors no
+        higher than REACH_UP over the land below it (2026-12-06: patches and plywood were set on a
+        ruined tower's upper floors)."""
+        if r["interior"]:
+            return True
+        land = world.land_at(r["pos"][0], r["pos"][1])
+        return land is None or (r["pos"][2] if z is None else z) - land <= REACH_UP
+
     entries = []
     stats = {"boards": 0, "lamps": 0, "paintings_cover": 0, "paintings_swap": 0, "straightened": 0, "paintings_own_swap": 0,
              "statues": 0, "statue_no_room": 0}
@@ -526,7 +536,7 @@ def main():
     # nothing put in its place); never a precombined one
     debris = {}
     for r in refs:
-        if bases[r["base"]][0] != "debris" or r["xcri"]:
+        if bases[r["base"]][0] != "debris" or r["xcri"] or not reachable(r):
             continue
         sid, zid = place_of(r, 2500.0)
         if not sid or debris.get(sid, 0) >= DEBRIS_PER_PLACE:
@@ -539,7 +549,7 @@ def main():
     # ---- broken fittings set right: swapped for the game's intact twin where it stands
     broken = {}
     for r in refs:
-        if bases[r["base"]][0] != "broken" or r["xcri"] or r["base"] not in twins:
+        if bases[r["base"]][0] != "broken" or r["xcri"] or r["base"] not in twins or not reachable(r):
             continue
         sid, zid = place_of(r, 2500.0)
         if not sid or broken.get(sid, 0) >= BROKEN_PER_PLACE:
@@ -554,7 +564,7 @@ def main():
     # paintings get a clean copy in front)
     covered = {}
     for r in refs:
-        if bases[r["base"]][0] != "broken" or not r["xcri"] or r["base"] not in twins:
+        if bases[r["base"]][0] != "broken" or not r["xcri"] or r["base"] not in twins or not reachable(r):
             continue
         sid, zid = place_of(r, 2500.0)
         if not sid or covered.get(sid, 0) >= COVERED_PER_PLACE:
@@ -570,7 +580,7 @@ def main():
     # and turn (as Bethesda does), whether the piece is precombined or not (nothing is touched)
     patched = {}
     for r in refs:
-        if bases[r["base"]][0] != "wallhole":
+        if bases[r["base"]][0] != "wallhole" or not reachable(r):
             continue
         fam = WALL_HOLE_EDID.match(bases[r["base"]][1]).group(1)
         names = [fam + "SealedConc01", fam + "Sealed01"] if CONC_PATCH.match(fam) else [fam + "Sealed01", fam + "SealedConc01"]
@@ -599,7 +609,7 @@ def main():
         wx, wy, h = x1 - x0, y1 - y0, z1 - z0
         thin_y = wy <= wx
         thick, wide = (wy, wx) if thin_y else (wx, wy)
-        if thick > 64 or wide < 96 or h < 120:
+        if thick > 64 or wide < 96 or h < 120 or not reachable(r, r["pos"][2] + z0):
             continue
         sid, zid = place_of(r, 2500.0)
         if not sid or boarded.get(sid, 0) >= BOARDED_PANELS_PER_PLACE:

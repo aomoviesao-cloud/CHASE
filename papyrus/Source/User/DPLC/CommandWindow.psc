@@ -482,6 +482,16 @@ Function RenderBattles(DPLC:Controller ctl) global
             m += 1
         endwhile
         info = "No battle under way."
+        ; attacks on our sectors are no battle of ours until fought: listed so they are seen
+        string[] attacks = DPLC:Plugin.ZoneAttackLines()
+        int a = 0
+        while a < attacks.Length
+            if a == 0
+                info = ""
+            endif
+            info += attacks[a] + "\n"
+            a += 1
+        endwhile
         if marches.Length > 0
             info += "\nArmies on the march are listed. Each fights when it arrives; be there to lead it."
         endif

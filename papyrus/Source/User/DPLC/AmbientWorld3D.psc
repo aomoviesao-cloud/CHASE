@@ -1485,15 +1485,30 @@ Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBat
     if !ids || ids.Length == 0
         return
     endif
-    int n = ids.Length
-    if akMen.Length < n
-        n = akMen.Length
-    endif
+    ; each name on a body of its own sex (2026-12-06: "Cpl. Lena Alvarez" on a man); a name with
+    ; no body of its sex left waits for the next time the men are placed
+    int[] sexes = new int[0]  ; 0 man, 1 woman, -1 none / dead / named
+    int j = 0
+    while j < akMen.Length
+        int sx = -1
+        if akMen[j] && !akMen[j].IsDead()
+            ActorBase lb = akMen[j].GetLeveledActorBase()
+            if lb
+                sx = lb.GetSex()
+            endif
+        endif
+        sexes.Add(sx)
+        j += 1
+    endwhile
     int k = 0
-    while k < n
-        Actor man = akMen[k]
-        if man && !man.IsDead() && ids[k] > 0
-            DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
+    while k < ids.Length
+        if ids[k] > 0
+            int want = DPLC:Plugin.SoldierIsFemale(ids[k]) as int
+            int m = sexes.Find(want)
+            if m >= 0
+                sexes[m] = -1
+                DPLC:Plugin.ApplySoldierIdentity(akMen[m], ids[k])
+            endif
         endif
         k += 1
     endwhile

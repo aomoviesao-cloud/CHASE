@@ -1111,7 +1111,9 @@ std::int32_t HeldZoneNear(std::monostate, float a_x, float a_y, float a_range) {
     double bestDist = 0.0;
     for (std::size_t i = 0; i < zones.size(); ++i) {
         const auto& z = zones[i];
-        if (!z.playerHeld || z.skipped || z.garrison < 1.0 || z.underAttack) continue;
+        // a sector under attack shows its camp too: its garrison is who defends it (2026-12-06: the
+        // player slept inside Faneuil Hall, came out to the attack and found no men and no camp)
+        if (!z.playerHeld || z.skipped || z.garrison < 1.0) continue;
         Vec2 at = z.center;
         for (NodeIndex n = 0; n < rt.Graph().nodeCount(); ++n)
             if (rt.Sim().zoneOfLair(n) == static_cast<int>(i)) at = rt.Graph().node(n).pos;
@@ -1245,6 +1247,14 @@ std::vector<RE::BSFixedString> SoldierRows(std::monostate) {
         out.emplace_back(((picked ? "+ " : "") + soldierLabel(*s) + ": " + soldierDoing(rt.Sim(), *s)).c_str());
     }
     return out;
+}
+
+// The soldier's first name is a woman's (names.json "female").
+bool SoldierIsFemale(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const Soldier* s = rt.Loaded() && a_id > 0 ? rt.Sim().soldier(static_cast<std::uint32_t>(a_id)) : nullptr;
+    return s && rt.Sim().balance().nameIsFemale(s->name);
 }
 
 RE::BSFixedString SoldierName(std::monostate, std::int32_t a_id) {
@@ -2575,6 +2585,37 @@ std::vector<float> ZoneArea(std::monostate, std::int32_t a_zone) {
     if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
     const auto& z = zones[static_cast<std::size_t>(a_zone)];
     return {static_cast<float>(z.center.x), static_cast<float>(z.center.y), static_cast<float>(z.radius)};
+}
+
+// Our sectors under attack, a line each for the Battles page (an attack on a held sector is not a
+// battle of ours until it is fought, so the page said "No battle under way" while the super
+// mutants walked on Faneuil Hall, 2026-12-06).
+std::vector<RE::BSFixedString> ZoneAttackLines(std::monostate) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<RE::BSFixedString> out;
+    if (!rt.Loaded()) return out;
+    const auto& sim = rt.Sim();
+    const auto& zones = sim.threat().zones();
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& z = zones[i];
+        if (!z.playerHeld || !z.underAttack) continue;
+        const int zi = static_cast<int>(i);
+        const int heads = static_cast<int>(std::ceil(sim.zoneAttackers(zi)));
+        std::string when;
+        if (z.playerDefending)
+            when = "fighting now, you are there";
+        else if (sim.now() >= z.attackDeadline)
+            when = "at the gates";
+        else {
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), "in %.1f h", z.attackDeadline - sim.now());
+            when = buf;
+        }
+        std::string who = z.faction.empty() ? std::string("Enemy") : z.faction;
+        out.emplace_back(("Attack on " + sim.zoneName(zi) + ": " + who + ", about " + std::to_string(std::max(1, heads)) + ", " + when).c_str());
+    }
+    return out;
 }
 
 RE::BSFixedString ZoneFaction(std::monostate, std::int32_t a_zone) {
@@ -3972,6 +4013,10 @@ bool ApplySoldierIdentity(std::monostate, RE::Actor* a_actor, std::int32_t a_sol
         if (!rt.Loaded()) return false;
         const Soldier* s = rt.Sim().soldier(static_cast<std::uint32_t>(a_soldierId));
         if (!s || s->status != 0) return false;
+        // a woman's name only on a woman, a man's on a man (2026-12-06: "Cpl. Lena Alvarez" on a
+        // man); the caller pairs names and bodies by sex
+        const bool femaleName = rt.Sim().balance().nameIsFemale(s->name);
+        if (femaleName != (a_actor->GetSex() == RE::SEX::kFemale)) return false;
         displayName = soldierLabel(*s);
         rank = s->rank;
         xp = s->xp;
@@ -4385,6 +4430,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EnemySpyLevel);
     BIND(SpyAgentNameIn);
     BIND(NameIsFemale);
+    BIND(SoldierIsFemale);
     BIND(IsLegendaryName);
     BIND(FormatAgentName);
     BIND(AgentFaceForm);
@@ -4440,6 +4486,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(DefendZone);
     BIND(ZoneAttackAtHand);
     BIND(ZoneAttackers);
+    BIND(ZoneAttackLines);
     BIND(LeaveZoneDefense);
     BIND(WokenFor);
     BIND(ResolveZoneBattle);

@@ -760,6 +760,13 @@ Function CheckZoneDefense(DPLC:Controller ctl) global
         endif
         return
     endif
+    ; the garrison's camp first (put up by the held-sector pass): the fight starts round it, with
+    ; our men, after a few ticks at most (2026-12-06: it started round the player alone)
+    if ctl.PHeldShown != zone && DPLC:Plugin.ZoneGarrison(zone) >= 1.0 && DPLC:Plugin.MemoInt("defendWait", 0) < 3
+        DPLC:Plugin.SetMemoInt("defendWait", DPLC:Plugin.MemoInt("defendWait", 0) + 1)
+        return
+    endif
+    DPLC:Plugin.SetMemoInt("defendWait", 0)
     Actor player = DPLC:WorldData.Me(ctl)
     ObjectReference center = ZoneDefenseCenter(ctl, zone, player)
     if !center || !DPLC:Plugin.DefendZone(zone)
@@ -775,7 +782,7 @@ Function CheckZoneDefense(DPLC:Controller ctl) global
     ctl.PZoneDefendBroken = false
     ctl.PZoneDefendCalled = -1
     ; they come from their own side and walk in on the camp
-    ctl.PZoneDefendAttackers = DPLC:MoraleAndCrowd.SpawnGroup(ctl, center, enemy, n, DPLC:MoraleAndCrowd.SideOfHome(ctl, center, enemy), 3500.0, 4500.0, player)
+    ctl.PZoneDefendAttackers = DPLC:MoraleAndCrowd.SpawnGroup(ctl, center, enemy, n, DPLC:MoraleAndCrowd.SideOfHome(ctl, center, enemy), 2000.0, 2400.0, player)
     if (enemy == "institute" || enemy == "synths") && !DPLC:Plugin.FactionDestroyed(enemy)
         TriggerRelayFX(ctl.PZoneDefendAttackers)
     endif
@@ -1006,7 +1013,7 @@ Function StartDefenseFight(DPLC:Controller ctl) global
     ; They come from outside, from their own sector's side.
     ; Seen in game 2026-11-13 (Warwick): they appeared in plain view. Now farther out, and
     ; they walk in.
-    ctl.PDefendAttackers = DPLC:MoraleAndCrowd.SpawnGroup(ctl, workshop, enemy, n, DPLC:MoraleAndCrowd.SideOfHome(ctl, workshop, enemy), 3500.0, 4500.0, DPLC:WorldData.Me(ctl))
+    ctl.PDefendAttackers = DPLC:MoraleAndCrowd.SpawnGroup(ctl, workshop, enemy, n, DPLC:MoraleAndCrowd.SideOfHome(ctl, workshop, enemy), 2000.0, 2400.0, DPLC:WorldData.Me(ctl))
     if (enemy == "institute" || enemy == "synths") && !DPLC:Plugin.FactionDestroyed(enemy)
         TriggerRelayFX(ctl.PDefendAttackers)
     endif
