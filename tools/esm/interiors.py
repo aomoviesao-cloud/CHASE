@@ -180,10 +180,13 @@ def main():
     sites = json.loads(strip_comments(open(os.path.join(dplc, "sites.json"), encoding="utf-8").read()))["sites"]
     restore = json.loads(open(os.path.join(dplc, "restore.json"), encoding="utf-8").read())
     item_cells = {}
+    fixed = set()  # the game's pieces restoration sets right (not marked as beyond repair)
     for rows in restore.values():
         if not isinstance(rows, list):
             continue
         for r in rows:
+            if isinstance(r, dict) and r.get("fixes"):
+                fixed.add(int(str(r["fixes"]), 16))
             if isinstance(r, dict) and r.get("interior") and r.get("siteId"):
                 cf = int(str(r.get("cellForm", "0")), 16)
                 if cf:
@@ -260,7 +263,7 @@ def main():
         each, the biggest STUCK_MARKS groups of STUCK_MIN pieces or more."""
         groups = []
         for base, pos, scale, fid in refs:
-            if fid not in xcri or not STUCK.search(statics[base][0].rsplit("\\", 1)[-1]):
+            if fid not in xcri or fid in fixed or not STUCK.search(statics[base][0].rsplit("\\", 1)[-1]):
                 continue
             for g in groups:
                 if math.hypot(g[0] - pos[0], g[1] - pos[1]) <= radius and abs(g[2] - pos[2]) < 300.0:

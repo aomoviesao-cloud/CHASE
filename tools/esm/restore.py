@@ -45,6 +45,19 @@ LAMP_EDID = re.compile(r"^(StreetLamp0[123]$|StreetLampBanner|ResidentialStreetL
                        r"ColonialLamppost01$|ColonialLamppostTall01$)", re.I)
 STATUE_EDID = re.compile(r"Statue", re.I)
 HOLE_EDID = re.compile(r"SmFlrPlatHole|ShackMidFloorHole", re.I)  # a floor square with a hole in it
+# an interior wall kit piece with a hole (BldBrickBgWallBotHole03): the game has a patch made for
+# each family (BldBrickBgWallBotHoleSealed01 / ...SealedConc01) that Bethesda sets at the very
+# place and turn of the holed piece (379 pairs in Fallout4.esm, every one at 0 offset)
+WALL_HOLE_EDID = re.compile(r"^(Bld\w+Wall\w*Hole)\d+$")
+# exterior wall panels with damage and no patch of their own: plywood over the open side
+WALL_DMG_EDID = re.compile(r"^HitExt\w*Wall\w*Dmg", re.I)
+# the families where Bethesda mostly used the concrete patch (counted in Fallout4.esm)
+CONC_PATCH = re.compile(r"^Bld(Conc(Bg|Md)|Deco(Bg|Md)|Wlp(Bg(Mid|Top)|Md)|WoodB(Bg|Md)|WoodPBg(Bot|Top)|BrickBgWallMid)", re.I)
+# the game's plywood blockers (upright, ~100 x 168): PlywoodDoor01, BldgPlywoodDoorCity01
+PLYWOOD = (0x0002F3BF, 0x001AE928)
+WALL_PATCHES_PER_PLACE = 40
+BOARDED_PANELS_PER_PLACE = 12
+SHEETS_PER_PANEL = 12
 # loose debris the crew carries out (only refs NOT in a precombined mesh: those are never touched)
 DEBRIS_EDID = re.compile(r"^(DebrisPile|Rubble_Pile|RubblePile|TrashEdge|TrashPile|TrashClump|OfficePaperDebris|PaperDebris|"
                          r"DebrisInteriorWoodPile|DecalDebris)", re.I)
@@ -216,6 +229,10 @@ def main():
                         bases[fid] = ("painting", edid, obnd, modl)
                     elif HOLE_EDID.search(edid) and abs((obnd[3] - obnd[0]) - 256) <= 8 and abs((obnd[4] - obnd[1]) - 256) <= 8:
                         bases[fid] = ("hole", edid, obnd, modl)
+                    elif WALL_HOLE_EDID.match(edid) and typ == b"STAT":
+                        bases[fid] = ("wallhole", edid, obnd, modl)
+                    elif WALL_DMG_EDID.search(edid) and typ == b"STAT":
+                        bases[fid] = ("walldmg", edid, obnd, modl)
                     elif LAMP_EDID.search(edid):
                         bases[fid] = ("lamp", edid, obnd, modl)
                     elif (STATUE_EDID.search(edid) and not re.search(r"bits|metro_|broken|plinth", edid, re.I)
@@ -401,6 +418,9 @@ def main():
             "swap": swap, "cover": cover,
             "coverOf": f"0x{r['fid']:08X}" if cover else "0x00000000",
             "dress": dress, "minStage": stage, "kind": kind,
+            # the game's piece this entry sets right (hidden, swapped, covered or boarded over): the
+            # 3D view marks no damage there as beyond repair
+            "fixes": f"0x{r['fid']:08X}",
         }
 
     def deg(rad):
@@ -545,6 +565,96 @@ def main():
         entries.append(e)
         covered[sid] = covered.get(sid, 0) + 1
         stats["fittings_covered"] = stats.get("fittings_covered", 0) + 1
+
+    # ---- holes in walls: the game's own patch for the wall's family set at the holed piece's place
+    # and turn (as Bethesda does), whether the piece is precombined or not (nothing is touched)
+    patched = {}
+    for r in refs:
+        if bases[r["base"]][0] != "wallhole":
+            continue
+        fam = WALL_HOLE_EDID.match(bases[r["base"]][1]).group(1)
+        names = [fam + "SealedConc01", fam + "Sealed01"] if CONC_PATCH.match(fam) else [fam + "Sealed01", fam + "SealedConc01"]
+        patch = next((by_edid[n.lower()] for n in names if n.lower() in by_edid), None)
+        if patch is None:
+            continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid or patched.get(sid, 0) >= WALL_PATCHES_PER_PLACE:
+            continue
+        entries.append(entry(r, r["pos"][0], r["pos"][1], r["pos"][2], deg(r["pos"][3]), deg(r["pos"][4]), deg(r["pos"][5]),
+                             patch, sid, zid, False, r["xcri"], False, STAGE_BOARDS, "boards"))
+        patched[sid] = patched.get(sid, 0) + 1
+        stats["walls_patched"] = stats.get("walls_patched", 0) + 1
+
+    # ---- damaged outside wall panels with no patch of their own: the game's plywood blockers
+    # nailed over the face that looks onto open ground (the other face is inside the building,
+    # world.bin's obstacles there), in a grid over the panel, a few panels a place
+    boarded = {}
+    sheet_box = {f: shapes[f][1] for f in PLYWOOD if f in shapes}
+    for r in refs:
+        if bases[r["base"]][0] != "walldmg" or r["interior"] or not sheet_box:
+            continue
+        if min(abs(deg(r["pos"][3])), 360 - abs(deg(r["pos"][3]))) > 3 or min(abs(deg(r["pos"][4])), 360 - abs(deg(r["pos"][4]))) > 3:
+            continue  # leaning: nothing laid flat on it
+        x0, y0, z0, x1, y1, z1 = (v * r["scale"] for v in bases[r["base"]][2])
+        wx, wy, h = x1 - x0, y1 - y0, z1 - z0
+        thin_y = wy <= wx
+        thick, wide = (wy, wx) if thin_y else (wx, wy)
+        if thick > 64 or wide < 96 or h < 120:
+            continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid or boarded.get(sid, 0) >= BOARDED_PANELS_PER_PLACE:
+            continue
+        hd = math.degrees(r["pos"][5])
+        rx_, ry_ = heading_right(hd)
+        fx, fy = heading_forward(hd)
+        cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+        mx, my = r["pos"][0] + rx_ * cx + fx * cy, r["pos"][1] + ry_ * cx + fy * cy
+        mz = r["pos"][2] + (z0 + z1) * 0.5
+        nx, ny = (fx, fy) if thin_y else (rx_, ry_)  # the panel's face normal
+        site = next(s for s in sites if s["id"] == sid)
+        sides = []
+        for sgn in (1.0, -1.0):
+            px, py = mx + nx * sgn * (thick * 0.5 + 90.0), my + ny * sgn * (thick * 0.5 + 90.0)
+            if not world.overlaps_obstacle(px, py, mz - 40.0, mz + 40.0, 20.0, margin=5.0):
+                toward = math.hypot(site["pos"][0] - px, site["pos"][1] - py)
+                sides.append((toward, sgn))
+        if not sides:
+            stats["panels_shut_in"] = stats.get("panels_shut_in", 0) + 1
+            continue
+        sgn = min(sides)[1]  # open on both: the face towards the place
+        form = PLYWOOD[boarded.get(sid, 0) % len(PLYWOOD)] if PLYWOOD[boarded.get(sid, 0) % len(PLYWOOD)] in sheet_box else next(iter(sheet_box))
+        b = sheet_box[form]
+        sw, sh, sth = b[3] - b[0], b[5] - b[2], b[4] - b[1]
+        cols = max(1, round(wide / sw))
+        rows = max(1, round(h / sh))
+        while cols * rows > SHEETS_PER_PANEL:
+            if cols >= rows:
+                cols -= 1
+            else:
+                rows -= 1
+        sc = max(0.7, min(1.4, min(wide / (cols * sw), h / (rows * sh))))
+        # the sheets' yaw: their thin axis (local y) along the face normal, facing out
+        yaw = math.degrees(math.atan2(nx * sgn, ny * sgn)) % 360.0
+        ux, uy = heading_right(yaw)  # along the face
+        off = thick * 0.5 + sth * 0.5 * sc + 1.0
+        scx, scy, scz = (b[0] + b[3]) * 0.5 * sc, (b[1] + b[4]) * 0.5 * sc, b[2] * sc
+        for i in range(cols):
+            for j in range(rows):
+                along = (i - (cols - 1) * 0.5) * sw * sc
+                up = (j - (rows - 1) * 0.5) * sh * sc
+                tx = mx + nx * sgn * off + ux * along
+                ty = my + ny * sgn * off + uy * along
+                tz = mz + up - sh * sc * 0.5
+                # the sheet's own middle (its bounds) onto the spot
+                fx2, fy2 = heading_forward(yaw)
+                ex = tx - (ux * scx + fx2 * scy)
+                ey = ty - (uy * scx + fy2 * scy)
+                e = entry(r, ex, ey, tz - scz, 0.0, 0.0, yaw, form, sid, zid, False, False, False, STAGE_BOARDS, "boards")
+                e["scale"] = round(sc, 3)
+                entries.append(e)
+                stats["plywood_sheets"] = stats.get("plywood_sheets", 0) + 1
+        boarded[sid] = boarded.get(sid, 0) + 1
+        stats["panels_boarded"] = stats.get("panels_boarded", 0) + 1
 
     # ---- precombined debris stains on a room's floor: a worn rug over each patch of them (stains
     # this close together, at least a few), a few rugs a room; piles and rubble get none (nothing

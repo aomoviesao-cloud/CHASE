@@ -4584,7 +4584,7 @@ package
       // the Pip-Boy map's own icons: a minuteman statue, pick and shovel, a lantern,
       // a framed screen (debris and furniture: a plain sign)
       private static const PLAN_ICONS:Array = ["SancHillsMarker", "QuarryMarker", "RailroadFactionMarker", "DriveInMarker"];
-      private static const PLAN_KINDS:Array = ["Flag by the statue", "Boards over a floor hole", "Lamp", "Painting", "Debris", "Broken fitting"];
+      private static const PLAN_KINDS:Array = ["Flag by the statue", "Hole to board or patch", "Lamp", "Painting", "Debris", "Broken fitting"];
       private static const PLAN_STATES:Array = ["to do", "the crew's job now", "done", "left", "ordered first"];
       private var planDoors:Array = [];        // {x, y, todo, clip}
       private var planInside:Boolean = false;  // a room open in 3D
