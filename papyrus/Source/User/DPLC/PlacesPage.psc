@@ -79,12 +79,22 @@ Function Render(DPLC:Controller ctl) global
     endif
     string site = places[ctl.PPlaceIndex]
     float[] st = DPLC:Plugin.RestoreStatus(site)
-    if ctl.PPlaceInside && DPLC:Plugin.Interior3DCaption() != ""
+    if ctl.PPlaceInside && DPLC:Plugin.Interior3DCaption() != "" && !DPLC:Plugin.Interior3DIsOutside()
         RenderInside(ctl, site, st, places.Length)
         return
     endif
     ctl.PPlaceInside = false
-    string[] plan = DPLC:Plugin.RestorePlan(site)
+    string[] plan = DPLC:Plugin.RestorePlan(site)  ; also tells the DLL which place the page shows
+    ; the place's outside in 3D (opened once; kept while the page is drawn again)
+    string why = ""
+    if !(DPLC:Plugin.Interior3DIsOutside() && DPLC:Plugin.Interior3DSite() == site)
+        why = DPLC:Plugin.Interior3DOpenOutside()
+    endif
+    if why == ""
+        RenderOutside(ctl, site, st, places.Length)
+        return
+    endif
+    ; no 3D: the plan seen from above
     if ctl.PPlaceItem >= 0
         b[0] = "Q|L1|Fix this first"
         b[1] = "E|R1|" + LeaveText(false, ctl.PPlaceItem)
@@ -120,6 +130,27 @@ string Function LeaveText(bool abInside, int aiIndex) global
         return "Do it after all"
     endif
     return "Leave it"
+EndFunction
+
+; The page round a place's outside in 3D: its counts and crew, the thing picked, the doors to go in.
+Function RenderOutside(DPLC:Controller ctl, string asSite, float[] st, int aiPlaces) global
+    string[] b = new string[0]
+    b.Add("Q|L1|Previous place")
+    b.Add("E|R1|Next place")
+    if ctl.PPlaceItem >= 0
+        b.Add("R|X|Fix this first")
+        b.Add("F|Y|" + LeaveText(true, ctl.PPlaceItem))
+    endif
+    b.Add("Tab|B|Close")
+    string info = PlaceInfoText(ctl, asSite, st)
+    info += "\nDrag to turn, wheel to zoom, arrows to move. A door mark takes you inside.\n"
+    info += ThingText(true, ctl.PPlaceItem, "Pick a mark to tell the crew about it.")
+    Var[] args = new Var[4]
+    args[0] = "C.H.A.S.E. Places  (" + (ctl.PPlaceIndex + 1) + "/" + aiPlaces + ")"
+    args[1] = info
+    args[2] = ctl.PPlaceItem as float
+    args[3] = DPLC:CommandWindow.Rows(ctl, b)
+    UI.Invoke(ctl.WINDOW_MENU, "root1.ShowInside", args)
 EndFunction
 
 ; The page round a room open in 3D: the room, its things, the one picked and what to tell the crew.
@@ -185,6 +216,11 @@ Function DoorOpened(DPLC:Controller ctl, int aiDoor) global
 EndFunction
 
 string Function PlaceInfo(DPLC:Controller ctl, string asSite, float[] st) global
+    return PlaceInfoText(ctl, asSite, st) + ThingText(false, ctl.PPlaceItem, "Pick a spot on the plan to see what it takes, or a door to go in.")
+EndFunction
+
+; The place's counts, crew and materials.
+string Function PlaceInfoText(DPLC:Controller ctl, string asSite, float[] st) global
     string info = DPLC:Plugin.RestoreName(asSite) + "\n"
     if st.Length < 23
         return info + "Nothing known about this place.\n"
@@ -211,8 +247,6 @@ string Function PlaceInfo(DPLC:Controller ctl, string asSite, float[] st) global
         info += "On the way: " + (st[17] as int) + " by convoy\n"
     endif
     info += "Reserve: " + MaterialsText(st, 18) + "\n"
-    ; a spot picked on the plan (the plan's own order: RestoreThing)
-    info += ThingText(false, ctl.PPlaceItem, "Pick a spot on the plan to see what it takes, or a door to go in.")
     return info
 EndFunction
 
@@ -226,7 +260,35 @@ EndFunction
 ; True when the window closed.
 bool Function Button(DPLC:Controller ctl, int aiIndex) global
     int count = ctl.PPlaceIds.Length
-    bool inside = ctl.PPlaceInside && DPLC:Plugin.Interior3DCaption() != ""
+    bool outside = DPLC:Plugin.Interior3DIsOutside()
+    bool inside = ctl.PPlaceInside && DPLC:Plugin.Interior3DCaption() != "" && !outside
+    if outside && !ctl.PPlaceInside
+        ; [Previous place, Next place, (Fix first, Leave / Do after all when a thing is picked), Close]
+        int ob = aiIndex
+        if ctl.PPlaceItem < 0 && ob >= 2
+            ob += 2
+        endif
+        if ob == 0 && count > 0
+            ctl.PPlaceIndex = (ctl.PPlaceIndex + count - 1) % count
+            ctl.PPlaceItem = -1
+        elseif ob == 1 && count > 0
+            ctl.PPlaceIndex = (ctl.PPlaceIndex + 1) % count
+            ctl.PPlaceItem = -1
+        elseif ob == 2
+            DPLC:Plugin.RestoreOrderThing(true, ctl.PPlaceItem, 0)
+        elseif ob == 3
+            int[] ot = DPLC:Plugin.RestoreThing(true, ctl.PPlaceItem)
+            int oorder = 1
+            if ot.Length >= 2 && ot[1] == 3
+                oorder = 2
+            endif
+            DPLC:Plugin.RestoreOrderThing(true, ctl.PPlaceItem, oorder)
+        else
+            DPLC:CommandWindow.CloseWindow(ctl)
+            return true
+        endif
+        return false
+    endif
     if inside
         ; [Fix first, Leave / Do after all] when a thing is picked, then Floors, Back outside
         int b = aiIndex

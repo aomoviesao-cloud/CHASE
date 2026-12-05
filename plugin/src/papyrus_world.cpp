@@ -2864,6 +2864,13 @@ RE::BSFixedString Interior3DCaption(std::monostate) { return plan3d::Caption().c
 // A door clicked on the plan: its room opened in 3D in the plan's box ("" shown, else why not).
 RE::BSFixedString Interior3DOpenDoor(std::monostate, std::int32_t a_door) { return plan3d::OpenFromPage(a_door).c_str(); }
 
+// The plan's place's outside in 3D ("" shown, else why not); whether the view open is it.
+RE::BSFixedString Interior3DOpenOutside(std::monostate) { return plan3d::OpenOutsideFromPage().c_str(); }
+bool Interior3DIsOutside(std::monostate) { return plan3d::IsOutside(); }
+RE::BSFixedString Interior3DSite(std::monostate) { return plan3d::ViewSite().c_str(); }
+// Console: the 3D view's models shown as copies on / off.
+void Plan3DClone(std::monostate) { plan3d::FlipClone(); }
+
 // The open room: one storey fewer shown each call, then all again; returns its caption.
 RE::BSFixedString Interior3DFloors(std::monostate) {
     plan3d::Floors(0);
@@ -4437,6 +4444,10 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(Interior3DCaption);
     BIND_MAIN(Interior3DFloors);
     BIND_MAIN(Interior3DOpenDoor);
+    BIND_MAIN(Interior3DOpenOutside);
+    BIND_MAIN(Interior3DIsOutside);
+    BIND_MAIN(Interior3DSite);
+    BIND_MAIN(Plan3DClone);
     BIND_TASK(CheckpointIsNest);
     BIND_MAIN(PlanCheckpointSet);
     BIND_TASK(CheckpointSetPiece);

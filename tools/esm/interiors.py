@@ -20,6 +20,8 @@ FLAG_DELETED = 0x20
 FLAG_DISABLED = 0x800
 FLAG_COMPRESSED = 0x40000
 COMMONWEALTH = 0x0000003C
+OUT_NEAR = 2500.0   # a place's own ground, in full detail
+OUT_FAR = 9000.0    # the land and buildings round it, from the game's LOD
 
 
 def strip_comments(text):
@@ -117,6 +119,8 @@ def main():
                         c["interior"] = bool(sv[0] & 0x1)
                     elif st == b"XLCN" and len(sv) >= 4:
                         c["xlcn"] = struct.unpack_from("<I", sv)[0]
+                    elif st == b"XCLC" and len(sv) >= 8:
+                        c["grid"] = struct.unpack_from("<ii", sv)
                 cells[fid] = c
                 state["cell"] = fid
             elif typ in (b"REFR", b"ACHR") and not (flags & FLAG_DELETED):
@@ -188,9 +192,59 @@ def main():
             continue
         ext_doors.append((fid, pos, inner, dpos, ic))
 
+    # the Commonwealth's exterior cells by grid, for a place's outside
+    ext_grid = {}
+    for fid, c in cells.items():
+        if not c["interior"] and c["world"] == COMMONWEALTH and c.get("grid") is not None:
+            ext_grid[c["grid"]] = fid
+    lod_names = set()
+    for name in ("Fallout4 - Meshes.ba2",):
+        path = os.path.join(data_dir, name)
+        with open(path, "rb") as f:
+            magic, _, kind, count, names_at = struct.unpack("<4sI4sIQ", f.read(24))
+            f.seek(names_at)
+            for _ in range(count):
+                n = struct.unpack("<H", f.read(2))[0]
+                low = f.read(n).decode("latin1").lower()
+                if low.startswith("meshes\\terrain\\commonwealth\\"):
+                    lod_names.add(low[len("meshes\\"):])
+
+    def outside_of(sx, sy, sz):
+        """The place's outside: the precombined meshes of the cells within OUT_NEAR of it (full
+        detail), and the level-4 terrain LOD blocks within OUT_FAR (the land round it; the object LOD
+        is left out: it lies over the full-detail buildings)."""
+        meshes = []
+        g0x, g0y = int(math.floor(sx / 4096.0)), int(math.floor(sy / 4096.0))
+        for gx in range(g0x - 2, g0x + 3):
+            for gy in range(g0y - 2, g0y + 3):
+                # the cell's nearest point to the place
+                nx = min(max(sx, gx * 4096.0), gx * 4096.0 + 4096.0)
+                ny = min(max(sy, gy * 4096.0), gy * 4096.0 + 4096.0)
+                if math.hypot(nx - sx, ny - sy) > OUT_NEAR:
+                    continue
+                cf = ext_grid.get((gx, gy))
+                if cf is not None:
+                    meshes += sorted(pre.get(cf, []))
+        lod = []
+        b0x, b0y = (g0x // 4) * 4, (g0y // 4) * 4
+        for bx in range(b0x - 4, b0x + 5, 4):
+            for by in range(b0y - 4, b0y + 5, 4):
+                nx = min(max(sx, bx * 4096.0), bx * 4096.0 + 16384.0)
+                ny = min(max(sy, by * 4096.0), by * 4096.0 + 16384.0)
+                if math.hypot(nx - sx, ny - sy) > OUT_FAR:
+                    continue
+                for kind, sub in (("btr", ""),):  # object LOD (.bto) would lie over the full buildings
+                    nm = f"terrain\\commonwealth\\{sub}commonwealth.4.{bx}.{by}.{kind}"
+                    if nm in lod_names:
+                        lod.append(nm)
+        return {"meshes": meshes, "lod": lod,
+                "box": [round(sx - OUT_NEAR, 1), round(sy - OUT_NEAR, 1), round(sz, 1),
+                        round(sx + OUT_NEAR, 1), round(sy + OUT_NEAR, 1), round(sz + 1500.0, 1)]}
+
     out = {}
     door_count = 0
     cell_count = 0
+    outside_count = 0
     for s in sites:
         sx, sy = s["pos"]
         loc = form_of(s.get("location"))
@@ -220,16 +274,18 @@ def main():
                                   "box": [round(v, 1) for v in (c["box"] or [0, 0, 0, 0, 0, 0])],
                                   "meshes": meshes}
         mine = [d for d in mine if d["cell"] in rooms]
-        if not mine and not rooms:
+        outside = outside_of(sx, sy, float(s.get("z", 0.0)))
+        if not mine and not rooms and not outside["meshes"] and not outside["lod"]:
             continue
-        out[s["id"]] = {"doors": mine, "cells": rooms}
+        out[s["id"]] = {"doors": mine, "cells": rooms, "outside": outside}
         door_count += len(mine)
         cell_count += len(rooms)
+        outside_count += 1 if outside["meshes"] or outside["lod"] else 0
     dst = os.path.join(dplc, "interiors.json")
     with open(dst, "w", encoding="ascii", newline="\n") as f:
         json.dump({"sites": out}, f, separators=(",", ":"))
         f.write("\n")
-    print(f"interiors: {len(out)} sites, {door_count} doors, {cell_count} cells "
+    print(f"interiors: {len(out)} sites ({outside_count} with an outside), {door_count} doors, {cell_count} cells "
           f"({sum(len(m) for m in pre.values())} precombined meshes in {len(pre)} cells) -> {dst}")
     for check in ("east_boston_preparatory_school", "fallon_s_department_store", "faneuil_hall", "mass_bay_medical_center"):
         v = out.get(check)

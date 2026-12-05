@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -31,6 +32,7 @@ constexpr float kDeg = 0.0174532925f;
 constexpr float kViewRadius = 220.0f;   // the room fills this much of the screen-attached space
 constexpr float kViewDepth = 650.0f;    // in front of the camera, at zoom 1
 constexpr std::size_t kMaxMeshes = 900;
+constexpr int kOutside = -2;  // Open's door for the place's outside
 
 struct Thing {
     float x = 0, y = 0, z = 0;
@@ -42,14 +44,17 @@ struct View {
     std::string site;
     std::uint32_t cell = 0;
     std::string name;
+    bool outside = false;                 // the place's outside (else a room)
     RE::NiPointer<RE::NiNode> root;
     std::vector<RE::NiAVObject*> parts;   // children of root (held by it)
+    std::vector<bool> cloned;             // each part ours (a copy) or the database's own
     std::vector<float> partZ;             // each one's middle height
     std::vector<float> floorZ;            // the heights the cut steps through
     int floorsShown = 0;                  // how many of floorZ are shown (all at first)
     float cx = 0, cy = 0, cz = 0, radius = 1000;
     float yaw = 30.0f, pitch = 55.0f, zoom = 1.0f, panX = 0, panY = 0;
     std::vector<Thing> things;
+    std::vector<RE::NiPoint3> doors;      // outside: the place's doors, marked to go in
     bool open = false;
 };
 
@@ -57,6 +62,24 @@ View g_view;
 std::string g_planSite;
 RE::Interface3D::Renderer* g_renderer = nullptr;
 bool g_transpose = false;  // flipped from the console if the camera turns the wrong way
+bool g_clone = true;       // show copies of the models (switched off from the console if they show nothing)
+float g_rect[4] = {0, 0, 0, 0};  // the viewport last set (stage coordinates)
+
+// A copy of a model, made the way the engine copies one for each reference that shows it
+// (NiObject's own virtual CreateClone, then ProcessClone on the source to tie up the copy's
+// links): the model database keeps its own, and a model the world shows is never taken out of
+// the world's scene. Null when the copy cannot be made.
+RE::NiAVObject* CloneOf(RE::NiAVObject* a_src) {
+    if (!a_src) return nullptr;
+    RE::NiCloningProcess cp{};
+    cp.copyType = RE::NiCloningProcess::CopyType::kCopyExact;
+    cp.appendChar = '$';
+    cp.scale = RE::NiPoint3{1.0f, 1.0f, 1.0f};
+    RE::NiObject* copy = a_src->CreateClone(cp);
+    if (!copy) return nullptr;
+    a_src->ProcessClone(cp);
+    return static_cast<RE::NiAVObject*>(copy);
+}
 
 RE::Interface3D::Renderer* GetRenderer() {
     static const RE::BSFixedString name("DPLCPlan3D");
@@ -148,26 +171,40 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         std::scoped_lock lock(rt.Mutex());
         if (!rt.Loaded()) return "Not ready.";
         const SiteInteriors* si = rt.Interiors(v.site);
-        if (!si) return "No rooms known for this place.";
-        std::uint32_t cell = a_cell;
-        if (a_door >= 0 && static_cast<std::size_t>(a_door) < si->doors.size()) cell = si->doors[static_cast<std::size_t>(a_door)].cell;
-        const InteriorCell* c = si->cell(cell);
-        if (!c && !si->cells.empty()) c = &si->cells.front();
-        if (!c) return "No rooms known for this place.";
-        v.cell = c->form;
-        v.name = c->name;
-        meshes = c->meshes;
+        if (!si) return "Nothing known of this place to show.";
+        const InteriorCell* c = nullptr;
+        if (a_door == kOutside) {  // the place's outside: its own ground in full, the land round it
+            if (si->outside.meshes.empty() && si->outsideLod.empty()) return "Nothing known of this place's outside.";
+            c = &si->outside;
+            v.outside = true;
+            const Site* s = rt.Sim().site(v.site);
+            v.name = (s ? s->name : v.site) + " (outside)";
+            meshes = c->meshes;
+            meshes.insert(meshes.end(), si->outsideLod.begin(), si->outsideLod.end());
+            for (const auto& d : si->doors) v.doors.push_back({static_cast<float>(d.pos.x), static_cast<float>(d.pos.y), static_cast<float>(d.z)});
+        } else {
+            std::uint32_t cell = a_cell;
+            if (a_door >= 0 && static_cast<std::size_t>(a_door) < si->doors.size()) cell = si->doors[static_cast<std::size_t>(a_door)].cell;
+            c = si->cell(cell);
+            if (!c && !si->cells.empty()) c = &si->cells.front();
+            if (!c) return "No rooms known for this place.";
+            v.cell = c->form;
+            v.name = c->name;
+            meshes = c->meshes;
+        }
         v.cx = static_cast<float>((c->box[0] + c->box[3]) * 0.5);
         v.cy = static_cast<float>((c->box[1] + c->box[4]) * 0.5);
         v.cz = static_cast<float>(c->box[2]);
         v.radius = static_cast<float>(0.5 * std::hypot(c->box[3] - c->box[0], c->box[4] - c->box[1]));
         for (const auto& e : rt.Flags())
-            if (e.restoreKind >= 0 && e.interior && e.siteId == v.site && e.cellForm == v.cell)
+            if (e.restoreKind >= 0 && e.siteId == v.site && (v.outside ? !e.interior : (e.interior && e.cellForm == v.cell)))
                 v.things.push_back({static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z), e.restoreKind, e.restoreOrdinal});
     }
-    if (const auto* cellForm = RE::TESForm::GetFormByID(v.cell); cellForm) {
-        if (const auto* cell = cellForm->As<RE::TESObjectCELL>(); cell && cell->IsAttached())
-            return "You are in there: look round it yourself.";
+    if (!v.outside) {
+        if (const auto* cellForm = RE::TESForm::GetFormByID(v.cell); cellForm) {
+            if (const auto* cell = cellForm->As<RE::TESObjectCELL>(); cell && cell->IsAttached())
+                return "You are in there: look round it yourself.";
+        }
     }
     auto* renderer = GetRenderer();
     if (!renderer) return "The 3D view is not available.";
@@ -178,7 +215,8 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     args.useErrorMarker = 0;
     args.performProcess = 1;
     args.loadTextures = 1;
-    int failed = 0;
+    int failed = 0, copies = 0;
+    const auto started = std::chrono::steady_clock::now();
     for (std::size_t i = 0; i < meshes.size() && i < kMaxMeshes; ++i) {
         RE::NiPointer<RE::NiNode> model;
         RE::BSModelDB::Demand(("Meshes\\" + meshes[i]).c_str(), &model, args);
@@ -186,21 +224,41 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
             ++failed;
             continue;
         }
-        v.root->AttachChild(model.get(), true);
-        v.parts.push_back(model.get());
+        RE::NiAVObject* shown = g_clone ? CloneOf(model.get()) : nullptr;
+        const bool copy = shown != nullptr;
+        if (!shown) {
+            // no copy: the database's own, but never one of an outside the world may show
+            if (v.outside) {
+                ++failed;
+                continue;
+            }
+            shown = model.get();
+        }
+        copies += copy ? 1 : 0;
+        v.root->AttachChild(shown, true);
+        v.parts.push_back(shown);
+        v.cloned.push_back(copy);
     }
-    if (v.parts.empty()) return "The room's meshes did not load.";
+    const long long loadMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    if (v.parts.empty()) return v.outside ? "The outside's meshes did not load." : "The room's meshes did not load.";
     RE::NiUpdateData update{};
     v.root->Update(update);
     for (auto* p : v.parts) v.partZ.push_back(p->worldBound.center.z);
-    v.floorZ = FloorsOf(v.partZ);
+    if (!v.outside) v.floorZ = FloorsOf(v.partZ);  // outside: no storeys to cut through
     v.floorsShown = static_cast<int>(v.floorZ.size());  // every storey at first
+    Log("Plan3D: " + std::to_string(v.parts.size()) + " meshes in " + std::to_string(loadMs) + " ms, " + std::to_string(copies) +
+        " shown as copies");
     v.open = true;
     g_view = std::move(v);
     ApplyCamera();
     if (a_movie && a_x1 > a_x0 && a_y1 > a_y0) {
         RE::NiRect<float> area{a_x0, a_x1, a_y0, a_y1};
         renderer->SetViewport(*a_movie, area);
+        g_rect[0] = a_x0;
+        g_rect[1] = a_y0;
+        g_rect[2] = a_x1;
+        g_rect[3] = a_y1;
     }
     renderer->MainScreen_SetScreenAttached3D(g_view.root.get());
     renderer->MainScreen_SetUseDeferredRenderer(true);
@@ -232,10 +290,11 @@ void Close() {
         g_renderer->MainScreen_ClearLights();
     }
     if (g_view.root) {
-        // the cached meshes go back to the model database as they were
-        for (auto* p : g_view.parts) {
-            p->SetAppCulled(false);
-            g_view.root->DetachChild(p);
+        // the database's own models go back to it as they were (our copies go with the root)
+        for (std::size_t i = 0; i < g_view.parts.size(); ++i) {
+            if (i < g_view.cloned.size() && g_view.cloned[i]) continue;
+            g_view.parts[i]->SetAppCulled(false);
+            g_view.root->DetachChild(g_view.parts[i]);
         }
     }
     g_view = View{};
@@ -306,6 +365,15 @@ std::vector<float> Marks() {
         const bool shown = front && th.z < cut && u >= 0.0f && u <= 1.0f && w >= 0.0f && w <= 1.0f;
         out.insert(out.end(), {u, w, shown ? 1.0f : 0.0f, static_cast<float>(th.kind), static_cast<float>(states[i])});
     }
+    // outside: the doors, kind -2 and the door's number for the state (a click goes in)
+    for (std::size_t d = 0; d < v.doors.size(); ++d) {
+        const RE::NiPoint3 c = ToScreenSpace(v, {v.doors[d].x, v.doors[d].y, v.doors[d].z + 120.0f});
+        const bool front = c.y > 1.0f;
+        const float u = front ? (c.x / c.y - l) / (r - l) : -1.0f;
+        const float w = front ? (t - c.z / c.y) / (t - b) : -1.0f;
+        const bool shown = front && u >= 0.0f && u <= 1.0f && w >= 0.0f && w <= 1.0f;
+        out.insert(out.end(), {u, w, shown ? 1.0f : 0.0f, -2.0f, static_cast<float>(d)});
+    }
     return out;
 }
 
@@ -326,6 +394,18 @@ std::vector<int> Thing(int a_index) {
 }
 
 int ThingCount() { return g_view.open ? static_cast<int>(g_view.things.size()) : 0; }
+
+std::string OpenOutsideFromPage() { return OpenFromPage(kOutside); }
+
+bool IsOutside() { return g_view.open && g_view.outside; }
+
+std::string ViewSite() { return g_view.open ? g_view.site : std::string(); }
+
+// Console: shows the database's own models instead of copies (if the copies show nothing).
+void FlipClone() {
+    g_clone = !g_clone;
+    Log(std::string("Plan3D: models shown as copies ") + (g_clone ? "on" : "off (rooms only; an outside needs copies)"));
+}
 
 // Console: flips the camera's turn if it turns the wrong way in game (one switch, logged).
 void FlipTranspose() {
@@ -378,6 +458,21 @@ void Frame() {
         Close();
         g_frames = false;
         return;
+    }
+    // the plan's box, set by the window when it draws the page (it may come after the open)
+    {
+        const float x0 = static_cast<float>(Var(movie, "root1.insideX0", 0.0)), y0 = static_cast<float>(Var(movie, "root1.insideY0", 0.0));
+        const float x1 = static_cast<float>(Var(movie, "root1.insideX1", 0.0)), y1 = static_cast<float>(Var(movie, "root1.insideY1", 0.0));
+        if (x1 > x0 && y1 > y0 && (x0 != g_rect[0] || y0 != g_rect[1] || x1 != g_rect[2] || y1 != g_rect[3]) && g_renderer) {
+            RE::NiRect<float> area{x0, x1, y0, y1};
+            g_renderer->SetViewport(*movie, area);
+            g_rect[0] = x0;
+            g_rect[1] = y0;
+            g_rect[2] = x1;
+            g_rect[3] = y1;
+            Log("Plan3D: view box " + std::to_string(static_cast<int>(x0)) + "," + std::to_string(static_cast<int>(y0)) + "-" +
+                std::to_string(static_cast<int>(x1)) + "," + std::to_string(static_cast<int>(y1)));
+        }
     }
     const double dYaw = Var(movie, "root1.insideDYaw", 0.0), dPitch = Var(movie, "root1.insideDPitch", 0.0);
     const double zoom = Var(movie, "root1.insideZoom", 1.0);

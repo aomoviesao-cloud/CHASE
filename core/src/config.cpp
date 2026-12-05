@@ -1272,7 +1272,20 @@ bool loadInteriors(const std::string& jsonText, std::unordered_map<std::string, 
                 }
                 if (si.cell(d.cell)) si.doors.push_back(d);
             }
-        if (!si.cells.empty()) map[id] = std::move(si);
+        if (sj.contains("outside") && sj["outside"].is_object()) {
+            const auto& oj = sj["outside"];
+            si.outside.name = "Outside";
+            if (oj.contains("box") && oj["box"].is_array() && oj["box"].size() >= 6)
+                for (int k = 0; k < 6; ++k)
+                    if (oj["box"][static_cast<std::size_t>(k)].is_number()) si.outside.box[k] = oj["box"][static_cast<std::size_t>(k)].get<double>();
+            if (oj.contains("meshes") && oj["meshes"].is_array())
+                for (const auto& m : oj["meshes"])
+                    if (m.is_string()) si.outside.meshes.push_back(m.get<std::string>());
+            if (oj.contains("lod") && oj["lod"].is_array())
+                for (const auto& m : oj["lod"])
+                    if (m.is_string()) si.outsideLod.push_back(m.get<std::string>());
+        }
+        if (!si.cells.empty() || !si.outside.meshes.empty() || !si.outsideLod.empty()) map[id] = std::move(si);
     }
     out = std::move(map);
     return true;

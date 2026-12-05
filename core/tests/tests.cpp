@@ -814,12 +814,18 @@ TEST(interiors_json_loads_doors_and_cells) {
         {"x":100,"y":200,"z":5,"facing":90,"cell":"000379C6","in":[-10,20,30,0]},
         {"x":1,"y":2,"z":3,"facing":0,"cell":"00000BAD","in":[0,0,0,0]}],
       "cells":{"000379C6":{"edid":"EastBostonPrep01","name":"East Boston Prep01","box":[-3584,0,-63,1280,4096,2560],
-                           "meshes":["PreCombined\\000379C6_0013A104_OC.NIF"]}}},
+                           "meshes":["PreCombined\\000379C6_0013A104_OC.NIF"]}},
+      "outside":{"meshes":["PreCombined\\0000DEAD_00000001_OC.NIF"],"lod":["terrain\\commonwealth\\commonwealth.4.4.0.btr"],
+                 "box":[0,0,0,10,10,10]}},
+      "fields":{"doors":[],"cells":{},"outside":{"meshes":[],"lod":["terrain\\commonwealth\\commonwealth.4.0.0.btr"],"box":[0,0,0,1,1,1]}},
       "empty":{"doors":[],"cells":{}}}})";
     std::unordered_map<std::string, SiteInteriors> out;
     ConfigReport rep;
     CHECK(loadInteriors(text, out, rep));
     CHECK(out.count("school") == 1 && out.count("empty") == 0);
+    CHECK(out.count("fields") == 1 && out["fields"].cells.empty() && out["fields"].outsideLod.size() == 1);  // outside only
+    CHECK(out["school"].outside.meshes.size() == 1 && out["school"].outsideLod.size() == 1);
+    CHECK_NEAR(out["school"].outside.box[3], 10.0, 1e-9);
     const auto& s = out["school"];
     CHECK(s.cells.size() == 1 && s.cells[0].form == 0x379C6u && s.cells[0].meshes.size() == 1);
     CHECK(s.doors.size() == 1 && s.doors[0].cell == 0x379C6u);

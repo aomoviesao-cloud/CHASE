@@ -264,6 +264,10 @@ int Function RestoreOrderThing(bool abInside, int aiIndex, int aiOrder) global n
 int[] Function RestoreThing(bool abInside, int aiIndex) global native  ; [kind, state] of a plan / room thing
 string Function Interior3DCaption() global native  ; the room open in 3D ("" none)
 string Function Interior3DOpenDoor(int aiDoor) global native  ; a plan door clicked: its room in 3D ("" shown, else why not)
+string Function Interior3DOpenOutside() global native  ; the plan's place's outside in 3D ("" shown, else why not)
+bool Function Interior3DIsOutside() global native  ; the 3D view open is a place's outside
+string Function Interior3DSite() global native  ; the place of the 3D view open ("" none)
+Function Plan3DClone() global native  ; console: the 3D view's models shown as copies on / off
 string Function Interior3DFloors() global native  ; the open room: one storey fewer each call, then all -> caption
 string Function RestoreCostText(int aiKind) global native  ; "Wood 8, Steel 2": what one more of that kind takes
 string Function MapRestoreMarks() global native  ; "x,y,state;" for the War Map (1 at work, 2 waiting, 3 done)

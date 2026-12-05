@@ -38,6 +38,13 @@ int ThingCount();
 // from its root1.insideX0..Y1) and drives it each frame from the window's values (plan3d.cpp).
 // Main thread. "" when shown, else why not.
 std::string OpenFromPage(int a_door);
+// The plan's place's outside in 3D (its own ground in full detail, the land round it).
+std::string OpenOutsideFromPage();
+bool IsOutside();
+// The place of the view open ("" none).
+std::string ViewSite();
+// Console: models shown as copies on / off.
+void FlipClone();
 // Console: flips the camera rotation's layout if it turns the wrong way in game.
 void FlipTranspose();
 // F4SE Scaleform: the page's functions (f4se.plugins.DPLC.*).

@@ -4914,7 +4914,7 @@ package
          var i:int = 0;
          while (!rebuild && i < n)
          {
-            rebuild = int(m[i * 5 + 4]) != this.planItems[i].state;
+            rebuild = int(m[i * 5 + 3]) != -2 && int(m[i * 5 + 4]) != this.planItems[i].state;
             i++;
          }
          if (rebuild)
@@ -4923,7 +4923,10 @@ package
             i = 0;
             while (i < n)
             {
-               this.planItems.push({"x": 0, "y": 0, "kind": int(m[i * 5 + 3]), "state": Math.max(0, Math.min(4, int(m[i * 5 + 4]))), "clip": null, "box": null});
+               var mkind:int = int(m[i * 5 + 3]);
+               // kind -2: a door (its number in place of a state), a click goes in
+               this.planItems.push({"x": 0, "y": 0, "kind": mkind, "state": mkind == -2 ? 0 : Math.max(0, Math.min(4, int(m[i * 5 + 4]))),
+                                    "door": mkind == -2 ? int(m[i * 5 + 4]) : -1, "clip": null, "box": null});
                i++;
             }
             this.BuildPlanIcons();
@@ -4968,6 +4971,12 @@ package
          this.planDoors = [];
          this.planInside = true;   // the DLL has the room open (Papyrus asked it before this)
          this.insideClose = false;
+         var tl:Point = this.planView.localToGlobal(new Point(0, 0));
+         var br:Point = this.planView.localToGlobal(new Point(MAP_W, MAP_H));
+         this.insideX0 = tl.x;  // the DLL moves the 3D into this box on its next frame
+         this.insideY0 = tl.y;
+         this.insideX1 = br.x;
+         this.insideY1 = br.y;
          this.planTip.visible = false;
          this.InsideRefresh(true);
          var sel:int = isNaN(param3) ? -1 : int(param3);
@@ -5176,6 +5185,11 @@ package
             }
             if (best >= 0)
             {
+               if (int(this.planItems[best].kind) == -2)  // a door: in we go
+               {
+                  this.OpenInside(int(this.planItems[best].door));
+                  return;
+               }
                this.PlanMarkPick(best);
                this.Send(PLAN_LIST, best);
             }
@@ -5368,6 +5382,19 @@ package
          {
             var it:Object = this.planItems[i];
             var clip:Sprite = new Sprite();
+            if (int(it.kind) == -2)  // a door in the 3D view
+            {
+               clip.addChild(this.DoorIcon());
+               clip.mouseChildren = false;
+               clip.buttonMode = true;
+               clip.addEventListener(MouseEvent.ROLL_OVER, this.PlanTipOn("Door: click to go in", clip));
+               clip.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { me.planTip.visible = false; });
+               it.clip = clip;
+               it.box = null;
+               this.planIcons.addChild(clip);
+               i++;
+               continue;
+            }
             clip.addChild(this.PlanIcon(int(it.kind)));
             if (it.state == 1)  // the crew's job now: the war map's pulsing ring
             {

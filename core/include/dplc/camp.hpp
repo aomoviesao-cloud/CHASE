@@ -78,6 +78,10 @@ struct InteriorCell {
 struct SiteInteriors {
     std::vector<InteriorDoor> doors;
     std::vector<InteriorCell> cells;
+    // its outside: the precombined meshes of the exterior cells round it (full detail) and the
+    // game's terrain LOD blocks round it (the land), the box round its own ground
+    InteriorCell outside;
+    std::vector<std::string> outsideLod;
     const InteriorCell* cell(std::uint32_t form) const {
         for (const auto& c : cells)
             if (c.form == form) return &c;
