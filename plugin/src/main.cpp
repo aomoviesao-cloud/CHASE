@@ -2,6 +2,7 @@
 //
 // Built with libxse CommonLibF4 (AE 1.11.x); see plugin/README.md.
 
+#include <format>
 #include <mutex>
 #include <string_view>
 #include <vector>
@@ -86,6 +87,17 @@ private:
         if (shouldHideHud) {
             if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
                 queue->AddMessage(RE::BSFixedString("HUDMenu"), RE::UI_MESSAGE_TYPE::kHide);
+            }
+        }
+        // The window's 3D view (plan3d) is drawn by a UI 3D renderer, and those are drawn only
+        // while a menu that renders offscreen targets is open: the HUD is one (a model showed in
+        // the console test with it open), and it is hidden here. Nothing of ours showed under the
+        // window (2026-12-05). The window's registration carries the flag too (CommandWindow.psc).
+        if (auto* ui = RE::UI::GetSingleton()) {
+            if (const auto menu = ui->GetMenu(RE::BSFixedString("DPLCMenu"))) {
+                menu->menuFlags.set(RE::UI_MENU_FLAGS::kRendersOffscreenTargets);
+                dplc::plugin::Log("Command window flags 0x" + std::format("{:X}", menu->menuFlags.underlying()) + ", depth " +
+                                  std::to_string(static_cast<int>(menu->depthPriority)));
             }
         }
     }

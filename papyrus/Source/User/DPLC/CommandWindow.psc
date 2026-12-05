@@ -9,7 +9,9 @@ Function WindowSetup(DPLC:Controller ctl) global
         ; the Pip-Boy draws to its own screen) and assign-cursor-to-renderer (bit 16).
         ; A plain 2D menu now: pauses the game, cursor, menu controls, modal, no pause
         ; menu over it, cursor updates (1 + 4 + 8 + 16 + 128 + 1024).
-        data.menuFlags = 0x49D
+        ; 2026-12-05: + renders offscreen targets (4096): the game's UI 3D renderers (the
+        ; Places page's 3D view) are drawn only while such a menu is open.
+        data.menuFlags = 0x149D
         data.extendedFlags = 2  ; F4SE: gamepad check; not the inherited colour (1): SetColor tints it once
         UI.RegisterCustomMenu(ctl.WINDOW_MENU, ctl.WINDOW_MENU, "root1", data)
     endif
