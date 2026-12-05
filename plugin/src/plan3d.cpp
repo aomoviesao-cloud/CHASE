@@ -112,6 +112,20 @@ RE::NiAVObject* CloneOf(RE::NiAVObject* a_src) {
 // window, not even an ordinary model (2026-12-05). Option "top": a renderer of ours above it.
 bool g_optTop = false;
 
+// A new node with a true identity transform. CommonLibF4's NiNode(n) does not run the game's own
+// constructor, so local.rotate starts as zeros and squashes everything under it to a point (the
+// 3D view drew nothing for a whole evening, 2026-12-05: a test model's world place logged as
+// 604, 0, 0 for 0, 650, 0). NiMatrix3::IDENTITY in the library has every row (1, 0, 0): use
+// MakeIdentity. The library is not ours to change.
+RE::NiNode* NewNode(std::uint32_t a_children) {
+    auto* n = new RE::NiNode(a_children);
+    n->local.rotate.MakeIdentity();
+    n->local.translate = RE::NiPoint3{0.0f, 0.0f, 0.0f};
+    n->local.scale = 1.0f;
+    n->world = n->local;
+    return n;
+}
+
 RE::Interface3D::Renderer* GetRenderer() {
     static const RE::BSFixedString name("DPLCPlan3D");
     static const RE::BSFixedString nameTop("DPLCPlan3DTop");
@@ -303,9 +317,9 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     }
     auto* renderer = GetRenderer();
     if (!renderer) return "The 3D view is not available.";
-    v.root.reset(new RE::NiNode(2));
-    v.turn = new RE::NiNode(1);
-    v.pivot = new RE::NiNode(static_cast<std::uint32_t>(std::min(meshes.size(), kMaxMeshes)));
+    v.root.reset(NewNode(2));
+    v.turn = NewNode(1);
+    v.pivot = NewNode(static_cast<std::uint32_t>(std::min(meshes.size(), kMaxMeshes)));
     v.root->AttachChild(v.turn, true);
     v.turn->AttachChild(v.pivot, true);
     RE::BSModelDB::DBTraits::ArgsType args{};
@@ -361,7 +375,7 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
             }
         }
         if (shown) {
-            v.probe = new RE::NiNode(1);
+            v.probe = NewNode(1);
             v.probe->AttachChild(shown, true);
             v.probe->local.scale = 0.05f;
             v.root->AttachChild(v.probe, true);
