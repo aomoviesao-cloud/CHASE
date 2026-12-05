@@ -45,8 +45,14 @@ struct View {
     std::uint32_t cell = 0;
     std::string name;
     bool outside = false;                 // the place's outside (else a room)
+    // root (given to the renderer, no transform) > turn (the camera: turn, scale, the box's place)
+    // > pivot (moves the place's middle to the turn's origin, so a turn the wrong way round
+    // still keeps the place in view) > the parts; root > probe (a test model, Option "probe").
     RE::NiPointer<RE::NiNode> root;
-    std::vector<RE::NiAVObject*> parts;   // children of root (held by it)
+    RE::NiNode* turn = nullptr;
+    RE::NiNode* pivot = nullptr;
+    RE::NiNode* probe = nullptr;
+    std::vector<RE::NiAVObject*> parts;   // children of pivot (held by it)
     std::vector<bool> cloned;             // each part ours (a copy) or the database's own
     std::vector<float> partZ;             // each one's middle height
     std::vector<float> floorZ;            // the heights the cut steps through
@@ -74,6 +80,7 @@ bool g_optDeferred = false;
 bool g_optViewport = false;
 bool g_optTerrain = false;
 bool g_optLights = true;
+bool g_optProbe = false;  // a test crate at the box's middle
 int g_optMaxMeshes = 400;
 int g_frameNo = 0;
 int g_cameraLogFrame = -1000;  // the frame the camera's move was last logged
@@ -181,11 +188,14 @@ void ApplyCamera() {
     if (g_transpose) m = m.Transpose();
     const float s = Scale(v);
     const RE::NiPoint3 t = Target(v);
-    v.root->local.rotate = m;
-    v.root->local.scale = s;
-    const RE::NiPoint3 rt{r.x * t.x + r.y * t.y + r.z * t.z, f.x * t.x + f.y * t.y + f.z * t.z, u.x * t.x + u.y * t.y + u.z * t.z};
     const RE::NiPoint3 o = BoxOffset(v);
-    v.root->local.translate = {o.x - s * rt.x, kViewDepth / v.zoom - s * rt.y, o.z - s * rt.z};
+    if (v.turn && v.pivot) {
+        v.turn->local.rotate = m;
+        v.turn->local.scale = s;
+        v.turn->local.translate = {o.x, kViewDepth / v.zoom, o.z};
+        v.pivot->local.translate = {-t.x, -t.y, -t.z};
+    }
+    if (v.probe) v.probe->local.translate = {o.x, kViewDepth / v.zoom, o.z};
     // the floors above the cut hidden
     const float cut = v.floorZ.empty() || v.floorsShown >= static_cast<int>(v.floorZ.size())
                           ? 1e9f
@@ -259,7 +269,11 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     }
     auto* renderer = GetRenderer();
     if (!renderer) return "The 3D view is not available.";
-    v.root.reset(new RE::NiNode(static_cast<std::uint32_t>(std::min(meshes.size(), kMaxMeshes))));
+    v.root.reset(new RE::NiNode(2));
+    v.turn = new RE::NiNode(1);
+    v.pivot = new RE::NiNode(static_cast<std::uint32_t>(std::min(meshes.size(), kMaxMeshes)));
+    v.root->AttachChild(v.turn, true);
+    v.turn->AttachChild(v.pivot, true);
     RE::BSModelDB::DBTraits::ArgsType args{};
     args.loadLevel = 0;
     args.prepareAfterLoad = 1;
@@ -290,16 +304,36 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
             shown = model.get();
         }
         copies += copy ? 1 : 0;
-        v.root->AttachChild(shown, true);
+        v.pivot->AttachChild(shown, true);
         v.parts.push_back(shown);
         v.cloned.push_back(copy);
     }
     const long long loadMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     if (v.parts.empty()) return v.outside ? "The outside's meshes did not load." : "The room's meshes did not load.";
+    if (g_optProbe) {  // a test model of our own (an ordinary .nif round its own middle) at the box's middle
+        RE::NiPointer<RE::NiNode> crate;
+        RE::BSModelDB::Demand("Meshes\\DPLC\\ChaseCrate.nif", &crate, args);
+        if (RE::NiAVObject* copy = crate ? CloneOf(crate.get()) : nullptr) {
+            v.probe = new RE::NiNode(1);
+            v.probe->AttachChild(copy, true);
+            v.probe->local.rotate.FromEulerAnglesXYZ(0.0f, 0.0f, 0.6f);
+            v.root->AttachChild(v.probe, true);
+            Log("Plan3D: probe crate added");
+        } else {
+            Log("Plan3D: probe crate did not load");
+        }
+    }
     RE::NiUpdateData update{};
     v.root->Update(update);
     for (auto* p : v.parts) v.partZ.push_back(p->worldBound.center.z);
+    {  // where the models are in the world (the turn and pivot still at rest): should be round the place
+        const auto& b = v.pivot->worldBound;
+        char buf[200];
+        std::snprintf(buf, sizeof(buf), "Plan3D: models round %.0f, %.0f, %.0f (radius %.0f); the place's middle %.0f, %.0f, %.0f",
+                      b.center.x, b.center.y, b.center.z, b.fRadius, v.cx, v.cy, v.cz);
+        Log(buf);
+    }
     if (!v.outside) v.floorZ = FloorsOf(v.partZ);  // outside: no storeys to cut through
     v.floorsShown = static_cast<int>(v.floorZ.size());  // every storey at first
     Log("Plan3D: " + std::to_string(v.parts.size()) + " meshes in " + std::to_string(loadMs) + " ms, " + std::to_string(copies) +
@@ -314,6 +348,13 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         g_box[3] = 1.0f;
     }
     ApplyCamera();
+    {  // in front of the eye now: should be about (0, 650, 0), radius about 220
+        const auto& b = g_view.turn->worldBound;
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "Plan3D: in view round %.0f, %.0f, %.0f (radius %.0f), scale %.4f", b.center.x, b.center.y,
+                      b.center.z, b.fRadius, g_view.turn->local.scale);
+        Log(buf);
+    }
     if (g_optViewport && a_movie && a_x1 > a_x0 && a_y1 > a_y0) {
         Log("Plan3D: step viewport");
         RE::NiRect<float> area{a_x0, a_x1, a_y0, a_y1};
@@ -368,7 +409,7 @@ void Close() {
         for (std::size_t i = 0; i < g_view.parts.size(); ++i) {
             if (i < g_view.cloned.size() && g_view.cloned[i]) continue;
             g_view.parts[i]->SetAppCulled(false);
-            g_view.root->DetachChild(g_view.parts[i]);
+            if (g_view.pivot) g_view.pivot->DetachChild(g_view.parts[i]);
         }
         if (wasOpen) Log("Plan3D: close: step free the view before");
         g_lastRoot = std::move(g_view.root);  // the one before it is freed here
@@ -478,9 +519,10 @@ std::string Option(const std::string& a_name, int a_value) {
     else if (a_name == "viewport") g_optViewport = on;
     else if (a_name == "terrain") g_optTerrain = on;
     else if (a_name == "lights") g_optLights = on;
+    else if (a_name == "probe") g_optProbe = on;
     else if (a_name == "copies") g_clone = on;
     else if (a_name == "meshes") g_optMaxMeshes = std::clamp(a_value, 1, static_cast<int>(kMaxMeshes));
-    else return "Plan3D options: deferred, viewport, terrain, lights, copies (0/1), meshes (count)";
+    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe (0/1), meshes (count)";
     const std::string s = "Plan3D option " + a_name + " = " + std::to_string(a_value) + " (next open)";
     Log(s);
     return s;

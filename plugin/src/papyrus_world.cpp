@@ -2870,7 +2870,7 @@ bool Interior3DIsOutside(std::monostate) { return plan3d::IsOutside(); }
 RE::BSFixedString Interior3DSite(std::monostate) { return plan3d::ViewSite().c_str(); }
 // Console: the 3D view's models shown as copies on / off.
 void Plan3DClone(std::monostate) { plan3d::FlipClone(); }
-// Console: cgf "DPLC:Plugin.Plan3DOption" "terrain" 1 (deferred, viewport, terrain, lights, copies, meshes).
+// Console: cgf "DPLC:Plugin.Plan3DOption" "terrain" 1 (deferred, viewport, terrain, lights, copies, probe, meshes).
 RE::BSFixedString Plan3DOption(std::monostate, RE::BSFixedString a_name, std::int32_t a_value) {
     return plan3d::Option(a_name.c_str(), a_value).c_str();
 }

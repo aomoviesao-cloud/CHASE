@@ -43,7 +43,7 @@ std::string OpenOutsideFromPage();
 bool IsOutside();
 // The place of the view open ("" none).
 std::string ViewSite();
-// Console: a part of the view on / off (deferred, viewport, terrain, lights, copies; meshes = count).
+// Console: a part of the view on / off (deferred, viewport, terrain, lights, copies, probe; meshes = count).
 std::string Option(const std::string& a_name, int a_value);
 // Console: models shown as copies on / off.
 void FlipClone();
