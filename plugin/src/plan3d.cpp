@@ -83,7 +83,7 @@ float g_rect[4] = {0, 0, 0, 0};  // the viewport last set (stage coordinates)
 // terrain LOD; lights and copies on. (The "crashes" were the game frozen by the frame task, see
 // Frame; none of these parts is known to be at fault.)
 bool g_optDeferred = true;   // as the console test that showed the ship lit
-bool g_optViewport = true;   // the renderer draws only in the plan's box (without it the 3D spilled over the window, 2026-12-05)
+bool g_optViewport = false;  // Renderer::SetViewport moves the menu's own movie (tried 2026-12-05: the window went off screen and the 3D filled it); the window masks the 3D round the box instead
 bool g_optTerrain = true;   // the land round an outside (the game's terrain LOD)
 bool g_optLights = true;
 bool g_optProbe = false;  // the console test's ship at the box's middle (a check that the renderer draws)

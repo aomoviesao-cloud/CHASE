@@ -4882,9 +4882,41 @@ package
          this.Send(PLAN_DOOR, param1);
       }
 
+      // While a 3D view is open the game draws it under this whole window, over the full screen:
+      // the backdrop goes solid round the plan's box and leaves the box open, so the 3D shows
+      // only there and undimmed; the box's clip (scrollRect) is taken off meanwhile (the box
+      // showed a red fill over the 3D, 2026-12-05). Closed: the backdrop and the clip as before.
+      private function InsideBackdrop(param1:Boolean) : void
+      {
+         var g:Graphics = this.backdrop.graphics;
+         g.clear();
+         if (!param1)
+         {
+            g.beginFill(0, 0.72);
+            g.drawRect(0, 0, 1280, 720);
+            g.endFill();
+            if (this.planView != null)
+            {
+               this.planView.scrollRect = new Rectangle(0, 0, MAP_W, MAP_H);
+            }
+            return;
+         }
+         g.beginFill(0, 1);
+         g.drawRect(0, 0, 1280, MAP_Y);
+         g.drawRect(0, MAP_Y + MAP_H, 1280, 720 - MAP_Y - MAP_H);
+         g.drawRect(0, MAP_Y, MAP_X, MAP_H);
+         g.drawRect(MAP_X + MAP_W, MAP_Y, 1280 - MAP_X - MAP_W, MAP_H);
+         g.endFill();
+         if (this.planView != null)
+         {
+            this.planView.scrollRect = null;
+         }
+      }
+
       private function CloseInside() : void
       {
          this.insideClose = true;  // the DLL takes the room away on its next frame
+         this.InsideBackdrop(false);
          this.planInside = false;
          this.insideLast = [];
          this.planItems = [];
@@ -4988,6 +5020,7 @@ package
          this.planDoors = [];
          this.planInside = true;   // the DLL has the room open (Papyrus asked it before this)
          this.insideClose = false;
+         this.InsideBackdrop(true);
          var tl:Point = this.planView.localToGlobal(new Point(0, 0));
          var br:Point = this.planView.localToGlobal(new Point(MAP_W, MAP_H));
          this.insideX0 = tl.x;  // the DLL moves the 3D into this box on its next frame
