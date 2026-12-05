@@ -52,6 +52,7 @@ struct View {
     RE::NiNode* turn = nullptr;
     RE::NiNode* pivot = nullptr;
     RE::NiNode* probe = nullptr;
+    RE::NiAVObject* probeOwn = nullptr;   // the probe's model when the database's own (given back on close)
     std::vector<RE::NiAVObject*> parts;   // children of pivot (held by it)
     std::vector<bool> cloned;             // each part ours (a copy) or the database's own
     std::vector<float> partZ;             // each one's middle height
@@ -76,12 +77,12 @@ float g_rect[4] = {0, 0, 0, 0};  // the viewport last set (stage coordinates)
 // forward rendering, no viewport (the scene is centred in the plan's box by the camera), no
 // terrain LOD; lights and copies on. (The "crashes" were the game frozen by the frame task, see
 // Frame; none of these parts is known to be at fault.)
-bool g_optDeferred = false;
+bool g_optDeferred = true;   // as the console test that showed the ship lit
 bool g_optViewport = false;
 bool g_optTerrain = false;
 bool g_optLights = true;
-bool g_optProbe = true;   // a test crate at the box's middle (on while the 3D is not yet seen)
-bool g_optHud = true;     // the HUD shown while the view is open (on while the 3D is not yet seen)
+bool g_optProbe = true;   // the console test's ship at the box's middle (on while the 3D is not yet seen)
+bool g_optHud = false;    // the HUD shown while the view is open (tried 2026-12-05: no help)
 int g_optMaxMeshes = 400;
 int g_frameNo = 0;
 int g_cameraLogFrame = -1000;  // the frame the camera's move was last logged
@@ -306,6 +307,9 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     args.performProcess = 1;
     args.loadTextures = 1;
     int failed = 0, copies = 0;
+    const auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* playerCell = player ? player->GetParentCell() : nullptr;
+    const bool playerIndoors = playerCell && playerCell->IsInterior();
     const auto started = std::chrono::steady_clock::now();
     std::size_t loaded = 0;
     for (std::size_t i = 0; i < meshes.size() && i < kMaxMeshes; ++i) {
@@ -321,8 +325,9 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         RE::NiAVObject* shown = g_clone ? CloneOf(model.get()) : nullptr;
         const bool copy = shown != nullptr;
         if (!shown) {
-            // no copy: the database's own, but never one of an outside the world may show
-            if (v.outside) {
+            // no copy: the database's own, but never one of an outside the world may show (the
+            // player indoors: the world shows no outside then)
+            if (v.outside && !playerIndoors) {
                 ++failed;
                 continue;
             }
@@ -336,17 +341,25 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     const long long loadMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     if (v.parts.empty()) return v.outside ? "The outside's meshes did not load." : "The room's meshes did not load.";
-    if (g_optProbe) {  // a test model of our own (an ordinary .nif round its own middle) at the box's middle
-        RE::NiPointer<RE::NiNode> crate;
-        RE::BSModelDB::Demand("Meshes\\DPLC\\ChaseCrate.nif", &crate, args);
-        if (RE::NiAVObject* copy = crate ? CloneOf(crate.get()) : nullptr) {
+    if (g_optProbe) {  // the model the console test showed (Plan3DTest), as it showed it, at the box's middle
+        RE::NiPointer<RE::NiNode> ship;
+        RE::BSModelDB::Demand("Meshes\\Architecture\\USSConstitution\\Constitution01.nif", &ship, args);
+        RE::NiAVObject* shown = nullptr;
+        if (ship) {
+            shown = g_clone ? CloneOf(ship.get()) : nullptr;
+            if (!shown && playerIndoors) {
+                shown = ship.get();  // the database's own, as the console test: given back on close
+                v.probeOwn = shown;
+            }
+        }
+        if (shown) {
             v.probe = new RE::NiNode(1);
-            v.probe->AttachChild(copy, true);
-            v.probe->local.rotate.FromEulerAnglesXYZ(0.0f, 0.0f, 0.6f);
+            v.probe->AttachChild(shown, true);
+            v.probe->local.scale = 0.05f;
             v.root->AttachChild(v.probe, true);
-            Log("Plan3D: probe crate added");
+            Log(std::string("Plan3D: probe ship added (") + (v.probeOwn ? "the database's own" : "a copy") + ")");
         } else {
-            Log("Plan3D: probe crate did not load");
+            Log("Plan3D: probe ship not added");
         }
     }
     RE::NiUpdateData update{};
@@ -451,6 +464,7 @@ void Close() {
             g_view.parts[i]->SetAppCulled(false);
             if (g_view.pivot) g_view.pivot->DetachChild(g_view.parts[i]);
         }
+        if (g_view.probe && g_view.probeOwn) g_view.probe->DetachChild(g_view.probeOwn);
         if (wasOpen) Log("Plan3D: close: step free the view before");
         g_lastRoot = std::move(g_view.root);  // the one before it is freed here
     }
