@@ -227,8 +227,16 @@ void ApplyCamera() {
                           ? 1e9f
                           : v.floorZ[static_cast<std::size_t>(std::max(0, v.floorsShown))];
     for (std::size_t i = 0; i < v.parts.size(); ++i) v.parts[i]->SetAppCulled(v.partZ[i] >= cut);
+    // Only below the root: once the renderer holds the root it places it itself (the console test
+    // that showed the ship never updated its root after handing it over; the view did, on every
+    // move, and showed nothing, 2026-12-05). The root keeps the place it had when handed over.
     RE::NiUpdateData update{};
-    v.root->Update(update);
+    if (v.root->parent) {
+        if (v.turn) v.turn->Update(update);
+        if (v.probe) v.probe->Update(update);
+    } else {
+        v.root->Update(update);
+    }
 }
 
 // The heights where floors start: the combined meshes' middles bunched (a gap of 200+ units
@@ -314,7 +322,7 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     std::size_t loaded = 0;
     for (std::size_t i = 0; i < meshes.size() && i < kMaxMeshes; ++i) {
         const bool terrain = meshes[i].rfind("terrain\\", 0) == 0;
-        if (terrain ? !g_optTerrain : loaded >= static_cast<std::size_t>(std::max(1, g_optMaxMeshes))) continue;
+        if (terrain ? !g_optTerrain : loaded >= static_cast<std::size_t>(std::max(0, g_optMaxMeshes))) continue;
         if (!terrain) ++loaded;
         RE::NiPointer<RE::NiNode> model;
         RE::BSModelDB::Demand(("Meshes\\" + meshes[i]).c_str(), &model, args);
@@ -340,7 +348,7 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     }
     const long long loadMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-    if (v.parts.empty()) return v.outside ? "The outside's meshes did not load." : "The room's meshes did not load.";
+    if (v.parts.empty() && !g_optProbe) return v.outside ? "The outside's meshes did not load." : "The room's meshes did not load.";
     if (g_optProbe) {  // the model the console test showed (Plan3DTest), as it showed it, at the box's middle
         RE::NiPointer<RE::NiNode> ship;
         RE::BSModelDB::Demand("Meshes\\Architecture\\USSConstitution\\Constitution01.nif", &ship, args);
@@ -577,7 +585,7 @@ std::string Option(const std::string& a_name, int a_value) {
     else if (a_name == "top") g_optTop = on;
     else if (a_name == "hud") g_optHud = on;
     else if (a_name == "copies") g_clone = on;
-    else if (a_name == "meshes") g_optMaxMeshes = std::clamp(a_value, 1, static_cast<int>(kMaxMeshes));
+    else if (a_name == "meshes") g_optMaxMeshes = std::clamp(a_value, 0, static_cast<int>(kMaxMeshes));  // 0: the probe alone
     else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe, top, hud (0/1), meshes (count)";
     const std::string s = "Plan3D option " + a_name + " = " + std::to_string(a_value) + " (next open)";
     Log(s);
@@ -652,6 +660,15 @@ void Frame() {
     ++g_frameNo;
     if (g_frameNo == 1 || g_frameNo == 2 || g_frameNo == 10 || g_frameNo == 120 || g_frameNo % 600 == 0)
         Log("Plan3D: frame " + std::to_string(g_frameNo));
+    if ((g_frameNo == 2 || g_frameNo == 120) && g_view.root) {  // where the renderer holds the root
+        const auto* rt = g_view.root.get();
+        char buf[260];
+        std::snprintf(buf, sizeof(buf), "Plan3D: root parent %s, root world %.0f,%.0f,%.0f x%.3f; probe world %.0f,%.0f,%.0f x%.3f",
+                      rt->parent ? "set" : "none", rt->world.translate.x, rt->world.translate.y, rt->world.translate.z, rt->world.scale,
+                      g_view.probe ? g_view.probe->world.translate.x : 0.0f, g_view.probe ? g_view.probe->world.translate.y : 0.0f,
+                      g_view.probe ? g_view.probe->world.translate.z : 0.0f, g_view.probe ? g_view.probe->world.scale : 0.0f);
+        Log(buf);
+    }
     if (g_frameNo == 10 || g_frameNo == 120) {  // what the window gave: the box (stage pixels and fractions)
         char buf[200];
         std::snprintf(buf, sizeof(buf), "Plan3D: window box %.0f,%.0f-%.0f,%.0f fractions %.3f,%.3f-%.3f,%.3f",
