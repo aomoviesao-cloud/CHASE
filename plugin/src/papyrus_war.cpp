@@ -2194,8 +2194,12 @@ RE::BSFixedString WokenFor(std::monostate) {
 }
 
 namespace {
+RunawayGuard g_sleepRunaway;
+
 // Each frame while the sleep / wait menu is open (F4SE task, main thread): the war moves on
 // with the game clock, and an attack reaching the place where the player is closes the menu.
+// The next frame's task goes by way of the UI queue (NextFrameMain): put straight back on the
+// main queue it ran again at once, 200,000 times in one go, and never watched past one frame.
 void SleepWatchFrame() {
     if (!g_sleepWatch.load()) return;
     if (++g_sleepWatchFrames > 200000u) {  // a stuck menu event: stop asking
@@ -2224,10 +2228,12 @@ void SleepWatchFrame() {
             queue->AddMessage(RE::BSFixedString("SleepWaitMenu"), RE::UI_MESSAGE_TYPE::kHide);
         return;
     }
-    if (const auto* tasks = F4SE::GetTaskInterface())
-        tasks->AddTask([]() { SleepWatchFrame(); });
-    else
+    if (g_sleepRunaway.Runaway()) {  // not once a frame: stop rather than freeze the game
+        Log("Sleep watch: ran without the game's frames, stopped");
         g_sleepWatch = false;
+        return;
+    }
+    if (!NextFrameMain([]() { SleepWatchFrame(); })) g_sleepWatch = false;
 }
 }  // namespace
 

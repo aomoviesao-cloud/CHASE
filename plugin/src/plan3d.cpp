@@ -68,8 +68,8 @@ float g_rect[4] = {0, 0, 0, 0};  // the viewport last set (stage coordinates)
 // comes from (2026-12-05: the game crashed right after the first outside opened, no frame
 // logged). The first build after it starts from what was seen working in the console test:
 // forward rendering, no viewport (the scene is centred in the plan's box by the camera), no
-// terrain LOD; lights and copies on. Terrain LOD (.btr) was on in both crashes (the second with
-// everything else off, some 10 s after it showed): keep it off.
+// terrain LOD; lights and copies on. (The "crashes" were the game frozen by the frame task, see
+// Frame; none of these parts is known to be at fault.)
 bool g_optDeferred = false;
 bool g_optViewport = false;
 bool g_optTerrain = false;
@@ -511,11 +511,14 @@ void FlipTranspose() {
 // is sent), root1.insideDYaw / insideDPitch / insidePanX / insidePanY (summed since the last
 // frame, put back to 0 here), root1.insideZoom (a factor, put back to 1), root1.insideClose.
 // Each frame (an F4SE UI task, the window's own thread) the camera moves and the marks go to
-// root1.InsideMarks([u, v, shown, kind, state, ...]).
+// root1.InsideMarks([u, v, shown, kind, state, ...]). The next frame's task goes by way of the
+// main thread's queue (NextFrameUI): put straight back on the UI queue it ran again at once and
+// the game froze (2026-12-05, taken for a crash twice).
 
 namespace {
 
 std::atomic<bool> g_frames{false};
+RunawayGuard g_runaway;
 
 Scaleform::GFx::Movie* MenuMovie() {
     auto* ui = RE::UI::GetSingleton();
@@ -551,7 +554,7 @@ void Frame() {
     ++g_frameNo;
     if (g_frameNo == 1 || g_frameNo == 2 || g_frameNo == 10 || g_frameNo == 120 || g_frameNo % 600 == 0)
         Log("Plan3D: frame " + std::to_string(g_frameNo));
-    if (g_frameNo == 10) {  // what the window gave: the box (stage pixels and fractions)
+    if (g_frameNo == 10 || g_frameNo == 120) {  // what the window gave: the box (stage pixels and fractions)
         char buf[200];
         std::snprintf(buf, sizeof(buf), "Plan3D: window box %.0f,%.0f-%.0f,%.0f fractions %.3f,%.3f-%.3f,%.3f",
                       Var(movie, "root1.insideX0", -1.0), Var(movie, "root1.insideY0", -1.0), Var(movie, "root1.insideX1", -1.0),
@@ -611,10 +614,13 @@ void Frame() {
     movie->CreateArray(&marks);
     for (const float f : Marks()) marks.PushBack(Scaleform::GFx::Value(static_cast<double>(f)));
     movie->Invoke("root1.InsideMarks", nullptr, &marks, 1);
-    if (const auto* tasks = F4SE::GetTaskInterface())
-        tasks->AddUITask([]() { Frame(); });
-    else
+    if (g_runaway.Runaway()) {  // not once a frame: the view goes rather than freeze the game
+        Log("Plan3D: the view's frames ran without the game's (" + std::to_string(g_frameNo) + "): closed");
+        Close();
         g_frames = false;
+        return;
+    }
+    if (!NextFrameUI([]() { Frame(); })) g_frames = false;
 }
 
 }  // namespace

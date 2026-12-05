@@ -1,6 +1,8 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -64,6 +66,43 @@ inline std::vector<RE::BSFixedString> UnpackVariable<std::vector<RE::BSFixedStri
 namespace dplc::plugin {
 
 inline constexpr std::string_view kScript = "DPLC:Plugin";
+
+// Runs a_fn on the next frame, on the UI thread (NextFrameUI) or the main thread (NextFrameMain).
+// F4SE runs each task queue until it is empty, so a task that puts itself back on the queue it
+// runs from runs again at once, without end (2026-12-05: the game froze, the 3D view counted
+// 209,400 frames in 30 s while the game drew none). The way back goes through the other queue.
+// False when F4SE's task interface is missing.
+inline bool NextFrameUI(std::function<void()> a_fn) {
+    const auto* tasks = F4SE::GetTaskInterface();
+    if (!tasks) return false;
+    tasks->AddTask([fn = std::move(a_fn)]() mutable {
+        if (const auto* t = F4SE::GetTaskInterface()) t->AddUITask(std::move(fn));
+    });
+    return true;
+}
+inline bool NextFrameMain(std::function<void()> a_fn) {
+    const auto* tasks = F4SE::GetTaskInterface();
+    if (!tasks) return false;
+    tasks->AddUITask([fn = std::move(a_fn)]() mutable {
+        if (const auto* t = F4SE::GetTaskInterface()) t->AddTask(std::move(fn));
+    });
+    return true;
+}
+
+// Counts a per-frame task's runs and says when it runs far faster than frames are drawn (more
+// than 2000 in one second): the caller stops itself rather than freeze the game.
+struct RunawayGuard {
+    std::chrono::steady_clock::time_point since{};
+    int runs = 0;
+    bool Runaway() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - since > std::chrono::seconds(1)) {
+            since = now;
+            runs = 0;
+        }
+        return ++runs > 2000;
+    }
+};
 
 // Shared helpers defined in papyrus.cpp
 bool ParseFormString(const std::string& s, std::string& file, std::uint32_t& id);
