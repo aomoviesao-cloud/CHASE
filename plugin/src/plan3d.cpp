@@ -68,13 +68,18 @@ float g_rect[4] = {0, 0, 0, 0};  // the viewport last set (stage coordinates)
 // comes from (2026-12-05: the game crashed right after the first outside opened, no frame
 // logged). The first build after it starts from what was seen working in the console test:
 // forward rendering, no viewport (the scene is centred in the plan's box by the camera), no
-// terrain LOD; lights and copies on.
+// terrain LOD; lights and copies on. Terrain LOD (.btr) was on in both crashes (the second with
+// everything else off, some 10 s after it showed): keep it off.
 bool g_optDeferred = false;
 bool g_optViewport = false;
 bool g_optTerrain = false;
 bool g_optLights = true;
 int g_optMaxMeshes = 400;
 int g_frameNo = 0;
+int g_cameraLogFrame = -1000;  // the frame the camera's move was last logged
+// The last view's models, freed only when the next view closes: the renderer may still hold
+// them for the frame it was drawing when the view closed.
+RE::NiPointer<RE::NiNode> g_lastRoot;
 float g_boxU = 0.5f, g_boxV = 0.5f;  // the plan box's middle on the screen (0..1), where the scene is put
 
 // A copy of a model, made the way the engine copies one for each reference that shows it
@@ -331,6 +336,7 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         ", viewport " + std::to_string(g_optViewport) + ", terrain " + std::to_string(g_optTerrain) + ", copies " + std::to_string(g_clone) + ")");
     renderer->Enable(true);
     g_frameNo = 0;
+    g_cameraLogFrame = -1000;
     Log("Plan3D: " + g_view.site + " room " + g_view.name + ": " + std::to_string(g_view.parts.size()) + " meshes (" +
         std::to_string(failed) + " failed), " + std::to_string(g_view.things.size()) + " things, " +
         std::to_string(g_view.floorZ.size() + 1) + " floors, view " + std::to_string(static_cast<int>(a_x0)) + "," +
@@ -349,20 +355,26 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
 }
 
 void Close() {
+    const bool wasOpen = g_view.open;
+    if (wasOpen) Log("Plan3D: close at frame " + std::to_string(g_frameNo) + ": step disable");
     if (g_renderer && g_view.open) {
         g_renderer->Disable();
         g_renderer->MainScreen_SetScreenAttached3D(nullptr);
         g_renderer->MainScreen_ClearLights();
     }
     if (g_view.root) {
+        if (wasOpen) Log("Plan3D: close: step detach");
         // the database's own models go back to it as they were (our copies go with the root)
         for (std::size_t i = 0; i < g_view.parts.size(); ++i) {
             if (i < g_view.cloned.size() && g_view.cloned[i]) continue;
             g_view.parts[i]->SetAppCulled(false);
             g_view.root->DetachChild(g_view.parts[i]);
         }
+        if (wasOpen) Log("Plan3D: close: step free the view before");
+        g_lastRoot = std::move(g_view.root);  // the one before it is freed here
     }
     g_view = View{};
+    if (wasOpen) Log("Plan3D: closed");
 }
 
 void Camera(float a_dYaw, float a_dPitch, float a_zoom, float a_panX, float a_panY) {
@@ -537,7 +549,16 @@ void Frame() {
         return;
     }
     ++g_frameNo;
-    if (g_frameNo == 1 || g_frameNo == 2 || g_frameNo == 10 || g_frameNo == 120) Log("Plan3D: frame " + std::to_string(g_frameNo));
+    if (g_frameNo == 1 || g_frameNo == 2 || g_frameNo == 10 || g_frameNo == 120 || g_frameNo % 600 == 0)
+        Log("Plan3D: frame " + std::to_string(g_frameNo));
+    if (g_frameNo == 10) {  // what the window gave: the box (stage pixels and fractions)
+        char buf[200];
+        std::snprintf(buf, sizeof(buf), "Plan3D: window box %.0f,%.0f-%.0f,%.0f fractions %.3f,%.3f-%.3f,%.3f",
+                      Var(movie, "root1.insideX0", -1.0), Var(movie, "root1.insideY0", -1.0), Var(movie, "root1.insideX1", -1.0),
+                      Var(movie, "root1.insideY1", -1.0), Var(movie, "root1.insideU0", -1.0), Var(movie, "root1.insideV0", -1.0),
+                      Var(movie, "root1.insideU1", -1.0), Var(movie, "root1.insideV1", -1.0));
+        Log(buf);
+    }
     // no viewport: the box (0..1 of the screen, set by the window) the scene is put into
     if (!g_optViewport) {
         const float u0 = static_cast<float>(Var(movie, "root1.insideU0", 0.0)), v0 = static_cast<float>(Var(movie, "root1.insideV0", 0.0));
@@ -576,6 +597,13 @@ void Frame() {
         movie->SetVariable("root1.insideZoom", Scaleform::GFx::Value(1.0));
         movie->SetVariable("root1.insidePanX", Scaleform::GFx::Value(0.0));
         movie->SetVariable("root1.insidePanY", Scaleform::GFx::Value(0.0));
+        if (g_frameNo - g_cameraLogFrame >= 60) {  // at most about once a second
+            g_cameraLogFrame = g_frameNo;
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "Plan3D: camera moved at frame %d (yaw %.0f pitch %.0f zoom %.2f)", g_frameNo, g_view.yaw,
+                          g_view.pitch, g_view.zoom);
+            Log(buf);
+        }
         Camera(static_cast<float>(dYaw), static_cast<float>(dPitch), static_cast<float>(zoom > 0.0 ? zoom : 1.0),
                static_cast<float>(panX), static_cast<float>(panY));
     }
