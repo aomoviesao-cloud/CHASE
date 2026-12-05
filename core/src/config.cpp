@@ -1224,6 +1224,60 @@ bool loadSiteAnchors(const std::string& jsonText, std::unordered_map<std::string
     return true;
 }
 
+bool loadInteriors(const std::string& jsonText, std::unordered_map<std::string, SiteInteriors>& out, ConfigReport& report) {
+    json j;
+    if (!parse(jsonText, j, report, "interiors.json")) return false;
+    if (!j.is_object() || !j.contains("sites") || !j["sites"].is_object()) {
+        report.errors.push_back("interiors.json: missing 'sites' object");
+        return false;
+    }
+    auto hex = [](const std::string& s) -> std::uint32_t {
+        try {
+            return static_cast<std::uint32_t>(std::stoul(s, nullptr, 16));
+        } catch (...) {
+            return 0u;
+        }
+    };
+    std::unordered_map<std::string, SiteInteriors> map;
+    for (const auto& [id, sj] : j["sites"].items()) {
+        if (!sj.is_object()) continue;
+        SiteInteriors si;
+        if (sj.contains("cells") && sj["cells"].is_object())
+            for (const auto& [form, cj] : sj["cells"].items()) {
+                if (!cj.is_object()) continue;
+                InteriorCell c;
+                c.form = hex(form);
+                c.edid = readString(cj, "edid", "");
+                c.name = readString(cj, "name", c.edid);
+                if (cj.contains("box") && cj["box"].is_array() && cj["box"].size() >= 6)
+                    for (int k = 0; k < 6; ++k)
+                        if (cj["box"][static_cast<std::size_t>(k)].is_number()) c.box[k] = cj["box"][static_cast<std::size_t>(k)].get<double>();
+                if (cj.contains("meshes") && cj["meshes"].is_array())
+                    for (const auto& m : cj["meshes"])
+                        if (m.is_string()) c.meshes.push_back(m.get<std::string>());
+                if (c.form != 0 && !c.meshes.empty()) si.cells.push_back(std::move(c));
+            }
+        if (sj.contains("doors") && sj["doors"].is_array())
+            for (const auto& dj : sj["doors"]) {
+                if (!dj.is_object()) continue;
+                InteriorDoor d;
+                d.pos = {readDouble(dj, "x", 0.0), readDouble(dj, "y", 0.0)};
+                d.z = readDouble(dj, "z", 0.0);
+                d.facing = readDouble(dj, "facing", 0.0);
+                d.cell = hex(readString(dj, "cell", "0"));
+                if (dj.contains("in") && dj["in"].is_array() && dj["in"].size() >= 3 && dj["in"][0].is_number() &&
+                    dj["in"][1].is_number() && dj["in"][2].is_number()) {
+                    d.in = {dj["in"][0].get<double>(), dj["in"][1].get<double>()};
+                    d.inZ = dj["in"][2].get<double>();
+                }
+                if (si.cell(d.cell)) si.doors.push_back(d);
+            }
+        if (!si.cells.empty()) map[id] = std::move(si);
+    }
+    out = std::move(map);
+    return true;
+}
+
 bool loadHeroLayouts(const std::string& jsonText, HeroLayoutLibrary& out, ConfigReport& report) {
     json j;
     if (!parse(jsonText, j, report, "hero_layouts.json")) return false;
@@ -1348,8 +1402,12 @@ bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, Con
         e.minStage = std::max(0.0, readDouble(fj, "minStage", 0.0));
         {
             const std::string kind = readString(fj, "kind");  // restore.json only
-            e.restoreKind = kind == "statue" ? 0 : kind == "boards" ? 1 : kind == "lamp" ? 2 : kind == "painting" ? 3 : -1;
+            // RestoreKind's numbers (sim.hpp): debris 4 and furniture 5 since v40
+            e.restoreKind = kind == "statue" ? 0 : kind == "boards" ? 1 : kind == "lamp" ? 2 : kind == "painting" ? 3
+                          : kind == "debris" ? 4 : kind == "furniture" ? 5 : -1;
         }
+        // debris is only carried out: the game's ref hidden (a swap), nothing put in its place
+        const bool clearOnly = e.restoreKind == 4 && e.swap && e.ref != 0;
 
         if (e.cover && (e.swap || e.ref != 0)) {
             // a precombined flag is never disabled: a cover names no ref and swaps nothing
@@ -1360,7 +1418,7 @@ bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, Con
             report.errors.push_back("flags.json: forbidden BoS logo FormID in 'cleanForm'");
             continue;
         }
-        if (e.cleanForm == 0) {
+        if (e.cleanForm == 0 && !clearOnly) {
             report.errors.push_back("flags.json: entry has missing or invalid 'cleanForm'");
             continue;
         }

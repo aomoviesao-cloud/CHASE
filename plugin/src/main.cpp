@@ -10,6 +10,7 @@
 #include "RE/Fallout.h"
 
 #include "papyrus.hpp"
+#include "plan3d.hpp"
 #include "runtime.hpp"
 
 namespace {
@@ -31,6 +32,7 @@ public:
             if (a_event.opening) {
                 OnDplcMenuOpen(ui);
             } else {
+                dplc::plugin::plan3d::Close();  // the room's 3D goes with the window
                 ResetOverlay();
             }
         }
@@ -171,6 +173,7 @@ void OnMessage(F4SE::MessagingInterface::Message* a_msg) {
             dplc::plugin::PerfResume();
             break;
         case F4SE::MessagingInterface::kPreLoadGame:
+            dplc::plugin::plan3d::Close();
             ResetDplcMenuOverlay();
             dplc::plugin::PerfReset();
             break;
@@ -207,6 +210,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se) {
     if (auto* papyrus = F4SE::GetPapyrusInterface()) {
         papyrus->Register(dplc::plugin::RegisterPapyrus);
     }
+    dplc::plugin::plan3d::RegisterScaleform();  // the Places page's 3D room view
     if (auto* messaging = F4SE::GetMessagingInterface()) {
         messaging->RegisterListener(OnMessage);
     }

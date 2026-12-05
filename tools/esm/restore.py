@@ -45,6 +45,15 @@ LAMP_EDID = re.compile(r"^(StreetLamp0[123]$|StreetLampBanner|ResidentialStreetL
                        r"ColonialLamppost01$|ColonialLamppostTall01$)", re.I)
 STATUE_EDID = re.compile(r"Statue", re.I)
 HOLE_EDID = re.compile(r"SmFlrPlatHole|ShackMidFloorHole", re.I)  # a floor square with a hole in it
+# loose debris the crew carries out (only refs NOT in a precombined mesh: those are never touched)
+DEBRIS_EDID = re.compile(r"^(DebrisPile|Rubble_Pile|RubblePile|TrashEdge|TrashPile|TrashClump|OfficePaperDebris|PaperDebris|"
+                         r"DebrisInteriorWoodPile|DecalDebris)", re.I)
+# broken fittings with an intact twin in the game (TerminalBroken01 -> Terminal01)
+BROKEN_WORD = re.compile(r"Broken", re.I)
+DEBRIS_PER_PLACE = 30
+BROKEN_PER_PLACE = 20
+STAGE_DEBRIS = 0.5      # the mess cleared first
+STAGE_BROKEN = 1.0
 PLANK_FLOOR = 0x000E0B88  # workshop_ShackMidFloor01: the workshop's plank floor square (256, top at 0)
 
 STAGE_LAMPS = 1.0       # lamps lit once a place is settled
@@ -150,6 +159,8 @@ def main():
     bases = {}  # fid -> (kind, edid, obnd, modl)
     lctn_parent, xcri = {}, set()
     light_ok = False
+    by_edid = {}       # edid (lower) -> fid of every STAT / MSTT / FURN, for intact twins
+    broken_bases = {}  # fid -> (edid, obnd)
 
     def pass1(start, end):
         nonlocal light_ok
@@ -162,6 +173,11 @@ def main():
                 p += size
                 continue
             flags, fid = struct.unpack_from("<II", data, p + 8)
+            if typ == b"FURN":
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"EDID":
+                        by_edid[sv.rstrip(b"\0").decode("latin1").lower()] = fid
+                        break
             if typ in (b"STAT", b"MSTT"):
                 edid, obnd, modl = "", None, ""
                 for st, sv in subs(body(p, size, flags)):
@@ -171,8 +187,14 @@ def main():
                         obnd = struct.unpack_from("<6h", sv)
                     elif st == b"MODL":
                         modl = sv.rstrip(b"\0").decode("latin1")
+                if edid:
+                    by_edid[edid.lower()] = fid
+                if obnd is not None and BROKEN_WORD.search(edid) and typ == b"STAT":
+                    broken_bases[fid] = (edid, obnd, modl)
                 if obnd is not None:
-                    if PAINTING_EDID.search(edid) and "dest" not in edid.lower():
+                    if DEBRIS_EDID.search(edid) and typ == b"STAT":
+                        bases[fid] = ("debris", edid, obnd, modl)
+                    elif PAINTING_EDID.search(edid) and "dest" not in edid.lower():
                         bases[fid] = ("painting", edid, obnd, modl)
                     elif HOLE_EDID.search(edid) and abs((obnd[3] - obnd[0]) - 256) <= 8 and abs((obnd[4] - obnd[1]) - 256) <= 8:
                         bases[fid] = ("hole", edid, obnd, modl)
@@ -200,6 +222,16 @@ def main():
     first = 24 + struct.unpack_from("<I", data, 4)[0]
     pass1(first, len(data))
     assert light_ok, "StreetLights01NS (LIGH 0x17A03) not in Fallout4.esm"
+    # a broken fitting's intact twin: its name without "Broken", or that with 01 at the end
+    twins = {}
+    for fid, (edid, obnd, modl) in broken_bases.items():
+        plain = BROKEN_WORD.sub("", edid)
+        for cand in (plain, re.sub(r"\d+$", "01", plain), plain.rstrip("_")):
+            t = by_edid.get(cand.lower())
+            if t and t != fid:
+                twins[fid] = t
+                bases[fid] = ("broken", edid, obnd, modl)
+                break
 
     site_by_loc = {}
     for s in sites:
@@ -390,6 +422,33 @@ def main():
         entries.append(e)
         boards[sid] = boards.get(sid, 0) + 1
         stats["boards"] += 1
+
+    # ---- debris carried out: the game's own pile hidden while the place is ours (a swap with
+    # nothing put in its place); never a precombined one
+    debris = {}
+    for r in refs:
+        if bases[r["base"]][0] != "debris" or r["xcri"]:
+            continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid or debris.get(sid, 0) >= DEBRIS_PER_PLACE:
+            continue
+        entries.append(entry(r, r["pos"][0], r["pos"][1], r["pos"][2], deg(r["pos"][3]), deg(r["pos"][4]), deg(r["pos"][5]),
+                             0, sid, zid, True, False, False, STAGE_DEBRIS, "debris"))
+        debris[sid] = debris.get(sid, 0) + 1
+        stats["debris"] = stats.get("debris", 0) + 1
+
+    # ---- broken fittings set right: swapped for the game's intact twin where it stands
+    broken = {}
+    for r in refs:
+        if bases[r["base"]][0] != "broken" or r["xcri"] or r["base"] not in twins:
+            continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid or broken.get(sid, 0) >= BROKEN_PER_PLACE:
+            continue
+        entries.append(entry(r, r["pos"][0], r["pos"][1], r["pos"][2], deg(r["pos"][3]), deg(r["pos"][4]), deg(r["pos"][5]),
+                             twins[r["base"]], sid, zid, True, False, False, STAGE_BROKEN, "furniture"))
+        broken[sid] = broken.get(sid, 0) + 1
+        stats["fittings"] = stats.get("fittings", 0) + 1
 
     # ---- paintings: clean copies (no material swap of their own)
     painting_bases_used = {}

@@ -4993,6 +4993,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV37(w);
     saveV38(w);
     saveV39(w);
+    saveV40(w);
 }
 
 void LogisticsSim::saveV39(ByteWriter& w) const {
@@ -5482,15 +5483,20 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 37 && !loadV37(r)) return fail();
     if (version >= 38 && !loadV38(r)) return fail();
     if (version >= 39 && !loadV39(r)) return fail();
+    if (version >= 40 && !loadV40(r)) return fail();
     if (version < 38) {  // a save from before restoring by materials: nothing back yet
         for (auto& [id, p] : restorePlaces_) {
             p.done.fill(0);
+            for (auto& b : p.back) b.clear();
+            p.first.clear();
+            p.skipped.clear();
             p.stock.fill(0.0);
             p.work = 0.0;
             p.nextRunAt = 0.0;
         }
         materialsReserve_ = balance_.materialsReserveStart;
     }
+    syncRestoreItems();  // restore.cpp: saves before v40 counted, the first ones are back
     refreshAway();  // war7.cpp: places whose leader is at another of his places
     if (version < 31) appointDefaultFront();  // war6.cpp
     oneInstitute();  // war2.cpp

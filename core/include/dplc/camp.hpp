@@ -57,6 +57,34 @@ struct DoorAnchor {
     std::string kind = "door";
 };
 
+// The insides of a place (interiors.json, tools/esm/interiors.py): its exterior load doors and
+// the interior cells they lead to, each with the box round its references and the .nif files
+// Bethesda combined its static rooms into (Meshes\PreCombined\<cell>_*_OC.nif).
+struct InteriorDoor {
+    Vec2 pos;              // outside, world coordinates
+    double z = 0.0;
+    double facing = 0.0;
+    std::uint32_t cell = 0;
+    Vec2 in;               // where one comes out inside (the cell's own coordinates)
+    double inZ = 0.0;
+};
+struct InteriorCell {
+    std::uint32_t form = 0;
+    std::string edid;
+    std::string name;
+    double box[6] = {0, 0, 0, 0, 0, 0};  // x0 y0 z0 x1 y1 z1 of its references
+    std::vector<std::string> meshes;      // relative to Meshes\ (PreCombined\...)
+};
+struct SiteInteriors {
+    std::vector<InteriorDoor> doors;
+    std::vector<InteriorCell> cells;
+    const InteriorCell* cell(std::uint32_t form) const {
+        for (const auto& c : cells)
+            if (c.form == form) return &c;
+        return nullptr;
+    }
+};
+
 // Vanilla flag swap or hoist entry (flags.json).
 struct FlagSwapEntry {
     std::uint32_t ref = 0;          // vanilla non-precombine ref FormID (0 if hoist-only)

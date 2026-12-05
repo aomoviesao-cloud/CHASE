@@ -1,0 +1,420 @@
+// The Places page's 3D view of a room (2026-12-05).
+//
+// A place's interior cell is drawn from the .nif files Bethesda combined its static rooms into
+// (interiors.json, Meshes\PreCombined\<cell>_*_OC.nif): each loaded with BSModelDB::Demand and
+// hung under one NiNode shown by the game's UI 3D renderer (Interface3D::Renderer, as the
+// inspect view uses), screen-attached, in the page's plan box (Renderer::SetViewport). No cell
+// is loaded and nothing in the world is touched. A room loaded in the world is not opened: its
+// cached meshes are in the world's scene and would be taken out of it.
+//
+// The camera looks down on the room "like an engineer": turned (yaw), tilted (pitch), zoomed
+// and panned from the page, the floors above a cut hidden (each combined mesh by the height of
+// its middle). The crew's things are projected with the renderer camera's frustum and drawn by
+// the page over the 3D. Only mapped engine calls (IDs.h): BSModelDB::Demand, Interface3D
+// Create / GetByName / SetViewport / lights / SetScreenAttached3D / Enable / Disable.
+
+#include "plan3d.hpp"
+
+#include "papyrus_internal.hpp"
+#include "runtime.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace dplc::plugin::plan3d {
+
+namespace {
+
+constexpr float kDeg = 0.0174532925f;
+constexpr float kViewRadius = 220.0f;   // the room fills this much of the screen-attached space
+constexpr float kViewDepth = 650.0f;    // in front of the camera, at zoom 1
+constexpr std::size_t kMaxMeshes = 900;
+
+struct Thing {
+    float x = 0, y = 0, z = 0;
+    int kind = -1;
+    int ordinal = -1;
+};
+
+struct View {
+    std::string site;
+    std::uint32_t cell = 0;
+    std::string name;
+    RE::NiPointer<RE::NiNode> root;
+    std::vector<RE::NiAVObject*> parts;   // children of root (held by it)
+    std::vector<float> partZ;             // each one's middle height
+    std::vector<float> floorZ;            // the heights the cut steps through
+    int floorsShown = 0;                  // how many of floorZ are shown (all at first)
+    float cx = 0, cy = 0, cz = 0, radius = 1000;
+    float yaw = 30.0f, pitch = 55.0f, zoom = 1.0f, panX = 0, panY = 0;
+    std::vector<Thing> things;
+    bool open = false;
+};
+
+View g_view;
+std::string g_planSite;
+RE::Interface3D::Renderer* g_renderer = nullptr;
+bool g_transpose = false;  // flipped from the console if the camera turns the wrong way
+
+RE::Interface3D::Renderer* GetRenderer() {
+    static const RE::BSFixedString name("DPLCPlan3D");
+    if (!g_renderer) g_renderer = RE::Interface3D::Renderer::GetByName(name);
+    if (!g_renderer) g_renderer = RE::Interface3D::Renderer::Create(name, RE::UI_DEPTH_PRIORITY::kStandard3DModel, 60.0f, true);
+    return g_renderer;
+}
+
+// The camera's rows in the world: right, forward, up (screen-attached space: x right, y away
+// from the eye, z up).
+void Basis(const View& v, RE::NiPoint3& r, RE::NiPoint3& f, RE::NiPoint3& u) {
+    const float yw = v.yaw * kDeg, pt = v.pitch * kDeg;
+    f = {std::sin(yw) * std::cos(pt), std::cos(yw) * std::cos(pt), -std::sin(pt)};
+    r = {std::cos(yw), -std::sin(yw), 0.0f};
+    u = {r.y * f.z - r.z * f.y, r.z * f.x - r.x * f.z, r.x * f.y - r.y * f.x};
+}
+
+float Scale(const View& v) { return kViewRadius / std::max(300.0f, v.radius); }
+
+RE::NiPoint3 Target(const View& v) {
+    RE::NiPoint3 r, f, u;
+    Basis(v, r, f, u);
+    // pan along the ground: right and the forward direction flattened
+    const float fl = std::max(0.001f, std::hypot(f.x, f.y));
+    const float span = v.radius / v.zoom;
+    return {v.cx + (r.x * v.panX + f.x / fl * v.panY) * span, v.cy + (r.y * v.panX + f.y / fl * v.panY) * span, v.cz};
+}
+
+// A room point in screen-attached space.
+RE::NiPoint3 ToScreenSpace(const View& v, const RE::NiPoint3& p) {
+    RE::NiPoint3 r, f, u;
+    Basis(v, r, f, u);
+    const RE::NiPoint3 t = Target(v);
+    const RE::NiPoint3 d{p.x - t.x, p.y - t.y, p.z - t.z};
+    const float s = Scale(v);
+    return {s * (r.x * d.x + r.y * d.y + r.z * d.z), kViewDepth / v.zoom + s * (f.x * d.x + f.y * d.y + f.z * d.z),
+            s * (u.x * d.x + u.y * d.y + u.z * d.z)};
+}
+
+void ApplyCamera() {
+    View& v = g_view;
+    if (!v.root) return;
+    RE::NiPoint3 r, f, u;
+    Basis(v, r, f, u);
+    RE::NiMatrix3 m;
+    m.entry[0] = {r.x, r.y, r.z, 0.0f};
+    m.entry[1] = {f.x, f.y, f.z, 0.0f};
+    m.entry[2] = {u.x, u.y, u.z, 0.0f};
+    if (g_transpose) m = m.Transpose();
+    const float s = Scale(v);
+    const RE::NiPoint3 t = Target(v);
+    v.root->local.rotate = m;
+    v.root->local.scale = s;
+    const RE::NiPoint3 rt{r.x * t.x + r.y * t.y + r.z * t.z, f.x * t.x + f.y * t.y + f.z * t.z, u.x * t.x + u.y * t.y + u.z * t.z};
+    v.root->local.translate = {-s * rt.x, kViewDepth / v.zoom - s * rt.y, -s * rt.z};
+    // the floors above the cut hidden
+    const float cut = v.floorZ.empty() || v.floorsShown >= static_cast<int>(v.floorZ.size())
+                          ? 1e9f
+                          : v.floorZ[static_cast<std::size_t>(std::max(0, v.floorsShown))];
+    for (std::size_t i = 0; i < v.parts.size(); ++i) v.parts[i]->SetAppCulled(v.partZ[i] >= cut);
+    RE::NiUpdateData update{};
+    v.root->Update(update);
+}
+
+// The heights where floors start: the combined meshes' middles bunched (a gap of 200+ units
+// between bunches is a new storey).
+std::vector<float> FloorsOf(std::vector<float> zs) {
+    std::sort(zs.begin(), zs.end());
+    std::vector<float> out;
+    for (std::size_t i = 1; i < zs.size(); ++i)
+        if (zs[i] - zs[i - 1] > 200.0f) out.push_back((zs[i] + zs[i - 1]) * 0.5f);
+    return out;  // cut heights between storeys, low to high
+}
+
+}  // namespace
+
+void SetPlanSite(const std::string& a_site) { g_planSite = a_site; }
+const std::string& PlanSite() { return g_planSite; }
+
+bool IsOpen() { return g_view.open; }
+
+std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cell, float a_x0, float a_y0, float a_x1, float a_y1) {
+    Close();
+    View v;
+    v.site = g_planSite;
+    std::vector<std::string> meshes;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return "Not ready.";
+        const SiteInteriors* si = rt.Interiors(v.site);
+        if (!si) return "No rooms known for this place.";
+        std::uint32_t cell = a_cell;
+        if (a_door >= 0 && static_cast<std::size_t>(a_door) < si->doors.size()) cell = si->doors[static_cast<std::size_t>(a_door)].cell;
+        const InteriorCell* c = si->cell(cell);
+        if (!c && !si->cells.empty()) c = &si->cells.front();
+        if (!c) return "No rooms known for this place.";
+        v.cell = c->form;
+        v.name = c->name;
+        meshes = c->meshes;
+        v.cx = static_cast<float>((c->box[0] + c->box[3]) * 0.5);
+        v.cy = static_cast<float>((c->box[1] + c->box[4]) * 0.5);
+        v.cz = static_cast<float>(c->box[2]);
+        v.radius = static_cast<float>(0.5 * std::hypot(c->box[3] - c->box[0], c->box[4] - c->box[1]));
+        for (const auto& e : rt.Flags())
+            if (e.restoreKind >= 0 && e.interior && e.siteId == v.site && e.cellForm == v.cell)
+                v.things.push_back({static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z), e.restoreKind, e.restoreOrdinal});
+    }
+    if (const auto* cellForm = RE::TESForm::GetFormByID(v.cell); cellForm) {
+        if (const auto* cell = cellForm->As<RE::TESObjectCELL>(); cell && cell->IsAttached())
+            return "You are in there: look round it yourself.";
+    }
+    auto* renderer = GetRenderer();
+    if (!renderer) return "The 3D view is not available.";
+    v.root.reset(new RE::NiNode(static_cast<std::uint32_t>(std::min(meshes.size(), kMaxMeshes))));
+    RE::BSModelDB::DBTraits::ArgsType args{};
+    args.loadLevel = 0;
+    args.prepareAfterLoad = 1;
+    args.useErrorMarker = 0;
+    args.performProcess = 1;
+    args.loadTextures = 1;
+    int failed = 0;
+    for (std::size_t i = 0; i < meshes.size() && i < kMaxMeshes; ++i) {
+        RE::NiPointer<RE::NiNode> model;
+        RE::BSModelDB::Demand(("Meshes\\" + meshes[i]).c_str(), &model, args);
+        if (!model) {
+            ++failed;
+            continue;
+        }
+        v.root->AttachChild(model.get(), true);
+        v.parts.push_back(model.get());
+    }
+    if (v.parts.empty()) return "The room's meshes did not load.";
+    RE::NiUpdateData update{};
+    v.root->Update(update);
+    for (auto* p : v.parts) v.partZ.push_back(p->worldBound.center.z);
+    v.floorZ = FloorsOf(v.partZ);
+    v.floorsShown = static_cast<int>(v.floorZ.size());  // every storey at first
+    v.open = true;
+    g_view = std::move(v);
+    ApplyCamera();
+    if (a_movie && a_x1 > a_x0 && a_y1 > a_y0) {
+        RE::NiRect<float> area{a_x0, a_x1, a_y0, a_y1};
+        renderer->SetViewport(*a_movie, area);
+    }
+    renderer->MainScreen_SetScreenAttached3D(g_view.root.get());
+    renderer->MainScreen_SetUseDeferredRenderer(true);
+    renderer->MainScreen_ClearLights();
+    renderer->MainScreen_AddPointLight(RE::NiPoint3{-400.0f, 100.0f, 600.0f}, RE::NiColor{1.0f, 0.96f, 0.88f}, 4000.0f, 2.2f);
+    renderer->MainScreen_AddPointLight(RE::NiPoint3{500.0f, 300.0f, 200.0f}, RE::NiColor{0.65f, 0.7f, 0.8f}, 4000.0f, 1.2f);
+    renderer->Enable(true);
+    Log("Plan3D: " + g_view.site + " room " + g_view.name + ": " + std::to_string(g_view.parts.size()) + " meshes (" +
+        std::to_string(failed) + " failed), " + std::to_string(g_view.things.size()) + " things, " +
+        std::to_string(g_view.floorZ.size() + 1) + " floors, view " + std::to_string(static_cast<int>(a_x0)) + "," +
+        std::to_string(static_cast<int>(a_y0)) + "-" + std::to_string(static_cast<int>(a_x1)) + "," + std::to_string(static_cast<int>(a_y1)));
+    if (g_renderer) {
+        const auto* cam = g_renderer->nativeAspect.get();
+        if (cam) {
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "Plan3D: camera frustum l %.3f r %.3f t %.3f b %.3f n %.1f f %.1f, port %.2f %.2f %.2f %.2f",
+                          cam->viewFrustum.left, cam->viewFrustum.right, cam->viewFrustum.top, cam->viewFrustum.bottom,
+                          cam->viewFrustum.near, cam->viewFrustum.far, cam->port.left, cam->port.right, cam->port.top, cam->port.bottom);
+            Log(buf);
+        }
+    }
+    return "";
+}
+
+void Close() {
+    if (g_renderer && g_view.open) {
+        g_renderer->Disable();
+        g_renderer->MainScreen_SetScreenAttached3D(nullptr);
+        g_renderer->MainScreen_ClearLights();
+    }
+    if (g_view.root) {
+        // the cached meshes go back to the model database as they were
+        for (auto* p : g_view.parts) {
+            p->SetAppCulled(false);
+            g_view.root->DetachChild(p);
+        }
+    }
+    g_view = View{};
+}
+
+void Camera(float a_dYaw, float a_dPitch, float a_zoom, float a_panX, float a_panY) {
+    View& v = g_view;
+    if (!v.open) return;
+    v.yaw = std::fmod(v.yaw + a_dYaw + 360.0f, 360.0f);
+    v.pitch = std::clamp(v.pitch + a_dPitch, 15.0f, 89.0f);
+    if (a_zoom > 0.0f) v.zoom = std::clamp(v.zoom * a_zoom, 0.4f, 12.0f);
+    v.panX = std::clamp(v.panX + a_panX / v.zoom * 2.0f, -1.5f, 1.5f);
+    v.panY = std::clamp(v.panY + a_panY / v.zoom * 2.0f, -1.5f, 1.5f);
+    ApplyCamera();
+}
+
+void Floors(int a_step) {
+    View& v = g_view;
+    if (!v.open) return;
+    const int all = static_cast<int>(v.floorZ.size());
+    if (a_step == 0)  // the page's button: one storey fewer each press, then all again
+        v.floorsShown = v.floorsShown <= 0 ? all : v.floorsShown - 1;
+    else
+        v.floorsShown = std::clamp(v.floorsShown + a_step, 0, all);
+    ApplyCamera();
+}
+
+std::vector<float> Marks() {
+    std::vector<float> out;
+    const View& v = g_view;
+    if (!v.open) return out;
+    float l = -0.5774f, r = 0.5774f, t = 0.3248f, b = -0.3248f;  // 60 degrees across at 16:9
+    if (g_renderer && g_renderer->nativeAspect) {
+        const auto& fr = g_renderer->nativeAspect->viewFrustum;
+        if (fr.right > fr.left && fr.top > fr.bottom && !fr.ortho) {
+            l = fr.left;
+            r = fr.right;
+            t = fr.top;
+            b = fr.bottom;
+        }
+    }
+    const float cut = v.floorZ.empty() || v.floorsShown >= static_cast<int>(v.floorZ.size())
+                          ? 1e9f
+                          : v.floorZ[static_cast<std::size_t>(std::max(0, v.floorsShown))];
+    std::vector<int> states;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        const RestorePlace* p = rt.Loaded() ? rt.Sim().restorePlace(v.site) : nullptr;
+        const RestoreItemId next = p ? rt.Sim().nextRestoreItem(*p) : RestoreItemId{};
+        for (const auto& th : v.things) {
+            int st = 0;
+            if (p) {
+                if (p->isBack(th.kind, th.ordinal)) st = 2;
+                else if (next.kind == th.kind && next.ordinal == th.ordinal) st = 1;
+                else if (p->isSkipped(th.kind, th.ordinal)) st = 3;
+                else if (std::find(p->first.begin(), p->first.end(), RestoreItemId{th.kind, th.ordinal}) != p->first.end()) st = 4;
+            }
+            states.push_back(st);
+        }
+    }
+    for (std::size_t i = 0; i < v.things.size(); ++i) {
+        const auto& th = v.things[i];
+        const RE::NiPoint3 c = ToScreenSpace(v, {th.x, th.y, th.z + 40.0f});
+        const bool front = c.y > 1.0f;
+        const float u = front ? (c.x / c.y - l) / (r - l) : -1.0f;
+        const float w = front ? (t - c.z / c.y) / (t - b) : -1.0f;
+        const bool shown = front && th.z < cut && u >= 0.0f && u <= 1.0f && w >= 0.0f && w <= 1.0f;
+        out.insert(out.end(), {u, w, shown ? 1.0f : 0.0f, static_cast<float>(th.kind), static_cast<float>(states[i])});
+    }
+    return out;
+}
+
+std::string Caption() {
+    const View& v = g_view;
+    if (!v.open) return "";
+    const int floors = static_cast<int>(v.floorZ.size()) + 1;
+    std::string s = v.name;
+    if (floors > 1) s += "  (floors shown: " + std::to_string(v.floorsShown + 1) + " of " + std::to_string(floors) + ")";
+    return s;
+}
+
+std::vector<int> Thing(int a_index) {
+    const View& v = g_view;
+    if (!v.open || a_index < 0 || static_cast<std::size_t>(a_index) >= v.things.size()) return {};
+    const auto& th = v.things[static_cast<std::size_t>(a_index)];
+    return {th.kind, th.ordinal};
+}
+
+int ThingCount() { return g_view.open ? static_cast<int>(g_view.things.size()) : 0; }
+
+// Console: flips the camera's turn if it turns the wrong way in game (one switch, logged).
+void FlipTranspose() {
+    g_transpose = !g_transpose;
+    Log(std::string("Plan3D: rotation transposed ") + (g_transpose ? "on" : "off"));
+    ApplyCamera();
+}
+
+// ---------------------------------------------------------------- the page's functions
+//
+// f4se.plugins.DPLC.Interior3DOpen(door, x0, y0, x1, y1) -> "" or why not
+//                   .Interior3DClose()
+//                   .Interior3DCamera(dYaw, dPitch, zoom, panX, panY)
+//                   .Interior3DFloors(step)
+//                   .Interior3DMarks() -> [u, v, shown, kind, state, ...]
+//                   .Interior3DCaption() -> the room's name and floors
+// Called by the page on the main thread (the UI's own calls), so the 3D work is safe there.
+
+namespace {
+
+double Arg(const Scaleform::GFx::FunctionHandler::Params& a_p, std::uint32_t a_i, double a_def = 0.0) {
+    if (a_i >= a_p.argCount) return a_def;
+    const auto& v = a_p.args[a_i];
+    return v.IsNumber() ? v.GetNumber() : a_def;
+}
+
+class PageFn : public Scaleform::GFx::FunctionHandler {
+public:
+    enum class Which { Open, Close, Camera, Floors, Marks, Caption };
+    explicit PageFn(Which a_which) : which(a_which) {}
+    void Call(const Params& a_p) override {
+        switch (which) {
+            case Which::Open: {
+                const std::string why = Open(a_p.movie, static_cast<int>(Arg(a_p, 0, -1.0)), 0u, static_cast<float>(Arg(a_p, 1)),
+                                             static_cast<float>(Arg(a_p, 2)), static_cast<float>(Arg(a_p, 3)), static_cast<float>(Arg(a_p, 4)));
+                if (a_p.retVal) *a_p.retVal = Scaleform::GFx::Value(why.c_str());
+                if (!why.empty()) Log("Plan3D: not opened: " + why);
+                break;
+            }
+            case Which::Close:
+                Close();
+                break;
+            case Which::Camera:
+                Camera(static_cast<float>(Arg(a_p, 0)), static_cast<float>(Arg(a_p, 1)), static_cast<float>(Arg(a_p, 2, 1.0)),
+                       static_cast<float>(Arg(a_p, 3)), static_cast<float>(Arg(a_p, 4)));
+                break;
+            case Which::Floors:
+                Floors(static_cast<int>(Arg(a_p, 0)));
+                break;
+            case Which::Marks:
+                if (a_p.retVal && a_p.movie) {
+                    a_p.movie->CreateArray(a_p.retVal);
+                    for (const float f : Marks()) a_p.retVal->PushBack(Scaleform::GFx::Value(static_cast<double>(f)));
+                }
+                break;
+            case Which::Caption: {
+                static std::string caption;  // the string outlives the call
+                caption = Caption();
+                if (a_p.retVal) *a_p.retVal = Scaleform::GFx::Value(caption.c_str());
+                break;
+            }
+        }
+    }
+
+private:
+    Which which;
+};
+
+PageFn g_fnOpen(PageFn::Which::Open), g_fnClose(PageFn::Which::Close), g_fnCamera(PageFn::Which::Camera),
+    g_fnFloors(PageFn::Which::Floors), g_fnMarks(PageFn::Which::Marks), g_fnCaption(PageFn::Which::Caption);
+
+bool OnMovie(Scaleform::GFx::Movie* a_view, Scaleform::GFx::Value* a_obj) {
+    if (!a_view || !a_obj) return false;
+    const std::pair<const char*, PageFn*> fns[] = {{"Interior3DOpen", &g_fnOpen},     {"Interior3DClose", &g_fnClose},
+                                                   {"Interior3DCamera", &g_fnCamera}, {"Interior3DFloors", &g_fnFloors},
+                                                   {"Interior3DMarks", &g_fnMarks},   {"Interior3DCaption", &g_fnCaption}};
+    for (const auto& [name, fn] : fns) {
+        Scaleform::GFx::Value v;
+        a_view->CreateFunction(&v, fn);
+        a_obj->SetMember(name, v);
+    }
+    return true;
+}
+
+}  // namespace
+
+void RegisterScaleform() {
+    if (const auto* sf = F4SE::GetScaleformInterface()) {
+        Log(std::string("Plan3D: page functions ") + (sf->Register("DPLC", OnMovie) ? "registered" : "NOT registered"));
+    }
+}
+
+}  // namespace dplc::plugin::plan3d

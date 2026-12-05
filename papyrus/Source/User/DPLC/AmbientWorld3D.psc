@@ -1662,7 +1662,10 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
         if p < states.Length
             refState = states[p]
         endif
-        if refState == 0
+        ; debris cleared: the game's ref hidden, nothing of ours in its place; it stays hidden
+        ; while the place is ours, far or near (shown again when the place is lost)
+        bool clearOnly = c == None && swaps[p] && origs[p] != None
+        if refState == 0 && !clearOnly
             DropPlacedFlag(c, origs[p], swaps[p])
             keys.Remove(p)
             origs.Remove(p)
@@ -1704,6 +1707,18 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
             if heldByUs && idx < 0 && !isSwap
                 if keys.Length + rows.Length < 160 && placed < 10
                     rows.Add(i)
+                    placed += 1
+                endif
+            elseif heldByUs && idx < 0 && isSwap && cleanFormId == 0 && keys.Length + rows.Length < 160 && placed < 10
+                ; debris carried out: the game's own ref (never precombined) hidden, nothing put there
+                ObjectReference junk = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
+                if junk && !junk.IsDeleted()
+                    junk.DisableNoWait()
+                    keys.Add(entryKey)
+                    origs.Add(junk)
+                    cleans.Add(None)
+                    swaps.Add(true)
+                    dressed.Add(true)
                     placed += 1
                 endif
             elseif heldByUs && idx < 0 && keys.Length + rows.Length < 160 && placed < 10

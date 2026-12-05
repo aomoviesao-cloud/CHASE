@@ -714,6 +714,119 @@ TEST(places_are_restored_with_materials_brought_by_convoy) {
     CHECK(mine.restoredCount("plaza", RestorePainting) == 1);
 }
 
+// The player's word to a crew (v40): a thing ordered first is done next, whatever its kind; a
+// thing skipped is left (and the place counts as done when only skipped things are left) until
+// wanted again; debris costs no materials and comes before the floors; each thing is back by
+// itself, saved and loaded so; a save that only counted (v39) gives the first ones back.
+TEST(crew_follows_the_players_orders_thing_by_thing) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    b.ambushPerHour = {0, 0, 0, 0, 0, 0};
+    b.restoreRunHours = 1e6;
+    LogisticsSim sim(g, b, 5);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    Site plaza;
+    plaza.id = "plaza";
+    plaza.name = "Plaza";
+    plaza.pos = {40000, 2000};
+    sim.sites().push_back(plaza);
+    sim.setRestoreTotals("plaza", RestoreBoards, 2);
+    sim.setRestoreTotals("plaza", RestorePainting, 3);
+    sim.setRestoreTotals("plaza", RestoreDebris, 1);
+    CHECK(sim.lairCleared("lair"));
+    const RestorePlace& p = *sim.restorePlace("plaza");
+    // the crew's own order: debris first, then boards
+    CHECK(sim.nextRestoreItem(p) == (RestoreItemId{RestoreDebris, 0}));
+    // the third painting first, then the second board
+    CHECK(sim.orderRestore("plaza", {RestoreBoards, 1}, RestoreOrder::First));
+    CHECK(sim.orderRestore("plaza", {RestorePainting, 2}, RestoreOrder::First));
+    CHECK(!sim.orderRestore("plaza", {RestorePainting, 3}, RestoreOrder::First));  // no such thing
+    CHECK(!sim.orderRestore("elsewhere", {RestorePainting, 0}, RestoreOrder::First));
+    CHECK(sim.nextRestoreItem(p) == (RestoreItemId{RestorePainting, 2}));
+    sim.addRestoreMaterials("plaza", MatWood, 100.0);
+    sim.addRestoreMaterials("plaza", MatSteel, 100.0);
+    sim.advance(b.restoreHoursPerItem + 0.05);
+    CHECK(sim.restoredItem("plaza", RestorePainting, 2));
+    CHECK(!sim.restoredItem("plaza", RestorePainting, 0));
+    CHECK(sim.restoredCount("plaza", RestorePainting) == 1);
+    CHECK(sim.nextRestoreItem(p) == (RestoreItemId{RestoreBoards, 1}));
+    // the first board and the first two paintings left
+    CHECK(sim.orderRestore("plaza", {RestoreBoards, 0}, RestoreOrder::Skip));
+    CHECK(sim.orderRestore("plaza", {RestorePainting, 0}, RestoreOrder::Skip));
+    CHECK(sim.orderRestore("plaza", {RestorePainting, 1}, RestoreOrder::Skip));
+    const double debrisWood = p.stock[MatWood];
+    sim.advance(b.restoreHoursPerItem * 3 + 0.1);
+    CHECK(sim.restoredItem("plaza", RestoreBoards, 1));
+    CHECK(sim.restoredItem("plaza", RestoreDebris, 0));
+    CHECK(!sim.restoredItem("plaza", RestoreBoards, 0));
+    CHECK_NEAR(p.stock[MatWood], debrisWood - 8.0, 1e-9);  // the board took wood, the debris none
+    CHECK(sim.nextRestoreKind(p) < 0);  // only skipped things left: nothing to do
+    // saved and loaded: thing by thing, orders kept
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b, 6);
+    back.threat().zones().push_back(raiderZone());
+    back.sites().push_back(plaza);
+    back.setRestoreTotals("plaza", RestoreBoards, 2);
+    back.setRestoreTotals("plaza", RestorePainting, 3);
+    back.setRestoreTotals("plaza", RestoreDebris, 1);
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.restoredItem("plaza", RestorePainting, 2) && !back.restoredItem("plaza", RestorePainting, 0));
+    CHECK(back.restoredItem("plaza", RestoreBoards, 1) && !back.restoredItem("plaza", RestoreBoards, 0));
+    CHECK(back.restoredCount("plaza", RestoreBoards) == 1);
+    CHECK(back.restorePlace("plaza")->isSkipped(RestorePainting, 1));
+    // wanted again: the crew goes on with it
+    CHECK(back.orderRestore("plaza", {RestorePainting, 1}, RestoreOrder::Unskip));
+    CHECK(back.nextRestoreItem(*back.restorePlace("plaza")) == (RestoreItemId{RestorePainting, 1}));
+    CHECK(back.orderRestore("plaza", {RestoreBoards, 0}, RestoreOrder::First));  // First also unskips
+    CHECK(back.nextRestoreItem(*back.restorePlace("plaza")) == (RestoreItemId{RestoreBoards, 0}));
+    // a place known only by counts (as saves before v40): the first ones are back
+    RestorePlace old;
+    old.total[RestoreLamp] = 4;
+    old.done[RestoreLamp] = 2;
+    LogisticsSim::syncRestoreItems(old);
+    CHECK(old.isBack(RestoreLamp, 0) && old.isBack(RestoreLamp, 1) && !old.isBack(RestoreLamp, 2));
+    CHECK(old.done[RestoreLamp] == 2);
+}
+
+// restore.json's v40 kinds: debris is a swap with nothing put in its place (cleanForm 0 is
+// allowed for it only, and only with the game's ref named); broken fittings swap for a twin.
+TEST(restore_json_reads_debris_and_fittings) {
+    const std::string text = R"({"flags":[
+        {"ref":"0x00012345","cleanForm":"0x00000000","x":1,"y":2,"z":3,"swap":true,"kind":"debris","siteId":"s"},
+        {"ref":"0x00012346","cleanForm":"0x00054321","x":1,"y":2,"z":3,"swap":true,"kind":"furniture","siteId":"s"},
+        {"ref":"0x00000000","cleanForm":"0x00000000","x":1,"y":2,"z":3,"swap":true,"kind":"debris","siteId":"s"},
+        {"ref":"0x00012347","cleanForm":"0x00000000","x":1,"y":2,"z":3,"swap":true,"kind":"painting","siteId":"s"}]})";
+    std::vector<FlagSwapEntry> out;
+    ConfigReport rep;
+    CHECK(loadFlags(text, out, rep));
+    CHECK(out.size() == 2);  // debris with no ref and a painting with no clean form refused
+    CHECK(out[0].restoreKind == RestoreDebris && out[0].cleanForm == 0u && out[0].swap);
+    CHECK(out[1].restoreKind == RestoreFurniture && out[1].cleanForm == 0x54321u);
+    CHECK(rep.errors.size() == 2);
+}
+
+// interiors.json: a site's doors and cells; a door into a cell with no meshes is dropped.
+TEST(interiors_json_loads_doors_and_cells) {
+    const std::string text = R"({"sites":{"school":{"doors":[
+        {"x":100,"y":200,"z":5,"facing":90,"cell":"000379C6","in":[-10,20,30,0]},
+        {"x":1,"y":2,"z":3,"facing":0,"cell":"00000BAD","in":[0,0,0,0]}],
+      "cells":{"000379C6":{"edid":"EastBostonPrep01","name":"East Boston Prep01","box":[-3584,0,-63,1280,4096,2560],
+                           "meshes":["PreCombined\\000379C6_0013A104_OC.NIF"]}}},
+      "empty":{"doors":[],"cells":{}}}})";
+    std::unordered_map<std::string, SiteInteriors> out;
+    ConfigReport rep;
+    CHECK(loadInteriors(text, out, rep));
+    CHECK(out.count("school") == 1 && out.count("empty") == 0);
+    const auto& s = out["school"];
+    CHECK(s.cells.size() == 1 && s.cells[0].form == 0x379C6u && s.cells[0].meshes.size() == 1);
+    CHECK(s.doors.size() == 1 && s.doors[0].cell == 0x379C6u);
+    CHECK_NEAR(s.doors[0].in.y, 20.0, 1e-9);
+    CHECK_NEAR(s.cells[0].box[4], 4096.0, 1e-9);
+}
+
 TEST(automatic_garrison_moves_are_reported) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();

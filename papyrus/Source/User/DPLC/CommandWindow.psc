@@ -228,6 +228,9 @@ int Function HandleClick(DPLC:Controller ctl, int aiList, int aiIndex) global
     elseif aiList == ctl.PLAN_PICK_LIST && ctl.PWindowScreen == ctl.WINDOW_PLACES  ; a spot picked on a place's plan
         DPLC:PlacesPage.PlanPick(ctl, aiIndex)
         return 1
+    elseif aiList == ctl.PLAN_PICK_LIST + 1 && ctl.PWindowScreen == ctl.WINDOW_PLACES  ; a door: its room open in 3D
+        DPLC:PlacesPage.DoorOpened(ctl, aiIndex)
+        return 1
     elseif aiList == 15  ; local site card opened in SWF: clear stale marker selection without redraw
         ctl.PMapSelLayer = -1
         ctl.PMapSelIndex = -1

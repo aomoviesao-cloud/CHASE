@@ -91,21 +91,41 @@ struct Caravan {
 
 // Restoring places we hold (v38, restore.cpp): what the work needs and what is put back.
 enum Material : int { MatWood = 0, MatSteel, MatGlass, MatCopper, MatCloth, MaterialCount };
-enum RestoreKind : int { RestoreStatue = 0, RestoreBoards, RestoreLamp, RestorePainting, RestoreKindCount };
+// Kinds keep their numbers (saves, restore.json): new ones go before RestoreKindCount.
+// Debris (v40): loose rubble and trash piles, not precombined, cleared; furniture (v40): broken
+// furniture swapped for the game's intact twin.
+enum RestoreKind : int { RestoreStatue = 0, RestoreBoards, RestoreLamp, RestorePainting, RestoreDebris, RestoreFurniture, RestoreKindCount };
+constexpr int kRestoreKindsV38 = 4;  // the kinds save v38 counted
 const char* materialName(int m);      // "Wood" ...
-const char* restoreKindName(int k);   // "flags" (by statues), "boards", "lamps", "paintings"
+const char* restoreKindName(int k);   // "flags" (by statues), "boards", "lamps", "paintings", "debris", "furniture"
 int restoreKindOf(const std::string& kind);  // restore.json "kind" -> RestoreKind, -1 unknown
-// One place being restored: how many of each kind it has, how many are back, the materials
-// on hand there and the work time saved up toward the next one.
+// One thing of a place: its kind and its number among the place's things of that kind
+// (restore.json order).
+struct RestoreItemId {
+    int kind = -1;
+    int ordinal = -1;
+    bool valid() const { return kind >= 0 && ordinal >= 0; }
+    bool operator==(const RestoreItemId& o) const { return kind == o.kind && ordinal == o.ordinal; }
+};
+// The player's word to a place's crew about one thing (v40).
+enum class RestoreOrder : int { First = 0, Skip = 1, Unskip = 2 };
+// One place being restored: how many of each kind it has, which are back, the materials on
+// hand there, the work time saved up toward the next one, and the player's orders: things to
+// do first (in his order) and things to leave.
 struct RestorePlace {
     std::string site;
     Vec2 pos;
     std::array<int, RestoreKindCount> total{};
-    std::array<int, RestoreKindCount> done{};
+    std::array<int, RestoreKindCount> done{};               // how many are back (kept with `back`)
+    std::array<std::vector<std::uint8_t>, RestoreKindCount> back{};  // per thing: 1 back
+    std::vector<RestoreItemId> first;                       // fix these first, in this order
+    std::vector<RestoreItemId> skipped;                     // leave these
     std::array<double, MaterialCount> stock{};
     double work = 0.0;
     GameHours nextRunAt = 0.0;
     bool waiting = false;  // work stopped for want of materials (not saved)
+    bool isBack(int kind, int ordinal) const;
+    bool isSkipped(int kind, int ordinal) const;
 };
 
 struct DispatchOrder {
@@ -748,9 +768,22 @@ public:
     bool restoreHeld(const std::string& site) const;
     // What one more of `kind` needs (vanilla workshop costs).
     static std::array<double, MaterialCount> restoreCost(int kind);
+    // Whether that one thing is back.
+    bool restoredItem(const std::string& site, int kind, int ordinal) const;
     // The next kind the crew would put back (-1: all done), and whether the materials for
     // it are there.
     int nextRestoreKind(const RestorePlace& p) const;
+    // The next thing the crew puts back: the first of the player's "first" not back yet, else
+    // flags, debris, boards, furniture, lamps, paintings in their order, skipped ones left out
+    // (invalid: nothing left to do).
+    RestoreItemId nextRestoreItem(const RestorePlace& p) const;
+    // The next `n` things in the crew's order (for what to send them).
+    std::vector<RestoreItemId> restoreQueue(const RestorePlace& p, int n) const;
+    // The player's order about one thing (false: no such place or thing).
+    bool orderRestore(const std::string& site, RestoreItemId item, RestoreOrder order);
+    // A place's per-thing marks sized to its totals; where only a count is known (saves
+    // before v40) the first ones of the kind are back.
+    static void syncRestoreItems(RestorePlace& p);
     void addRestoreMaterials(const std::string& site, int material, double amount);
     const std::array<double, MaterialCount>& materialsReserve() const { return materialsReserve_; }
     // Materials on their way to the site (convoys of C.H.A.S.E.), units in all.
@@ -1346,7 +1379,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 39;  // 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 40;  // 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1675,6 +1708,9 @@ private:
     bool loadV38(ByteReader& r);
     void saveV39(ByteWriter& w) const;  // convoys' posts passed, the post that stopped one
     bool loadV39(ByteReader& r);
+    void saveV40(ByteWriter& w) const;  // restored things one by one, the player's crew orders
+    bool loadV40(ByteReader& r);
+    void syncRestoreItems();  // every place's, after a load
     void stepRestore(double dt);
     void deliverMaterials(Caravan& c, GameHours when);
     void materialsFromCargo(const Caravan& c, GameHours when);  // a convoy of his with wood, steel ...

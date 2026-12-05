@@ -1338,6 +1338,7 @@ string CrewKey = ""
 string[] PlaceIds
 int PlaceIndex = 0
 int PlaceItem = -1
+bool PlaceInside = false  ; the Places page has a room open in 3D (a door was clicked)
 string StatusPath = ""  ; where DPLCStatus.swf ended up in the HUD ("" not loaded)
 string StatusText = ""  ; what it shows now
 bool StatusLoading = false
@@ -3571,6 +3572,14 @@ int Property PPlaceItem
     EndFunction
     Function Set(int v)
         PlaceItem = v
+    EndFunction
+EndProperty
+bool Property PPlaceInside
+    bool Function Get()
+        return PlaceInside
+    EndFunction
+    Function Set(bool v)
+        PlaceInside = v
     EndFunction
 EndProperty
 string Property PStatusPath

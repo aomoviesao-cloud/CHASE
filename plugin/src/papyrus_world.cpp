@@ -2,6 +2,7 @@
 
 #include "papyrus.hpp"
 #include "papyrus_internal.hpp"
+#include "plan3d.hpp"
 
 #include "dplc/world.hpp"
 
@@ -2579,7 +2580,7 @@ RE::BSFixedString RestoreHere(std::monostate, float a_x, float a_y, float a_radi
 // One place's restoration: [held, next kind (-1 all done), waiting for materials, work toward
 // the next 0..1, then done/total for flags, boards, lamps, paintings (8), then the stock of
 // wood, steel, glass, copper, cloth (5), then materials on the way, then the reserve of each
-// material (5)]; empty if the place is unknown.
+// material (5), then done/total for debris and furniture (4, v40)]; empty if the place is unknown.
 std::vector<float> RestoreStatus(std::monostate, RE::BSFixedString a_site) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2592,13 +2593,18 @@ std::vector<float> RestoreStatus(std::monostate, RE::BSFixedString a_site) {
     out.push_back(static_cast<float>(sim.nextRestoreKind(*p)));
     out.push_back(p->waiting ? 1.0f : 0.0f);
     out.push_back(static_cast<float>(std::clamp(p->work / std::max(0.05, rt.BalanceData().restoreHoursPerItem), 0.0, 1.0)));
-    for (int k = 0; k < RestoreKindCount; ++k) {
+    for (int k = 0; k < kRestoreKindsV38; ++k) {
         out.push_back(static_cast<float>(p->done[static_cast<std::size_t>(k)]));
         out.push_back(static_cast<float>(p->total[static_cast<std::size_t>(k)]));
     }
     for (int m = 0; m < MaterialCount; ++m) out.push_back(static_cast<float>(p->stock[static_cast<std::size_t>(m)]));
     out.push_back(static_cast<float>(sim.restoreMaterialsOnTheWay(p->site)));
     for (int m = 0; m < MaterialCount; ++m) out.push_back(static_cast<float>(sim.materialsReserve()[static_cast<std::size_t>(m)]));
+    // the kinds added in v40 (debris, furniture) at the end, so the old places keep their numbers
+    for (int k = kRestoreKindsV38; k < RestoreKindCount; ++k) {
+        out.push_back(static_cast<float>(p->done[static_cast<std::size_t>(k)]));
+        out.push_back(static_cast<float>(p->total[static_cast<std::size_t>(k)]));
+    }
     return out;
 }
 
@@ -2641,7 +2647,7 @@ std::vector<float> RestoreItems(std::monostate, RE::BSFixedString a_site, std::i
     const std::string site = a_site.c_str();
     const RestorePlace* p = sim.restorePlace(site);
     if (!p) return out;
-    const int next = sim.nextRestoreKind(*p);
+    const RestoreItemId next = sim.nextRestoreItem(*p);
     struct Row { int kind, ordinal; const FlagSwapEntry* e; };
     std::vector<Row> rows;
     for (const auto& e : rt.Flags())
@@ -2651,8 +2657,8 @@ std::vector<float> RestoreItems(std::monostate, RE::BSFixedString a_site, std::i
     });
     for (const auto& r : rows) {
         if (a_max > 0 && out.size() / 6 >= static_cast<std::size_t>(a_max)) break;
-        const bool back = r.ordinal < p->done[static_cast<std::size_t>(r.kind)];
-        const bool isNext = r.kind == next && r.ordinal == p->done[static_cast<std::size_t>(r.kind)];
+        const bool back = p->isBack(r.kind, r.ordinal);
+        const bool isNext = r.kind == next.kind && r.ordinal == next.ordinal;
         out.insert(out.end(), {static_cast<float>(r.e->x), static_cast<float>(r.e->y), static_cast<float>(r.e->z),
                                static_cast<float>(r.kind), back ? 1.0f : 0.0f, isNext ? 1.0f : 0.0f});
     }
@@ -2694,6 +2700,21 @@ RE::BSFixedString RestoreCostText(std::monostate, std::int32_t a_kind) {
 // radius]. Walls and streets "cx,cy,hx,hy,heading;" (features.json), items "x,y,kind,state;"
 // (state 0 to do, 1 the crew's current job, 2 back), all relative to the centre (the middle
 // of the place's things). A place whose things are indoors has no walls or streets.
+namespace {
+// The plan's things in the order last sent to the page (its index -> which thing).
+std::vector<RestoreItemId> g_planRows;
+
+// A thing's state for the page: 0 to do, 1 the crew's job now, 2 back, 3 left, 4 ordered first.
+int ThingState(const LogisticsSim& sim, const RestorePlace& p, int kind, int ordinal) {
+    if (p.isBack(kind, ordinal)) return 2;
+    const RestoreItemId next = sim.nextRestoreItem(p);
+    if (next.kind == kind && next.ordinal == ordinal) return 1;
+    if (p.isSkipped(kind, ordinal)) return 3;
+    if (std::find(p.first.begin(), p.first.end(), RestoreItemId{kind, ordinal}) != p.first.end()) return 4;
+    return 0;
+}
+}  // namespace
+
 std::vector<RE::BSFixedString> RestorePlan(std::monostate, RE::BSFixedString a_site) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -2703,14 +2724,18 @@ std::vector<RE::BSFixedString> RestorePlan(std::monostate, RE::BSFixedString a_s
     const std::string site = a_site.c_str();
     const RestorePlace* p = sim.restorePlace(site);
     if (!p) return out;
-    const int next = sim.nextRestoreKind(*p);
+    plan3d::SetPlanSite(site);
+    g_planRows.clear();
     struct Row { double x, y; int kind, ordinal; bool interior; };
     std::vector<Row> rows;
     for (const auto& e : rt.Flags())
         if (e.restoreKind >= 0 && e.siteId == site) rows.push_back({e.x, e.y, e.restoreKind, e.restoreOrdinal, e.interior});
     if (rows.empty()) return out;
-    // outdoors if any of its things are outdoors (those are drawn; indoor ones need their cell)
-    bool outdoors = false;
+    // A place with rooms we can open (interiors.json): the plan is its outside, with its doors;
+    // the things inside are seen behind the doors. Else outdoors if any of its things are.
+    const SiteInteriors* rooms = rt.Interiors(site);
+    const bool withDoors = rooms && !rooms->doors.empty();
+    bool outdoors = withDoors;
     for (const auto& r : rows) outdoors |= !r.interior;
     double cx = 0.0, cy = 0.0;
     int n = 0;
@@ -2720,6 +2745,12 @@ std::vector<RE::BSFixedString> RestorePlan(std::monostate, RE::BSFixedString a_s
             cy += r.y;
             ++n;
         }
+    if (withDoors)
+        for (const auto& d : rooms->doors) {
+            cx += d.pos.x;
+            cy += d.pos.y;
+            ++n;
+        }
     cx /= std::max(1, n);
     cy /= std::max(1, n);
     double radius = 0.0;
@@ -2727,12 +2758,25 @@ std::vector<RE::BSFixedString> RestorePlan(std::monostate, RE::BSFixedString a_s
     char buf[96];
     for (const auto& r : rows) {
         if (r.interior == outdoors) continue;
-        const int done = p->done[static_cast<std::size_t>(r.kind)];
-        const int state = r.ordinal < done ? 2 : (r.kind == next && r.ordinal == done ? 1 : 0);
+        const int state = ThingState(sim, *p, r.kind, r.ordinal);
         std::snprintf(buf, sizeof(buf), "%d,%d,%d,%d;", static_cast<int>(r.x - cx), static_cast<int>(r.y - cy), r.kind, state);
         items += buf;
+        g_planRows.push_back({r.kind, r.ordinal});
         radius = std::max(radius, distance({r.x, r.y}, {cx, cy}));
     }
+    // the doors: "x,y,things to do inside;" (the things of the room it leads to)
+    std::string doors;
+    if (withDoors)
+        for (const auto& d : rooms->doors) {
+            int todo = 0;
+            for (const auto& e : rt.Flags())
+                if (e.restoreKind >= 0 && e.interior && e.siteId == site && e.cellForm == d.cell &&
+                    !p->isBack(e.restoreKind, e.restoreOrdinal))
+                    ++todo;
+            std::snprintf(buf, sizeof(buf), "%d,%d,%d;", static_cast<int>(d.pos.x - cx), static_cast<int>(d.pos.y - cy), todo);
+            doors += buf;
+            radius = std::max(radius, distance(d.pos, {cx, cy}));
+        }
     radius = std::clamp(radius + 1200.0, 1500.0, 6000.0);
     std::string walls, streets;
     if (outdoors) {
@@ -2752,8 +2796,62 @@ std::vector<RE::BSFixedString> RestorePlan(std::monostate, RE::BSFixedString a_s
     out.emplace_back(items.c_str());
     out.emplace_back(buf);
     out.emplace_back(std::to_string(static_cast<int>(radius)).c_str());
+    out.emplace_back(doors.c_str());
     return out;
 }
+
+// The player's word about thing `a_index` of the plan last drawn (a_inside false) or of the
+// room open in 3D (a_inside true): 0 fix it first, 1 leave it, 2 do it after all. Returns the
+// thing's state after it (see ThingState), -1 no such thing.
+std::int32_t RestoreOrderThing(std::monostate, bool a_inside, std::int32_t a_index, std::int32_t a_order) {
+    RestoreItemId item;
+    if (a_inside) {
+        const auto t = plan3d::Thing(a_index);
+        if (t.size() >= 2) item = {t[0], t[1]};
+    } else if (a_index >= 0 && static_cast<std::size_t>(a_index) < g_planRows.size()) {
+        item = g_planRows[static_cast<std::size_t>(a_index)];
+    }
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !item.valid() || a_order < 0 || a_order > 2) return -1;
+    auto& sim = rt.Sim();
+    const std::string site = plan3d::PlanSite();
+    if (!sim.orderRestore(site, item, static_cast<RestoreOrder>(a_order))) return -1;
+    const RestorePlace* p = sim.restorePlace(site);
+    const int state = p ? ThingState(sim, *p, item.kind, item.ordinal) : -1;
+    Log("Restore order: " + site + " " + restoreKindName(item.kind) + " #" + std::to_string(item.ordinal) +
+        (a_order == 0 ? " first" : a_order == 1 ? " left" : " wanted again") + " -> state " + std::to_string(state));
+    return state;
+}
+
+// Thing `a_index` of the plan (a_inside false) or of the open room: [kind, state], empty if none.
+std::vector<std::int32_t> RestoreThing(std::monostate, bool a_inside, std::int32_t a_index) {
+    RestoreItemId item;
+    if (a_inside) {
+        const auto t = plan3d::Thing(a_index);
+        if (t.size() >= 2) item = {t[0], t[1]};
+    } else if (a_index >= 0 && static_cast<std::size_t>(a_index) < g_planRows.size()) {
+        item = g_planRows[static_cast<std::size_t>(a_index)];
+    }
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || !item.valid()) return {};
+    const RestorePlace* p = rt.Sim().restorePlace(plan3d::PlanSite());
+    if (!p) return {};
+    return {item.kind, ThingState(rt.Sim(), *p, item.kind, item.ordinal)};
+}
+
+// The room open in 3D: its caption ("" none open).
+RE::BSFixedString Interior3DCaption(std::monostate) { return plan3d::Caption().c_str(); }
+
+// The open room: one storey fewer shown each call, then all again; returns its caption.
+RE::BSFixedString Interior3DFloors(std::monostate) {
+    plan3d::Floors(0);
+    return plan3d::Caption().c_str();
+}
+
+// Console: the 3D room view's camera turning the wrong way -> flip the rotation's layout.
+void Plan3DFlip(std::monostate) { plan3d::FlipTranspose(); }
 
 // Main thread (bound non-threadsafe): filters loaded flags.json entries near (a_x, a_y) or
 // inside the active interior cell and caches them for FlagSwapIds / FlagSwapTransform.
@@ -2811,7 +2909,7 @@ std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radi
         // (2026-12-04: they waited on the site's stage, which never grew for most places)
         if (e.restoreKind >= 0) {
             heldByUs = !e.siteId.empty() && e.restoreOrdinal >= 0 && sim.restoreHeld(e.siteId) &&
-                       e.restoreOrdinal < sim.restoredCount(e.siteId, e.restoreKind);
+                       sim.restoredItem(e.siteId, e.restoreKind, e.restoreOrdinal);
         }
         const auto key = static_cast<std::int32_t>(i + 1);
         const bool up = std::binary_search(a_placedKeys.begin(), a_placedKeys.end(), key);
@@ -4313,6 +4411,11 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(CheckpointSoldier);
     BIND_TASK(CheckpointDressing);
     BIND_MAIN(Plan3DTest);
+    BIND_MAIN(Plan3DFlip);
+    BIND_MAIN(RestoreOrderThing);
+    BIND_MAIN(RestoreThing);
+    BIND_MAIN(Interior3DCaption);
+    BIND_MAIN(Interior3DFloors);
     BIND_TASK(CheckpointIsNest);
     BIND_MAIN(PlanCheckpointSet);
     BIND_TASK(CheckpointSetPiece);

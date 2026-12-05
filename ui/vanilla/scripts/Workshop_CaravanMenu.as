@@ -1371,6 +1371,10 @@ package
             this.MapSetup();
          }
          this.planMode = false;  // any page shown goes over the plan (ShowPlan turns it on again)
+         if (this.planInside && !this.keepInside)
+         {
+            this.CloseInside();  // the room's 3D goes with the plan
+         }
          if (this.planView != null)
          {
             this.planView.visible = false;
@@ -4303,7 +4307,10 @@ package
       {
          if (this.planMode)  // the whole plan again
          {
-            this.PlanFitAll();
+            if (!this.planInside)
+            {
+               this.PlanFitAll();
+            }
             return;
          }
          var at:Point = this.W2T(this.playerX, this.playerY);
@@ -4565,11 +4572,22 @@ package
       //   cross. A click on an item zooms on it and sends ("DPLC_Menu", 20, item index);
       //   a click elsewhere zooms in there.
       private static const PLAN_LIST:int = 20;
+      //   Doors (ShowPlan's 8th argument, "x,y,things to do inside;"): a click opens the room
+      //   behind it in 3D (f4se.plugins.DPLC.Interior3DOpen, drawn by the game's UI 3D
+      //   renderer in the plan's box) and sends ("DPLC_Menu", 21, door index). Inside, the
+      //   crew's things are marked over the 3D (Interior3DMarks, each frame); a drag turns
+      //   the view, the wheel zooms, arrows / d-pad pan; a click on a thing sends (20, index).
+      //   root1.ShowInside(title, info, selected, buttons) draws the page round the room;
+      //   ShowPlan or any other page closes it.
+      private static const PLAN_DOOR:int = 21;
       // the Pip-Boy map's own icons: a minuteman statue, pick and shovel, a lantern,
-      // a framed screen
+      // a framed screen (debris and furniture: a plain sign)
       private static const PLAN_ICONS:Array = ["SancHillsMarker", "QuarryMarker", "RailroadFactionMarker", "DriveInMarker"];
-      private static const PLAN_KINDS:Array = ["Flag by the statue", "Boards over a floor hole", "Lamp", "Painting"];
-      private static const PLAN_STATES:Array = ["to do", "the crew's job now", "done"];
+      private static const PLAN_KINDS:Array = ["Flag by the statue", "Boards over a floor hole", "Lamp", "Painting", "Debris", "Broken fitting"];
+      private static const PLAN_STATES:Array = ["to do", "the crew's job now", "done", "left", "ordered first"];
+      private var planDoors:Array = [];        // {x, y, todo, clip}
+      private var planInside:Boolean = false;  // a room open in 3D
+      private var keepInside:Boolean = false;
       private static const PLAN_MAX_SCALE:Number = 2.5;  // view pixels a game unit, closest
       private static const PLAN_FOCUS_SPAN:Number = 700; // game units seen top to bottom on a picked item
       private static const PLAN_ICON:Number = 0.85;
@@ -4641,8 +4659,9 @@ package
          this.addEventListener(Event.ENTER_FRAME, this.OnPlanFrame);
       }
 
-      public function ShowPlan(param1:String, param2:String, param3:String, param4:String, param5:String, param6:Number, param7:Array) : void
+      public function ShowPlan(param1:String, param2:String, param3:String, param4:String, param5:String, param6:Number, param7:Array, param8:String = null) : void
       {
+         this.ParsePlanDoors(param8 == null ? "" : param8);
          this.shownOnce = true;
          var first:Boolean = !this.planMode;
          this.SetMapMode(false);  // the map off (sets up the icons on a first show)
@@ -4766,9 +4785,182 @@ package
                }
                var kind:int = n.length > 2 ? int(Number(n[2])) : -1;
                var st:int = n.length > 3 ? int(Number(n[3])) : 0;
-               this.planItems.push({"x": x, "y": y, "kind": kind, "state": Math.max(0, Math.min(2, st)), "clip": null, "box": null});
+               this.planItems.push({"x": x, "y": y, "kind": kind, "state": Math.max(0, Math.min(4, st)), "clip": null, "box": null});
             }
             k++;
+         }
+      }
+
+      // "x,y,todo;..." -> the place's doors (game units round the plan's centre).
+      private function ParsePlanDoors(param1:String) : void
+      {
+         this.planDoors = [];
+         var rows:Array = param1 == "" ? [] : param1.split(";");
+         var k:int = 0;
+         while (k < rows.length)
+         {
+            var n:Array = String(rows[k]).split(",");
+            if (n.length >= 2 && String(rows[k]) != "" && isFinite(Number(n[0])) && isFinite(Number(n[1])))
+            {
+               this.planDoors.push({"x": Number(n[0]), "y": Number(n[1]), "todo": n.length > 2 ? int(Number(n[2])) : 0, "clip": null});
+            }
+            k++;
+         }
+      }
+
+      // The F4SE plugin object (f4se.plugins.DPLC), null without F4SE.
+      private function Plugin() : Object
+      {
+         var f:Object = this.F4SE();
+         try
+         {
+            return f != null && f.plugins != null ? f.plugins.DPLC : null;
+         }
+         catch (e:Error)
+         {
+         }
+         return null;
+      }
+
+      // A door: a doorway with an arrow into it.
+      private function DoorIcon() : Shape
+      {
+         var sh:Shape = new Shape();
+         var g:Graphics = sh.graphics;
+         g.beginFill(0, 0.5);
+         g.lineStyle(2, 0xFFFFFF, 1);
+         g.drawRect(-8, -11, 16, 22);
+         g.endFill();
+         g.lineStyle(2, 0xFFFFFF, 1);
+         g.moveTo(-4, 0);
+         g.lineTo(4, 0);
+         g.moveTo(1, -3);
+         g.lineTo(4, 0);
+         g.lineTo(1, 3);
+         return sh;
+      }
+
+      // Opens the room behind door i in 3D over the plan's box.
+      private function OpenInside(param1:int) : void
+      {
+         var dplc:Object = this.Plugin();
+         if (dplc == null)
+         {
+            this.PlanSay("The room view needs F4SE.");
+            return;
+         }
+         var tl:Point = this.planView.localToGlobal(new Point(0, 0));
+         var br:Point = this.planView.localToGlobal(new Point(MAP_W, MAP_H));
+         var why:String = String(dplc.Interior3DOpen(param1, tl.x, tl.y, br.x, br.y));
+         if (why != "" && why != "undefined" && why != "null")
+         {
+            this.PlanSay(why);
+            return;
+         }
+         this.planInside = true;
+         this.planSel = -1;
+         this.InsideRefresh(true);
+         this.planDirty = true;
+         this.Send(PLAN_DOOR, param1);
+      }
+
+      private function CloseInside() : void
+      {
+         var dplc:Object = this.Plugin();
+         if (dplc != null)
+         {
+            dplc.Interior3DClose();
+         }
+         this.planInside = false;
+         this.planItems = [];
+         this.BuildPlanIcons();
+      }
+
+      private function PlanSay(param1:String) : void
+      {
+         GlobalFunc.SetText(this.planTip, param1, false);
+         this.planTip.x = 12;
+         this.planTip.y = MAP_H - 34;
+         this.planTip.visible = true;
+      }
+
+      // The room's things from the plugin: [u, v, shown, kind, state] each, u / v across /
+      // down the plan's box. Icons built again when their number or a state changes.
+      private function InsideRefresh(param1:Boolean) : void
+      {
+         var dplc:Object = this.Plugin();
+         var m:Array = dplc != null ? dplc.Interior3DMarks() as Array : null;
+         if (m == null)
+         {
+            m = [];
+         }
+         var n:int = int(m.length / 5);
+         var rebuild:Boolean = param1 || n != this.planItems.length;
+         var i:int = 0;
+         while (!rebuild && i < n)
+         {
+            rebuild = int(m[i * 5 + 4]) != this.planItems[i].state;
+            i++;
+         }
+         if (rebuild)
+         {
+            this.planItems = [];
+            i = 0;
+            while (i < n)
+            {
+               this.planItems.push({"x": 0, "y": 0, "kind": int(m[i * 5 + 3]), "state": Math.max(0, Math.min(4, int(m[i * 5 + 4]))), "clip": null, "box": null});
+               i++;
+            }
+            this.BuildPlanIcons();
+         }
+         i = 0;
+         while (i < n)
+         {
+            var it:Object = this.planItems[i];
+            it.u = Number(m[i * 5]);
+            it.v = Number(m[i * 5 + 1]);
+            it.shown = Number(m[i * 5 + 2]) > 0.5;
+            i++;
+         }
+         this.planDirty = true;
+      }
+
+      // The page round an open room: title, info, the thing picked (-1 none), buttons.
+      public function ShowInside(param1:String, param2:String, param3:Number, param4:Array) : void
+      {
+         this.shownOnce = true;
+         this.keepInside = true;
+         this.SetMapMode(false);
+         this.keepInside = false;
+         if (this.planView == null)
+         {
+            this.PlanSetup();
+         }
+         this.planMode = true;
+         this.planView.visible = true;
+         var i:int = 0;
+         while (i < 3)
+         {
+            (this.lists[i] as BSScrollingList).visible = false;
+            (this.heads[i] as TextField).visible = false;
+            i++;
+         }
+         this.PlaceInfo(false, true);
+         GlobalFunc.SetText(this.Header_tf, (param1 == null ? "" : param1).toUpperCase(), false);
+         this.FillInfo(param2 == null ? "" : param2);
+         this.planWallBoxes = [];
+         this.planStreetBoxes = [];
+         this.planDoors = [];
+         this.InsideRefresh(true);
+         var sel:int = isNaN(param3) ? -1 : int(param3);
+         this.planSel = sel >= 0 && sel < this.planItems.length ? sel : -1;
+         this.PlanMarkPick(this.planSel);
+         this.RedrawPlan();
+         this.DrawFrames();
+         this.SetButtons(param4);
+         if (stage != null)
+         {
+            stage.focus = this;
          }
       }
 
@@ -4809,6 +5001,15 @@ package
             x1 = Math.max(x1, it.x);
             y0 = Math.min(y0, it.y);
             y1 = Math.max(y1, it.y);
+            i++;
+         }
+         i = 0;
+         while (i < this.planDoors.length)
+         {
+            x0 = Math.min(x0, this.planDoors[i].x);
+            x1 = Math.max(x1, this.planDoors[i].x);
+            y0 = Math.min(y0, this.planDoors[i].y);
+            y1 = Math.max(y1, this.planDoors[i].y);
             i++;
          }
          if (!(x1 >= x0))  // nothing at all
@@ -4865,6 +5066,16 @@ package
 
       private function PlanZoomAt(param1:Number, param2:Number, param3:Number) : void
       {
+         if (this.planInside)
+         {
+            var dplc:Object = this.Plugin();
+            if (dplc != null)
+            {
+               dplc.Interior3DCamera(0, 0, param1, 0, 0);
+            }
+            this.planDirty = true;
+            return;
+         }
          var before:Number = this.planScale;
          this.planScale = Math.max(this.planFit * 0.5, Math.min(this.PlanMaxScale(), this.planScale * param1));
          var f:Number = this.planScale / before;
@@ -4875,6 +5086,16 @@ package
 
       private function PlanPan(param1:Number, param2:Number) : void
       {
+         if (this.planInside)  // the camera slides over the room
+         {
+            var dplc:Object = this.Plugin();
+            if (dplc != null)
+            {
+               dplc.Interior3DCamera(0, 0, 1, -param1 / MAP_W, param2 / MAP_H);
+            }
+            this.planDirty = true;
+            return;
+         }
          this.planOffX += param1;
          this.planOffY += param2;
          this.PlanClamp();
@@ -4895,6 +5116,16 @@ package
          if (this.planDragged)
          {
             this.planDragFrom = new Point(param1.stageX, param1.stageY);
+            if (this.planInside)  // the room turns under the mouse
+            {
+               var dplc:Object = this.Plugin();
+               if (dplc != null)
+               {
+                  dplc.Interior3DCamera(-dx * 0.35, dy * 0.25, 1, 0, 0);
+               }
+               this.planDirty = true;
+               return;
+            }
             this.PlanPan(dx, dy);
          }
       }
@@ -4917,6 +5148,44 @@ package
          var best:int = -1;
          var near:Number = 18;
          var i:int = 0;
+         if (this.planInside)  // a thing's mark under the point
+         {
+            while (i < this.planItems.length)
+            {
+               var mk:Object = this.planItems[i];
+               if (mk.shown == true)
+               {
+                  var mdx:Number = Number(mk.u) * MAP_W - param1;
+                  var mdy:Number = Number(mk.v) * MAP_H - param2;
+                  var md:Number = Math.sqrt(mdx * mdx + mdy * mdy);
+                  if (md < near)
+                  {
+                     near = md;
+                     best = i;
+                  }
+               }
+               i++;
+            }
+            if (best >= 0)
+            {
+               this.PlanMarkPick(best);
+               this.Send(PLAN_LIST, best);
+            }
+            return;
+         }
+         // a door first: in we go
+         while (i < this.planDoors.length)
+         {
+            var ddx:Number = this.planOffX + this.planDoors[i].x * this.planScale - param1;
+            var ddy:Number = this.planOffY - this.planDoors[i].y * this.planScale - param2;
+            if (Math.sqrt(ddx * ddx + ddy * ddy) < 16)
+            {
+               this.OpenInside(i);
+               return;
+            }
+            i++;
+         }
+         i = 0;
          while (i < this.planItems.length)
          {
             var it:Object = this.planItems[i];
@@ -5112,7 +5381,16 @@ package
             box.visible = i == this.planSel;
             clip.addChild(box);
             it.box = box;
-            clip.alpha = it.state == 0 ? GlobalFunc.DIMMED_ALPHA : 1;
+            if (it.state == 4)  // ordered first: a second, steady ring
+            {
+               var first:Shape = new Shape();
+               first.graphics.lineStyle(1.5, 0xFFFFFF, 0.9);
+               this.Ring(first.graphics, 12, 12, 12);
+               first.x = -12;
+               first.y = -12;
+               clip.addChild(first);
+            }
+            clip.alpha = it.state == 3 ? 0.25 : (it.state == 0 ? GlobalFunc.DIMMED_ALPHA : 1);
             clip.mouseChildren = false;
             clip.buttonMode = true;
             var kind:int = int(it.kind);
@@ -5121,6 +5399,22 @@ package
             clip.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { me.planTip.visible = false; });
             it.clip = clip;
             this.planIcons.addChild(clip);
+            i++;
+         }
+         // the doors (outside only): a click goes in
+         i = 0;
+         while (!this.planInside && i < this.planDoors.length)
+         {
+            var d:Object = this.planDoors[i];
+            var dc:Sprite = new Sprite();
+            dc.addChild(this.DoorIcon());
+            dc.mouseChildren = false;
+            dc.buttonMode = true;
+            var dtip:String = "Door: " + (d.todo > 0 ? d.todo + " to put back inside" : "nothing to do inside") + " (click to go in)";
+            dc.addEventListener(MouseEvent.ROLL_OVER, this.PlanTipOn(dtip, dc));
+            dc.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { me.planTip.visible = false; });
+            d.clip = dc;
+            this.planIcons.addChild(dc);
             i++;
          }
          this.planDirty = true;
@@ -5142,6 +5436,10 @@ package
          if (!this.planMode)
          {
             return;
+         }
+         if (this.planInside)  // the marks follow the camera (and the crew's states)
+         {
+            this.InsideRefresh(false);
          }
          if (this.planDirty)
          {
@@ -5201,6 +5499,31 @@ package
          this.planDirty = false;
          if (this.planView == null)
          {
+            return;
+         }
+         if (this.planInside)  // the room's 3D shows through: only the things' marks
+         {
+            this.planGrid.graphics.clear();
+            this.planWalls.graphics.clear();
+            var q:int = 0;
+            while (q < this.planShapes.length)
+            {
+               (this.planShapes[q] as Shape).visible = false;
+               q++;
+            }
+            q = 0;
+            while (q < this.planItems.length)
+            {
+               var mk:Object = this.planItems[q];
+               var mc:Sprite = mk.clip as Sprite;
+               if (mc != null)
+               {
+                  mc.x = Number(mk.u) * MAP_W;
+                  mc.y = Number(mk.v) * MAP_H;
+                  mc.visible = mk.shown == true;
+               }
+               q++;
+            }
             return;
          }
          var s:Number = this.planScale;
@@ -5289,6 +5612,18 @@ package
                clip.x = this.planOffX + it.x * s;
                clip.y = this.planOffY - it.y * s;
                clip.visible = clip.x >= 6 && clip.y >= 6 && clip.x <= MAP_W - 6 && clip.y <= MAP_H - 6;
+            }
+            i++;
+         }
+         i = 0;
+         while (i < this.planDoors.length)
+         {
+            var dclip:Sprite = this.planDoors[i].clip as Sprite;
+            if (dclip != null)
+            {
+               dclip.x = this.planOffX + this.planDoors[i].x * s;
+               dclip.y = this.planOffY - this.planDoors[i].y * s;
+               dclip.visible = dclip.x >= 6 && dclip.y >= 6 && dclip.x <= MAP_W - 6 && dclip.y <= MAP_H - 6;
             }
             i++;
          }

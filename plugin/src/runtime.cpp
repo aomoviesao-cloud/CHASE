@@ -349,6 +349,16 @@ bool Runtime::LoadData() {
             }
             LogReport("interior_anchors.json", intRep);
         }
+        // interiors.json: doors and rooms for the Places page's 3D view (not the sim's)
+        if (ReadFile(DataDir() / "interiors.json", text)) {
+            ConfigReport inRep;
+            std::unordered_map<std::string, SiteInteriors> interiors;
+            if (loadInteriors(text, interiors, inRep)) {
+                Log("Interiors: " + std::to_string(interiors.size()) + " places with rooms");
+                interiors_ = std::move(interiors);
+            }
+            LogReport("interiors.json", inRep);
+        }
 
         // Preserve the running state across a data reload by round-tripping a save.
         std::vector<std::uint8_t> snapshot;

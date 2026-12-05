@@ -4,12 +4,28 @@ together, one at a time, as a plan seen from above (walls and streets from the g
 each thing to put back where it stands); picking a spot zooms on it and says what it takes.}
 
 string[] Function KindNames() global
-    string[] k = new string[4]
+    string[] k = new string[6]
     k[0] = "Flags"
     k[1] = "Boards"
     k[2] = "Lamps"
     k[3] = "Paintings"
+    k[4] = "Debris"
+    k[5] = "Fittings"
     return k
+EndFunction
+
+; A thing's state on the page (RestoreThing / RestoreOrderThing).
+string Function StateText(int aiState) global
+    if aiState == 1
+        return "the crew is on it now"
+    elseif aiState == 2
+        return "put back"
+    elseif aiState == 3
+        return "left for now"
+    elseif aiState == 4
+        return "ordered first"
+    endif
+    return "still to do"
 EndFunction
 
 string[] Function MaterialNames() global
@@ -59,12 +75,23 @@ Function Render(DPLC:Controller ctl) global
     if ctl.PPlaceIndex < 0 || ctl.PPlaceIndex >= places.Length
         ctl.PPlaceIndex = 0
         ctl.PPlaceItem = -1
+        ctl.PPlaceInside = false
     endif
     string site = places[ctl.PPlaceIndex]
     float[] st = DPLC:Plugin.RestoreStatus(site)
+    if ctl.PPlaceInside && DPLC:Plugin.Interior3DCaption() != ""
+        RenderInside(ctl, site, st, places.Length)
+        return
+    endif
+    ctl.PPlaceInside = false
     string[] plan = DPLC:Plugin.RestorePlan(site)
+    if ctl.PPlaceItem >= 0
+        b[0] = "Q|L1|Fix this first"
+        b[1] = "E|R1|" + LeaveText(false, ctl.PPlaceItem)
+        b[2] = "R|X|Back to the plan"
+    endif
     string info = PlaceInfo(ctl, site, st)
-    Var[] args = new Var[7]
+    Var[] args = new Var[8]
     args[0] = "C.H.A.S.E. Places  (" + (ctl.PPlaceIndex + 1) + "/" + places.Length + ")"
     args[1] = info
     if plan.Length >= 3
@@ -78,7 +105,78 @@ Function Render(DPLC:Controller ctl) global
     endif
     args[5] = ctl.PPlaceItem as float
     args[6] = DPLC:CommandWindow.Rows(ctl, b)
+    if plan.Length >= 6
+        args[7] = plan[5]  ; the doors: a click goes in
+    else
+        args[7] = ""
+    endif
     UI.Invoke(ctl.WINDOW_MENU, "root1.ShowPlan", args)
+EndFunction
+
+; "Leave it" or "Do it after all" for a thing (abInside: of the open room)
+string Function LeaveText(bool abInside, int aiIndex) global
+    int[] t = DPLC:Plugin.RestoreThing(abInside, aiIndex)
+    if t.Length >= 2 && t[1] == 3
+        return "Do it after all"
+    endif
+    return "Leave it"
+EndFunction
+
+; The page round a room open in 3D: the room, its things, the one picked and what to tell the crew.
+Function RenderInside(DPLC:Controller ctl, string asSite, float[] st, int aiPlaces) global
+    string[] b = new string[0]
+    if ctl.PPlaceItem >= 0
+        b.Add("Q|L1|Fix this first")
+        b.Add("E|R1|" + LeaveText(true, ctl.PPlaceItem))
+    endif
+    b.Add("R|X|Floors")
+    b.Add("Tab|B|Back outside")
+    string info = DPLC:Plugin.RestoreName(asSite) + "\n" + DPLC:Plugin.Interior3DCaption() + "\n\n"
+    info += CrewText(st)
+    info += "\nDrag to turn, wheel to zoom, arrows to move.\n"
+    info += ThingText(true, ctl.PPlaceItem, "Pick a mark to tell the crew about it.")
+    Var[] args = new Var[4]
+    args[0] = "C.H.A.S.E. Places  (" + (ctl.PPlaceIndex + 1) + "/" + aiPlaces + ")"
+    args[1] = info
+    args[2] = ctl.PPlaceItem as float
+    args[3] = DPLC:CommandWindow.Rows(ctl, b)
+    UI.Invoke(ctl.WINDOW_MENU, "root1.ShowInside", args)
+EndFunction
+
+; What the crew is doing.
+string Function CrewText(float[] st) global
+    if st.Length < 23
+        return ""
+    endif
+    string[] kinds = KindNames()
+    int next = st[1] as int
+    if next < 0
+        return "Crew: all put back (or left)\n"
+    elseif st[2] > 0.5
+        return "Crew: waiting for materials\nNeeds next: " + DPLC:Plugin.RestoreCostText(next) + "\n"
+    endif
+    return "Crew: on the " + kinds[next] + " (" + ((st[3] * 100.0) as int) + "%)\n"
+EndFunction
+
+; The thing picked: what it is, how it stands, what it takes.
+string Function ThingText(bool abInside, int aiIndex, string asNone) global
+    int[] t = DPLC:Plugin.RestoreThing(abInside, aiIndex)
+    if aiIndex < 0 || t.Length < 2
+        return "\n" + asNone
+    endif
+    string[] kinds = KindNames()
+    string s = "\nPicked: " + kinds[t[0]] + " (" + StateText(t[1]) + ")\n"
+    string cost = DPLC:Plugin.RestoreCostText(t[0])
+    if cost == ""
+        cost = "work only"
+    endif
+    return s + "Takes: " + cost + "\n"
+EndFunction
+
+; A door was clicked on the plan and its room opened in 3D.
+Function DoorOpened(DPLC:Controller ctl, int aiDoor) global
+    ctl.PPlaceInside = true
+    ctl.PPlaceItem = -1
 EndFunction
 
 string Function PlaceInfo(DPLC:Controller ctl, string asSite, float[] st) global
@@ -88,43 +186,28 @@ string Function PlaceInfo(DPLC:Controller ctl, string asSite, float[] st) global
     endif
     string[] kinds = KindNames()
     int k = 0
-    while k < 4
-        int total = st[5 + k * 2] as int
-        if total > 0
-            info += kinds[k] + ": " + (st[4 + k * 2] as int) + "/" + total + "\n"
+    while k < 6
+        ; flags, boards, lamps, paintings at 4..11; debris, furniture after the reserve (23..26)
+        int at = 4 + k * 2
+        if k >= 4
+            at = 23 + (k - 4) * 2
+        endif
+        if at + 1 < st.Length
+            int total = st[at + 1] as int
+            if total > 0
+                info += kinds[k] + ": " + (st[at] as int) + "/" + total + "\n"
+            endif
         endif
         k += 1
     endwhile
-    int next = st[1] as int
-    if next < 0
-        info += "Crew: all put back\n"
-    elseif st[2] > 0.5
-        info += "Crew: waiting for materials\n"
-        info += "Needs next: " + DPLC:Plugin.RestoreCostText(next) + "\n"
-    else
-        info += "Crew: on the " + kinds[next] + " (" + ((st[3] * 100.0) as int) + "%)\n"
-    endif
+    info += CrewText(st)
     info += "On hand: " + MaterialsText(st, 12) + "\n"
     if st[17] >= 1.0
         info += "On the way: " + (st[17] as int) + " by convoy\n"
     endif
     info += "Reserve: " + MaterialsText(st, 18) + "\n"
-    ; a spot picked on the plan
-    int pick = ctl.PPlaceItem
-    float[] items = DPLC:Plugin.RestoreItems(asSite, 0)
-    if pick >= 0 && pick * 6 + 5 < items.Length
-        int kind = items[pick * 6 + 3] as int
-        string stateText = "still to do"
-        if items[pick * 6 + 4] > 0.5
-            stateText = "put back"
-        elseif items[pick * 6 + 5] > 0.5
-            stateText = "the crew is on it now"
-        endif
-        info += "\nPicked: " + kinds[kind] + " (" + stateText + ")\n"
-        info += "Takes: " + DPLC:Plugin.RestoreCostText(kind) + "\n"
-    else
-        info += "\nPick a spot on the plan to see what it takes."
-    endif
+    ; a spot picked on the plan (the plan's own order: RestoreThing)
+    info += ThingText(false, ctl.PPlaceItem, "Pick a spot on the plan to see what it takes, or a door to go in.")
     return info
 EndFunction
 
@@ -138,6 +221,47 @@ EndFunction
 ; True when the window closed.
 bool Function Button(DPLC:Controller ctl, int aiIndex) global
     int count = ctl.PPlaceIds.Length
+    bool inside = ctl.PPlaceInside && DPLC:Plugin.Interior3DCaption() != ""
+    if inside
+        ; [Fix first, Leave / Do after all] when a thing is picked, then Floors, Back outside
+        int b = aiIndex
+        if ctl.PPlaceItem < 0
+            b += 2
+        endif
+        if b == 0
+            DPLC:Plugin.RestoreOrderThing(true, ctl.PPlaceItem, 0)
+        elseif b == 1
+            int[] t = DPLC:Plugin.RestoreThing(true, ctl.PPlaceItem)
+            int order = 1
+            if t.Length >= 2 && t[1] == 3
+                order = 2
+            endif
+            DPLC:Plugin.RestoreOrderThing(true, ctl.PPlaceItem, order)
+        elseif b == 2
+            DPLC:Plugin.Interior3DFloors()
+        else
+            ctl.PPlaceInside = false  ; the plan again (ShowPlan closes the room)
+            ctl.PPlaceItem = -1
+        endif
+        return false
+    endif
+    if ctl.PPlaceItem >= 0 && aiIndex <= 2
+        ; a thing picked on the plan: Fix first, Leave / Do after all, Back to the plan
+        if aiIndex == 0
+            DPLC:Plugin.RestoreOrderThing(false, ctl.PPlaceItem, 0)
+        elseif aiIndex == 1
+            int[] pt = DPLC:Plugin.RestoreThing(false, ctl.PPlaceItem)
+            int porder = 1
+            if pt.Length >= 2 && pt[1] == 3
+                porder = 2
+            endif
+            DPLC:Plugin.RestoreOrderThing(false, ctl.PPlaceItem, porder)
+        else
+            ctl.PPlaceItem = -1
+            UI.Invoke(ctl.WINDOW_MENU, "root1.MapCentre")
+        endif
+        return false
+    endif
     if aiIndex == 0 && count > 0
         ctl.PPlaceIndex = (ctl.PPlaceIndex + count - 1) % count
         ctl.PPlaceItem = -1

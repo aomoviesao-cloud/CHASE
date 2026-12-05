@@ -20,9 +20,103 @@ namespace dplc {
 namespace {
 constexpr double kOwnReach = 2500.0;  // as stepProvinces: a place this close to our settlement is ours
 constexpr const char* kMaterialNames[MaterialCount] = {"Wood", "Steel", "Glass", "Copper", "Cloth"};
-constexpr const char* kKindNames[RestoreKindCount] = {"flags", "boards", "lamps", "paintings"};
-constexpr const char* kKindIds[RestoreKindCount] = {"statue", "boards", "lamp", "painting"};
+constexpr const char* kKindNames[RestoreKindCount] = {"flags", "boards", "lamps", "paintings", "debris", "fittings"};
+constexpr const char* kKindIds[RestoreKindCount] = {"statue", "boards", "lamp", "painting", "debris", "furniture"};
+// The crew's own order when the player has said nothing: flags by the statues, then the mess
+// cleared, the floors boarded, the furniture set right, the lights, the pictures.
+constexpr int kCrewOrder[RestoreKindCount] = {RestoreStatue, RestoreDebris, RestoreBoards, RestoreFurniture, RestoreLamp, RestorePainting};
+
+bool listed(const std::vector<RestoreItemId>& v, int kind, int ordinal) {
+    for (const auto& i : v)
+        if (i.kind == kind && i.ordinal == ordinal) return true;
+    return false;
+}
+
+void unlist(std::vector<RestoreItemId>& v, RestoreItemId item) {
+    v.erase(std::remove(v.begin(), v.end(), item), v.end());
+}
 }  // namespace
+
+bool RestorePlace::isBack(int kind, int ordinal) const {
+    if (kind < 0 || kind >= RestoreKindCount || ordinal < 0) return false;
+    const auto& b = back[static_cast<std::size_t>(kind)];
+    return static_cast<std::size_t>(ordinal) < b.size() && b[static_cast<std::size_t>(ordinal)] != 0;
+}
+
+bool RestorePlace::isSkipped(int kind, int ordinal) const { return listed(skipped, kind, ordinal); }
+
+void LogisticsSim::syncRestoreItems(RestorePlace& p) {
+    for (int k = 0; k < RestoreKindCount; ++k) {
+        const auto ki = static_cast<std::size_t>(k);
+        auto& b = p.back[ki];
+        if (b.size() < static_cast<std::size_t>(p.total[ki])) b.resize(static_cast<std::size_t>(p.total[ki]), 0);
+        int have = 0;
+        for (const auto v : b) have += v ? 1 : 0;
+        // only a count known: the first ones of the kind were the ones put back
+        for (std::size_t o = 0; o < b.size() && have < p.done[ki]; ++o)
+            if (!b[o]) {
+                b[o] = 1;
+                ++have;
+            }
+        p.done[ki] = have;
+    }
+}
+
+void LogisticsSim::syncRestoreItems() {
+    for (auto& [id, p] : restorePlaces_) syncRestoreItems(p);
+}
+
+bool LogisticsSim::restoredItem(const std::string& site, int kind, int ordinal) const {
+    const RestorePlace* p = restorePlace(site);
+    return p && p->isBack(kind, ordinal);
+}
+
+RestoreItemId LogisticsSim::nextRestoreItem(const RestorePlace& p) const {
+    const auto q = restoreQueue(p, 1);
+    return q.empty() ? RestoreItemId{} : q.front();
+}
+
+std::vector<RestoreItemId> LogisticsSim::restoreQueue(const RestorePlace& p, int n) const {
+    std::vector<RestoreItemId> out;
+    if (n <= 0) return out;
+    auto todo = [&](int k, int o) {
+        return k >= 0 && k < RestoreKindCount && o >= 0 && o < p.total[static_cast<std::size_t>(k)] && !p.isBack(k, o) &&
+               !p.isSkipped(k, o) && !listed(out, k, o);
+    };
+    for (const auto& i : p.first) {
+        if (static_cast<int>(out.size()) >= n) return out;
+        if (todo(i.kind, i.ordinal)) out.push_back(i);
+    }
+    for (const int k : kCrewOrder)
+        for (int o = 0; o < p.total[static_cast<std::size_t>(k)]; ++o) {
+            if (static_cast<int>(out.size()) >= n) return out;
+            if (todo(k, o)) out.push_back({k, o});
+        }
+    return out;
+}
+
+bool LogisticsSim::orderRestore(const std::string& site, RestoreItemId item, RestoreOrder order) {
+    auto it = restorePlaces_.find(site);
+    if (it == restorePlaces_.end() || !item.valid() || item.kind >= RestoreKindCount) return false;
+    RestorePlace& p = it->second;
+    if (item.ordinal >= p.total[static_cast<std::size_t>(item.kind)]) return false;
+    switch (order) {
+        case RestoreOrder::First:  // to the front of the list, wanted again if it was left
+            unlist(p.skipped, item);
+            unlist(p.first, item);
+            p.first.insert(p.first.begin(), item);
+            break;
+        case RestoreOrder::Skip:
+            unlist(p.first, item);
+            if (!listed(p.skipped, item.kind, item.ordinal)) p.skipped.push_back(item);
+            break;
+        case RestoreOrder::Unskip:
+            unlist(p.skipped, item);
+            break;
+    }
+    p.nextRunAt = std::min(p.nextRunAt, now_);  // what to send is looked at again now
+    return true;
+}
 
 const char* materialName(int m) { return m >= 0 && m < MaterialCount ? kMaterialNames[m] : ""; }
 const char* restoreKindName(int k) { return k >= 0 && k < RestoreKindCount ? kKindNames[k] : ""; }
@@ -51,6 +145,12 @@ std::array<double, MaterialCount> LogisticsSim::restoreCost(int kind) {
         case RestorePainting:  // a picture frame: wood 5
             c[MatWood] = 5.0;
             break;
+        case RestoreDebris:  // rubble carried out: hands, no materials
+            break;
+        case RestoreFurniture:  // a broken fitting (terminal, light, pipe) set right: steel 2, copper 1
+            c[MatSteel] = 2.0;
+            c[MatCopper] = 1.0;
+            break;
         default:
             break;
     }
@@ -64,6 +164,7 @@ void LogisticsSim::setRestoreTotals(const std::string& site, int kind, int total
     if (const Site* s = this->site(site)) p.pos = s->pos;
     p.total[static_cast<std::size_t>(kind)] = std::max(0, total);
     p.done[static_cast<std::size_t>(kind)] = std::min(p.done[static_cast<std::size_t>(kind)], p.total[static_cast<std::size_t>(kind)]);
+    syncRestoreItems(p);
 }
 
 const RestorePlace* LogisticsSim::restorePlace(const std::string& site) const {
@@ -103,11 +204,7 @@ bool LogisticsSim::restoreHeld(const std::string& site) const {
     return false;
 }
 
-int LogisticsSim::nextRestoreKind(const RestorePlace& p) const {
-    for (int k = 0; k < RestoreKindCount; ++k)
-        if (p.done[static_cast<std::size_t>(k)] < p.total[static_cast<std::size_t>(k)]) return k;
-    return -1;
-}
+int LogisticsSim::nextRestoreKind(const RestorePlace& p) const { return nextRestoreItem(p).kind; }
 
 void LogisticsSim::addRestoreMaterials(const std::string& site, int material, double amount) {
     if (material < 0 || material >= MaterialCount || amount <= 0.0) return;
@@ -149,7 +246,8 @@ void LogisticsSim::stepRestore(double dt) {
         p.work += dt;
         const double per = std::max(0.05, balance_.restoreHoursPerItem);
         while (p.work >= per) {
-            const int k = nextRestoreKind(p);
+            const RestoreItemId item = nextRestoreItem(p);
+            const int k = item.kind;
             if (k < 0) {
                 p.work = 0.0;
                 break;
@@ -163,6 +261,10 @@ void LogisticsSim::stepRestore(double dt) {
                 break;
             }
             for (int m = 0; m < MaterialCount; ++m) p.stock[static_cast<std::size_t>(m)] -= cost[static_cast<std::size_t>(m)];
+            auto& marks = p.back[static_cast<std::size_t>(k)];
+            if (static_cast<std::size_t>(item.ordinal) >= marks.size()) marks.resize(static_cast<std::size_t>(item.ordinal) + 1, 0);
+            marks[static_cast<std::size_t>(item.ordinal)] = 1;
+            unlist(p.first, item);
             auto& done = p.done[static_cast<std::size_t>(k)];
             ++done;
             p.work -= per;
@@ -179,17 +281,9 @@ void LogisticsSim::stepRestore(double dt) {
         // C.H.A.S.E. sends what the next few things need, when nothing is on the way already.
         if (now_ < p.nextRunAt || restoreMaterialsOnTheWay(id) > 0.0) continue;
         std::array<double, MaterialCount> need{};
-        {
-            std::array<int, RestoreKindCount> done = p.done;
-            for (int i = 0; i < std::max(1, balance_.restoreRunItems); ++i) {
-                int k = -1;
-                for (int j = 0; j < RestoreKindCount && k < 0; ++j)
-                    if (done[static_cast<std::size_t>(j)] < p.total[static_cast<std::size_t>(j)]) k = j;
-                if (k < 0) break;
-                ++done[static_cast<std::size_t>(k)];
-                const auto cost = restoreCost(k);
-                for (int m = 0; m < MaterialCount; ++m) need[static_cast<std::size_t>(m)] += cost[static_cast<std::size_t>(m)];
-            }
+        for (const auto& item : restoreQueue(p, std::max(1, balance_.restoreRunItems))) {
+            const auto cost = restoreCost(item.kind);
+            for (int m = 0; m < MaterialCount; ++m) need[static_cast<std::size_t>(m)] += cost[static_cast<std::size_t>(m)];
         }
         std::array<double, MaterialCount> send{};
         double total = 0.0;
@@ -362,18 +456,19 @@ void LogisticsSim::saveV38(ByteWriter& w) const {
     std::uint32_t n = 0;
     for (const auto& [id, p] : restorePlaces_) {
         bool any = p.work > 0.0 || p.nextRunAt > 0.0;
-        for (int k = 0; k < RestoreKindCount; ++k) any |= p.done[static_cast<std::size_t>(k)] > 0;
+        for (int k = 0; k < kRestoreKindsV38; ++k) any |= p.done[static_cast<std::size_t>(k)] > 0;
         for (int m = 0; m < MaterialCount; ++m) any |= p.stock[static_cast<std::size_t>(m)] > 0.0;
         n += any ? 1u : 0u;
     }
     w.u32(n);
     for (const auto& [id, p] : restorePlaces_) {
         bool any = p.work > 0.0 || p.nextRunAt > 0.0;
-        for (int k = 0; k < RestoreKindCount; ++k) any |= p.done[static_cast<std::size_t>(k)] > 0;
+        for (int k = 0; k < kRestoreKindsV38; ++k) any |= p.done[static_cast<std::size_t>(k)] > 0;
         for (int m = 0; m < MaterialCount; ++m) any |= p.stock[static_cast<std::size_t>(m)] > 0.0;
         if (!any) continue;
         w.str(id);
-        for (int k = 0; k < RestoreKindCount; ++k) w.u32(static_cast<std::uint32_t>(p.done[static_cast<std::size_t>(k)]));
+        // v38 counted the first four kinds; v40 has every thing by itself
+        for (int k = 0; k < kRestoreKindsV38; ++k) w.u32(static_cast<std::uint32_t>(p.done[static_cast<std::size_t>(k)]));
         for (int m = 0; m < MaterialCount; ++m) w.f64(p.stock[static_cast<std::size_t>(m)]);
         w.f64(p.work);
         w.f64(p.nextRunAt);
@@ -394,6 +489,9 @@ bool LogisticsSim::loadV38(ByteReader& r) {
         if (!r.f64(v)) return false;
     for (auto& [id, p] : restorePlaces_) {
         p.done.fill(0);
+        for (auto& b : p.back) b.clear();
+        p.first.clear();
+        p.skipped.clear();
         p.stock.fill(0.0);
         p.work = 0.0;
         p.nextRunAt = 0.0;
@@ -406,7 +504,7 @@ bool LogisticsSim::loadV38(ByteReader& r) {
         auto& p = restorePlaces_[id];  // kept even before the data names its totals again
         p.site = id;
         if (const Site* s = site(id)) p.pos = s->pos;
-        for (int k = 0; k < RestoreKindCount; ++k) {
+        for (int k = 0; k < kRestoreKindsV38; ++k) {
             std::uint32_t d = 0;
             if (!r.u32(d)) return false;
             p.done[static_cast<std::size_t>(k)] = static_cast<int>(d);
@@ -429,6 +527,82 @@ bool LogisticsSim::loadV38(ByteReader& r) {
                 c.restoreSite = siteId;
                 c.materials = mats;
             }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- save v40
+
+void LogisticsSim::saveV40(ByteWriter& w) const {
+    auto worth = [](const RestorePlace& p) {
+        bool any = !p.first.empty() || !p.skipped.empty();
+        for (const auto& b : p.back)
+            for (const auto v : b) any |= v != 0;
+        return any;
+    };
+    std::uint32_t n = 0;
+    for (const auto& [id, p] : restorePlaces_) n += worth(p) ? 1u : 0u;
+    w.u32(n);
+    auto items = [&](const std::vector<RestoreItemId>& v) {
+        w.u32(static_cast<std::uint32_t>(v.size()));
+        for (const auto& i : v) {
+            w.u32(static_cast<std::uint32_t>(i.kind));
+            w.u32(static_cast<std::uint32_t>(i.ordinal));
+        }
+    };
+    for (const auto& [id, p] : restorePlaces_) {
+        if (!worth(p)) continue;
+        w.str(id);
+        w.u32(RestoreKindCount);
+        for (const auto& b : p.back) {  // the numbers of the things back, per kind
+            std::uint32_t c = 0;
+            for (const auto v : b) c += v ? 1u : 0u;
+            w.u32(c);
+            for (std::size_t o = 0; o < b.size(); ++o)
+                if (b[o]) w.u32(static_cast<std::uint32_t>(o));
+        }
+        items(p.first);
+        items(p.skipped);
+    }
+}
+
+bool LogisticsSim::loadV40(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 100000)) return false;
+    auto items = [&](std::vector<RestoreItemId>& v) {
+        std::uint32_t c = 0;
+        if (!r.count(c, 100000)) return false;
+        v.clear();
+        for (std::uint32_t i = 0; i < c; ++i) {
+            std::uint32_t k = 0, o = 0;
+            if (!r.u32(k) || !r.u32(o)) return false;
+            if (k < static_cast<std::uint32_t>(RestoreKindCount)) v.push_back({static_cast<int>(k), static_cast<int>(o)});
+        }
+        return true;
+    };
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::string id;
+        std::uint32_t kinds = 0;
+        if (!r.str(id, 256) || !r.count(kinds, 64)) return false;
+        auto& p = restorePlaces_[id];
+        p.site = id;
+        if (const Site* s = site(id)) p.pos = s->pos;
+        for (std::uint32_t k = 0; k < kinds; ++k) {
+            std::uint32_t c = 0;
+            if (!r.count(c, 1000000)) return false;
+            std::vector<std::uint8_t> marks;
+            for (std::uint32_t j = 0; j < c; ++j) {
+                std::uint32_t o = 0;
+                if (!r.u32(o) || o > 1000000) return false;
+                if (marks.size() <= o) marks.resize(o + 1, 0);
+                marks[o] = 1;
+            }
+            if (k < static_cast<std::uint32_t>(RestoreKindCount)) {  // kinds of a newer build are dropped
+                p.back[k] = std::move(marks);
+                p.done[k] = static_cast<int>(c);
+            }
+        }
+        if (!items(p.first) || !items(p.skipped)) return false;
     }
     return true;
 }

@@ -112,6 +112,11 @@ public:
     // restore.json's material remaps (painting materials -> our cleaned ones)
     const std::vector<std::pair<std::string, std::string>>& RestoreRemaps() const { return restoreRemaps_; }
     const std::vector<InteriorCampAnchor>& InteriorAnchors() const { return interiorAnchors_; }
+    // interiors.json: a place's doors and rooms (nullptr: none)
+    const SiteInteriors* Interiors(const std::string& site) const {
+        const auto it = interiors_.find(site);
+        return it == interiors_.end() ? nullptr : &it->second;
+    }
     bool& PlacementShapesReady() { return shapesPopulated_; }
     LogisticsSim& Sim() { return *sim_; }
 
@@ -155,6 +160,7 @@ private:
     std::vector<FlagSwapEntry> flags_;
     std::vector<std::pair<std::string, std::string>> restoreRemaps_;
     std::vector<InteriorCampAnchor> interiorAnchors_;
+    std::unordered_map<std::string, SiteInteriors> interiors_;
     bool shapesPopulated_ = false;
     std::unique_ptr<LogisticsSim> sim_;
     std::vector<SimEvent> pending_;

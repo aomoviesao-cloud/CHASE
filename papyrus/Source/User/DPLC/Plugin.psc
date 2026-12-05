@@ -73,6 +73,7 @@ float[] Function CheckpointSetRanges() global native  ; [spawn, despawn]
 int Function CheckpointSoldier(string asFaction) global native  ; Fallout4.esm NPC form id ("" ours)
 int[] Function CheckpointDressing(string asFaction) global native  ; its own things round its post (Fallout4.esm)
 string Function Plan3DTest(string asSite, float afYaw, bool abShow) global native  ; console test of a place's 3D view
+Function Plan3DFlip() global native  ; console: the room view's camera turning the wrong way
 bool Function CheckpointIsNest(string asFaction) global native  ; creatures: a nest, no barricades
 ; Enemy checkpoints. CheckpointStage,
 ; CheckpointTierAt and CheckpointTroopsAt answer for theirs too.
@@ -254,11 +255,15 @@ float Function ConvoyTroops(int aiConvoy) global native
 float[] Function BattleState(int aiBattle) global native
 ; restoring places we hold (2026-12-04)
 string Function RestoreHere(float afX, float afY, float afRadius, bool abInterior) global native  ; the held place being restored where he is, "" none
-float[] Function RestoreStatus(string asSite) global native  ; [held, next kind, waiting, work 0..1, done/total x4 (flags, boards, lamps, paintings), stock x5 (wood, steel, glass, copper, cloth), on the way, reserve x5]
+float[] Function RestoreStatus(string asSite) global native  ; [held, next kind, waiting, work 0..1, done/total x4 (flags, boards, lamps, paintings), stock x5 (wood, steel, glass, copper, cloth), on the way, reserve x5, done/total x2 (debris, furniture)]
 string Function RestoreName(string asSite) global native
 string[] Function RestorePlacesHeld() global native  ; held places with restore things, those at work first
 float[] Function RestoreItems(string asSite, int aiMax) global native  ; rows [x, y, z, kind, back, next] in the crew's order
-string[] Function RestorePlan(string asSite) global native  ; [walls, streets, items, centre, radius] for the Places page's plan
+string[] Function RestorePlan(string asSite) global native  ; [walls, streets, items, centre, radius, doors] for the Places page's plan
+int Function RestoreOrderThing(bool abInside, int aiIndex, int aiOrder) global native  ; 0 first, 1 leave, 2 again -> state (0 to do, 1 now, 2 back, 3 left, 4 first), -1 none
+int[] Function RestoreThing(bool abInside, int aiIndex) global native  ; [kind, state] of a plan / room thing
+string Function Interior3DCaption() global native  ; the room open in 3D ("" none)
+string Function Interior3DFloors() global native  ; the open room: one storey fewer each call, then all -> caption
 string Function RestoreCostText(int aiKind) global native  ; "Wood 8, Steel 2": what one more of that kind takes
 string Function MapRestoreMarks() global native  ; "x,y,state;" for the War Map (1 at work, 2 waiting, 3 done)
 float[] Function BattleScene(int aiBattle) global native  ; [our side heading (< 0 unknown), progress 0..1, ours dead, theirs dead, rounds]; empty if over
