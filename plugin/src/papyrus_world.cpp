@@ -2870,6 +2870,10 @@ bool Interior3DIsOutside(std::monostate) { return plan3d::IsOutside(); }
 RE::BSFixedString Interior3DSite(std::monostate) { return plan3d::ViewSite().c_str(); }
 // Console: the 3D view's models shown as copies on / off.
 void Plan3DClone(std::monostate) { plan3d::FlipClone(); }
+// Console: cgf "DPLC:Plugin.Plan3DOption" "terrain" 1 (deferred, viewport, terrain, lights, copies, meshes).
+RE::BSFixedString Plan3DOption(std::monostate, RE::BSFixedString a_name, std::int32_t a_value) {
+    return plan3d::Option(a_name.c_str(), a_value).c_str();
+}
 
 // The open room: one storey fewer shown each call, then all again; returns its caption.
 RE::BSFixedString Interior3DFloors(std::monostate) {
@@ -4448,6 +4452,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(Interior3DIsOutside);
     BIND_MAIN(Interior3DSite);
     BIND_MAIN(Plan3DClone);
+    BIND_MAIN(Plan3DOption);
     BIND_TASK(CheckpointIsNest);
     BIND_MAIN(PlanCheckpointSet);
     BIND_TASK(CheckpointSetPiece);

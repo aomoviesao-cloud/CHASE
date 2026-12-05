@@ -268,6 +268,7 @@ string Function Interior3DOpenOutside() global native  ; the plan's place's outs
 bool Function Interior3DIsOutside() global native  ; the 3D view open is a place's outside
 string Function Interior3DSite() global native  ; the place of the 3D view open ("" none)
 Function Plan3DClone() global native  ; console: the 3D view's models shown as copies on / off
+string Function Plan3DOption(string asName, int aiValue) global native  ; console: deferred / viewport / terrain / lights / copies 0-1, meshes N (next open)
 string Function Interior3DFloors() global native  ; the open room: one storey fewer each call, then all -> caption
 string Function RestoreCostText(int aiKind) global native  ; "Wood 8, Steel 2": what one more of that kind takes
 string Function MapRestoreMarks() global native  ; "x,y,state;" for the War Map (1 at work, 2 waiting, 3 done)

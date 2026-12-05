@@ -64,6 +64,18 @@ RE::Interface3D::Renderer* g_renderer = nullptr;
 bool g_transpose = false;  // flipped from the console if the camera turns the wrong way
 bool g_clone = true;       // show copies of the models (switched off from the console if they show nothing)
 float g_rect[4] = {0, 0, 0, 0};  // the viewport last set (stage coordinates)
+// What the view uses, each switchable from the console (Plan3DOption) to find what a crash
+// comes from (2026-12-05: the game crashed right after the first outside opened, no frame
+// logged). The first build after it starts from what was seen working in the console test:
+// forward rendering, no viewport (the scene is centred in the plan's box by the camera), no
+// terrain LOD; lights and copies on.
+bool g_optDeferred = false;
+bool g_optViewport = false;
+bool g_optTerrain = false;
+bool g_optLights = true;
+int g_optMaxMeshes = 400;
+int g_frameNo = 0;
+float g_boxU = 0.5f, g_boxV = 0.5f;  // the plan box's middle on the screen (0..1), where the scene is put
 
 // A copy of a model, made the way the engine copies one for each reference that shows it
 // (NiObject's own virtual CreateClone, then ProcessClone on the source to tie up the copy's
@@ -97,7 +109,39 @@ void Basis(const View& v, RE::NiPoint3& r, RE::NiPoint3& f, RE::NiPoint3& u) {
     u = {r.y * f.z - r.z * f.y, r.z * f.x - r.x * f.z, r.x * f.y - r.y * f.x};
 }
 
-float Scale(const View& v) { return kViewRadius / std::max(300.0f, v.radius); }
+// The plan's box on the screen (0..1 across / down): the whole screen when the renderer's own
+// viewport is set to the box, else the box the window gave (the scene put and sized into it).
+float g_box[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+
+void Frustum(float& l, float& r, float& t, float& b) {
+    l = -0.5774f;
+    r = 0.5774f;
+    t = 0.3248f;
+    b = -0.3248f;  // 60 degrees across at 16:9
+    if (g_renderer && g_renderer->nativeAspect) {
+        const auto& fr = g_renderer->nativeAspect->viewFrustum;
+        if (fr.right > fr.left && fr.top > fr.bottom && !fr.ortho) {
+            l = fr.left;
+            r = fr.right;
+            t = fr.top;
+            b = fr.bottom;
+        }
+    }
+}
+
+float Scale(const View& v) {
+    const float frac = std::clamp(std::min(g_box[2] - g_box[0], g_box[3] - g_box[1]), 0.1f, 1.0f);
+    return kViewRadius * frac / std::max(300.0f, v.radius);
+}
+
+// Where the scene's middle goes in screen-attached space: the box's middle, at the view depth.
+RE::NiPoint3 BoxOffset(const View& v) {
+    float l, r, t, b;
+    Frustum(l, r, t, b);
+    const float depth = kViewDepth / v.zoom;
+    const float uc = (g_box[0] + g_box[2]) * 0.5f, vc = (g_box[1] + g_box[3]) * 0.5f;
+    return {(l + uc * (r - l)) * depth, 0.0f, (t - vc * (t - b)) * depth};
+}
 
 RE::NiPoint3 Target(const View& v) {
     RE::NiPoint3 r, f, u;
@@ -115,8 +159,9 @@ RE::NiPoint3 ToScreenSpace(const View& v, const RE::NiPoint3& p) {
     const RE::NiPoint3 t = Target(v);
     const RE::NiPoint3 d{p.x - t.x, p.y - t.y, p.z - t.z};
     const float s = Scale(v);
-    return {s * (r.x * d.x + r.y * d.y + r.z * d.z), kViewDepth / v.zoom + s * (f.x * d.x + f.y * d.y + f.z * d.z),
-            s * (u.x * d.x + u.y * d.y + u.z * d.z)};
+    const RE::NiPoint3 o = BoxOffset(v);
+    return {o.x + s * (r.x * d.x + r.y * d.y + r.z * d.z), kViewDepth / v.zoom + s * (f.x * d.x + f.y * d.y + f.z * d.z),
+            o.z + s * (u.x * d.x + u.y * d.y + u.z * d.z)};
 }
 
 void ApplyCamera() {
@@ -134,7 +179,8 @@ void ApplyCamera() {
     v.root->local.rotate = m;
     v.root->local.scale = s;
     const RE::NiPoint3 rt{r.x * t.x + r.y * t.y + r.z * t.z, f.x * t.x + f.y * t.y + f.z * t.z, u.x * t.x + u.y * t.y + u.z * t.z};
-    v.root->local.translate = {-s * rt.x, kViewDepth / v.zoom - s * rt.y, -s * rt.z};
+    const RE::NiPoint3 o = BoxOffset(v);
+    v.root->local.translate = {o.x - s * rt.x, kViewDepth / v.zoom - s * rt.y, o.z - s * rt.z};
     // the floors above the cut hidden
     const float cut = v.floorZ.empty() || v.floorsShown >= static_cast<int>(v.floorZ.size())
                           ? 1e9f
@@ -217,7 +263,11 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     args.loadTextures = 1;
     int failed = 0, copies = 0;
     const auto started = std::chrono::steady_clock::now();
+    std::size_t loaded = 0;
     for (std::size_t i = 0; i < meshes.size() && i < kMaxMeshes; ++i) {
+        const bool terrain = meshes[i].rfind("terrain\\", 0) == 0;
+        if (terrain ? !g_optTerrain : loaded >= static_cast<std::size_t>(std::max(1, g_optMaxMeshes))) continue;
+        if (!terrain) ++loaded;
         RE::NiPointer<RE::NiNode> model;
         RE::BSModelDB::Demand(("Meshes\\" + meshes[i]).c_str(), &model, args);
         if (!model) {
@@ -251,8 +301,16 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         " shown as copies");
     v.open = true;
     g_view = std::move(v);
+    Log("Plan3D: step camera");
+    if (!g_optViewport) {
+        g_box[0] = 0.0f;  // the window gives its box on its next frame
+        g_box[1] = 0.0f;
+        g_box[2] = 1.0f;
+        g_box[3] = 1.0f;
+    }
     ApplyCamera();
-    if (a_movie && a_x1 > a_x0 && a_y1 > a_y0) {
+    if (g_optViewport && a_movie && a_x1 > a_x0 && a_y1 > a_y0) {
+        Log("Plan3D: step viewport");
         RE::NiRect<float> area{a_x0, a_x1, a_y0, a_y1};
         renderer->SetViewport(*a_movie, area);
         g_rect[0] = a_x0;
@@ -260,12 +318,19 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         g_rect[2] = a_x1;
         g_rect[3] = a_y1;
     }
+    Log("Plan3D: step attach");
     renderer->MainScreen_SetScreenAttached3D(g_view.root.get());
-    renderer->MainScreen_SetUseDeferredRenderer(true);
+    renderer->MainScreen_SetUseDeferredRenderer(g_optDeferred);
     renderer->MainScreen_ClearLights();
+    if (g_optLights) {
+    Log("Plan3D: step lights");
     renderer->MainScreen_AddPointLight(RE::NiPoint3{-400.0f, 100.0f, 600.0f}, RE::NiColor{1.0f, 0.96f, 0.88f}, 4000.0f, 2.2f);
     renderer->MainScreen_AddPointLight(RE::NiPoint3{500.0f, 300.0f, 200.0f}, RE::NiColor{0.65f, 0.7f, 0.8f}, 4000.0f, 1.2f);
+    }
+    Log("Plan3D: step enable (deferred " + std::to_string(g_optDeferred) + ", lights " + std::to_string(g_optLights) +
+        ", viewport " + std::to_string(g_optViewport) + ", terrain " + std::to_string(g_optTerrain) + ", copies " + std::to_string(g_clone) + ")");
     renderer->Enable(true);
+    g_frameNo = 0;
     Log("Plan3D: " + g_view.site + " room " + g_view.name + ": " + std::to_string(g_view.parts.size()) + " meshes (" +
         std::to_string(failed) + " failed), " + std::to_string(g_view.things.size()) + " things, " +
         std::to_string(g_view.floorZ.size() + 1) + " floors, view " + std::to_string(static_cast<int>(a_x0)) + "," +
@@ -326,16 +391,12 @@ std::vector<float> Marks() {
     std::vector<float> out;
     const View& v = g_view;
     if (!v.open) return out;
-    float l = -0.5774f, r = 0.5774f, t = 0.3248f, b = -0.3248f;  // 60 degrees across at 16:9
-    if (g_renderer && g_renderer->nativeAspect) {
-        const auto& fr = g_renderer->nativeAspect->viewFrustum;
-        if (fr.right > fr.left && fr.top > fr.bottom && !fr.ortho) {
-            l = fr.left;
-            r = fr.right;
-            t = fr.top;
-            b = fr.bottom;
-        }
-    }
+    float l, r, t, b;
+    Frustum(l, r, t, b);
+    // the screen point (0..1) into the box (0..1)
+    const float bw = std::max(0.01f, g_box[2] - g_box[0]), bh = std::max(0.01f, g_box[3] - g_box[1]);
+    auto toBoxU = [&](float u) { return (u - g_box[0]) / bw; };
+    auto toBoxV = [&](float w) { return (w - g_box[1]) / bh; };
     const float cut = v.floorZ.empty() || v.floorsShown >= static_cast<int>(v.floorZ.size())
                           ? 1e9f
                           : v.floorZ[static_cast<std::size_t>(std::max(0, v.floorsShown))];
@@ -360,8 +421,8 @@ std::vector<float> Marks() {
         const auto& th = v.things[i];
         const RE::NiPoint3 c = ToScreenSpace(v, {th.x, th.y, th.z + 40.0f});
         const bool front = c.y > 1.0f;
-        const float u = front ? (c.x / c.y - l) / (r - l) : -1.0f;
-        const float w = front ? (t - c.z / c.y) / (t - b) : -1.0f;
+        const float u = front ? toBoxU((c.x / c.y - l) / (r - l)) : -1.0f;
+        const float w = front ? toBoxV((t - c.z / c.y) / (t - b)) : -1.0f;
         const bool shown = front && th.z < cut && u >= 0.0f && u <= 1.0f && w >= 0.0f && w <= 1.0f;
         out.insert(out.end(), {u, w, shown ? 1.0f : 0.0f, static_cast<float>(th.kind), static_cast<float>(states[i])});
     }
@@ -369,8 +430,8 @@ std::vector<float> Marks() {
     for (std::size_t d = 0; d < v.doors.size(); ++d) {
         const RE::NiPoint3 c = ToScreenSpace(v, {v.doors[d].x, v.doors[d].y, v.doors[d].z + 120.0f});
         const bool front = c.y > 1.0f;
-        const float u = front ? (c.x / c.y - l) / (r - l) : -1.0f;
-        const float w = front ? (t - c.z / c.y) / (t - b) : -1.0f;
+        const float u = front ? toBoxU((c.x / c.y - l) / (r - l)) : -1.0f;
+        const float w = front ? toBoxV((t - c.z / c.y) / (t - b)) : -1.0f;
         const bool shown = front && u >= 0.0f && u <= 1.0f && w >= 0.0f && w <= 1.0f;
         out.insert(out.end(), {u, w, shown ? 1.0f : 0.0f, -2.0f, static_cast<float>(d)});
     }
@@ -396,6 +457,22 @@ std::vector<int> Thing(int a_index) {
 int ThingCount() { return g_view.open ? static_cast<int>(g_view.things.size()) : 0; }
 
 std::string OpenOutsideFromPage() { return OpenFromPage(kOutside); }
+
+// Console: one of the view's parts on (1) / off (0): "deferred", "viewport", "terrain", "lights",
+// "copies", or "meshes" (how many at most). Takes effect on the next open.
+std::string Option(const std::string& a_name, int a_value) {
+    const bool on = a_value != 0;
+    if (a_name == "deferred") g_optDeferred = on;
+    else if (a_name == "viewport") g_optViewport = on;
+    else if (a_name == "terrain") g_optTerrain = on;
+    else if (a_name == "lights") g_optLights = on;
+    else if (a_name == "copies") g_clone = on;
+    else if (a_name == "meshes") g_optMaxMeshes = std::clamp(a_value, 1, static_cast<int>(kMaxMeshes));
+    else return "Plan3D options: deferred, viewport, terrain, lights, copies (0/1), meshes (count)";
+    const std::string s = "Plan3D option " + a_name + " = " + std::to_string(a_value) + " (next open)";
+    Log(s);
+    return s;
+}
 
 bool IsOutside() { return g_view.open && g_view.outside; }
 
@@ -459,8 +536,24 @@ void Frame() {
         g_frames = false;
         return;
     }
+    ++g_frameNo;
+    if (g_frameNo == 1 || g_frameNo == 2 || g_frameNo == 10 || g_frameNo == 120) Log("Plan3D: frame " + std::to_string(g_frameNo));
+    // no viewport: the box (0..1 of the screen, set by the window) the scene is put into
+    if (!g_optViewport) {
+        const float u0 = static_cast<float>(Var(movie, "root1.insideU0", 0.0)), v0 = static_cast<float>(Var(movie, "root1.insideV0", 0.0));
+        const float u1 = static_cast<float>(Var(movie, "root1.insideU1", 1.0)), v1 = static_cast<float>(Var(movie, "root1.insideV1", 1.0));
+        if (u1 > u0 && v1 > v0 && (u0 != g_box[0] || v0 != g_box[1] || u1 != g_box[2] || v1 != g_box[3])) {
+            g_box[0] = u0;
+            g_box[1] = v0;
+            g_box[2] = u1;
+            g_box[3] = v1;
+            ApplyCamera();
+            Log("Plan3D: scene put in the box " + std::to_string(u0) + "," + std::to_string(v0) + " - " + std::to_string(u1) + "," +
+                std::to_string(v1));
+        }
+    }
     // the plan's box, set by the window when it draws the page (it may come after the open)
-    {
+    if (g_optViewport) {
         const float x0 = static_cast<float>(Var(movie, "root1.insideX0", 0.0)), y0 = static_cast<float>(Var(movie, "root1.insideY0", 0.0));
         const float x1 = static_cast<float>(Var(movie, "root1.insideX1", 0.0)), y1 = static_cast<float>(Var(movie, "root1.insideY1", 0.0));
         if (x1 > x0 && y1 > y0 && (x0 != g_rect[0] || y0 != g_rect[1] || x1 != g_rect[2] || y1 != g_rect[3]) && g_renderer) {

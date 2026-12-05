@@ -4603,6 +4603,10 @@ package
       public var insidePanX:Number = 0;
       public var insidePanY:Number = 0;
       public var insideClose:Boolean = false;
+      public var insideU0:Number = 0;  // the same box as fractions of the stage (0..1)
+      public var insideV0:Number = 0;
+      public var insideU1:Number = 1;
+      public var insideV1:Number = 1;
       private var insideLast:Array = [];
       private static const PLAN_MAX_SCALE:Number = 2.5;  // view pixels a game unit, closest
       private static const PLAN_FOCUS_SPAN:Number = 700; // game units seen top to bottom on a picked item
@@ -4866,6 +4870,7 @@ package
          this.insideY0 = tl.y;
          this.insideX1 = br.x;
          this.insideY1 = br.y;
+         this.SetInsideFractions(tl, br);
          this.insideDYaw = 0;
          this.insideDPitch = 0;
          this.insideZoom = 1;
@@ -4884,6 +4889,18 @@ package
          this.insideLast = [];
          this.planItems = [];
          this.BuildPlanIcons();
+      }
+
+      private function SetInsideFractions(param1:Point, param2:Point) : void
+      {
+         if (stage == null || stage.stageWidth <= 0 || stage.stageHeight <= 0)
+         {
+            return;
+         }
+         this.insideU0 = param1.x / stage.stageWidth;
+         this.insideV0 = param1.y / stage.stageHeight;
+         this.insideU1 = param2.x / stage.stageWidth;
+         this.insideV1 = param2.y / stage.stageHeight;
       }
 
       // The DLL's marks for the open room, each frame: [u, v, shown, kind, state, ...].
@@ -4977,6 +4994,7 @@ package
          this.insideY0 = tl.y;
          this.insideX1 = br.x;
          this.insideY1 = br.y;
+         this.SetInsideFractions(tl, br);
          this.planTip.visible = false;
          this.InsideRefresh(true);
          var sel:int = isNaN(param3) ? -1 : int(param3);
