@@ -80,7 +80,8 @@ bool g_optDeferred = false;
 bool g_optViewport = false;
 bool g_optTerrain = false;
 bool g_optLights = true;
-bool g_optProbe = false;  // a test crate at the box's middle
+bool g_optProbe = true;   // a test crate at the box's middle (on while the 3D is not yet seen)
+bool g_optHud = true;     // the HUD shown while the view is open (on while the 3D is not yet seen)
 int g_optMaxMeshes = 400;
 int g_frameNo = 0;
 int g_cameraLogFrame = -1000;  // the frame the camera's move was last logged
@@ -402,6 +403,19 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     renderer->Enable(true);
     LogRenderer(g_optTop ? "ours (top)" : "ours", renderer);
     LogRenderer("FlatScreenModel", RE::Interface3D::Renderer::GetByName(RE::BSFixedString("FlatScreenModel")));
+    if (g_optHud) {  // the only state a model was seen in: the HUD open (the window hides it)
+        if (auto* queue = RE::UIMessageQueue::GetSingleton()) queue->AddMessage(RE::BSFixedString("HUDMenu"), RE::UI_MESSAGE_TYPE::kShow);
+        Log("Plan3D: HUD shown with the view");
+    }
+    if (auto* ui = RE::UI::GetSingleton()) {  // the open menus, to set beside the HUD's
+        for (const auto& m : ui->menuStack) {
+            if (!m) continue;
+            char buf[220];
+            std::snprintf(buf, sizeof(buf), "Plan3D: menu open %s: flags 0x%X depth %d renderer '%s'", m->menuName.c_str(),
+                          m->menuFlags.underlying(), static_cast<int>(m->depthPriority), m->customRendererName.c_str());
+            Log(buf);
+        }
+    }
     g_frameNo = 0;
     g_cameraLogFrame = -1000;
     Log("Plan3D: " + g_view.site + " room " + g_view.name + ": " + std::to_string(g_view.parts.size()) + " meshes (" +
@@ -547,9 +561,10 @@ std::string Option(const std::string& a_name, int a_value) {
     else if (a_name == "lights") g_optLights = on;
     else if (a_name == "probe") g_optProbe = on;
     else if (a_name == "top") g_optTop = on;
+    else if (a_name == "hud") g_optHud = on;
     else if (a_name == "copies") g_clone = on;
     else if (a_name == "meshes") g_optMaxMeshes = std::clamp(a_value, 1, static_cast<int>(kMaxMeshes));
-    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe, top (0/1), meshes (count)";
+    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe, top, hud (0/1), meshes (count)";
     const std::string s = "Plan3D option " + a_name + " = " + std::to_string(a_value) + " (next open)";
     Log(s);
     return s;
