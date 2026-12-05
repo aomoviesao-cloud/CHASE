@@ -885,14 +885,22 @@ RE::BSFixedString Plan3DTest(std::monostate, RE::BSFixedString a_site, float a_y
         return "Plan3D: hidden";
     }
     std::string modelPath;
+    double reach = 2500.0;
     {
         auto& rt = Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
         if (!rt.Loaded()) return "Plan3D: not loaded";
         const Site* s = rt.Sim().site(a_site.c_str());
         if (!s) return "Plan3D: no such place";
+        // only the place's own ground: half way to the nearest other place at most (Faneuil
+        // Hall's 2500 took the USS Constitution, landed 1950 away)
+        for (const auto& o : rt.Sim().sites()) {
+            if (&o == s) continue;
+            reach = std::min(reach, 0.5 * std::hypot(o.pos.x - s->pos.x, o.pos.y - s->pos.y));
+        }
+        reach = std::max(reach, 600.0);
         double best = 0.0;
-        for (const auto* w : rt.Features().wallsNear(s->pos, 2500.0)) {
+        for (const auto* w : rt.Features().wallsNear(s->pos, reach)) {
             const double area = w->shape.halfX * w->shape.halfY;
             if (area <= best || w->base == 0) continue;
             const auto* form = RE::TESForm::GetFormByID(w->base);
@@ -936,8 +944,15 @@ RE::BSFixedString Plan3DTest(std::monostate, RE::BSFixedString a_site, float a_y
     RE::NiUpdateData update{};
     g_plan3DRoot->Update(update);
     g_plan3DRenderer->MainScreen_SetScreenAttached3D(g_plan3DRoot.get());
+    // the first test drew it black: no light reaches a UI renderer's scene unless it is given
+    // its own (the game's inspect view lights its item the same way); a key light from the
+    // upper left, a fill from the right, through the deferred renderer the game's 3D UI uses
+    g_plan3DRenderer->MainScreen_SetUseDeferredRenderer(true);
+    g_plan3DRenderer->MainScreen_ClearLights();
+    g_plan3DRenderer->MainScreen_AddPointLight(RE::NiPoint3{-400.0f, 200.0f, 500.0f}, RE::NiColor{1.0f, 0.95f, 0.85f}, 3000.0f, 2.0f);
+    g_plan3DRenderer->MainScreen_AddPointLight(RE::NiPoint3{500.0f, 300.0f, 100.0f}, RE::NiColor{0.6f, 0.65f, 0.75f}, 3000.0f, 1.0f);
     g_plan3DRenderer->Enable(true);
-    Log("Plan3D: shown");
+    Log("Plan3D: shown, reach " + std::to_string(static_cast<int>(reach)) + ", 2 lights, deferred");
     return "Plan3D: shown";
 }
 

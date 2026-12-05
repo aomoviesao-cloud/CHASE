@@ -50,9 +50,9 @@ REGIONS = {
     "metal": (1640, 600, 400, 1440),   # bare and rusted steel: corners, latches, hinges, handles
 }
 
-OLIVE = (82, 88, 54)        # olive drab
-STENCIL = (222, 214, 188)   # cream stencil paint
-STEEL = (92, 92, 86)
+OLIVE = (82, 88, 54)        # olive drab (the flat colour under the regions only)
+STENCIL = (206, 204, 190)   # the footlocker star's off-white
+STEEL = (64, 62, 57)        # dark iron, as the footlocker's hinges and hasps
 
 FOOTLOCKER_PANELS = [  # plain painted panels in FootLocker01_d (1024 px), no hinges or seams
     (60, 212, 270, 368), (310, 212, 750, 368), (775, 212, 975, 368),
@@ -130,27 +130,46 @@ def tile(img, w, h, scale=1.0):
     return out
 
 
+def chips(w, h, scale, rng):
+    """Paint flaked off in chips, as on the game's footlocker: hard-edged blotches, not a fade."""
+    small = Image.effect_noise((max(4, int(w / scale)), max(4, int(h / scale))), 120)
+    fine = Image.effect_noise((max(4, w // 3), max(4, h // 3)), 90).resize((w, h), Image.BICUBIC)
+    m = ImageChops.add(small.resize((w, h), Image.BICUBIC), fine, scale=2.0)
+    return m
+
+
 def edge_mask(w, h, reach, rng):
-    """Strong near the edges and corners, broken up: where paint wears through to rust."""
-    m = Image.new("L", (w, h), 0)
-    d = ImageDraw.Draw(m)
+    """Where the paint has worn through to rust: chips, thick by the edges a hand or a knock
+    reaches (the bottom and the corners most), thin elsewhere; a few runs under the top edge."""
+    fall = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(fall)
     for i in range(reach):
-        v = int(255 * (1 - i / reach) ** 1.5)
+        v = int(255 * (1 - i / reach) ** 2.0)
         d.rectangle((i, i, w - 1 - i, h - 1 - i), outline=v)
-    noise = Image.effect_noise((max(8, w // 6), max(8, h // 6)), 110).resize((w, h), Image.BICUBIC)
-    m = ImageChops.multiply(m, noise.point(lambda v: min(255, int(v * 2.0))))
-    # rust streaks running down from the top edge
-    for _ in range(max(2, w // 120)):
-        x = rng.randint(0, w)
-        ln = rng.randint(h // 8, h // 3)
-        wd = rng.randint(4, 12)
-        ImageDraw.Draw(m).rectangle((x, 0, x + wd, ln), fill=rng.randint(70, 140))
-    for _ in range(int(w * h / 90000) + 2):  # a few scrapes and chips inside the face
-        x, y = rng.randint(0, w), rng.randint(0, h)
-        r = rng.randint(6, 26)
-        d2 = ImageDraw.Draw(m)
-        d2.ellipse((x - r, y - r * 0.4, x + r, y + r * 0.4), fill=rng.randint(120, 220))
-    return m.filter(ImageFilter.GaussianBlur(2))
+    # the bottom edge and the corners take more knocks than the top and the sides' middles
+    for i in range(reach):
+        v = int(110 * (1 - i / reach) ** 1.5)
+        d.line((0, h - 1 - i, w, h - 1 - i), fill=max(v, fall.getpixel((w // 2, h - 1 - i))))
+    for cx in (0, w):
+        for cy in (0, h):
+            r = reach * 2
+            corner = Image.new("L", (w, h), 0)
+            ImageDraw.Draw(corner).ellipse((cx - r, cy - r, cx + r, cy + r), fill=120)
+            fall = ImageChops.lighter(fall, corner.filter(ImageFilter.GaussianBlur(reach * 0.6)))
+    blot = chips(w, h, 9, rng)
+    # a chip shows where the blotch is strong enough for the falloff there: at the very edge
+    # about half the paint is gone, a hand's width in only the odd chip; hard edges
+    m = ImageChops.multiply(fall, blot.point(lambda v: min(255, int(v * 1.5))))
+    m = m.point(lambda v: 255 if v > 105 else (int((v - 80) * 10) if v > 80 else 0))
+    # runs: thin, tapering, faint, only from where the top edge is worn
+    runs = Image.new("L", (w, h), 0)
+    for _ in range(max(1, w // 260)):
+        x = rng.randint(reach, max(reach + 1, w - reach))
+        ln = rng.randint(h // 10, h // 4)
+        wd = rng.uniform(2.0, 5.0)
+        ImageDraw.Draw(runs).polygon([(x - wd, 0), (x + wd, 0), (x + 0.6, ln), (x - 0.6, ln)], fill=rng.randint(50, 90))
+    m = ImageChops.lighter(m, runs.filter(ImageFilter.GaussianBlur(1.5)))
+    return m.filter(ImageFilter.GaussianBlur(0.8))
 
 
 def font(size, bold=True):
@@ -169,6 +188,64 @@ def font(size, bold=True):
 
 
 def stencil_text(draw, xy, text, size, anchor="mm", spacing=0):
+    """A line of lettering, laid by hand: a touch off level (the plate held up by eye)."""
+    layer = Image.new("L", draw.im.size, 0)
+    _letters(ImageDraw.Draw(layer), xy, text, size, anchor, spacing)
+    tilt = STENCIL_RNG.uniform(-0.6, 0.6)
+    layer = layer.rotate(tilt, resample=Image.BICUBIC, center=xy)
+    draw.bitmap((0, 0), layer, fill=255)
+
+
+def bridges(mask):
+    """Cuts the bridges a stencil plate needs: every unpainted hole inside the paint (the
+    middle of an O, an A, the ring round the star) is held to the plate by a strip left
+    unpainted, straight up and down through the paint from the hole's middle."""
+    import numpy as np
+    a = np.array(mask.point(lambda v: 255 if v > 127 else 0), dtype=np.uint8)
+    h, w = a.shape
+    # (an image straight from numpy shares its read-only buffer: floodfill would not take)
+    work = Image.fromarray(a).copy()
+    # the background reached from the border is not a hole
+    for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        if work.getpixel((x, y)) == 0:
+            ImageDraw.floodfill(work, (x, y), 64)
+    arr = np.array(work)
+    out = a.copy()
+    while True:
+        holes = np.argwhere(arr == 0)
+        if len(holes) == 0:
+            break
+        y0, x0 = holes[0]
+        ImageDraw.floodfill(work, (int(x0), int(y0)), 128)
+        arr = np.array(work)
+        region = arr == 128
+        ys, xs = np.nonzero(region)
+        arr[region] = 192
+        work = Image.fromarray(arr).copy()
+        if len(xs) < 6:
+            continue
+        cx = int(xs.mean())
+        bw = max(2, int(0.28 * min(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1)))
+        for x in range(max(0, cx - bw // 2), min(w, cx - bw // 2 + bw)):
+            col = region[:, x]
+            if not col.any():
+                continue
+            top, bot = np.nonzero(col)[0][[0, -1]]
+            y = top - 1
+            while y >= 0 and out[y, x] > 0:
+                out[y, x] = 0
+                y -= 1
+            y = bot + 1
+            while y < h and out[y, x] > 0:
+                out[y, x] = 0
+                y += 1
+    return Image.fromarray(out)
+
+
+STENCIL_RNG = random.Random(4471)
+
+
+def _letters(draw, xy, text, size, anchor="mm", spacing=0):
     f = font(size)
     if spacing:
         # letter-spaced, as stencilled lettering is
@@ -238,7 +315,7 @@ def stencils(name, w, h):
         stencil_text(d, (w * 0.5, h * 0.72), "U.S. ARMY", 52, spacing=4)
     elif name == "lid_top":
         emblem(d, w * 0.5, h * 0.5, 62)
-    return m
+    return bridges(m) if m.getbbox() else m
 
 
 def wear(mask, rng, amount=0.35):
@@ -261,24 +338,37 @@ def main():
     for name, (x, y, w, h) in REGIONS.items():
         if name == "metal":
             # bare steel: the rust texture greyed, with rust kept where it is strongest
+            # dark iron, as the footlocker's fittings: the rust texture darkened and greyed,
+            # rust kept in its darkest pits, the body's green paint left on in patches
             r = tile(src["rust_d"], w, h, 0.8)
             grey = match_colour(r.convert("L").convert("RGB"), STEEL)
-            m = r.convert("L").point(lambda v: 255 if v < 70 else 0).filter(ImageFilter.GaussianBlur(3))
-            steel = Image.composite(r, grey, m)
+            m = r.convert("L").point(lambda v: 255 if v < 60 else 0).filter(ImageFilter.GaussianBlur(3))
+            steel = Image.composite(match_colour(r, (78, 52, 36)), grey, m)
+            green = tile_panels({"fl_d": src["fl_d"]}, w, h, rng)["fl_d"]
+            left = chips(w, h, 14, rng).point(lambda v: 255 if v > 150 else 0).filter(ImageFilter.GaussianBlur(1))
+            steel = Image.composite(green, steel, left)
             d.paste(steel, (x, y))
             n.paste(tile(src["rust_n"], w, h, 0.8), (x, y))
-            s.paste(Image.new("RGB", (w, h), (110, 120, 0)), (x, y))
+            s.paste(Image.composite(Image.new("RGB", (w, h), (35, 45, 0)), Image.new("RGB", (w, h), (80, 90, 0)), left), (x, y))
             continue
         layers = tile_panels(painted, w, h, rng)
-        face = match_colour(layers["fl_d"], OLIVE)
-        # rust where the paint wore through, mostly at the edges
+        face = layers["fl_d"]  # the footlocker's own green, its own chips
+        # rust where the paint wore through: chips by the edges
         rust = tile(src["rust_d"], w, h, 0.7)
-        em = edge_mask(w, h, 70 if h > 60 else 14, rng)
+        em = edge_mask(w, h, 60 if h > 60 else 10, rng)
         face = Image.composite(rust, face, em)
-        # the markings
-        sm = wear(stencils(name, w, h), rng)
+        # the markings, sprayed through the plate: a faint overspray round them, the paint
+        # taking the panel's grain and losing chips where the panel has lost them
+        sm = stencils(name, w, h)
         if sm.getbbox():
-            face = Image.composite(Image.new("RGB", (w, h), STENCIL), face, sm.point(lambda v: int(v * 0.88)))
+            lum = layers["fl_d"].convert("L")
+            mean = lum.resize((1, 1), Image.BOX).getpixel((0, 0))
+            flaked = lum.point(lambda v, m=mean: 0 if v > m + 18 else 255)  # the panel's light chips
+            sm = ImageChops.multiply(wear(sm, rng, 0.3), flaked).filter(ImageFilter.GaussianBlur(0.7))
+            spray = sm.filter(ImageFilter.GaussianBlur(5)).point(lambda v: int(v * 0.10))
+            paint = ImageChops.multiply(Image.new("RGB", (w, h), STENCIL),
+                                        lum.point(lambda v, m=mean: max(0, min(255, int(225 + (v - m) * 1.4)))).convert("RGB"))
+            face = Image.composite(paint, face, ImageChops.lighter(spray, sm.point(lambda v: int(v * 0.92))))
         d.paste(face, (x, y))
         n.paste(layers["fl_n"], (x, y))
         spec = Image.composite(Image.new("RGB", (w, h), (25, 30, 0)), layers["fl_s"], em)

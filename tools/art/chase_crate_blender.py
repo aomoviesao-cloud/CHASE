@@ -132,20 +132,20 @@ for sx in (-LW * 0.25, LW * 0.25):
         map_face(f, uv, "paint")  # longer than the region: stretched over it, not past it
 
 # corner guards (bare steel): on the lid's corners and the body's bottom corners
-g = 11.0
+g = 8.0  # thin pressed caps, 3-4 mm proud, not blocks
 for cx in (-1, 1):
     for cy in (-1, 1):
         # top: round the lid corner, down onto the body
         x, y = cx * hl[0], cy * hl[1]
-        x0, x1 = sorted((x - cx * g, x + cx * 0.8))
-        y0, y1 = sorted((y - cy * g, y + cy * 0.8))
-        for f in box(bm, x0, y0, BH - 6.0, x1, y1, top + 0.6):
+        x0, x1 = sorted((x - cx * g, x + cx * 0.35))
+        y0, y1 = sorted((y - cy * g, y + cy * 0.35))
+        for f in box(bm, x0, y0, BH - 4.0, x1, y1, top + 0.3):
             map_cm(f, uv, "metal")
         # bottom: round the body corner
         x, y = cx * hb[0], cy * hb[1]
-        x0, x1 = sorted((x - cx * g, x + cx * 1.0))
-        y0, y1 = sorted((y - cy * g, y + cy * 1.0))
-        for f in box(bm, x0, y0, -0.6, x1, y1, g):
+        x0, x1 = sorted((x - cx * g, x + cx * 0.4))
+        y0, y1 = sorted((y - cy * g, y + cy * 0.4))
+        for f in box(bm, x0, y0, -0.3, x1, y1, g):
             map_cm(f, uv, "metal")
 
 # latches on the front: a plate on the lid's edge and the lever below it (4 cm out)
