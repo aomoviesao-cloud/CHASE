@@ -1705,11 +1705,11 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
             bool dress = ids[5] != 0
             int idx = keys.Find(entryKey)
             if heldByUs && idx < 0 && !isSwap
-                if keys.Length + rows.Length < 160 && placed < 10
+                if keys.Length + rows.Length < 300 && placed < 10
                     rows.Add(i)
                     placed += 1
                 endif
-            elseif heldByUs && idx < 0 && isSwap && cleanFormId == 0 && keys.Length + rows.Length < 160 && placed < 10
+            elseif heldByUs && idx < 0 && isSwap && cleanFormId == 0 && keys.Length + rows.Length < 300 && placed < 10
                 ; debris carried out: the game's own ref (never precombined) hidden, nothing put there
                 ObjectReference junk = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
                 if junk && !junk.IsDeleted()
@@ -1721,7 +1721,7 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
                     dressed.Add(true)
                     placed += 1
                 endif
-            elseif heldByUs && idx < 0 && keys.Length + rows.Length < 160 && placed < 10
+            elseif heldByUs && idx < 0 && keys.Length + rows.Length < 300 && placed < 10
                 ; a swap: the game's own ref is hidden and ours stands in its place
                 if dress && !msAsked
                     ms = CleanFlagSwap(ctl)

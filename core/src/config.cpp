@@ -1335,6 +1335,31 @@ bool loadSiteScene(const std::string& jsonText, SiteScene& out, ConfigReport& re
             rows(arr, pieces);
             if (f != 0 && !pieces.empty()) scene.cells.emplace_back(f, std::move(pieces));
         }
+    // [x, y, z, pieces] groups of damage nothing can cover
+    auto groups = [](const json& arr, std::vector<StuckGroup>& dst) {
+        if (!arr.is_array()) return;
+        for (const auto& g : arr) {
+            if (!g.is_array() || g.size() < 4 || !g[0].is_number() || !g[1].is_number() || !g[2].is_number() || !g[3].is_number())
+                continue;
+            dst.push_back({g[0].get<double>(), g[1].get<double>(), g[2].get<double>(), g[3].get<int>()});
+        }
+    };
+    if (j.contains("stuck") && j["stuck"].is_object()) {
+        const auto& sj = j["stuck"];
+        if (sj.contains("outside")) groups(sj["outside"], scene.stuckOutside);
+        if (sj.contains("cells") && sj["cells"].is_object())
+            for (const auto& [form, arr] : sj["cells"].items()) {
+                std::uint32_t f = 0;
+                try {
+                    f = static_cast<std::uint32_t>(std::stoul(form, nullptr, 16));
+                } catch (...) {
+                    continue;
+                }
+                std::vector<StuckGroup> g;
+                groups(arr, g);
+                if (f != 0 && !g.empty()) scene.stuckCells.emplace_back(f, std::move(g));
+            }
+    }
     if (dropped > 0) report.warnings.push_back("interiors scene: " + std::to_string(dropped) + " pieces with no model dropped");
     out = std::move(scene);
     return true;

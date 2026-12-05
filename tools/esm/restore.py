@@ -48,10 +48,19 @@ HOLE_EDID = re.compile(r"SmFlrPlatHole|ShackMidFloorHole", re.I)  # a floor squa
 # loose debris the crew carries out (only refs NOT in a precombined mesh: those are never touched)
 DEBRIS_EDID = re.compile(r"^(DebrisPile|Rubble_Pile|RubblePile|TrashEdge|TrashPile|TrashClump|OfficePaperDebris|PaperDebris|"
                          r"DebrisInteriorWoodPile|DecalDebris)", re.I)
-# broken fittings with an intact twin in the game (TerminalBroken01 -> Terminal01)
-BROKEN_WORD = re.compile(r"Broken", re.I)
-DEBRIS_PER_PLACE = 30
-BROKEN_PER_PLACE = 20
+# broken fittings with an intact twin in the game (TerminalBroken01 -> Terminal01,
+# Shack_Single_Plank01_Brkn -> Shack_Single_Plank01)
+BROKEN_WORD = re.compile(r"_?Brkn|Broken", re.I)
+DEBRIS_PER_PLACE = 60
+BROKEN_PER_PLACE = 40
+COVERED_PER_PLACE = 60  # precombined broken fittings with their intact twin laid over them
+COVER_GROW = 1.012      # the twin a little bigger, so it hides the broken one inside it
+RUGS_PER_ROOM = 10      # worn rugs over the floor's debris stains, a room at most
+RUG_GROUP = 220.0       # stains this close are one patch
+RUG_MIN_STAINS = 3      # a patch of fewer is left
+# PlayerHouse_Ruin_Rug02 / 03 / 04: the game's own worn rugs (some 190 x 225), not new ones
+WORN_RUGS = (0x000711B5, 0x00027EB8, 0x00027EB9)
+STAGE_RUGS = 1.5        # rooms put in order with the paintings
 STAGE_DEBRIS = 0.5      # the mess cleared first
 STAGE_BROKEN = 1.0
 PLANK_FLOOR = 0x000E0B88  # workshop_ShackMidFloor01: the workshop's plank floor square (256, top at 0)
@@ -519,6 +528,60 @@ def main():
                              twins[r["base"]], sid, zid, True, False, False, STAGE_BROKEN, "furniture"))
         broken[sid] = broken.get(sid, 0) + 1
         stats["fittings"] = stats.get("fittings", 0) + 1
+
+    # ---- precombined broken fittings: never touched; the game's intact twin laid over each where
+    # it stands, a little bigger so the broken one is hidden inside it (as the precombined
+    # paintings get a clean copy in front)
+    covered = {}
+    for r in refs:
+        if bases[r["base"]][0] != "broken" or not r["xcri"] or r["base"] not in twins:
+            continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid or covered.get(sid, 0) >= COVERED_PER_PLACE:
+            continue
+        e = entry(r, r["pos"][0], r["pos"][1], r["pos"][2], deg(r["pos"][3]), deg(r["pos"][4]), deg(r["pos"][5]),
+                  twins[r["base"]], sid, zid, False, True, False, STAGE_BROKEN, "furniture")
+        e["scale"] = round(r["scale"] * COVER_GROW, 3)
+        entries.append(e)
+        covered[sid] = covered.get(sid, 0) + 1
+        stats["fittings_covered"] = stats.get("fittings_covered", 0) + 1
+
+    # ---- precombined debris stains on a room's floor: a worn rug over each patch of them (stains
+    # this close together, at least a few), a few rugs a room; piles and rubble get none (nothing
+    # lies flat over a heap)
+    stains = {}
+    for r in refs:
+        if (bases[r["base"]][0] != "debris" or not r["xcri"] or not r["interior"]
+                or not bases[r["base"]][1].lower().startswith("decaldebris")):
+            continue
+        stains.setdefault(r["cell"], []).append(r)
+    for cell, lst in stains.items():
+        patches = []
+        for r in lst:
+            for pt in patches:
+                if math.hypot(pt["x"] - r["pos"][0], pt["y"] - r["pos"][1]) <= RUG_GROUP and abs(pt["z"] - r["pos"][2]) < 40.0:
+                    pt["refs"].append(r)
+                    n = len(pt["refs"])
+                    pt["x"] += (r["pos"][0] - pt["x"]) / n
+                    pt["y"] += (r["pos"][1] - pt["y"]) / n
+                    pt["z"] = min(pt["z"], r["pos"][2])
+                    break
+            else:
+                patches.append({"x": r["pos"][0], "y": r["pos"][1], "z": r["pos"][2], "refs": [r]})
+        patches = [pt for pt in patches if len(pt["refs"]) >= RUG_MIN_STAINS]
+        patches.sort(key=lambda pt: -len(pt["refs"]))
+        for i, pt in enumerate(patches[:RUGS_PER_ROOM]):
+            r = pt["refs"][0]
+            sid, zid = place_of(r, 2500.0)
+            if not sid:
+                continue
+            # square to the room (the first stain's turn to the nearest quarter)
+            rz = (round(deg(r["pos"][5]) / 90.0) * 90.0) % 360.0
+            e = entry(r, pt["x"], pt["y"], pt["z"] + 0.5, 0.0, 0.0, rz, WORN_RUGS[i % len(WORN_RUGS)], sid, zid,
+                      False, False, False, STAGE_RUGS, "debris")
+            e["scale"] = 1.0
+            entries.append(e)
+            stats["rugs"] = stats.get("rugs", 0) + 1
 
     # ---- paintings: clean copies (no material swap of their own)
     painting_bases_used = {}

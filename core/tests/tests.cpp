@@ -798,13 +798,18 @@ TEST(restore_json_reads_debris_and_fittings) {
         {"ref":"0x00012345","cleanForm":"0x00000000","x":1,"y":2,"z":3,"swap":true,"kind":"debris","siteId":"s"},
         {"ref":"0x00012346","cleanForm":"0x00054321","x":1,"y":2,"z":3,"swap":true,"kind":"furniture","siteId":"s"},
         {"ref":"0x00000000","cleanForm":"0x00000000","x":1,"y":2,"z":3,"swap":true,"kind":"debris","siteId":"s"},
-        {"ref":"0x00012347","cleanForm":"0x00000000","x":1,"y":2,"z":3,"swap":true,"kind":"painting","siteId":"s"}]})";
+        {"ref":"0x00012347","cleanForm":"0x00000000","x":1,"y":2,"z":3,"swap":true,"kind":"painting","siteId":"s"},
+        {"ref":"0x00000000","cleanForm":"0x000711B5","x":1,"y":2,"z":3,"swap":false,"kind":"debris","siteId":"s"},
+        {"ref":"0x00000000","cleanForm":"0x00054321","x":1,"y":2,"z":3,"swap":false,"cover":true,"kind":"furniture","siteId":"s"}]})";
     std::vector<FlagSwapEntry> out;
     ConfigReport rep;
     CHECK(loadFlags(text, out, rep));
-    CHECK(out.size() == 2);  // debris with no ref and a painting with no clean form refused
+    CHECK(out.size() == 4);  // debris with no ref and a painting with no clean form refused
     CHECK(out[0].restoreKind == RestoreDebris && out[0].cleanForm == 0u && out[0].swap);
     CHECK(out[1].restoreKind == RestoreFurniture && out[1].cleanForm == 0x54321u);
+    // covers: a worn rug laid over a room's debris stains, an intact twin over a precombined broken fitting
+    CHECK(out[2].restoreKind == RestoreDebris && out[2].cleanForm == 0x711B5u && !out[2].swap && out[2].ref == 0u);
+    CHECK(out[3].restoreKind == RestoreFurniture && out[3].cover && !out[3].swap && out[3].ref == 0u);
     CHECK(rep.errors.size() == 2);
 }
 
@@ -839,7 +844,8 @@ TEST(interiors_json_loads_doors_and_cells) {
 TEST(site_scene_reads_pieces_by_model) {
     const std::string text = R"({"models":["Architecture\\Wall01.nif","SetDressing\\Desk01.nif"],
       "outside":[[0,100,200,30,0,0,1.571],[1,1,2,3,0.1,0,0,1.5],[7,0,0,0,0,0,0]],
-      "cells":{"000379C6":[[1,-5,6,7,0,0,3.142]],"0000BEEF":[]}})";
+      "cells":{"000379C6":[[1,-5,6,7,0,0,3.142]],"0000BEEF":[]},
+      "stuck":{"outside":[[100,200,30,12],[1,2]],"cells":{"000379C6":[[-5,6,7,4]]}}})";
     SiteScene scene;
     ConfigReport rep;
     CHECK(loadSiteScene(text, scene, rep));
@@ -852,6 +858,10 @@ TEST(site_scene_reads_pieces_by_model) {
     CHECK(scene.cells.size() == 1 && scene.cell(0x379C6u) && scene.cell(0x379C6u)->size() == 1);
     CHECK(scene.cell(0xBEEFu) == nullptr);
     CHECK_NEAR((*scene.cell(0x379C6u))[0].x, -5.0, 1e-9);
+    // the damage nothing can cover, in groups (a short row dropped)
+    CHECK(scene.stuckOutside.size() == 1 && scene.stuckOutside[0].pieces == 12);
+    CHECK(scene.stuck(0x379C6u) && scene.stuck(0x379C6u)->size() == 1 && (*scene.stuck(0x379C6u))[0].pieces == 4);
+    CHECK(scene.stuck(0xBEEFu) == nullptr);
 }
 
 TEST(automatic_garrison_moves_are_reported) {

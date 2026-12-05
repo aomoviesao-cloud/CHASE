@@ -67,6 +67,7 @@ struct View {
     float yaw = 30.0f, pitch = 55.0f, zoom = 1.0f, panX = 0, panY = 0;
     std::vector<Thing> things;
     std::vector<RE::NiPoint3> doors;      // outside: the place's doors, marked to go in
+    std::vector<StuckGroup> stuck;        // damage nothing can cover (marked as such, kind -3)
     bool open = false;
 };
 
@@ -330,6 +331,10 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         }
     }
     const std::vector<ScenePiece>* pieces = v.outside ? &scene.outside : scene.cell(v.cell);
+    if (v.outside)
+        v.stuck = scene.stuckOutside;
+    else if (const auto* g = scene.stuck(v.cell))
+        v.stuck = *g;
     const std::size_t want = pieces ? std::min(pieces->size(), static_cast<std::size_t>(std::max(0, g_optMaxMeshes))) : 0;
     Close();  // the view before goes only now: a view that cannot open leaves it as it was
     auto* renderer = GetRenderer();
@@ -624,6 +629,15 @@ std::vector<float> Marks() {
         const float w = front ? toBoxV((t - c.z / c.y) / (t - b)) : -1.0f;
         const bool shown = front && u >= 0.0f && u <= 1.0f && w >= 0.0f && w <= 1.0f;
         out.insert(out.end(), {u, w, shown ? 1.0f : 0.0f, -2.0f, static_cast<float>(d)});
+    }
+    // damage nothing can cover: kind -3, its pieces for the state (the page says it cannot be done)
+    for (const auto& g : v.stuck) {
+        const RE::NiPoint3 c = ToScreenSpace(v, {static_cast<float>(g.x), static_cast<float>(g.y), static_cast<float>(g.z) + 30.0f});
+        const bool front = c.y > 1.0f;
+        const float u = front ? toBoxU((c.x / c.y - l) / (r - l)) : -1.0f;
+        const float w = front ? toBoxV((t - c.z / c.y) / (t - b)) : -1.0f;
+        const bool shown = front && static_cast<float>(g.z) < cut && u >= 0.0f && u <= 1.0f && w >= 0.0f && w <= 1.0f;
+        out.insert(out.end(), {u, w, shown ? 1.0f : 0.0f, -3.0f, static_cast<float>(g.pieces)});
     }
     return out;
 }

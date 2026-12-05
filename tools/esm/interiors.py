@@ -17,6 +17,7 @@ usage: interiors.py <Fallout 4 Data folder> <data/DPLC folder> [door reach=1600]
 """
 import json
 import math
+import re
 import os
 import struct
 import sys
@@ -31,6 +32,12 @@ OUT_FAR = 9000.0    # the land and buildings round it, from the game's LOD
 MIN_SIZE = 24.0     # a static smaller than this across (its OBND) is left out: cans, scraps
 MAX_OUT_REFS = 1500 # an outside's statics at most, the biggest first
 MAX_ROOM_REFS = 2500  # a room's statics at most, the biggest first
+# Damage that nothing can be laid over (heaps, rubble, broken walls and floors) and that lies in
+# a precombined mesh (never touched): marked on the 3D view as such, in groups
+STUCK = re.compile(r"pile|clump|rubble|trashedge|junk|dmg|damag|destr|collaps", re.I)
+STUCK_GROUP = (500.0, 300.0)   # outside, in a room: pieces this close are one group
+STUCK_MIN = 4                  # a group of fewer is not marked
+STUCK_MARKS = 20               # groups marked a view at most, the biggest first
 STATIC_TYPES = (b"STAT", b"SCOL")
 
 
@@ -76,6 +83,7 @@ def main():
     doors = []        # (fid, cell, pos6, dest_ref, dest_pos6, disabled)
     lctn_parent = {}
     statics = {}      # STAT / SCOL fid -> (model path, size across)
+    xcri = set()      # the references in a precombined mesh (CELL XCRI)
     cell_refs = {}    # cell fid -> [(base, pos6, scale)]
     state = {"cell": None}
 
@@ -115,6 +123,11 @@ def main():
                         c["interior"] = bool(sv[0] & 0x1)
                     elif st == b"XLCN" and len(sv) >= 4:
                         c["xlcn"] = struct.unpack_from("<I", sv)[0]
+                    elif st == b"XCRI" and len(sv) >= 8:
+                        nm, nr = struct.unpack_from("<II", sv)
+                        off = 8 + nm * 4
+                        if off + nr * 4 <= len(sv):
+                            xcri.update(struct.unpack_from(f"<{nr}I", sv, off))
                     elif st == b"XCLC" and len(sv) >= 8:
                         c["grid"] = struct.unpack_from("<ii", sv)
                 cells[fid] = c
@@ -138,7 +151,7 @@ def main():
                 c = cells.get(cell)
                 if (typ == b"REFR" and c is not None and pos is not None and base in statics and not (flags & FLAG_DISABLED)
                         and (c["interior"] or c["world"] == COMMONWEALTH)):
-                    cell_refs.setdefault(cell, []).append((base, pos, scale))
+                    cell_refs.setdefault(cell, []).append((base, pos, scale, fid))
                 if c is not None and c["interior"] and pos is not None and typ == b"REFR":
                     b = c["box"]
                     if b is None:
@@ -214,23 +227,23 @@ def main():
                     lod_names.add(low[len("meshes\\"):])
 
     def refs_of(cf, keep=None, most=None):
-        """A cell's statics big enough to see, the biggest first: (base, pos6, scale) each (keep: a
-        test on the position; most: how many at most)."""
+        """A cell's statics big enough to see, the biggest first: (base, pos6, scale, fid) each
+        (keep: a test on the position; most: how many at most)."""
         found = []
-        for base, pos, scale in cell_refs.get(cf, []):
+        for base, pos, scale, fid in cell_refs.get(cf, []):
             across = statics[base][1] * scale
             if across < MIN_SIZE:
                 continue
             if keep is not None and not keep(pos):
                 continue
-            found.append((across, (base, pos, scale)))
+            found.append((across, (base, pos, scale, fid)))
         found.sort(key=lambda t: -t[0])
         return [r for _, r in (found if most is None else found[:most])]
 
     def scene_rows(refs, models, model_index):
         """[model, x, y, z, rx, ry, rz(, scale)] rows, models indexed in the site's own list."""
         rows = []
-        for base, pos, scale in refs:
+        for base, pos, scale, _ in refs:
             model = statics[base][0]
             m = model_index.get(model.lower())
             if m is None:
@@ -241,6 +254,27 @@ def main():
                 r.append(round(scale, 3))
             rows.append(r)
         return rows
+
+    def stuck_groups(refs, radius):
+        """The damage nothing can cover (STUCK, in a precombined mesh) in groups: [x, y, z, pieces]
+        each, the biggest STUCK_MARKS groups of STUCK_MIN pieces or more."""
+        groups = []
+        for base, pos, scale, fid in refs:
+            if fid not in xcri or not STUCK.search(statics[base][0].rsplit("\\", 1)[-1]):
+                continue
+            for g in groups:
+                if math.hypot(g[0] - pos[0], g[1] - pos[1]) <= radius and abs(g[2] - pos[2]) < 300.0:
+                    g[3] += 1
+                    g[0] += (pos[0] - g[0]) / g[3]
+                    g[1] += (pos[1] - g[1]) / g[3]
+                    g[2] = max(g[2], pos[2])
+                    break
+            else:
+                groups.append([pos[0], pos[1], pos[2], 1])
+        groups = [g for g in groups if g[3] >= STUCK_MIN]
+        groups.sort(key=lambda g: -g[3])
+        return [[round(g[0]), round(g[1]), round(g[2]), g[3]] for g in groups[:STUCK_MARKS]]
+
     def outside_of(sx, sy, sz):
         """The place's outside: the statics within OUT_NEAR of it (full detail, the biggest
         MAX_OUT_REFS), and the level-4 terrain LOD blocks within OUT_FAR (the land round it; the
@@ -288,6 +322,7 @@ def main():
         if old.endswith(".json"):
             os.remove(os.path.join(scene_dir, old))
     scene_bytes = 0
+    stuck_count = 0
     for s in sites:
         sx, sy = s["pos"]
         loc = form_of(s.get("location"))
@@ -327,6 +362,9 @@ def main():
         scene = {"outside": scene_rows(outside["refs"], models, model_index),
                  "cells": {k: scene_rows(v, models, model_index) for k, v in room_refs.items()}}
         scene["models"] = models
+        scene["stuck"] = {"outside": stuck_groups(outside["refs"], STUCK_GROUP[0]),
+                          "cells": {k: stuck_groups(v, STUCK_GROUP[1]) for k, v in room_refs.items()}}
+        stuck_count += len(scene["stuck"]["outside"]) + sum(len(v) for v in scene["stuck"]["cells"].values())
         path = os.path.join(scene_dir, s["id"] + ".json")
         with open(path, "w", encoding="ascii", newline="\n") as f:
             json.dump(scene, f, separators=(",", ":"))
@@ -343,7 +381,7 @@ def main():
         f.write("\n")
     print(f"interiors: {len(out)} sites ({outside_count} with an outside), {door_count} doors, {cell_count} cells, "
           f"{len(statics)} statics -> {dst} ({os.path.getsize(dst) // 1024} KB), scenes in {scene_dir} "
-          f"({scene_bytes // 1024} KB)")
+          f"({scene_bytes // 1024} KB), {stuck_count} groups of damage nothing can cover")
     for check in ("east_boston_preparatory_school", "fallon_s_department_store", "faneuil_hall", "mass_bay_medical_center", "cabot_house"):
         v = out.get(check)
         if v:

@@ -143,7 +143,7 @@ Function RenderOutside(DPLC:Controller ctl, string asSite, float[] st, int aiPla
     endif
     b.Add("Tab|B|Close")
     string info = PlaceInfoText(ctl, asSite, st)
-    info += "\nDrag to move, Shift+drag to turn, wheel to zoom. A door mark takes you inside.\n"
+    info += ControlsText() + "A door mark takes you inside.\n"
     info += ThingText(true, ctl.PPlaceItem, "Pick a mark to tell the crew about it.")
     Var[] args = new Var[4]
     args[0] = "C.H.A.S.E. Places  (" + (ctl.PPlaceIndex + 1) + "/" + aiPlaces + ")"
@@ -151,6 +151,11 @@ Function RenderOutside(DPLC:Controller ctl, string asSite, float[] st, int aiPla
     args[2] = ctl.PPlaceItem as float
     args[3] = DPLC:CommandWindow.Rows(ctl, b)
     UI.Invoke(ctl.WINDOW_MENU, "root1.ShowInside", args)
+EndFunction
+
+; How the 3D view is steered, shown on its page.
+string Function ControlsText() global
+    return "\nDrag: move over the place\nShift or Ctrl + drag: turn and tilt\nWheel: zoom in and out\n"
 EndFunction
 
 ; The page round a room open in 3D: the room, its things, the one picked and what to tell the crew.
@@ -164,7 +169,7 @@ Function RenderInside(DPLC:Controller ctl, string asSite, float[] st, int aiPlac
     b.Add("Tab|B|Back outside")
     string info = DPLC:Plugin.RestoreName(asSite) + "\n" + DPLC:Plugin.Interior3DCaption() + "\n\n"
     info += CrewText(st)
-    info += "\nDrag to move, Shift+drag to turn, wheel to zoom.\n"
+    info += ControlsText()
     info += ThingText(true, ctl.PPlaceItem, "Pick a mark to tell the crew about it.")
     Var[] args = new Var[4]
     args[0] = "C.H.A.S.E. Places  (" + (ctl.PPlaceIndex + 1) + "/" + aiPlaces + ")"

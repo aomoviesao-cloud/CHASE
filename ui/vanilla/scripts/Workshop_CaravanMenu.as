@@ -4843,6 +4843,24 @@ package
       }
 
       // A door: a doorway with an arrow into it.
+      // Damage nothing can be laid over, in a precombined mesh the game never lets us change.
+      private function StuckText(param1:Object) : String
+      {
+         return "Rubble and damage built into the place (" + int(param1.pieces) + " pieces): it cannot be cleared or covered";
+      }
+
+      // A crossed circle: nothing to be done here.
+      private function StuckIcon() : Shape
+      {
+         var sh:Shape = new Shape();
+         var g:Graphics = sh.graphics;
+         g.lineStyle(2, 0xFFFFFF, 1);
+         this.Ring(g, 0, 0, 8);
+         g.moveTo(-5.5, -5.5);
+         g.lineTo(5.5, 5.5);
+         return sh;
+      }
+
       private function DoorIcon() : Shape
       {
          var sh:Shape = new Shape();
@@ -4963,7 +4981,7 @@ package
          var i:int = 0;
          while (!rebuild && i < n)
          {
-            rebuild = int(m[i * 5 + 3]) != -2 && int(m[i * 5 + 4]) != this.planItems[i].state;
+            rebuild = int(m[i * 5 + 3]) >= 0 && int(m[i * 5 + 4]) != this.planItems[i].state;  // doors / stuck damage: no state
             i++;
          }
          if (rebuild)
@@ -4974,8 +4992,9 @@ package
             {
                var mkind:int = int(m[i * 5 + 3]);
                // kind -2: a door (its number in place of a state), a click goes in
-               this.planItems.push({"x": 0, "y": 0, "kind": mkind, "state": mkind == -2 ? 0 : Math.max(0, Math.min(4, int(m[i * 5 + 4]))),
-                                    "door": mkind == -2 ? int(m[i * 5 + 4]) : -1, "clip": null, "box": null});
+               this.planItems.push({"x": 0, "y": 0, "kind": mkind, "state": mkind < 0 ? 0 : Math.max(0, Math.min(4, int(m[i * 5 + 4]))),
+                                    "door": mkind == -2 ? int(m[i * 5 + 4]) : -1, "pieces": mkind == -3 ? int(m[i * 5 + 4]) : 0,
+                                    "clip": null, "box": null});
                i++;
             }
             this.BuildPlanIcons();
@@ -5244,6 +5263,11 @@ package
                   this.OpenInside(int(this.planItems[best].door));
                   return;
                }
+               if (int(this.planItems[best].kind) == -3)  // nothing the crew can do there: said so
+               {
+                  this.PlanSay(this.StuckText(this.planItems[best]));
+                  return;
+               }
                this.PlanMarkPick(best);
                this.Send(PLAN_LIST, best);
             }
@@ -5436,6 +5460,19 @@ package
          {
             var it:Object = this.planItems[i];
             var clip:Sprite = new Sprite();
+            if (int(it.kind) == -3)  // damage nothing can cover: shown faint, said so on a click
+            {
+               clip.addChild(this.StuckIcon());
+               clip.alpha = 0.55;
+               clip.mouseChildren = false;
+               clip.addEventListener(MouseEvent.ROLL_OVER, this.PlanTipOn(this.StuckText(it), clip));
+               clip.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { me.planTip.visible = false; });
+               it.clip = clip;
+               it.box = null;
+               this.planIcons.addChild(clip);
+               i++;
+               continue;
+            }
             if (int(it.kind) == -2)  // a door in the 3D view
             {
                clip.addChild(this.DoorIcon());

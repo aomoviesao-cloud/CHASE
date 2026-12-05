@@ -98,10 +98,23 @@ struct ScenePiece {
     double rx = 0, ry = 0, rz = 0;    // radians, as the game stores them
     double scale = 1.0;
 };
+// Damage nothing can be laid over (heaps, rubble, broken walls) in a precombined mesh, in groups:
+// marked on the 3D view as such (it cannot be cleared or covered).
+struct StuckGroup {
+    double x = 0, y = 0, z = 0;
+    int pieces = 0;
+};
 struct SiteScene {
     std::vector<std::string> models;  // relative to Meshes\, as in the base records
     std::vector<ScenePiece> outside;
     std::vector<std::pair<std::uint32_t, std::vector<ScenePiece>>> cells;  // cell form, its pieces
+    std::vector<StuckGroup> stuckOutside;
+    std::vector<std::pair<std::uint32_t, std::vector<StuckGroup>>> stuckCells;
+    const std::vector<StuckGroup>* stuck(std::uint32_t form) const {
+        for (const auto& [f, g] : stuckCells)
+            if (f == form) return &g;
+        return nullptr;
+    }
     const std::vector<ScenePiece>* cell(std::uint32_t form) const {
         for (const auto& [f, p] : cells)
             if (f == form) return &p;
