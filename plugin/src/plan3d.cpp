@@ -19,6 +19,7 @@
 #include "runtime.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 
@@ -331,6 +332,95 @@ void FlipTranspose() {
     g_transpose = !g_transpose;
     Log(std::string("Plan3D: rotation transposed ") + (g_transpose ? "on" : "off"));
     ApplyCamera();
+}
+
+// ---------------------------------------------------------------- driven from the DLL
+//
+// F4SE does not put its object in the command window (DPLC.log: "f4se seen: False" on every
+// open), so the page cannot call in. The page sets plain values on its root instead, and the
+// DLL reads them: root1.insideX0..Y1 (the plan's box on the stage, set before the door click
+// is sent), root1.insideDYaw / insideDPitch / insidePanX / insidePanY (summed since the last
+// frame, put back to 0 here), root1.insideZoom (a factor, put back to 1), root1.insideClose.
+// Each frame (an F4SE UI task, the window's own thread) the camera moves and the marks go to
+// root1.InsideMarks([u, v, shown, kind, state, ...]).
+
+namespace {
+
+std::atomic<bool> g_frames{false};
+
+Scaleform::GFx::Movie* MenuMovie() {
+    auto* ui = RE::UI::GetSingleton();
+    if (!ui) return nullptr;
+    const auto menu = ui->GetMenu(RE::BSFixedString("DPLCMenu"));
+    return menu ? menu->uiMovie.get() : nullptr;
+}
+
+double Var(Scaleform::GFx::Movie* a_movie, const char* a_path, double a_def) {
+    Scaleform::GFx::Value v;
+    if (a_movie->GetVariable(&v, a_path) && v.IsNumber()) return v.GetNumber();
+    return a_def;
+}
+
+void Frame() {
+    if (!g_view.open) {
+        g_frames = false;
+        return;
+    }
+    auto* movie = MenuMovie();
+    if (!movie) {
+        Close();
+        g_frames = false;
+        return;
+    }
+    Scaleform::GFx::Value closing;
+    if (movie->GetVariable(&closing, "root1.insideClose") && closing.IsBoolean() && closing.GetBoolean()) {
+        movie->SetVariable("root1.insideClose", Scaleform::GFx::Value(false));
+        Close();
+        g_frames = false;
+        return;
+    }
+    const double dYaw = Var(movie, "root1.insideDYaw", 0.0), dPitch = Var(movie, "root1.insideDPitch", 0.0);
+    const double zoom = Var(movie, "root1.insideZoom", 1.0);
+    const double panX = Var(movie, "root1.insidePanX", 0.0), panY = Var(movie, "root1.insidePanY", 0.0);
+    if (dYaw != 0.0 || dPitch != 0.0 || zoom != 1.0 || panX != 0.0 || panY != 0.0) {
+        movie->SetVariable("root1.insideDYaw", Scaleform::GFx::Value(0.0));
+        movie->SetVariable("root1.insideDPitch", Scaleform::GFx::Value(0.0));
+        movie->SetVariable("root1.insideZoom", Scaleform::GFx::Value(1.0));
+        movie->SetVariable("root1.insidePanX", Scaleform::GFx::Value(0.0));
+        movie->SetVariable("root1.insidePanY", Scaleform::GFx::Value(0.0));
+        Camera(static_cast<float>(dYaw), static_cast<float>(dPitch), static_cast<float>(zoom > 0.0 ? zoom : 1.0),
+               static_cast<float>(panX), static_cast<float>(panY));
+    }
+    Scaleform::GFx::Value marks;
+    movie->CreateArray(&marks);
+    for (const float f : Marks()) marks.PushBack(Scaleform::GFx::Value(static_cast<double>(f)));
+    movie->Invoke("root1.InsideMarks", nullptr, &marks, 1);
+    if (const auto* tasks = F4SE::GetTaskInterface())
+        tasks->AddUITask([]() { Frame(); });
+    else
+        g_frames = false;
+}
+
+}  // namespace
+
+std::string OpenFromPage(int a_door) {
+    auto* movie = MenuMovie();
+    if (!movie) return "The command window is not open.";
+    const float x0 = static_cast<float>(Var(movie, "root1.insideX0", 0.0)), y0 = static_cast<float>(Var(movie, "root1.insideY0", 0.0));
+    const float x1 = static_cast<float>(Var(movie, "root1.insideX1", 0.0)), y1 = static_cast<float>(Var(movie, "root1.insideY1", 0.0));
+    const std::string why = Open(movie, a_door, 0u, x0, y0, x1, y1);
+    if (!why.empty()) {
+        Log("Plan3D: not opened: " + why);
+        return why;
+    }
+    movie->SetVariable("root1.insideClose", Scaleform::GFx::Value(false));
+    if (!g_frames.exchange(true)) {
+        if (const auto* tasks = F4SE::GetTaskInterface())
+            tasks->AddUITask([]() { Frame(); });
+        else
+            g_frames = false;
+    }
+    return "";
 }
 
 // ---------------------------------------------------------------- the page's functions

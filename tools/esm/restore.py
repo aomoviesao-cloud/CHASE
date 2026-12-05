@@ -161,6 +161,7 @@ def main():
     light_ok = False
     by_edid = {}       # edid (lower) -> fid of every STAT / MSTT / FURN, for intact twins
     broken_bases = {}  # fid -> (edid, obnd)
+    shapes = {}        # fid -> (edid, obnd) of every STAT / MSTT / FURN / CONT: what stands round a hole
 
     def pass1(start, end):
         nonlocal light_ok
@@ -173,11 +174,17 @@ def main():
                 p += size
                 continue
             flags, fid = struct.unpack_from("<II", data, p + 8)
-            if typ == b"FURN":
+            if typ in (b"FURN", b"CONT"):
+                fed, fob = "", None
                 for st, sv in subs(body(p, size, flags)):
                     if st == b"EDID":
-                        by_edid[sv.rstrip(b"\0").decode("latin1").lower()] = fid
-                        break
+                        fed = sv.rstrip(b"\0").decode("latin1")
+                    elif st == b"OBND" and len(sv) >= 12:
+                        fob = struct.unpack_from("<6h", sv)
+                if typ == b"FURN" and fed:
+                    by_edid[fed.lower()] = fid
+                if fob is not None:
+                    shapes[fid] = (fed, fob)
             if typ in (b"STAT", b"MSTT"):
                 edid, obnd, modl = "", None, ""
                 for st, sv in subs(body(p, size, flags)):
@@ -189,6 +196,8 @@ def main():
                         modl = sv.rstrip(b"\0").decode("latin1")
                 if edid:
                     by_edid[edid.lower()] = fid
+                if obnd is not None:
+                    shapes[fid] = (edid, obnd)
                 if obnd is not None and BROKEN_WORD.search(edid) and typ == b"STAT":
                     broken_bases[fid] = (edid, obnd, modl)
                 if obnd is not None:
@@ -300,6 +309,61 @@ def main():
             p += 24 + size
 
     pass2(first, len(data), None)
+
+    # what stands round each floor square with a hole, in the cells that have one (a third pass:
+    # every placed thing there, its base's bounds)
+    hole_cells = {r["cell"] for r in refs if bases[r["base"]][0] == "hole"}
+    around = {}  # cell -> [(edid, obnd, pos, scale)]
+    cur_cell = {"fid": 0}
+
+    def pass3(start, end):
+        p = start
+        while p < end:
+            typ = data[p : p + 4]
+            size = struct.unpack_from("<I", data, p + 4)[0]
+            if typ == b"GRUP":
+                pass3(p + 24, p + size)
+                p += size
+                continue
+            flags, fid = struct.unpack_from("<II", data, p + 8)
+            if typ == b"CELL":
+                cur_cell["fid"] = fid
+            elif typ == b"REFR" and cur_cell["fid"] in hole_cells and not flags & (FLAG_DELETED | FLAG_DISABLED):
+                base, pos, scale = None, None, 1.0
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"NAME" and len(sv) >= 4:
+                        base = struct.unpack_from("<I", sv)[0]
+                    elif st == b"DATA" and len(sv) >= 24:
+                        pos = struct.unpack_from("<6f", sv)
+                    elif st == b"XSCL" and len(sv) >= 4:
+                        scale = struct.unpack_from("<f", sv)[0]
+                if base in shapes and pos is not None:
+                    ed, ob = shapes[base]
+                    around.setdefault(cur_cell["fid"], []).append((ed, ob, pos, scale if scale > 0.05 else 1.0))
+            p += 24 + size
+
+    pass3(first, len(data))
+    KIT_PIECE = re.compile(r"(^Bld|Wall|Ceil|Rail|Trim|Flr|Floor|Debris|Decal|Trash|Clutter|Dust|Slime|RoomMarker|Light|Marker|"
+                           r"Fog|Cobweb|Leaves|Puddle)", re.I)
+    FLOOR_PIECE = re.compile(r"(Flr|Floor)", re.I)
+
+    def real_hole(r, px, py, top):
+        """A floor square with a hole is a hole to board over only when no other floor lies just
+        under it (Bethesda layers a whole square below some of them: no hole is seen) and nothing
+        stands on it (desks, chairs, boxes: a room's floor, not a breach)."""
+        for ed, ob, pos, sc in around.get(r["cell"], []):
+            if pos is r["pos"] or (pos[0] == r["pos"][0] and pos[1] == r["pos"][1] and pos[2] == r["pos"][2]):
+                continue
+            dx, dy = pos[0] - px, pos[1] - py
+            if abs(dx) > 120 or abs(dy) > 120:
+                continue
+            otop = pos[2] + ob[5] * sc
+            span = min(ob[3] - ob[0], ob[4] - ob[1]) * sc
+            if FLOOR_PIECE.search(ed) and not HOLE_EDID.search(ed) and span >= 200 and top - 48 <= otop <= top + 4:
+                return False, "a floor under it"
+            if not KIT_PIECE.search(ed) and top - 6 <= pos[2] <= top + 90:
+                return False, "things on it"
+        return True, ""
 
     def place_of(r, reach):
         x, y = r["pos"][0], r["pos"][1]
@@ -416,6 +480,12 @@ def main():
         cx, cy = (x0 + x1) * 0.5 * r["scale"], (y0 + y1) * 0.5 * r["scale"]
         px = r["pos"][0] + rx_ * cx + fx * cy
         py = r["pos"][1] + ry_ * cx + fy * cy
+        ok, why = real_hole(r, px, py, r["pos"][2] + top)
+        if not ok:
+            stats["holes_not_open"] = stats.get("holes_not_open", 0) + 1
+            stats["holes_" + ("covered" if why.startswith("a floor") else "furnished")] = \
+                stats.get("holes_" + ("covered" if why.startswith("a floor") else "furnished"), 0) + 1
+            continue
         e = entry(r, px, py, r["pos"][2] + top + BOARD_LIFT, deg(r["pos"][3]), deg(r["pos"][4]), deg(r["pos"][5]),
                   PLANK_FLOOR, sid, zid, False, False, False, STAGE_BOARDS, "boards")
         e["scale"] = 1.0

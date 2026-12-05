@@ -2780,15 +2780,32 @@ std::vector<RE::BSFixedString> RestorePlan(std::monostate, RE::BSFixedString a_s
     radius = std::clamp(radius + 1200.0, 1500.0, 6000.0);
     std::string walls, streets;
     if (outdoors) {
-        auto boxes = [&](const std::vector<Footprint>& fs, std::string& to) {
+        // only the place's own buildings: a wall whose nearest place is another one is that
+        // place's (Faneuil Hall's plan drew the USS Constitution, landed 1950 away), and the
+        // small boxes (crates, cars, rubble) only cluttered the plan
+        auto ownWall = [&](const Footprint& f) {
+            if (f.halfX * f.halfY < 64.0 * 64.0) return false;
+            const Site* best = nullptr;
+            double bestD = 0.0;
+            for (const auto& o : sim.sites()) {
+                const double d = distance(o.pos, f.center);
+                if (!best || d < bestD) {
+                    best = &o;
+                    bestD = d;
+                }
+            }
+            return !best || best->id == site;
+        };
+        auto boxes = [&](const std::vector<Footprint>& fs, std::string& to, bool walls) {
             for (const auto& f : fs) {
+                if (walls && !ownWall(f)) continue;
                 std::snprintf(buf, sizeof(buf), "%d,%d,%d,%d,%d;", static_cast<int>(f.center.x - cx), static_cast<int>(f.center.y - cy),
                               static_cast<int>(f.halfX), static_cast<int>(f.halfY), static_cast<int>(f.heading));
                 to += buf;
             }
         };
-        boxes(rt.Features().wallShapesNear({cx, cy}, radius), walls);
-        boxes(rt.Features().streetsNear({cx, cy}, radius), streets);
+        boxes(rt.Features().wallShapesNear({cx, cy}, radius), walls, true);
+        boxes(rt.Features().streetsNear({cx, cy}, radius), streets, false);
     }
     std::snprintf(buf, sizeof(buf), "%d,%d", static_cast<int>(cx), static_cast<int>(cy));
     out.emplace_back(walls.c_str());
@@ -2843,6 +2860,9 @@ std::vector<std::int32_t> RestoreThing(std::monostate, bool a_inside, std::int32
 
 // The room open in 3D: its caption ("" none open).
 RE::BSFixedString Interior3DCaption(std::monostate) { return plan3d::Caption().c_str(); }
+
+// A door clicked on the plan: its room opened in 3D in the plan's box ("" shown, else why not).
+RE::BSFixedString Interior3DOpenDoor(std::monostate, std::int32_t a_door) { return plan3d::OpenFromPage(a_door).c_str(); }
 
 // The open room: one storey fewer shown each call, then all again; returns its caption.
 RE::BSFixedString Interior3DFloors(std::monostate) {
@@ -4416,6 +4436,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(RestoreThing);
     BIND_MAIN(Interior3DCaption);
     BIND_MAIN(Interior3DFloors);
+    BIND_MAIN(Interior3DOpenDoor);
     BIND_TASK(CheckpointIsNest);
     BIND_MAIN(PlanCheckpointSet);
     BIND_TASK(CheckpointSetPiece);

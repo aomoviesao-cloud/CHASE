@@ -173,10 +173,15 @@ string Function ThingText(bool abInside, int aiIndex, string asNone) global
     return s + "Takes: " + cost + "\n"
 EndFunction
 
-; A door was clicked on the plan and its room opened in 3D.
+; A door was clicked on the plan: its room opened in 3D by the DLL (the window has set the
+; plan's box on its root first).
 Function DoorOpened(DPLC:Controller ctl, int aiDoor) global
-    ctl.PPlaceInside = true
+    string why = DPLC:Plugin.Interior3DOpenDoor(aiDoor)
     ctl.PPlaceItem = -1
+    ctl.PPlaceInside = why == ""
+    if why != ""
+        Debug.Notification(why)
+    endif
 EndFunction
 
 string Function PlaceInfo(DPLC:Controller ctl, string asSite, float[] st) global

@@ -34,6 +34,10 @@ void SetPlanSite(const std::string& a_site);
 const std::string& PlanSite();
 std::vector<int> Thing(int a_index);
 int ThingCount();
+// Opens the room behind door `a_door` of the plan's place for the command window (the box read
+// from its root1.insideX0..Y1) and drives it each frame from the window's values (plan3d.cpp).
+// Main thread. "" when shown, else why not.
+std::string OpenFromPage(int a_door);
 // Console: flips the camera rotation's layout if it turns the wrong way in game.
 void FlipTranspose();
 // F4SE Scaleform: the page's functions (f4se.plugins.DPLC.*).

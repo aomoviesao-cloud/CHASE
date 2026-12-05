@@ -4572,11 +4572,12 @@ package
       //   cross. A click on an item zooms on it and sends ("DPLC_Menu", 20, item index);
       //   a click elsewhere zooms in there.
       private static const PLAN_LIST:int = 20;
-      //   Doors (ShowPlan's 8th argument, "x,y,things to do inside;"): a click opens the room
-      //   behind it in 3D (f4se.plugins.DPLC.Interior3DOpen, drawn by the game's UI 3D
-      //   renderer in the plan's box) and sends ("DPLC_Menu", 21, door index). Inside, the
-      //   crew's things are marked over the 3D (Interior3DMarks, each frame); a drag turns
-      //   the view, the wheel zooms, arrows / d-pad pan; a click on a thing sends (20, index).
+      //   Doors (ShowPlan's 8th argument, "x,y,things to do inside;"): a click sets the plan's
+      //   box (insideX0..Y1) and sends ("DPLC_Menu", 21, door index); Papyrus has the DLL open
+      //   the room in the game's UI 3D renderer in that box. Inside, the DLL reads the camera
+      //   moves summed here (insideDYaw...) and sends the crew's things' marks back each frame
+      //   (InsideMarks); a drag turns the view, the wheel zooms, arrows / d-pad pan; a click on
+      //   a thing sends (20, index).
       //   root1.ShowInside(title, info, selected, buttons) draws the page round the room;
       //   ShowPlan or any other page closes it.
       private static const PLAN_DOOR:int = 21;
@@ -4588,6 +4589,21 @@ package
       private var planDoors:Array = [];        // {x, y, todo, clip}
       private var planInside:Boolean = false;  // a room open in 3D
       private var keepInside:Boolean = false;
+      // Read and reset by the DLL each frame while a room is open (F4SE's object never reaches
+      // this window, so nothing here calls into it): the plan's box on the stage, the camera's
+      // moves summed since the last frame, a close request. The marks come back through
+      // InsideMarks.
+      public var insideX0:Number = 0;
+      public var insideY0:Number = 0;
+      public var insideX1:Number = 0;
+      public var insideY1:Number = 0;
+      public var insideDYaw:Number = 0;
+      public var insideDPitch:Number = 0;
+      public var insideZoom:Number = 1;
+      public var insidePanX:Number = 0;
+      public var insidePanY:Number = 0;
+      public var insideClose:Boolean = false;
+      private var insideLast:Array = [];
       private static const PLAN_MAX_SCALE:Number = 2.5;  // view pixels a game unit, closest
       private static const PLAN_FOCUS_SPAN:Number = 700; // game units seen top to bottom on a picked item
       private static const PLAN_ICON:Number = 0.85;
@@ -4840,40 +4856,40 @@ package
          return sh;
       }
 
-      // Opens the room behind door i in 3D over the plan's box.
+      // Asks for the room behind door i: the plan's box set for the DLL, the click sent (Papyrus
+      // has the DLL open it, then draws the page round it with ShowInside).
       private function OpenInside(param1:int) : void
       {
-         var dplc:Object = this.Plugin();
-         if (dplc == null)
-         {
-            this.PlanSay("The room view needs F4SE.");
-            return;
-         }
          var tl:Point = this.planView.localToGlobal(new Point(0, 0));
          var br:Point = this.planView.localToGlobal(new Point(MAP_W, MAP_H));
-         var why:String = String(dplc.Interior3DOpen(param1, tl.x, tl.y, br.x, br.y));
-         if (why != "" && why != "undefined" && why != "null")
-         {
-            this.PlanSay(why);
-            return;
-         }
-         this.planInside = true;
-         this.planSel = -1;
-         this.InsideRefresh(true);
-         this.planDirty = true;
+         this.insideX0 = tl.x;
+         this.insideY0 = tl.y;
+         this.insideX1 = br.x;
+         this.insideY1 = br.y;
+         this.insideDYaw = 0;
+         this.insideDPitch = 0;
+         this.insideZoom = 1;
+         this.insidePanX = 0;
+         this.insidePanY = 0;
+         this.insideClose = false;
+         this.insideLast = [];
+         this.PlanSay("Opening the room...");
          this.Send(PLAN_DOOR, param1);
       }
 
       private function CloseInside() : void
       {
-         var dplc:Object = this.Plugin();
-         if (dplc != null)
-         {
-            dplc.Interior3DClose();
-         }
+         this.insideClose = true;  // the DLL takes the room away on its next frame
          this.planInside = false;
+         this.insideLast = [];
          this.planItems = [];
          this.BuildPlanIcons();
+      }
+
+      // The DLL's marks for the open room, each frame: [u, v, shown, kind, state, ...].
+      public function InsideMarks(param1:Array) : void
+      {
+         this.insideLast = param1 == null ? [] : param1;
       }
 
       private function PlanSay(param1:String) : void
@@ -4888,8 +4904,7 @@ package
       // down the plan's box. Icons built again when their number or a state changes.
       private function InsideRefresh(param1:Boolean) : void
       {
-         var dplc:Object = this.Plugin();
-         var m:Array = dplc != null ? dplc.Interior3DMarks() as Array : null;
+         var m:Array = this.insideLast;
          if (m == null)
          {
             m = [];
@@ -4951,6 +4966,9 @@ package
          this.planWallBoxes = [];
          this.planStreetBoxes = [];
          this.planDoors = [];
+         this.planInside = true;   // the DLL has the room open (Papyrus asked it before this)
+         this.insideClose = false;
+         this.planTip.visible = false;
          this.InsideRefresh(true);
          var sel:int = isNaN(param3) ? -1 : int(param3);
          this.planSel = sel >= 0 && sel < this.planItems.length ? sel : -1;
@@ -5068,11 +5086,7 @@ package
       {
          if (this.planInside)
          {
-            var dplc:Object = this.Plugin();
-            if (dplc != null)
-            {
-               dplc.Interior3DCamera(0, 0, param1, 0, 0);
-            }
+            this.insideZoom *= param1;  // read by the DLL next frame
             this.planDirty = true;
             return;
          }
@@ -5088,11 +5102,8 @@ package
       {
          if (this.planInside)  // the camera slides over the room
          {
-            var dplc:Object = this.Plugin();
-            if (dplc != null)
-            {
-               dplc.Interior3DCamera(0, 0, 1, -param1 / MAP_W, param2 / MAP_H);
-            }
+            this.insidePanX += -param1 / MAP_W;
+            this.insidePanY += param2 / MAP_H;
             this.planDirty = true;
             return;
          }
@@ -5118,11 +5129,8 @@ package
             this.planDragFrom = new Point(param1.stageX, param1.stageY);
             if (this.planInside)  // the room turns under the mouse
             {
-               var dplc:Object = this.Plugin();
-               if (dplc != null)
-               {
-                  dplc.Interior3DCamera(-dx * 0.35, dy * 0.25, 1, 0, 0);
-               }
+               this.insideDYaw += -dx * 0.35;
+               this.insideDPitch += dy * 0.25;
                this.planDirty = true;
                return;
             }

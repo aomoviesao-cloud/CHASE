@@ -717,13 +717,15 @@ struct Balance {
     // convoy with what the next restoreRunItems things need, at most one every
     // restoreRunHours a place. Materials on a convoy of his reach the held place within
     // restoreDropReach of where it unloads.
-    double restoreHoursPerItem = 1.5;
+    // (2026-12-05: 3 things every 6 h kept crews waiting for materials most of the day with the
+    // reserve full: 8 things, every 2 h at most, a thing an hour)
+    double restoreHoursPerItem = 1.0;
     double restoreSafeRange = 6000.0;
     std::array<double, 5> materialsPerSettlementDay{6.0, 3.0, 1.0, 1.0, 2.0};
     std::array<double, 5> materialsReserveStart{24.0, 12.0, 4.0, 4.0, 10.0};
     double restoreReserveCap = 200.0;
-    int restoreRunItems = 3;
-    double restoreRunHours = 6.0;
+    int restoreRunItems = 8;
+    double restoreRunHours = 2.0;
     double restoreDropReach = 3000.0;
     // the scrap items of each material (wood, steel, glass, copper, cloth) in Fallout4.esm: a
     // convoy of his carrying them brings that much
