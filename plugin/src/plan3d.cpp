@@ -1,11 +1,11 @@
 // The Places page's 3D view of a room (2026-12-05).
 //
-// A place's interior cell is drawn from the .nif files Bethesda combined its static rooms into
-// (interiors.json, Meshes\PreCombined\<cell>_*_OC.nif): each loaded with BSModelDB::Demand and
-// hung under one NiNode shown by the game's UI 3D renderer (Interface3D::Renderer, as the
-// inspect view uses), screen-attached, in the page's plan box (Renderer::SetViewport). No cell
-// is loaded and nothing in the world is touched. A room loaded in the world is not opened: its
-// cached meshes are in the world's scene and would be taken out of it.
+// A place's room (or its outside) is drawn from its static references, each its own model's .nif
+// where the game places it (Data\DPLC\interiors\<site>.json, tools/esm/interiors.py): each model
+// loaded with BSModelDB::Demand, copied for each piece, hung under one NiNode shown by the game's
+// UI 3D renderer (Interface3D::Renderer, as the inspect view uses), screen-attached, in the page's
+// plan box. Not the precombined meshes (_OC.nif): they hold only where the pieces go and draw
+// nothing loaded alone. No cell is loaded and nothing in the world is touched.
 //
 // The camera looks down on the room "like an engineer": turned (yaw), tilted (pitch), zoomed
 // and panned from the page, the floors above a cut hidden (each combined mesh by the height of
@@ -16,6 +16,7 @@
 #include "plan3d.hpp"
 
 #include "papyrus_internal.hpp"
+#include "dplc/config.hpp"
 #include "runtime.hpp"
 
 #include <algorithm>
@@ -23,6 +24,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unordered_map>
 
 namespace dplc::plugin::plan3d {
 
@@ -31,7 +36,7 @@ namespace {
 constexpr float kDeg = 0.0174532925f;
 constexpr float kViewRadius = 220.0f;   // the room fills this much of the screen-attached space
 constexpr float kViewDepth = 650.0f;    // in front of the camera, at zoom 1
-constexpr std::size_t kMaxMeshes = 900;
+constexpr std::size_t kMaxMeshes = 3000;
 constexpr int kOutside = -2;  // Open's door for the place's outside
 
 struct Thing {
@@ -79,11 +84,11 @@ float g_rect[4] = {0, 0, 0, 0};  // the viewport last set (stage coordinates)
 // Frame; none of these parts is known to be at fault.)
 bool g_optDeferred = true;   // as the console test that showed the ship lit
 bool g_optViewport = false;
-bool g_optTerrain = false;
+bool g_optTerrain = true;   // the land round an outside (the game's terrain LOD)
 bool g_optLights = true;
-bool g_optProbe = true;   // the console test's ship at the box's middle (on while the 3D is not yet seen)
+bool g_optProbe = false;  // the console test's ship at the box's middle (a check that the renderer draws)
 bool g_optHud = false;    // the HUD shown while the view is open (tried 2026-12-05: no help)
-int g_optMaxMeshes = 400;
+int g_optMaxMeshes = 2500;  // pieces at most (the scene files hold the biggest first)
 int g_frameNo = 0;
 int g_cameraLogFrame = -1000;  // the frame the camera's move was last logged
 // The last view's models, freed only when the next view closes: the renderer may still hold
@@ -274,7 +279,7 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     Close();
     View v;
     v.site = g_planSite;
-    std::vector<std::string> meshes;
+    std::vector<std::string> lod;  // the outside's terrain LOD blocks (relative to Meshes\)
     {
         auto& rt = Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
@@ -283,13 +288,12 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         if (!si) return "Nothing known of this place to show.";
         const InteriorCell* c = nullptr;
         if (a_door == kOutside) {  // the place's outside: its own ground in full, the land round it
-            if (si->outside.meshes.empty() && si->outsideLod.empty()) return "Nothing known of this place's outside.";
+            if (si->outside.pieces <= 0 && si->outsideLod.empty()) return "Nothing known of this place's outside.";
             c = &si->outside;
             v.outside = true;
             const Site* s = rt.Sim().site(v.site);
             v.name = (s ? s->name : v.site) + " (outside)";
-            meshes = c->meshes;
-            meshes.insert(meshes.end(), si->outsideLod.begin(), si->outsideLod.end());
+            lod = si->outsideLod;
             for (const auto& d : si->doors) v.doors.push_back({static_cast<float>(d.pos.x), static_cast<float>(d.pos.y), static_cast<float>(d.z)});
         } else {
             std::uint32_t cell = a_cell;
@@ -299,7 +303,6 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
             if (!c) return "No rooms known for this place.";
             v.cell = c->form;
             v.name = c->name;
-            meshes = c->meshes;
         }
         v.cx = static_cast<float>((c->box[0] + c->box[3]) * 0.5);
         v.cy = static_cast<float>((c->box[1] + c->box[4]) * 0.5);
@@ -315,11 +318,28 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
                 return "You are in there: look round it yourself.";
         }
     }
+    // the pieces: the site's scene file, read now (some 80 KB; not kept)
+    const auto readStarted = std::chrono::steady_clock::now();
+    SiteScene scene;
+    {
+        std::ifstream f(std::filesystem::path("Data") / "DPLC" / "interiors" / (v.site + ".json"), std::ios::binary);
+        if (f) {
+            std::ostringstream ss;
+            ss << f.rdbuf();
+            ConfigReport rep;
+            if (!loadSiteScene(ss.str(), scene, rep)) Log("Plan3D: the scene file of " + v.site + " did not read");
+            for (const auto& w : rep.warnings) Log("Plan3D: " + w);
+        } else {
+            Log("Plan3D: no scene file for " + v.site + " (Data\\DPLC\\interiors\\" + v.site + ".json)");
+        }
+    }
+    const std::vector<ScenePiece>* pieces = v.outside ? &scene.outside : scene.cell(v.cell);
+    const std::size_t want = pieces ? std::min(pieces->size(), static_cast<std::size_t>(std::max(0, g_optMaxMeshes))) : 0;
     auto* renderer = GetRenderer();
     if (!renderer) return "The 3D view is not available.";
     v.root.reset(NewNode(2));
     v.turn = NewNode(1);
-    v.pivot = NewNode(static_cast<std::uint32_t>(std::min(meshes.size(), kMaxMeshes)));
+    v.pivot = NewNode(static_cast<std::uint32_t>(want + lod.size()));
     v.root->AttachChild(v.turn, true);
     v.turn->AttachChild(v.pivot, true);
     RE::BSModelDB::DBTraits::ArgsType args{};
@@ -333,36 +353,54 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     const auto* playerCell = player ? player->GetParentCell() : nullptr;
     const bool playerIndoors = playerCell && playerCell->IsInterior();
     const auto started = std::chrono::steady_clock::now();
-    std::size_t loaded = 0;
-    for (std::size_t i = 0; i < meshes.size() && i < kMaxMeshes; ++i) {
-        const bool terrain = meshes[i].rfind("terrain\\", 0) == 0;
-        if (terrain ? !g_optTerrain : loaded >= static_cast<std::size_t>(std::max(0, g_optMaxMeshes))) continue;
-        if (!terrain) ++loaded;
-        RE::NiPointer<RE::NiNode> model;
-        RE::BSModelDB::Demand(("Meshes\\" + meshes[i]).c_str(), &model, args);
-        if (!model) {
+    // Each piece: a copy of its model (one model serves many pieces) under a node placed as the
+    // game places the reference (angles in radians, x then y then z).
+    std::unordered_map<std::uint32_t, RE::NiPointer<RE::NiNode>> models;
+    for (std::size_t i = 0; i < want; ++i) {
+        const ScenePiece& pc = (*pieces)[i];
+        auto it = models.find(pc.model);
+        if (it == models.end()) {
+            RE::NiPointer<RE::NiNode> model;
+            RE::BSModelDB::Demand(("Meshes\\" + scene.models[pc.model]).c_str(), &model, args);
+            it = models.emplace(pc.model, model).first;
+        }
+        RE::NiAVObject* copy = it->second ? CloneOf(it->second.get()) : nullptr;
+        if (!copy) {
             ++failed;
             continue;
         }
-        RE::NiAVObject* shown = g_clone ? CloneOf(model.get()) : nullptr;
-        const bool copy = shown != nullptr;
-        if (!shown) {
-            // no copy: the database's own, but never one of an outside the world may show (the
-            // player indoors: the world shows no outside then)
-            if (v.outside && !playerIndoors) {
+        RE::NiNode* at = NewNode(1);
+        at->local.translate = RE::NiPoint3{static_cast<float>(pc.x), static_cast<float>(pc.y), static_cast<float>(pc.z)};
+        at->local.rotate.FromEulerAnglesXYZ(static_cast<float>(pc.rx), static_cast<float>(pc.ry), static_cast<float>(pc.rz));
+        at->local.scale = static_cast<float>(pc.scale);
+        at->AttachChild(copy, true);
+        v.pivot->AttachChild(at, true);
+        v.parts.push_back(at);
+        v.cloned.push_back(true);
+        v.partZ.push_back(static_cast<float>(pc.z));
+        ++copies;
+    }
+    // the land round an outside: the game's terrain LOD blocks (already in world places)
+    if (g_optTerrain)
+        for (const auto& m : lod) {
+            RE::NiPointer<RE::NiNode> model;
+            RE::BSModelDB::Demand(("Meshes\\" + m).c_str(), &model, args);
+            RE::NiAVObject* copy = model ? CloneOf(model.get()) : nullptr;
+            if (!copy) {
                 ++failed;
                 continue;
             }
-            shown = model.get();
+            v.pivot->AttachChild(copy, true);
+            v.parts.push_back(copy);
+            v.cloned.push_back(true);
+            v.partZ.push_back(-1e9f);  // the ground: never cut away
+            ++copies;
         }
-        copies += copy ? 1 : 0;
-        v.pivot->AttachChild(shown, true);
-        v.parts.push_back(shown);
-        v.cloned.push_back(copy);
-    }
+    Log("Plan3D: " + std::to_string(models.size()) + " models for " + std::to_string(want) + " pieces (scene read in " +
+        std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(started - readStarted).count()) + " ms)");
     const long long loadMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-    if (v.parts.empty() && !g_optProbe) return v.outside ? "The outside's meshes did not load." : "The room's meshes did not load.";
+    if (v.parts.empty() && !g_optProbe) return v.outside ? "The outside's pieces did not load." : "The room's pieces did not load.";
     if (g_optProbe) {  // the model the console test showed (Plan3DTest), as it showed it, at the box's middle
         RE::NiPointer<RE::NiNode> ship;
         RE::BSModelDB::Demand("Meshes\\Architecture\\USSConstitution\\Constitution01.nif", &ship, args);
@@ -386,7 +424,6 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     }
     RE::NiUpdateData update{};
     v.root->Update(update);
-    for (auto* p : v.parts) v.partZ.push_back(p->worldBound.center.z);
     {  // where the models are in the world (the turn and pivot still at rest): should be round the place
         const auto& b = v.pivot->worldBound;
         char buf[200];

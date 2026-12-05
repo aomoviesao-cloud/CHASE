@@ -3,9 +3,15 @@
 Per site: its exterior load doors (where the door stands outside, which way it faces, the
 interior cell it leads to and where one comes out inside) and, per interior cell of the site
 (the cells its doors lead to, the cells its restore.json things are in), the cell's name, the
-box round its references and its precombined meshes: Bethesda combined each cell's static
-architecture into a few .nif files in Fallout4 - MeshesExtra.ba2 (Meshes\\Precombined\\
-<cell form id>_<hash>_OC.nif); loaded together they are the rooms as they stand.
+box round its references and its static references: each [model, x, y, z, rx, ry, rz, scale]
+(model = an index into the top-level "models", paths relative to Meshes\\; angles in radians as
+the game stores them). The outside: the static references within OUT_NEAR of the place.
+
+Not the precombined meshes (Meshes\\PreCombined\\<cell>_<hash>_OC.nif): those hold only
+BSPackedCombinedSharedGeomDataExtra, the places of the pieces, while the geometry stays in the
+pieces' own models and is put together only when the game loads the cell (an _OC is some 30 KB;
+loaded on its own it draws nothing, seen in game 2026-12-05). Each piece's own model is an
+ordinary .nif.
 
 usage: interiors.py <Fallout 4 Data folder> <data/DPLC folder> [door reach=1600]
 """
@@ -22,6 +28,10 @@ FLAG_COMPRESSED = 0x40000
 COMMONWEALTH = 0x0000003C
 OUT_NEAR = 2500.0   # a place's own ground, in full detail
 OUT_FAR = 9000.0    # the land and buildings round it, from the game's LOD
+MIN_SIZE = 24.0     # a static smaller than this across (its OBND) is left out: cans, scraps
+MAX_OUT_REFS = 1500 # an outside's statics at most, the biggest first
+MAX_ROOM_REFS = 2500  # a room's statics at most, the biggest first
+STATIC_TYPES = (b"STAT", b"SCOL")
 
 
 def strip_comments(text):
@@ -52,34 +62,6 @@ def subs(buf):
         i += 6 + sz
 
 
-def precombined_names(data_dir):
-    """{cell form id: [mesh paths]} from the archive's name table."""
-    out = {}
-    for name in ("Fallout4 - MeshesExtra.ba2", "Fallout4 - Meshes.ba2"):
-        path = os.path.join(data_dir, name)
-        if not os.path.exists(path):
-            continue
-        with open(path, "rb") as f:
-            magic, _, kind, count, names_at = struct.unpack("<4sI4sIQ", f.read(24))
-            if magic != b"BTDX":
-                continue
-            f.seek(names_at)
-            for _ in range(count):
-                n = struct.unpack("<H", f.read(2))[0]
-                s = f.read(n).decode("latin1")
-                low = s.lower()
-                # the combined geometry (_OC); <cell>_Physics.nif is the cell's collision
-                if not low.startswith("meshes\\precombined\\") or not low.endswith("_oc.nif"):
-                    continue
-                stem = low.rsplit("\\", 1)[1]
-                try:
-                    cell = int(stem.split("_", 1)[0], 16)
-                except ValueError:
-                    continue
-                out.setdefault(cell, []).append(s[len("meshes\\"):])
-    return out
-
-
 def main():
     data_dir, dplc = sys.argv[1], sys.argv[2]
     reach = float(sys.argv[3]) if len(sys.argv) > 3 else 1600.0
@@ -93,6 +75,8 @@ def main():
     ref_cell = {}     # door ref fid -> cell fid
     doors = []        # (fid, cell, pos6, dest_ref, dest_pos6, disabled)
     lctn_parent = {}
+    statics = {}      # STAT / SCOL fid -> (model path, size across)
+    cell_refs = {}    # cell fid -> [(base, pos6, scale)]
     state = {"cell": None}
 
     def walk(start, end, world):
@@ -110,6 +94,18 @@ def main():
                 for st, sv in subs(body(p, size, flags)):
                     if st == b"PNAM" and len(sv) >= 4:
                         lctn_parent[fid] = struct.unpack_from("<I", sv)[0]
+            elif typ in STATIC_TYPES and not (flags & FLAG_DELETED):
+                model, across = "", 0.0
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"MODL":
+                        model = sv.rstrip(b"\0").decode("latin1")
+                    elif st == b"OBND" and len(sv) >= 12:
+                        b6 = struct.unpack_from("<6h", sv)
+                        across = math.hypot(b6[3] - b6[0], b6[4] - b6[1], b6[5] - b6[2])
+                low = model.lower()
+                # editor markers draw nothing in game (and are hidden there)
+                if model and not low.startswith("markers\\") and "marker" not in low.rsplit("\\", 1)[-1]:
+                    statics[fid] = (model, across)
             elif typ == b"CELL":
                 c = {"edid": "", "name": "", "interior": False, "xlcn": None, "box": None, "world": world}
                 for st, sv in subs(body(p, size, flags)):
@@ -128,12 +124,21 @@ def main():
                 buf = body(p, size, flags)
                 pos = None
                 xtel = None
+                base = 0
+                scale = 1.0
                 for st, sv in subs(buf):
                     if st == b"DATA" and len(sv) >= 24:
                         pos = struct.unpack_from("<6f", sv)
                     elif st == b"XTEL" and len(sv) >= 28:
                         xtel = (struct.unpack_from("<I", sv)[0], struct.unpack_from("<6f", sv, 4))
+                    elif st == b"NAME" and len(sv) >= 4:
+                        base = struct.unpack_from("<I", sv)[0]
+                    elif st == b"XSCL" and len(sv) >= 4:
+                        scale = struct.unpack_from("<f", sv)[0]
                 c = cells.get(cell)
+                if (typ == b"REFR" and c is not None and pos is not None and base in statics and not (flags & FLAG_DISABLED)
+                        and (c["interior"] or c["world"] == COMMONWEALTH)):
+                    cell_refs.setdefault(cell, []).append((base, pos, scale))
                 if c is not None and c["interior"] and pos is not None and typ == b"REFR":
                     b = c["box"]
                     if b is None:
@@ -159,7 +164,6 @@ def main():
             out += ch
         return out.replace("_", " ").strip()
 
-    pre = precombined_names(data_dir)
     sites = json.loads(strip_comments(open(os.path.join(dplc, "sites.json"), encoding="utf-8").read()))["sites"]
     restore = json.loads(open(os.path.join(dplc, "restore.json"), encoding="utf-8").read())
     item_cells = {}
@@ -209,12 +213,43 @@ def main():
                 if low.startswith("meshes\\terrain\\commonwealth\\"):
                     lod_names.add(low[len("meshes\\"):])
 
+    def refs_of(cf, keep=None, most=None):
+        """A cell's statics big enough to see, the biggest first: (base, pos6, scale) each (keep: a
+        test on the position; most: how many at most)."""
+        found = []
+        for base, pos, scale in cell_refs.get(cf, []):
+            across = statics[base][1] * scale
+            if across < MIN_SIZE:
+                continue
+            if keep is not None and not keep(pos):
+                continue
+            found.append((across, (base, pos, scale)))
+        found.sort(key=lambda t: -t[0])
+        return [r for _, r in (found if most is None else found[:most])]
+
+    def scene_rows(refs, models, model_index):
+        """[model, x, y, z, rx, ry, rz(, scale)] rows, models indexed in the site's own list."""
+        rows = []
+        for base, pos, scale in refs:
+            model = statics[base][0]
+            m = model_index.get(model.lower())
+            if m is None:
+                m = model_index[model.lower()] = len(models)
+                models.append(model)
+            r = [m, round(pos[0]), round(pos[1]), round(pos[2]), round(pos[3], 3), round(pos[4], 3), round(pos[5], 3)]
+            if abs(scale - 1.0) > 0.001:
+                r.append(round(scale, 3))
+            rows.append(r)
+        return rows
     def outside_of(sx, sy, sz):
-        """The place's outside: the precombined meshes of the cells within OUT_NEAR of it (full
-        detail), and the level-4 terrain LOD blocks within OUT_FAR (the land round it; the object LOD
-        is left out: it lies over the full-detail buildings)."""
-        meshes = []
+        """The place's outside: the statics within OUT_NEAR of it (full detail, the biggest
+        MAX_OUT_REFS), and the level-4 terrain LOD blocks within OUT_FAR (the land round it; the
+        object LOD is left out: it lies over the full-detail buildings)."""
+        found = []
         g0x, g0y = int(math.floor(sx / 4096.0)), int(math.floor(sy / 4096.0))
+
+        def near(pos):
+            return math.hypot(pos[0] - sx, pos[1] - sy) <= OUT_NEAR
         for gx in range(g0x - 2, g0x + 3):
             for gy in range(g0y - 2, g0y + 3):
                 # the cell's nearest point to the place
@@ -224,7 +259,9 @@ def main():
                     continue
                 cf = ext_grid.get((gx, gy))
                 if cf is not None:
-                    meshes += sorted(pre.get(cf, []))
+                    found += refs_of(cf, near)
+        found.sort(key=lambda r: -statics[r[0]][1] * r[2])
+        refs = found[:MAX_OUT_REFS]
         lod = []
         b0x, b0y = (g0x // 4) * 4, (g0y // 4) * 4
         for bx in range(b0x - 4, b0x + 5, 4):
@@ -237,7 +274,7 @@ def main():
                     nm = f"terrain\\commonwealth\\{sub}commonwealth.4.{bx}.{by}.{kind}"
                     if nm in lod_names:
                         lod.append(nm)
-        return {"meshes": meshes, "lod": lod,
+        return {"refs": refs, "lod": lod,
                 "box": [round(sx - OUT_NEAR, 1), round(sy - OUT_NEAR, 1), round(sz, 1),
                         round(sx + OUT_NEAR, 1), round(sy + OUT_NEAR, 1), round(sz + 1500.0, 1)]}
 
@@ -245,6 +282,12 @@ def main():
     door_count = 0
     cell_count = 0
     outside_count = 0
+    scene_dir = os.path.join(dplc, "interiors")
+    os.makedirs(scene_dir, exist_ok=True)
+    for old in os.listdir(scene_dir):
+        if old.endswith(".json"):
+            os.remove(os.path.join(scene_dir, old))
+    scene_bytes = 0
     for s in sites:
         sx, sy = s["pos"]
         loc = form_of(s.get("location"))
@@ -265,33 +308,47 @@ def main():
                          "in": [round(dpos[0], 1), round(dpos[1], 1), round(dpos[2], 1), round(math.degrees(dpos[5]) % 360.0, 1)]})
         want = {int(d["cell"], 16) for d in mine} | item_cells.get(s["id"], set())
         rooms = {}
+        room_refs = {}
         for cf in sorted(want):
             c = cells.get(cf)
-            meshes = sorted(pre.get(cf, []))
-            if c is None or not c["interior"] or not meshes:
+            refs = refs_of(cf, most=MAX_ROOM_REFS)
+            if c is None or not c["interior"] or not refs:
                 continue
             rooms["%08X" % cf] = {"edid": c["edid"], "name": pretty(c["edid"]),
                                   "box": [round(v, 1) for v in (c["box"] or [0, 0, 0, 0, 0, 0])],
-                                  "meshes": meshes}
+                                  "refs": len(refs)}
+            room_refs["%08X" % cf] = refs
         mine = [d for d in mine if d["cell"] in rooms]
         outside = outside_of(sx, sy, float(s.get("z", 0.0)))
-        if not mine and not rooms and not outside["meshes"] and not outside["lod"]:
+        if not mine and not rooms and not outside["refs"] and not outside["lod"]:
             continue
+        # the pieces in a file of the site's own, read when its 3D view opens
+        models, model_index = [], {}
+        scene = {"outside": scene_rows(outside["refs"], models, model_index),
+                 "cells": {k: scene_rows(v, models, model_index) for k, v in room_refs.items()}}
+        scene["models"] = models
+        path = os.path.join(scene_dir, s["id"] + ".json")
+        with open(path, "w", encoding="ascii", newline="\n") as f:
+            json.dump(scene, f, separators=(",", ":"))
+            f.write("\n")
+        scene_bytes += os.path.getsize(path)
+        outside["refs"] = len(outside["refs"])
         out[s["id"]] = {"doors": mine, "cells": rooms, "outside": outside}
         door_count += len(mine)
         cell_count += len(rooms)
-        outside_count += 1 if outside["meshes"] or outside["lod"] else 0
+        outside_count += 1 if outside["refs"] or outside["lod"] else 0
     dst = os.path.join(dplc, "interiors.json")
     with open(dst, "w", encoding="ascii", newline="\n") as f:
         json.dump({"sites": out}, f, separators=(",", ":"))
         f.write("\n")
-    print(f"interiors: {len(out)} sites ({outside_count} with an outside), {door_count} doors, {cell_count} cells "
-          f"({sum(len(m) for m in pre.values())} precombined meshes in {len(pre)} cells) -> {dst}")
-    for check in ("east_boston_preparatory_school", "fallon_s_department_store", "faneuil_hall", "mass_bay_medical_center"):
+    print(f"interiors: {len(out)} sites ({outside_count} with an outside), {door_count} doors, {cell_count} cells, "
+          f"{len(statics)} statics -> {dst} ({os.path.getsize(dst) // 1024} KB), scenes in {scene_dir} "
+          f"({scene_bytes // 1024} KB)")
+    for check in ("east_boston_preparatory_school", "fallon_s_department_store", "faneuil_hall", "mass_bay_medical_center", "cabot_house"):
         v = out.get(check)
         if v:
-            print(f"  {check}: {len(v['doors'])} doors, cells " +
-                  ", ".join(f"{k} {c['edid']} ({len(c['meshes'])} meshes)" for k, c in v["cells"].items()))
+            print(f"  {check}: {len(v['doors'])} doors, outside {v['outside']['refs']} pieces, cells " +
+                  ", ".join(f"{k} {c['edid']} ({c['refs']} pieces)" for k, c in v["cells"].items()))
 
 
 if __name__ == "__main__":

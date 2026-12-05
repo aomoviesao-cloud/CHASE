@@ -808,29 +808,50 @@ TEST(restore_json_reads_debris_and_fittings) {
     CHECK(rep.errors.size() == 2);
 }
 
-// interiors.json: a site's doors and cells; a door into a cell with no meshes is dropped.
+// interiors.json: a site's doors and cells; a door into a cell with no pieces is dropped.
 TEST(interiors_json_loads_doors_and_cells) {
     const std::string text = R"({"sites":{"school":{"doors":[
         {"x":100,"y":200,"z":5,"facing":90,"cell":"000379C6","in":[-10,20,30,0]},
         {"x":1,"y":2,"z":3,"facing":0,"cell":"00000BAD","in":[0,0,0,0]}],
       "cells":{"000379C6":{"edid":"EastBostonPrep01","name":"East Boston Prep01","box":[-3584,0,-63,1280,4096,2560],
-                           "meshes":["PreCombined\\000379C6_0013A104_OC.NIF"]}},
-      "outside":{"meshes":["PreCombined\\0000DEAD_00000001_OC.NIF"],"lod":["terrain\\commonwealth\\commonwealth.4.4.0.btr"],
+                           "refs":2500},
+               "00000BAD":{"edid":"Bare","name":"Bare","box":[0,0,0,1,1,1],"refs":0}},
+      "outside":{"refs":941,"lod":["terrain\\commonwealth\\commonwealth.4.4.0.btr"],
                  "box":[0,0,0,10,10,10]}},
-      "fields":{"doors":[],"cells":{},"outside":{"meshes":[],"lod":["terrain\\commonwealth\\commonwealth.4.0.0.btr"],"box":[0,0,0,1,1,1]}},
+      "fields":{"doors":[],"cells":{},"outside":{"refs":0,"lod":["terrain\\commonwealth\\commonwealth.4.0.0.btr"],"box":[0,0,0,1,1,1]}},
       "empty":{"doors":[],"cells":{}}}})";
     std::unordered_map<std::string, SiteInteriors> out;
     ConfigReport rep;
     CHECK(loadInteriors(text, out, rep));
     CHECK(out.count("school") == 1 && out.count("empty") == 0);
     CHECK(out.count("fields") == 1 && out["fields"].cells.empty() && out["fields"].outsideLod.size() == 1);  // outside only
-    CHECK(out["school"].outside.meshes.size() == 1 && out["school"].outsideLod.size() == 1);
+    CHECK(out["school"].outside.pieces == 941 && out["school"].outsideLod.size() == 1);
     CHECK_NEAR(out["school"].outside.box[3], 10.0, 1e-9);
     const auto& s = out["school"];
-    CHECK(s.cells.size() == 1 && s.cells[0].form == 0x379C6u && s.cells[0].meshes.size() == 1);
+    CHECK(s.cells.size() == 1 && s.cells[0].form == 0x379C6u && s.cells[0].pieces == 2500);
     CHECK(s.doors.size() == 1 && s.doors[0].cell == 0x379C6u);
     CHECK_NEAR(s.doors[0].in.y, 20.0, 1e-9);
     CHECK_NEAR(s.cells[0].box[4], 4096.0, 1e-9);
+}
+
+// interiors/<site>.json: the pieces of a site's outside and rooms, each its model's own .nif where
+// the game places it; a row with a model out of the list is dropped, scale defaults to 1.
+TEST(site_scene_reads_pieces_by_model) {
+    const std::string text = R"({"models":["Architecture\\Wall01.nif","SetDressing\\Desk01.nif"],
+      "outside":[[0,100,200,30,0,0,1.571],[1,1,2,3,0.1,0,0,1.5],[7,0,0,0,0,0,0]],
+      "cells":{"000379C6":[[1,-5,6,7,0,0,3.142]],"0000BEEF":[]}})";
+    SiteScene scene;
+    ConfigReport rep;
+    CHECK(loadSiteScene(text, scene, rep));
+    CHECK(scene.models.size() == 2);
+    CHECK(scene.outside.size() == 2 && rep.warnings.size() == 1);  // model 7 is not in the list
+    CHECK(scene.outside[0].model == 0u && scene.outside[1].model == 1u);
+    CHECK_NEAR(scene.outside[0].rz, 1.571, 1e-9);
+    CHECK_NEAR(scene.outside[0].scale, 1.0, 1e-9);
+    CHECK_NEAR(scene.outside[1].scale, 1.5, 1e-9);
+    CHECK(scene.cells.size() == 1 && scene.cell(0x379C6u) && scene.cell(0x379C6u)->size() == 1);
+    CHECK(scene.cell(0xBEEFu) == nullptr);
+    CHECK_NEAR((*scene.cell(0x379C6u))[0].x, -5.0, 1e-9);
 }
 
 TEST(automatic_garrison_moves_are_reported) {

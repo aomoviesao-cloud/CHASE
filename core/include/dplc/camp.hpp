@@ -73,18 +73,38 @@ struct InteriorCell {
     std::string edid;
     std::string name;
     double box[6] = {0, 0, 0, 0, 0, 0};  // x0 y0 z0 x1 y1 z1 of its references
-    std::vector<std::string> meshes;      // relative to Meshes\ (PreCombined\...)
+    int pieces = 0;                       // its statics in the site's scene file (interiors/<site>.json)
 };
 struct SiteInteriors {
     std::vector<InteriorDoor> doors;
     std::vector<InteriorCell> cells;
-    // its outside: the precombined meshes of the exterior cells round it (full detail) and the
-    // game's terrain LOD blocks round it (the land), the box round its own ground
+    // its outside: the statics round it (in the scene file) and the game's terrain LOD blocks
+    // round it (the land), the box round its own ground
     InteriorCell outside;
     std::vector<std::string> outsideLod;
     const InteriorCell* cell(std::uint32_t form) const {
         for (const auto& c : cells)
             if (c.form == form) return &c;
+        return nullptr;
+    }
+};
+
+// A site's pieces for its 3D view (data/DPLC/interiors/<site>.json, read when the view opens):
+// each static as the game places it, its model's own .nif (not the precombined meshes: those hold
+// only where the pieces go, the geometry is put together when the game loads the cell).
+struct ScenePiece {
+    std::uint32_t model = 0;          // index into SiteScene::models
+    double x = 0, y = 0, z = 0;
+    double rx = 0, ry = 0, rz = 0;    // radians, as the game stores them
+    double scale = 1.0;
+};
+struct SiteScene {
+    std::vector<std::string> models;  // relative to Meshes\, as in the base records
+    std::vector<ScenePiece> outside;
+    std::vector<std::pair<std::uint32_t, std::vector<ScenePiece>>> cells;  // cell form, its pieces
+    const std::vector<ScenePiece>* cell(std::uint32_t form) const {
+        for (const auto& [f, p] : cells)
+            if (f == form) return &p;
         return nullptr;
     }
 };

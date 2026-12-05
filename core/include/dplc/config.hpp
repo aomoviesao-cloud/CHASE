@@ -49,6 +49,8 @@ bool loadVignettes(const std::string& jsonText, VignetteLibrary& out, ConfigRepo
 // anchors.json (tools/esm/anchors.py): primary exterior load doors per site/zone.
 // interiors.json (tools/esm/interiors.py): doors and interior cells per site.
 bool loadInteriors(const std::string& jsonText, std::unordered_map<std::string, SiteInteriors>& out, ConfigReport& report);
+// One site's pieces for its 3D view (data/DPLC/interiors/<site>.json).
+bool loadSiteScene(const std::string& jsonText, SiteScene& out, ConfigReport& report);
 bool loadSiteAnchors(const std::string& jsonText, std::unordered_map<std::string, DoorAnchor>& out,
                      ConfigReport& report);
 // hero_layouts.json: curated site-specific handcrafted layout overrides.

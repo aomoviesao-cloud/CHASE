@@ -1252,10 +1252,8 @@ bool loadInteriors(const std::string& jsonText, std::unordered_map<std::string, 
                 if (cj.contains("box") && cj["box"].is_array() && cj["box"].size() >= 6)
                     for (int k = 0; k < 6; ++k)
                         if (cj["box"][static_cast<std::size_t>(k)].is_number()) c.box[k] = cj["box"][static_cast<std::size_t>(k)].get<double>();
-                if (cj.contains("meshes") && cj["meshes"].is_array())
-                    for (const auto& m : cj["meshes"])
-                        if (m.is_string()) c.meshes.push_back(m.get<std::string>());
-                if (c.form != 0 && !c.meshes.empty()) si.cells.push_back(std::move(c));
+                c.pieces = readInt(cj, "refs", 0);
+                if (c.form != 0 && c.pieces > 0) si.cells.push_back(std::move(c));
             }
         if (sj.contains("doors") && sj["doors"].is_array())
             for (const auto& dj : sj["doors"]) {
@@ -1278,16 +1276,67 @@ bool loadInteriors(const std::string& jsonText, std::unordered_map<std::string, 
             if (oj.contains("box") && oj["box"].is_array() && oj["box"].size() >= 6)
                 for (int k = 0; k < 6; ++k)
                     if (oj["box"][static_cast<std::size_t>(k)].is_number()) si.outside.box[k] = oj["box"][static_cast<std::size_t>(k)].get<double>();
-            if (oj.contains("meshes") && oj["meshes"].is_array())
-                for (const auto& m : oj["meshes"])
-                    if (m.is_string()) si.outside.meshes.push_back(m.get<std::string>());
+            si.outside.pieces = readInt(oj, "refs", 0);
             if (oj.contains("lod") && oj["lod"].is_array())
                 for (const auto& m : oj["lod"])
                     if (m.is_string()) si.outsideLod.push_back(m.get<std::string>());
         }
-        if (!si.cells.empty() || !si.outside.meshes.empty() || !si.outsideLod.empty()) map[id] = std::move(si);
+        if (!si.cells.empty() || si.outside.pieces > 0 || !si.outsideLod.empty()) map[id] = std::move(si);
     }
     out = std::move(map);
+    return true;
+}
+
+bool loadSiteScene(const std::string& jsonText, SiteScene& out, ConfigReport& report) {
+    json j;
+    if (!parse(jsonText, j, report, "interiors scene")) return false;
+    if (!j.is_object() || !j.contains("models") || !j["models"].is_array()) {
+        report.errors.push_back("interiors scene: missing 'models' array");
+        return false;
+    }
+    SiteScene scene;
+    int dropped = 0;
+    for (const auto& m : j["models"]) scene.models.push_back(m.is_string() ? m.get<std::string>() : std::string());
+    // [model, x, y, z, rx, ry, rz(, scale)]; a row with a model out of the list is dropped
+    auto rows = [&](const json& arr, std::vector<ScenePiece>& dst) {
+        if (!arr.is_array()) return;
+        for (const auto& r : arr) {
+            if (!r.is_array() || r.size() < 7) continue;
+            bool numbers = true;
+            for (const auto& v : r) numbers = numbers && v.is_number();
+            if (!numbers) continue;
+            const auto m = r[0].get<long long>();
+            if (m < 0 || static_cast<std::size_t>(m) >= scene.models.size() || scene.models[static_cast<std::size_t>(m)].empty()) {
+                ++dropped;
+                continue;
+            }
+            ScenePiece p;
+            p.model = static_cast<std::uint32_t>(m);
+            p.x = r[1].get<double>();
+            p.y = r[2].get<double>();
+            p.z = r[3].get<double>();
+            p.rx = r[4].get<double>();
+            p.ry = r[5].get<double>();
+            p.rz = r[6].get<double>();
+            p.scale = r.size() >= 8 ? r[7].get<double>() : 1.0;
+            dst.push_back(p);
+        }
+    };
+    if (j.contains("outside")) rows(j["outside"], scene.outside);
+    if (j.contains("cells") && j["cells"].is_object())
+        for (const auto& [form, arr] : j["cells"].items()) {
+            std::uint32_t f = 0;
+            try {
+                f = static_cast<std::uint32_t>(std::stoul(form, nullptr, 16));
+            } catch (...) {
+                continue;
+            }
+            std::vector<ScenePiece> pieces;
+            rows(arr, pieces);
+            if (f != 0 && !pieces.empty()) scene.cells.emplace_back(f, std::move(pieces));
+        }
+    if (dropped > 0) report.warnings.push_back("interiors scene: " + std::to_string(dropped) + " pieces with no model dropped");
+    out = std::move(scene);
     return true;
 }
 

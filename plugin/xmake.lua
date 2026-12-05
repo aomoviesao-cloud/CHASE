@@ -82,6 +82,13 @@ task("dplc-package")
         else
             cprint("${yellow}no world.bin${clear} (run `xmake dplc-world` first)")
         end
+        -- Each place's pieces for its 3D view (tools/esm/interiors.py, not in git: some 24 MB).
+        local scenes = path.join(repo, "data", "DPLC", "interiors")
+        if os.isdir(scenes) then
+            os.cp(path.join(scenes, "*.json"), path.join(stage, "DPLC", "interiors") .. "/")
+        else
+            cprint("${yellow}no interiors/${clear} (run tools/esm/interiors.py first)")
+        end
         local roots = { "F4SE", "DPLC" }
         local pex = path.join(repo, "out", "papyrus", "Scripts")
         if os.isdir(pex) then
