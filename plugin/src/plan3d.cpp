@@ -105,11 +105,35 @@ RE::NiAVObject* CloneOf(RE::NiAVObject* a_src) {
     return static_cast<RE::NiAVObject*>(copy);
 }
 
+// The game draws menus through its own UI 3D renderer ("FlatScreenModel", depth kButtonBarMenu),
+// the window's tilt; ours at kStandard3DModel (as Container3D) showed nothing under the command
+// window, not even an ordinary model (2026-12-05). Option "top": a renderer of ours above it.
+bool g_optTop = false;
+
 RE::Interface3D::Renderer* GetRenderer() {
     static const RE::BSFixedString name("DPLCPlan3D");
-    if (!g_renderer) g_renderer = RE::Interface3D::Renderer::GetByName(name);
-    if (!g_renderer) g_renderer = RE::Interface3D::Renderer::Create(name, RE::UI_DEPTH_PRIORITY::kStandard3DModel, 60.0f, true);
+    static const RE::BSFixedString nameTop("DPLCPlan3DTop");
+    const auto& n = g_optTop ? nameTop : name;
+    const auto depth = g_optTop ? RE::UI_DEPTH_PRIORITY::kButtonBarSupressingMenu : RE::UI_DEPTH_PRIORITY::kStandard3DModel;
+    g_renderer = RE::Interface3D::Renderer::GetByName(n);
+    if (!g_renderer) g_renderer = RE::Interface3D::Renderer::Create(n, depth, 60.0f, true);
     return g_renderer;
+}
+
+void LogRenderer(const char* a_what, const RE::Interface3D::Renderer* a_r) {
+    if (!a_r) {
+        Log(std::string("Plan3D: renderer ") + a_what + ": none");
+        return;
+    }
+    char buf[300];
+    std::snprintf(buf, sizeof(buf),
+                  "Plan3D: renderer %s: depth %d enabled %d always %d bg %d screen %d post %d opacity %.2f clearDS %d deferred %d "
+                  "screen3D %d offscreen3D %d target %d",
+                  a_what, static_cast<int>(a_r->depth.get()), a_r->enabled, a_r->alwaysRenderWhenEnabled, static_cast<int>(a_r->bgmode.get()),
+                  static_cast<int>(a_r->screenmode.get()), static_cast<int>(a_r->postfx.get()), a_r->opacityAlpha,
+                  a_r->clearDepthStencilMainScreen, a_r->defRenderMainScreen, a_r->screenAttachedElementRoot ? 1 : 0,
+                  a_r->offscreen3DEnabled, a_r->customRenderTarget);
+    Log(buf);
 }
 
 // The camera's rows in the world: right, forward, up (screen-attached space: x right, y away
@@ -376,6 +400,8 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     Log("Plan3D: step enable (deferred " + std::to_string(g_optDeferred) + ", lights " + std::to_string(g_optLights) +
         ", viewport " + std::to_string(g_optViewport) + ", terrain " + std::to_string(g_optTerrain) + ", copies " + std::to_string(g_clone) + ")");
     renderer->Enable(true);
+    LogRenderer(g_optTop ? "ours (top)" : "ours", renderer);
+    LogRenderer("FlatScreenModel", RE::Interface3D::Renderer::GetByName(RE::BSFixedString("FlatScreenModel")));
     g_frameNo = 0;
     g_cameraLogFrame = -1000;
     Log("Plan3D: " + g_view.site + " room " + g_view.name + ": " + std::to_string(g_view.parts.size()) + " meshes (" +
@@ -520,9 +546,10 @@ std::string Option(const std::string& a_name, int a_value) {
     else if (a_name == "terrain") g_optTerrain = on;
     else if (a_name == "lights") g_optLights = on;
     else if (a_name == "probe") g_optProbe = on;
+    else if (a_name == "top") g_optTop = on;
     else if (a_name == "copies") g_clone = on;
     else if (a_name == "meshes") g_optMaxMeshes = std::clamp(a_value, 1, static_cast<int>(kMaxMeshes));
-    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe (0/1), meshes (count)";
+    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe, top (0/1), meshes (count)";
     const std::string s = "Plan3D option " + a_name + " = " + std::to_string(a_value) + " (next open)";
     Log(s);
     return s;
