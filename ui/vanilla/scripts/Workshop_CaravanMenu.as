@@ -5187,7 +5187,10 @@ package
          if (this.planDragged)
          {
             this.planDragFrom = new Point(param1.stageX, param1.stageY);
-            if (this.planInside)  // the room turns under the mouse
+            // The 3D: a drag moves over the place as on the 2D plan and the War Map (the ground
+            // follows the mouse); with Shift or Ctrl held it turns and tilts (a drag that turned
+            // was hard to steer, 2026-12-05).
+            if (this.planInside && (param1.shiftKey || param1.ctrlKey))
             {
                this.insideDYaw += -dx * 0.35;
                this.insideDPitch += dy * 0.25;

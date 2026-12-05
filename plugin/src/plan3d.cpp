@@ -87,6 +87,7 @@ bool g_optViewport = false;  // Renderer::SetViewport moves the menu's own movie
 bool g_optTerrain = true;   // the land round an outside (the game's terrain LOD)
 bool g_optLights = true;
 bool g_optProbe = false;  // the console test's ship at the box's middle (a check that the renderer draws)
+bool g_optAA = false;     // the renderer's post anti-aliasing (smeared the view while it moved)
 bool g_optBg = true;      // a plain dark background behind the 3D (0: the live world, as before)
 bool g_optHud = false;    // the HUD shown while the view is open (tried 2026-12-05: no help)
 int g_optMaxMeshes = 2500;  // pieces at most (the scene files hold the biggest first)
@@ -204,10 +205,8 @@ RE::NiPoint3 BoxOffset(const View& v) {
 RE::NiPoint3 Target(const View& v) {
     RE::NiPoint3 r, f, u;
     Basis(v, r, f, u);
-    // pan along the ground: right and the forward direction flattened
-    const float fl = std::max(0.001f, std::hypot(f.x, f.y));
-    const float span = v.radius / v.zoom;
-    return {v.cx + (r.x * v.panX + f.x / fl * v.panY) * span, v.cy + (r.y * v.panX + f.y / fl * v.panY) * span, v.cz};
+    // panned on the ground: panX / panY are world units east / north of the place's middle
+    return {v.cx + v.panX, v.cy + v.panY, v.cz};
 }
 
 // A room point in screen-attached space.
@@ -474,6 +473,8 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     // masks it round the box)
     renderer->MainScreen_SetBackgroundMode(g_optBg ? RE::Interface3D::BackgroundMode::kSolidColor : RE::Interface3D::BackgroundMode::kLive);
     renderer->Offscreen_SetBackgroundColor(RE::NiColorA{0.05f, 0.06f, 0.07f, 1.0f});
+    // no temporal anti-aliasing on the view: it smeared the picture while it moved (2026-12-05)
+    renderer->MainScreen_SetPostAA(g_optAA);
     renderer->Enable(true);
     LogRenderer(g_optTop ? "ours (top)" : "ours", renderer);
     LogRenderer("FlatScreenModel", RE::Interface3D::Renderer::GetByName(RE::BSFixedString("FlatScreenModel")));
@@ -539,8 +540,29 @@ void Camera(float a_dYaw, float a_dPitch, float a_zoom, float a_panX, float a_pa
     v.yaw = std::fmod(v.yaw + a_dYaw + 360.0f, 360.0f);
     v.pitch = std::clamp(v.pitch + a_dPitch, 15.0f, 89.0f);
     if (a_zoom > 0.0f) v.zoom = std::clamp(v.zoom * a_zoom, 0.4f, 12.0f);
-    v.panX = std::clamp(v.panX + a_panX / v.zoom * 2.0f, -1.5f, 1.5f);
-    v.panY = std::clamp(v.panY + a_panY / v.zoom * 2.0f, -1.5f, 1.5f);
+    // a pan in fractions of the box: the ground under the mouse follows it. The world the box
+    // shows at the place's middle: its width in camera space over the scene's scale; up the
+    // screen the ground is foreshortened by the tilt. Kept in world units so a turn does not
+    // move the place (it was in the camera's own axes, and divided by the zoom twice).
+    if (a_panX != 0.0f || a_panY != 0.0f) {
+        RE::NiPoint3 r, f, u;
+        Basis(v, r, f, u);
+        float l, rr, t, b;
+        Frustum(l, rr, t, b);
+        const float depth = kViewDepth / v.zoom, s = std::max(1e-6f, Scale(v));
+        const float wide = (rr - l) * depth * std::max(0.05f, g_box[2] - g_box[0]) / s;
+        const float high = (t - b) * depth * std::max(0.05f, g_box[3] - g_box[1]) / s / std::max(0.25f, std::sin(v.pitch * kDeg));
+        const float fl = std::max(0.001f, std::hypot(f.x, f.y));
+        const float rl = std::max(0.001f, std::hypot(r.x, r.y));
+        v.panX += r.x / rl * a_panX * wide + f.x / fl * a_panY * high;
+        v.panY += r.y / rl * a_panX * wide + f.y / fl * a_panY * high;
+        const float reach = 1.5f * std::max(300.0f, v.radius);
+        const float d = std::hypot(v.panX, v.panY);
+        if (d > reach) {
+            v.panX *= reach / d;
+            v.panY *= reach / d;
+        }
+    }
     ApplyCamera();
 }
 
@@ -638,9 +660,10 @@ std::string Option(const std::string& a_name, int a_value) {
     else if (a_name == "top") g_optTop = on;
     else if (a_name == "hud") g_optHud = on;
     else if (a_name == "bg") g_optBg = on;
+    else if (a_name == "aa") g_optAA = on;
     else if (a_name == "copies") g_clone = on;
     else if (a_name == "meshes") g_optMaxMeshes = std::clamp(a_value, 0, static_cast<int>(kMaxMeshes));  // 0: the probe alone
-    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe, top, hud, bg (0/1), meshes (count)";
+    else return "Plan3D options: deferred, viewport, terrain, lights, copies, probe, top, hud, bg, aa (0/1), meshes (count)";
     const std::string s = "Plan3D option " + a_name + " = " + std::to_string(a_value) + " (next open)";
     Log(s);
     return s;

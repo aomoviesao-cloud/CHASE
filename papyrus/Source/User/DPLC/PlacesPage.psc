@@ -143,7 +143,7 @@ Function RenderOutside(DPLC:Controller ctl, string asSite, float[] st, int aiPla
     endif
     b.Add("Tab|B|Close")
     string info = PlaceInfoText(ctl, asSite, st)
-    info += "\nDrag to turn, wheel to zoom, arrows to move. A door mark takes you inside.\n"
+    info += "\nDrag to move, Shift+drag to turn, wheel to zoom. A door mark takes you inside.\n"
     info += ThingText(true, ctl.PPlaceItem, "Pick a mark to tell the crew about it.")
     Var[] args = new Var[4]
     args[0] = "C.H.A.S.E. Places  (" + (ctl.PPlaceIndex + 1) + "/" + aiPlaces + ")"
@@ -164,7 +164,7 @@ Function RenderInside(DPLC:Controller ctl, string asSite, float[] st, int aiPlac
     b.Add("Tab|B|Back outside")
     string info = DPLC:Plugin.RestoreName(asSite) + "\n" + DPLC:Plugin.Interior3DCaption() + "\n\n"
     info += CrewText(st)
-    info += "\nDrag to turn, wheel to zoom, arrows to move.\n"
+    info += "\nDrag to move, Shift+drag to turn, wheel to zoom.\n"
     info += ThingText(true, ctl.PPlaceItem, "Pick a mark to tell the crew about it.")
     Var[] args = new Var[4]
     args[0] = "C.H.A.S.E. Places  (" + (ctl.PPlaceIndex + 1) + "/" + aiPlaces + ")"
