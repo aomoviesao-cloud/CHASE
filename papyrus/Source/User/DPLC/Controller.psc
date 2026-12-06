@@ -64,7 +64,7 @@ int Property DEST_CHOSEN_ALIAS = 10 AutoReadOnly
 ; Bump whenever DPLC.esp changes this quest's aliases, objectives or stages. A running
 ; quest never picks those up, so an older save restarts the quest once on load
 ; (the simulation itself lives in DPLC.dll and the co-save and is not touched).
-int Property QUEST_VERSION = 13 AutoReadOnly  ; 13: CK part V (AgentBody 26 with DPLC_AgentLive, objective 60); 12: CK part U (PostWatch 25 with DPLC_PostWatch; DPLC_PostSleep; linked-ref locations); 11: CK part T (PostGuards 24 with DPLC_PostSandbox); 10: CK part S (InsideSquad 23 with DPLC_FollowPlayerInside); 9: CK part Q (Fleeing 22 with DPLC_RunOff); 8: CK part P (DPLC_CheckpointMenu property); 7: CK part M (BarricadeSpot 20, Barricaders 21 with DPLC_HoldBarricade); 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
+int Property QUEST_VERSION = 14 AutoReadOnly  ; 14: CK part Y (Marchers 27 with DPLC_March); 13: CK part V (AgentBody 26 with DPLC_AgentLive, objective 60); 12: CK part U (PostWatch 25 with DPLC_PostWatch; DPLC_PostSleep; linked-ref locations); 11: CK part T (PostGuards 24 with DPLC_PostSandbox); 10: CK part S (InsideSquad 23 with DPLC_FollowPlayerInside); 9: CK part Q (Fleeing 22 with DPLC_RunOff); 8: CK part P (DPLC_CheckpointMenu property); 7: CK part M (BarricadeSpot 20, Barricaders 21 with DPLC_HoldBarricade); 6: CK parts J-L (GarrisonMenu property, ArmyMarker1-3 (17-19), objective 50); 2: DestSlot1..9, DestChosen; 3: WarSector (ID 11); 4: OccupiedWorkshops, DefendTarget, DefendLocation (12-14), objectives 20, 30; 5: OrderTarget, OrderLocation (15-16), objective 40
 int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started with
 ; Both ask the game on its main thread, a frame's wait each: weather, daylight and the radio
 ; change slowly (every 6 ticks), captured flags every 3 ticks or when the place changes.
@@ -233,6 +233,8 @@ float Property MARCH_STALL_MOVE = 120.0 AutoReadOnly
 ; with weapons drawn at a slower pace.
 float Property MARCH_RELEG = 900.0 AutoReadOnly
 int Property MARCH_ALIAS = 27 AutoReadOnly  ; Marchers (CK part Y): ref collection with DPLC_March
+int Property MARCH_PACKAGE_ID = 0x0000CDAA AutoReadOnly  ; DPLC_March, local FormID in DPLC.esp
+int Property MARCH_SPEED = 0 AutoReadOnly  ; its preferred speed, set at each load: 0 walk, 1 jog, 2 run, 3 fast walk
 float Property MARCH_RUNOFF_SPEED = 70.0 AutoReadOnly  ; SpeedMult on the run-off package (no part Y)
 int VisibleMarch = 0
 Actor[] Marchers

@@ -604,6 +604,7 @@ bool Function PlayDelayedArtilleryBoom(float afX, float afY, float afZ, float af
 bool Function PlayRadioCueChain(bool abUrgent = false) global native
 bool Function PlayRelayTeleportFX(Actor akActor, float afDuration = 2.0) global native
 bool Function SetLinkedRefNative(ObjectReference akRef, ObjectReference akTarget) global native
+int Function SetPackageSpeed(Package akPackage, int aiSpeed) global native  ; in memory, each game load: 0 walk, 1 jog, 2 run, 3 fast walk; returns the old speed, -1 none
 int[] Function LinkGroupTo(Actor[] akGroup, ObjectReference akTarget, bool abLinkFighters) global native  ; per man: 0 gone/dead, 1 linked, 2 fighting (linked only with abLinkFighters, else unlinked)
 float[] Function RooftopWatchSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native
 int Function SpawnPowerWire(float afX1, float afY1, float afZ1, float afX2, float afY2, float afZ2, float afSlack = 24.0) global native

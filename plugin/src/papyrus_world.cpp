@@ -4207,6 +4207,18 @@ bool SetLinkedRefNative(std::monostate, RE::TESObjectREFR* a_ref, RE::TESObjectR
     return true;
 }
 
+// Main thread (bound non-threadsafe): a package's preferred speed, set in memory (the record in
+// the plugin file is not touched; set again on every game load): 0 walk, 1 jog, 2 run, 3 fast
+// walk. The Creation Kit shows no speed for the Travel template, and every package of ours came
+// out at 2 (run): the march package is set to a walk this way (2026-12-06). Returns the speed
+// it had, -1 for no package.
+std::int32_t SetPackageSpeed(std::monostate, RE::TESPackage* a_package, std::int32_t a_speed) {
+    if (!a_package || a_speed < 0 || a_speed > 3) return -1;
+    const std::int32_t was = a_package->data.maxSpeed;
+    a_package->data.maxSpeed = static_cast<std::int8_t>(a_speed);
+    return was;
+}
+
 // Main thread (bound non-threadsafe): a whole group linked to a_target in one call (a column's
 // leg cost five script calls a man: IsDead, IsInCombat, Find, SetLinkedRef, EvaluatePackage;
 // seen 2026-12-06, 0.8-2.7 s a tick while a column was near). Per man: 0 gone or dead
@@ -4737,6 +4749,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(PlayRadioCueChain);
     BIND_MAIN(SetLinkedRefNative);
     BIND_MAIN(LinkGroupTo);
+    BIND_MAIN(SetPackageSpeed);
     BIND_TASK(RooftopWatchSpots);
     BIND_MAIN(SpawnPowerWire);
     BIND_MAIN(StringCampWires);

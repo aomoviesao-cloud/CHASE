@@ -126,6 +126,13 @@ Function Boot(DPLC:Controller ctl) global
         Debug.Trace("DPLC: C.H.A.S.E. failed to initialize. See F4SE/DPLC.log")
         return
     endif
+    ; the march package at a walk (CK part Y: the Creation Kit shows no speed for it, and it came
+    ; out at a run); set in memory, so again on every load
+    Package march = Game.GetFormFromFile(ctl.MARCH_PACKAGE_ID, "DPLC.esp") as Package
+    if march
+        int was = DPLC:Plugin.SetPackageSpeed(march, ctl.MARCH_SPEED)
+        DPLC:Plugin.NoteDiagnostic("March package speed " + was + " -> " + ctl.MARCH_SPEED)
+    endif
     ctl.RegisterForRemoteEvent(Me(ctl), "OnLocationChange")  ; lairs, see below
     ctl.PScanningMarkers = false  ; a scan saved half done
     ScanMapMarkers(ctl)
