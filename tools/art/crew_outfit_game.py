@@ -19,7 +19,8 @@ import clean_flags as cf  # noqa: E402  (the archive readers)
 
 # piece -> (male mesh, female mesh), relative to Meshes\ (Fallout4.esm's armor addons)
 PIECES = {
-    "base": ("clothes\\sturgess\\sturgesstorso.nif", "clothes\\sturgess\\sturgesftorso.nif"),        # AASturgesClothes
+    "settler": ("clothes\\wastelandcommon\\outfitm.nif", "clothes\\wastelandcommon\\outfitf.nif"),  # the work shirt and trousers (ClothesWastelandCommon)
+    "base": ("clothes\\sturgess\\sturgesstorso.nif", "clothes\\sturgess\\sturgesftorso.nif"),        # AASturgesClothes (his tool belt)
     "gloves": ("clothes\\sturgess\\sturgessgloves.nif", "clothes\\sturgess\\sturgesfgloves.nif"),    # AASturgesGloves
     "knee_l": ("armor\\leather\\m_leg_lite_l.nif", "armor\\leather\\f_leg_lite_l.nif"),              # AA_Leather_Leg_Left_1_Lite
     "knee_r": ("armor\\leather\\m_leg_lite_r.nif", "armor\\leather\\f_leg_lite_r.nif"),              # AA_Leather_Leg_Right_1_Lite

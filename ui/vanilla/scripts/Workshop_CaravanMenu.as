@@ -4017,6 +4017,7 @@ package
 
       private var sectorUnderIcon:Object = {};
       private static const SITE_ON_SETTLEMENT:Number = 2500;
+      private static const ICON_CLEAR:Number = 16;  // pixels between two icons drawn at one spot
       // icon size: seen in game 2026-11-14, they looked small beside the Pip-Boy's own
       private static const SITE_ICON:Number = 0.85;
       private static const SETTLEMENT_ICON:Number = 1.0;
@@ -4205,6 +4206,9 @@ package
             all.push(this.siteMarks[sm]);
             sm++;
          }
+         // an icon on top of one already placed (seen 2026-12-06: a ghoul post on National Guard
+         // Training Yard's settlement icon) is moved aside until it sits clear, whatever the layers
+         var placedIcons:Array = [];
          var k:int = 0;
          while (k < all.length)
          {
@@ -4212,6 +4216,29 @@ package
             var clip:Sprite = m.clip as Sprite;
             clip.x = this.offX + m.tx * this.mapScale;
             clip.y = this.offY + m.ty * this.mapScale;
+            if (!m.label)
+            {
+               var tries:int = 0;
+               var clash:Boolean = true;
+               while (clash && tries < 4)
+               {
+                  clash = false;
+                  var pi:int = 0;
+                  while (pi < placedIcons.length && !clash)
+                  {
+                     var ddx:Number = clip.x - Number(placedIcons[pi][0]);
+                     var ddy:Number = clip.y - Number(placedIcons[pi][1]);
+                     clash = ddx * ddx + ddy * ddy < ICON_CLEAR * ICON_CLEAR;
+                     pi++;
+                  }
+                  if (clash)
+                  {
+                     clip.x += ICON_CLEAR;
+                     tries++;
+                  }
+               }
+               placedIcons.push([clip.x, clip.y]);
+            }
             var inside:Boolean = clip.x >= 6 && clip.y >= 6 && clip.x <= MAP_W - 6 && clip.y <= MAP_H - 6;
             if (m.label)
             {
@@ -4413,8 +4440,8 @@ package
             var m:Object = this.marks[k];
             if (!m.label && m.layer >= 0)
             {
-               var mx:Number = this.offX + m.tx * this.mapScale - param1;
-               var my:Number = this.offY + m.ty * this.mapScale - param2;
+               var mx:Number = m.clip.x - param1;  // where it is drawn (an icon moved aside included)
+               var my:Number = m.clip.y - param2;
                var md:Number = Math.sqrt(mx * mx + my * my);
                if (md < near)
                {
@@ -4447,8 +4474,8 @@ package
             var sm:Object = this.siteMarks[k];
             if (!sm.label && sm.clip != null && sm.clip.visible)
             {
-               var sx:Number = this.offX + sm.tx * this.mapScale - param1;
-               var sy:Number = this.offY + sm.ty * this.mapScale - param2;
+               var sx:Number = sm.clip.x - param1;
+               var sy:Number = sm.clip.y - param2;
                var sd:Number = Math.sqrt(sx * sx + sy * sy);
                if (sd < near)
                {

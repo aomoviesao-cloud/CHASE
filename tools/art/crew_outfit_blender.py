@@ -2,9 +2,11 @@
 concept: base outfit + carpenter / labourer / foreman variants) and written out as a Fallout 4
 outfit mesh with PyNifly.
 
-  base       the Minutemen militia outfit (MinutemanUnderArmor): shirt with rolled sleeves over an
-             inner shirt, trousers, boots; recoloured by crew_outfit_textures.py (colonial blue
-             shirt, workwear brown trousers)
+  base       the settlers' work shirt and trousers (ClothesWastelandCommon: a collared shirt with
+             rolled sleeves, work trousers, boots: the concept's shape; the militia outfit's open
+             jacket was not it, 2026-12-06); recoloured by crew_outfit_textures.py (colonial
+             blue shirt, workwear brown trousers)
+  suspenders new: leather braces over the shoulders, crossed on the back (carpenter, foreman)
   tool belt  Sturges's (Clothes\\Sturgess), its pouches and tools, without what hangs above the
              waist (his welding mask, the bib straps)
   knee pads  the leather leg pieces, light (Armor\\Leather\\*_Leg_Lite_*): carpenter and foreman
@@ -41,7 +43,7 @@ F = SEX == "f"
 NAME = {"carpenter": "Carpenter", "labourer": "Labourer", "foreman": "Foreman"}[VARIANT] + ("F" if F else "M")
 OUT = os.path.join(ASSETS, "Meshes", "DPLC", "Crew", NAME + ".nif")
 
-BASE = "meshes\\armor\\minutemanunderarmor\\" + ("funderarmor.nif" if F else "munderarmor.nif")
+BASE = "meshes\\clothes\\wastelandcommon\\" + ("outfitf.nif" if F else "outfitm.nif")
 STURGES = "meshes\\clothes\\sturgess\\" + ("sturgesftorso.nif" if F else "sturgesstorso.nif")
 KNEES = ["meshes\\armor\\leather\\" + ("f" if F else "m") + "_leg_lite_" + s + ".nif" for s in ("l", "r")]
 SCARF = "meshes\\armor\\metal\\mscarf.nif"          # AA_Metal_Helmet_Scarf (one size)
@@ -140,7 +142,8 @@ def set_material(o, mat_path, tex_base):
 base = load(BASE)
 arma = next(o for o in base if o.type == "ARMATURE")
 drop([o for o in base if physics(o)])
-outfit = next(o for o in bpy.data.objects if o.type == "MESH" and "UnderArmor" in o.name)
+outfit = max((o for o in bpy.data.objects if o.type == "MESH" and "Body" not in o.name),  # only the base is in yet
+             key=lambda o: len(o.data.vertices))
 body = [o for o in bpy.data.objects if o.type == "MESH" and "Body" in o.name]
 set_material(outfit, *MAT_SHIRT)
 print("base:", outfit.name, [b.name for b in body], "bones", len(arma.data.bones))
@@ -433,6 +436,96 @@ if VARIANT == "carpenter":
     arm.object = arma
     extra.append(apron)
     print(f"apron: {len(mesh.vertices)} verts, bib {z_bib:.1f}, waist {z_waist:.1f}, hem {z_hem:.1f}")
+
+# ---- suspenders (carpenter, foreman): leather braces from the belt up the chest, over the
+# shoulders and crossed on the back down to the belt (the concept's base and foreman); laid on the
+# outfit's surface, a little off it, with the outfit's own weights
+def surface_path(tree, pts):
+    """Each (x, z, side) point put on the outfit: side 'f' from the front (+Y), 'b' from the back,
+    't' from above (the shoulder's top, x and y given as (x, y) with z None)."""
+    out = []
+    for p in pts:
+        if p[2] == "t":
+            hit = tree.ray_cast(Vector((p[0], p[1], 400.0)), Vector((0, 0, -1)), 800.0)
+        elif p[2] == "f":
+            hit = tree.ray_cast(Vector((p[0], 80.0, p[1])), Vector((0, -1, 0)), 200.0)
+        else:
+            hit = tree.ray_cast(Vector((p[0], -80.0, p[1])), Vector((0, 1, 0)), 200.0)
+        if hit[0] is not None:
+            out.append((hit[0].copy(), hit[1].copy()))
+    return out
+
+
+def strap(name, path, width, lift):
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new("UVMap")
+    left, right = [], []
+    run = 0.0
+    for i, (p, n) in enumerate(path):
+        a = path[max(0, i - 1)][0]
+        b = path[min(len(path) - 1, i + 1)][0]
+        t = (b - a).normalized()
+        side = t.cross(n).normalized() * (width / 2)
+        q = p + n.normalized() * lift
+        left.append(bm.verts.new(q - side))
+        right.append(bm.verts.new(q + side))
+        if i:
+            run += (path[i][0] - path[i - 1][0]).length
+            f = bm.faces.new((left[i - 1], right[i - 1], right[i], left[i]))
+            for loop, uvp in zip(f.loops, ((0, run0), (1, run0), (1, run), (0, run))):
+                loop[uvl].uv = (uvp[0] * 0.1, uvp[1] / 60.0)
+        run0 = run
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    o = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(o)
+    sol = o.modifiers.new("thick", "SOLIDIFY")
+    sol.thickness = 0.3
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.modifier_apply(modifier="thick")
+    return o
+
+
+if VARIANT in ("carpenter", "foreman"):
+    tree, _ = outfit_tree()
+    zs = [(outfit.matrix_world @ v.co).z for v in outfit.data.vertices]
+    top = max(zs)
+    z_belt, z_chest, z_shoulder = top * 0.69, top * 0.86, top * 0.925
+    braces = []
+    for s in (-1, 1):  # the character's left is -X
+        front = [(s * 7.0, z, "f") for z in [z_belt + k * (z_chest - z_belt) / 6 for k in range(7)]]
+        front += [(s * 8.0, z_chest + (z_shoulder - z_chest) * k / 3, "f") for k in (1, 2, 3)]
+        over = [(s * 8.5, y, "t") for y in (4.0, 1.5, -1.0, -3.5)]
+        # down the back to the other side's hip, crossing in the middle of the back
+        back = []
+        for k in range(1, 9):
+            t = k / 8
+            back.append((s * 8.0 * (1 - t) - s * 7.0 * t, z_shoulder - (z_shoulder - z_belt) * t, "b"))
+        path = surface_path(tree, front + over + back)
+        if len(path) >= 6:
+            braces.append(strap("CrewBrace" + ("L" if s < 0 else "R"), path, 3.2, 0.55 + (0.12 if s > 0 else 0.0)))
+    leather = bpy.data.materials.new("CrewBrace")
+    for o in braces:
+        o.data.materials.append(leather)
+        set_material(o, *MAT_APRON)
+        for vg in outfit.vertex_groups:
+            o.vertex_groups.new(name=vg.name)
+        dt = o.modifiers.new("weights", "DATA_TRANSFER")
+        dt.object = outfit
+        dt.use_vert_data = True
+        dt.data_types_verts = {"VGROUP_WEIGHTS"}
+        dt.vert_mapping = "POLYINTERP_NEAREST"
+        dt.layers_vgroup_select_src = "ALL"
+        dt.layers_vgroup_select_dst = "NAME"
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.modifier_apply(modifier="weights")
+        o.parent = arma
+        arm = o.modifiers.new("Armature", "ARMATURE")
+        arm.object = arma
+        extra.append(o)
+    print(f"suspenders: {len(braces)} braces")
 
 # ---- every vertex weighted: one with none takes the weights of the outfit's nearest vertex
 from mathutils.kdtree import KDTree  # noqa: E402

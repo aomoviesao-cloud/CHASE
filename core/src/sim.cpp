@@ -936,6 +936,12 @@ void LogisticsSim::stepEnemyPosts(double dt) {
     bool changed = false;
     // Posts whose sector fell (or went quiet) are cut off: they weaken, then go.
     for (auto it = posts.begin(); it != posts.end();) {
+        if (balance_.doctrine(it->faction).beasts()) {  // beasts hold no posts (one from an older save)
+            emitPost(EventType::EnemyPostGone, it->node, it->faction, false);
+            it = posts.erase(it);
+            changed = true;
+            continue;
+        }
         const bool fed = it->zone >= 0 && static_cast<std::size_t>(it->zone) < zones.size() &&
                          !zones[it->zone].playerHeld && zones[it->zone].activity > 0.0;
         bool busy = false;
@@ -976,6 +982,7 @@ void LogisticsSim::stepEnemyPosts(double dt) {
         for (const auto& f : factions) {
             if (factionDestroyed(f) || isFriendlyNative(f)) continue;  // only those at war with us
             const Doctrine& d = balance_.doctrine(f);
+            if (d.beasts()) continue;
             const bool tight = warTight(f);
             const double cap = tight ? d.postsTight : d.postsCalm;
             if (cap <= 0.0) continue;
@@ -994,7 +1001,7 @@ void LogisticsSim::losePost(std::size_t index, const std::string& faction, int z
     cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(index));
     const Doctrine& d = balance_.doctrine(faction);
     // armies keep posts, where they can stand (else it is wrecked)
-    const bool takeOver = !factionDestroyed(faction) && (d.postsCalm > 0.0 || d.postsTight > 0.0) &&
+    const bool takeOver = !factionDestroyed(faction) && !d.beasts() && (d.postsCalm > 0.0 || d.postsTight > 0.0) &&
                           postGroundAllows(cp.node, faction, true);
     SimEvent e;
     e.type = EventType::CheckpointLost;

@@ -59,6 +59,10 @@ struct Doctrine {
     double glowingChance = 0.0;
     double burnShare = 0.0;
     double roaming = 0.0;
+    // Beasts (feral ghouls, mirelurks, deathclaws, critters): an infestation or a roaming pack.
+    // They hold no posts, whatever balance.json gives them (2026-12-06: "ghouls or anything not
+    // intelligent cannot set up a post, it is against the lore").
+    bool beasts() const { return infestation > 0.0 || roaming > 0.0; }
     // Taking its sector pays: weapon kits and supplies
     // for the arsenal, and captives freed who join the reserve.
     double salvageWeapons = 0.0;

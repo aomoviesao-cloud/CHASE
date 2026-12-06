@@ -102,20 +102,19 @@ def material(art, assets, src_rel, name, vanilla_base):
 
 def main():
     art, assets = sys.argv[1], sys.argv[2]
-    # the militia outfit: shirt blue, trousers brown
-    d = tex(art, "armor\\minutemanunderarmor\\minutemenunderarmor_d")
-    # the cloth pieces crew_outfit_blender.py found (UV islands): the shirt's tan colonial blue
-    # (its blue inner shirt left as it is), the trousers workwear brown
+    # the settlers' work clothes (2026-12-06, the concept's shape): shirt blue, trousers brown
+    d = tex(art, "clothes\\wastelandcommon\\wastelandcommon_d")
+    # the cloth pieces crew_outfit_blender.py found (UV islands): the whole shirt colonial blue,
+    # the trousers workwear brown (the boots keep their own)
     shirt = uv_mask(d.size, [os.path.join(art, "uv_shirt_m.json"), os.path.join(art, "uv_shirt_f.json")])
     trousers = uv_mask(d.size, [os.path.join(art, "uv_trousers_m.json"), os.path.join(art, "uv_trousers_f.json")])
-    tan = ImageChops.multiply(hue_mask(d, 18, 60, 0.12), shirt)
-    d2 = colorize(d, COLONIAL_BLUE, tan)
+    d2 = colorize(d, COLONIAL_BLUE, shirt)
     d2 = colorize(d2, WORKWEAR_BROWN, trousers)
     save(d2, art, assets, "MinutemanWork_d")
-    save(tex(art, "armor\\minutemanunderarmor\\minutemenunderarmor_n"), art, assets, "MinutemanWork_n")
-    save(tex(art, "armor\\minutemanunderarmor\\minutemenunderarmor_s"), art, assets, "MinutemanWork_s")
-    material(art, assets, "armor\\minutemanunderarmor\\minutemanunderarmor.bgsm", "MinutemanWork",
-             "armor/minutemanunderarmor/minutemenunderarmor")
+    save(tex(art, "clothes\\wastelandcommon\\wastelandcommon_n"), art, assets, "MinutemanWork_n")
+    save(tex(art, "clothes\\wastelandcommon\\wastelandcommon_s"), art, assets, "MinutemanWork_s")
+    material(art, assets, "clothes\\wastelandcommon\\wastelandcommon.bgsm", "MinutemanWork",
+             "clothes/wastelandcommon/wastelandcommon")
     # the bandana: faded cream
     b = tex(art, "armor\\doggear\\bandanared_d")
     save(colorize(b, FADED_CREAM, None), art, assets, "Bandana_d")

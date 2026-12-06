@@ -1762,6 +1762,30 @@ Balance noAmbushBalance() {
 }
 }  // namespace
 
+// Beasts hold no posts (2026-12-06: "ghouls or anything not intelligent cannot set up a post, it is
+// against the lore"): none built even with a post in their doctrine, none taken over, and one from
+// an older save is gone at the next step.
+TEST(beasts_hold_no_posts) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    b.enemyPostPerDay = 100.0;
+    for (auto& d : b.doctrines)
+        if (d.faction == "ghouls") {
+            d.postsCalm = d.postsTight = 2.0;  // the data says yes: the rule says no
+            CHECK(d.beasts());
+        }
+    CHECK(!b.doctrine("gunners").beasts() && !b.doctrine("raiders").beasts());
+    LogisticsSim sim(g, b, 9);
+    InfluenceZone nest = gunnerZone("nest", {60000, 0});
+    nest.faction = "ghouls";
+    sim.threat().zones().push_back(nest);
+    sim.updateZoneActivity();
+    sim.threat().rebuild();
+    CHECK(sim.addEnemyPost("bridge", "ghouls", 0));  // as an older save or the console put one
+    sim.advance(48.0);
+    CHECK(sim.threat().enemyPosts().empty());
+}
+
 // An occupied settlement's ground is its occupiers' on the map, even where a settlement of ours
 // reaches (2026-12-06: Red Rocket, taken by raiders, stayed blue next to Sanctuary).
 TEST(occupied_settlement_ground_is_the_occupiers) {

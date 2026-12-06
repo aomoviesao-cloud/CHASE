@@ -1130,18 +1130,15 @@
                      "post": {"calm": 2, "tight": 3, "scuttle": 0.3, "onConvoyCalm": "search", "onConvoyTight": "rob",
                               "tollShare": 0.5, "backDownAt": 99, "look": "brotherhood"}},
     // Creatures: infestation 1 = no counterattacks or
-    // posts, cargo stays on the road, a taken sector creeps back at driftPerDay unless
+    // posts (beasts never hold one: against the lore), cargo stays on the road, a taken sector creeps back at driftPerDay unless
     // a post of ours stands in it; nightMult: ambushes at night; growthPerDay: nests
     // multiply; glowingChance: a Glowing One; burnShare: cargo burnt; roaming 1: no home.
     "ghouls":       {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "learning": 0,
                      "infestation": 1, "driftPerDay": 0.1, "nightMult": 2.0, "glowingChance": 0.15,
-                     "noRout": true, "noSurrender": true,
-                     // a nest across a road: whoever comes is set upon (the cargo stays there)
-                     "post": {"calm": 1, "tight": 1, "scuttle": 0, "onConvoyCalm": "rob", "onConvoyTight": "rob"}},
+                     "noRout": true, "noSurrender": true},
     "mirelurks":    {"residual": 0.2, "routResidual": 0.2, "attackPerDay": 0, "attackMult": 1.1, "learning": 0,
                      "infestation": 1, "driftPerDay": 0.1, "growthPerDay": 0.05,
-                     "noRout": true, "noSurrender": true,
-                     "post": {"calm": 1, "tight": 1, "scuttle": 0, "onConvoyCalm": "rob", "onConvoyTight": "rob"}},
+                     "noRout": true, "noSurrender": true},
     "deathclaws":   {"residual": 0, "routResidual": 0, "attackPerDay": 0, "attackMult": 2.0, "learning": 0,
                      "infestation": 1, "nightMult": 1.5, "roaming": 1,
                      "noRout": true, "noSurrender": true},
