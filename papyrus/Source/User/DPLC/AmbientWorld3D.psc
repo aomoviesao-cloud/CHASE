@@ -18,8 +18,10 @@ Function CheckMarchers(DPLC:Controller ctl) global
         elseif at[3] != ctl.PMarchGoalX || at[4] != ctl.PMarchGoalY
             MarchOn(ctl, at)  ; the next crossroads on its route
         elseif ctl.PMarchGoal
-            if lead.GetDistance(ctl.PMarchGoal) <= 350.0
-                if WaypointReached(ctl, lead)
+            ; the next leg while the lead man is still on this one: the column never halts at a
+            ; leg's end to wait for the next tick
+            if lead.GetDistance(ctl.PMarchGoal) <= ctl.MARCH_RELEG
+                if WaypointReached(ctl, lead, ctl.MARCH_RELEG)
                     ctl.PMarchWaypointIndex += 1  ; else the leg was cut short: the rest of it now
                 endif
                 ctl.PMarchStalls = 0
@@ -97,14 +99,15 @@ Function ShowMarchers(DPLC:Controller ctl, int aiMarch, float[] afAt) global
     ctl.PMarchGoalX = 0.0
     ctl.PMarchGoalY = 0.0
     ctl.PMarchStalls = 0
+    ctl.PMarchCrowded = false
     ctl.PMarchLastX = cx
     ctl.PMarchLastY = cy
     DPLC:Plugin.NoteDiagnostic("March #" + aiMarch + " shown: " + ctl.PMarchers.Length + " men at " + (cx as int) + ", " + (cy as int) + ", next crossroads " + (afAt[3] as int) + ", " + (afAt[4] as int))
     MarchOn(ctl, afAt)
 EndFunction
 
-; The lead man stands at the waypoint itself (not only at the end of a leg cut short).
-bool Function WaypointReached(DPLC:Controller ctl, Actor akLead) global
+; The lead man is within afNear of the waypoint itself (not only of the end of a leg cut short).
+bool Function WaypointReached(DPLC:Controller ctl, Actor akLead, float afNear = 450.0) global
     float[] wps = ctl.PMarchWaypoints
     int wi = ctl.PMarchWaypointIndex * 3
     if wi < 0 || wi + 2 >= wps.Length
@@ -112,7 +115,7 @@ bool Function WaypointReached(DPLC:Controller ctl, Actor akLead) global
     endif
     float dx = akLead.GetPositionX() - wps[wi]
     float dy = akLead.GetPositionY() - wps[wi + 1]
-    return dx * dx + dy * dy <= 450.0 * 450.0
+    return dx * dx + dy * dy <= afNear * afNear
 EndFunction
 
 ; The first of the column still standing (the one the others follow), None if none is.
@@ -175,52 +178,94 @@ Function WalkMarchersToLeg(DPLC:Controller ctl, float[] afAt) global
     endif
     ctl.PMarchGoal.SetPosition(gx, gy, gz)
     DPLC:Ground.Settle(ctl.PMarchGoal)
-    ; The walk: the Fleeing alias's package (CK part Q: to the linked reference), which the
-    ; game keeps them on; a PathToReference order is dropped by their own package after a few
-    ; steps (2026-12-04: a column met on the road still stood, 400 units in ten looks). A man
-    ; in a fight is taken off it and fights.
-    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
-    Var[] args = new Var[2]
-    args[0] = ctl.PMarchGoal
-    args[1] = 1.0
+    ; The walk: a package to the linked reference, which the game keeps them on (a
+    ; PathToReference order is dropped by their own package after a few steps; 2026-12-04: a
+    ; column met on the road still stood, 400 units in ten looks).
+    ; - CK part Y (Marchers, DPLC_March): at a walk, weapons in hand; a man shot at fights
+    ;   (the game's combat takes over the package) and walks on after it.
+    ; - else the Fleeing alias's run-off package (CK part Q), slowed, weapons drawn; it ignores
+    ;   combat, so a man in a fight is taken off it and fights.
+    ; All the column linked in one DLL call; per man only EvaluatePackage is left to the script.
+    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.MarchCrowd(ctl)
+    bool marchPackage = crowd != None
+    if !marchPackage
+        crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
+    endif
     Actor[] men = ctl.PMarchers
+    if !crowd
+        Var[] args = new Var[2]
+        args[0] = ctl.PMarchGoal
+        args[1] = 0.0  ; a walk
+        int w = 0
+        while w < men.Length
+            if men[w] && !men[w].IsDead()
+                men[w].CallFunctionNoWait("PathToReference", args)
+            endif
+            w += 1
+        endwhile
+        return
+    endif
+    int[] st = DPLC:Plugin.LinkGroupTo(men, ctl.PMarchGoal, marchPackage)
+    bool addAll = !ctl.PMarchCrowded
+    ActorValue speedAV = None
+    if addAll && !marchPackage
+        speedAV = DPLC:MoraleAndCrowd.SpeedMultAV(ctl)
+    endif
     int k = 0
     while k < men.Length
+        int s = 0
+        if k < st.Length
+            s = st[k]
+        endif
         Actor m = men[k]
-        if m && !m.IsDead()
-            if m.IsInCombat()
-                if crowd && crowd.Find(m) >= 0
-                    crowd.RemoveRef(m)
-                    m.SetLinkedRef(None)
-                    m.EvaluatePackage()
+        if s == 2 && !marchPackage
+            ; in a fight: off the run-off package (its link already cleared), he fights
+            crowd.RemoveRef(m)
+            m.EvaluatePackage()
+            ctl.PMarchCrowded = false  ; put back on it at the next leg
+            addAll = false
+        elseif s != 0
+            if addAll
+                crowd.AddRef(m)
+                if speedAV
+                    m.SetValue(speedAV, ctl.MARCH_RUNOFF_SPEED)
+                    m.DrawWeapon()
                 endif
-            elseif crowd
-                m.SetLinkedRef(ctl.PMarchGoal)
-                if crowd.Find(m) < 0
-                    crowd.AddRef(m)
-                endif
-                m.EvaluatePackage()
-            else
-                m.CallFunctionNoWait("PathToReference", args)
             endif
+            m.EvaluatePackage()
         endif
         k += 1
     endwhile
+    if addAll
+        ctl.PMarchCrowded = true
+    endif
 EndFunction
 
 ; Off the walking package (handed to a battle, or taken away): back on their own, they fight.
 Function MarchersOffPackage(DPLC:Controller ctl, Actor[] akMen) global
-    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
+    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.MarchCrowd(ctl)
+    bool marchPackage = crowd != None
+    if !marchPackage
+        crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
+    endif
+    ctl.PMarchCrowded = false
     if !crowd
         return
     endif
+    ActorValue speedAV = None
+    if !marchPackage
+        speedAV = DPLC:MoraleAndCrowd.SpeedMultAV(ctl)
+    endif
+    int[] st = DPLC:Plugin.LinkGroupTo(akMen, None, true)  ; links cleared in one call
     int k = 0
     while k < akMen.Length
         Actor m = akMen[k]
-        if m && crowd.Find(m) >= 0
+        if m
             crowd.RemoveRef(m)
-            if !m.IsDead()
-                m.SetLinkedRef(None)
+            if k < st.Length && st[k] != 0
+                if speedAV
+                    m.SetValue(speedAV, 100.0)  ; the march's slower pace off
+                endif
                 m.EvaluatePackage()
             endif
         endif
@@ -229,11 +274,15 @@ Function MarchersOffPackage(DPLC:Controller ctl, Actor[] akMen) global
 EndFunction
 
 Function HideMarchers(DPLC:Controller ctl) global
-    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
+    RefCollectionAlias crowd = DPLC:MoraleAndCrowd.MarchCrowd(ctl)
+    if !crowd
+        crowd = DPLC:MoraleAndCrowd.FleeCrowd(ctl)
+    endif
+    ctl.PMarchCrowded = false
     int k = 0
     while crowd && k < ctl.PMarchers.Length
-        if ctl.PMarchers[k] && crowd.Find(ctl.PMarchers[k]) >= 0
-            crowd.RemoveRef(ctl.PMarchers[k])
+        if ctl.PMarchers[k]
+            crowd.RemoveRef(ctl.PMarchers[k])  ; out of the collection, or it stays in the save
         endif
         k += 1
     endwhile
@@ -1628,24 +1677,31 @@ MatSwap:RemapData Function CleanFlagRemap(string asSource, string asTarget) glob
 EndFunction
 
 ; Takes one placed flag away (its persistent swap cleared first, so the save keeps nothing).
-Function DropPlacedFlag(ObjectReference akClean, ObjectReference akOrig, bool abSwap) global
+; abKnownAlive: FlagRefStates already said it is there (saves asking IsDeleted, a frame).
+Function DropPlacedFlag(ObjectReference akClean, ObjectReference akOrig, bool abSwap, bool abKnownAlive = false) global
     if abSwap && akOrig
         akOrig.EnableNoWait()
     endif
-    if akClean && !akClean.IsDeleted()
+    if akClean && (abKnownAlive || !akClean.IsDeleted())
         akClean.SetMaterialSwap(None)
         akClean.DisableNoWait()
         akClean.Delete()
     endif
 EndFunction
 
-Function CheckCapturedFlags(DPLC:Controller ctl) global
+; A pass costs a few script calls plus a few per flag it changes (2026-12-06): the DLL hands
+; back only the rows to act on now (FlagPassRows) and lays what goes up in one call
+; (SpawnFlagRows); at most FLAG_ADD up and FLAG_DROP taken away a pass, nearest first. Before,
+; every row in reach cost a call each pass and each swap ~9 frames (flags up to 1.98 s a pass),
+; and a cell change took every flag away in one pass. Returns true when a budget ran out (more
+; to put up or take away): the Controller runs the next pass on the next tick, not three
+; later (seen 2026-12-06: one of Faneuil Hall's five buntings stayed dirty until he went out
+; and in again, the room's restored things had taken the passes before it).
+bool Function CheckCapturedFlags(DPLC:Controller ctl) global
+    int FLAG_ADD = 10
+    int FLAG_DROP = 10
+    int FLAG_MAX_UP = 300
     bool interior = !ctl.PTickOutdoors
-    Actor player = DPLC:WorldData.Me(ctl)
-    Cell curCell = None
-    if player
-        curCell = player.GetParentCell()
-    endif
     int[] keys = ctl.PFlagSwapKeys
     ObjectReference[] origs = ctl.PFlagSwapOrig
     ObjectReference[] cleans = ctl.PFlagSwapClean
@@ -1655,7 +1711,7 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
     ; flag up this rebuilt all the arrays on every tick, 27-53 ms); the Controller's getters
     ; never hand back None.
     bool mismatch = keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
-    if mismatch || keys.Length != dressed.Length || (keys.Length > 0 && (interior != ctl.PFlagSwapInterior || (interior && curCell != ctl.PFlagSwapCell)))
+    if mismatch || keys.Length != dressed.Length
         RestoreAllFlags(ctl)
         keys = ctl.PFlagSwapKeys
         origs = ctl.PFlagSwapOrig
@@ -1663,25 +1719,34 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
         swaps = ctl.PFlagSwapIsSwap
         dressed = ctl.PFlagSwapDressed
     endif
-    ctl.PFlagSwapInterior = interior
-    ctl.PFlagSwapCell = curCell
     MatSwap ms = None
     bool msAsked = false
+    int dropped = 0
     ; every flag up asked in one call (IsDeleted / GetPositionX / Is3DLoaded on each ref waited
-    ; a frame per call): 0 gone or far, 1 up, 2 up with its 3D
+    ; a frame per call): -1 gone, 0 out of reach (far, or in an interior he is not in), 1 up,
+    ; 2 up with its 3D. Out of reach ones go a few a pass (they are not seen meanwhile); outdoor
+    ; ones stay up while he is inside.
     int[] states = DPLC:Plugin.FlagRefStates(cleans, ctl.PTickX, ctl.PTickY, 6500.0, interior)
     int p = keys.Length - 1
     while p >= 0
         ObjectReference c = cleans[p]
-        int refState = 0
+        int refState = -1
         if p < states.Length
             refState = states[p]
         endif
         ; debris cleared: the game's ref hidden, nothing of ours in its place; it stays hidden
         ; while the place is ours, far or near (shown again when the place is lost)
         bool clearOnly = c == None && swaps[p] && origs[p] != None
-        if refState == 0 && !clearOnly
-            DropPlacedFlag(c, origs[p], swaps[p])
+        bool goes = false
+        if refState == -1 && !clearOnly
+            goes = true
+            DropPlacedFlag(None, origs[p], swaps[p])
+        elseif refState == 0 && !clearOnly && dropped < FLAG_DROP
+            goes = true
+            DropPlacedFlag(c, origs[p], swaps[p], true)
+            dropped += 1
+        endif
+        if goes
             keys.Remove(p)
             origs.Remove(p)
             cleans.Remove(p)
@@ -1701,77 +1766,35 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
         endif
         p -= 1
     endwhile
-    ; only the rows with something to do (held and not up, or up and no longer held)
-    int n = DPLC:Plugin.PrepareFlagSwaps(ctl.PTickX, ctl.PTickY, 5500.0, interior, keys)
-    if n <= 0
-        return
+    ; only the rows to act on now, 6 ints each: [entryKey, origRefId, cleanFormId, isSwap,
+    ; heldByUs, dress]; up and no longer held first, then held and not up, nearest first
+    int dropRoom = FLAG_DROP - dropped
+    if dropRoom < 0
+        dropRoom = 0
     endif
-    int placed = 0
-    int[] rows = new int[0]  ; ours (covers, restored things): placed in one call below
+    int[] r = DPLC:Plugin.FlagPassRows(ctl.PTickX, ctl.PTickY, 5500.0, interior, keys, FLAG_ADD, FLAG_MAX_UP, dropRoom)
+    int n = r.Length / 6
+    if n <= 0
+        return dropped >= FLAG_DROP
+    endif
+    int[] rows = new int[0]  ; what goes up: laid down by the DLL in one call below
+    int addRows = 0
+    int dropRows = 0
     int i = 0
     while i < n
-        int[] ids = DPLC:Plugin.FlagSwapIds(i)
-        if ids.Length >= 7
-            int entryKey = ids[0]
-            int origRefId = ids[1]
-            int cleanFormId = ids[2]
-            bool isSwap = ids[3] != 0
-            bool heldByUs = ids[4] != 0
-            bool dress = ids[5] != 0
-            int idx = keys.Find(entryKey)
-            if heldByUs && idx < 0 && !isSwap
-                if keys.Length + rows.Length < 300 && placed < 10
-                    rows.Add(i)
-                    placed += 1
-                endif
-            elseif heldByUs && idx < 0 && isSwap && cleanFormId == 0 && keys.Length + rows.Length < 300 && placed < 10
-                ; debris carried out: the game's own ref (never precombined) hidden, nothing put there
-                ObjectReference junk = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
-                if junk && !junk.IsDeleted()
-                    junk.DisableNoWait()
-                    keys.Add(entryKey)
-                    origs.Add(junk)
-                    cleans.Add(None)
-                    swaps.Add(true)
-                    dressed.Add(true)
-                    placed += 1
-                endif
-            elseif heldByUs && idx < 0 && keys.Length + rows.Length < 300 && placed < 10
-                ; a swap: the game's own ref is hidden and ours stands in its place
-                if dress && !msAsked
-                    ms = CleanFlagSwap(ctl)
-                    msAsked = true
-                endif
-                float[] tf = DPLC:Plugin.FlagSwapTransform(i)
-                Form cleanBase = Game.GetFormFromFile(cleanFormId, "Fallout4.esm")
-                if tf.Length >= 7 && cleanBase && (!dress || ms)
-                    ObjectReference spawnFrom = None
-                    ObjectReference orig = Game.GetFormFromFile(origRefId, "Fallout4.esm") as ObjectReference
-                    if orig && !orig.IsDeleted()
-                        spawnFrom = orig
-                    endif
-                    if spawnFrom
-                        ObjectReference clean = spawnFrom.PlaceAtMe(cleanBase, 1, false, true, true)
-                        if clean
-                            DPLC:Plugin.PlaceRefTransform(clean, tf[0], tf[1], tf[2], tf[3], tf[4], tf[5])
-                            if tf[6] > 0.05 && Math.Abs(tf[6] - 1.0) > 0.001
-                                clean.SetScale(tf[6])
-                            endif
-                            if dress
-                                clean.SetMaterialSwap(ms)
-                            endif
-                            orig.DisableNoWait()
-                            clean.EnableNoWait()
-                            keys.Add(entryKey)
-                            origs.Add(orig)
-                            cleans.Add(clean)
-                            swaps.Add(true)
-                            dressed.Add(!dress)
-                            placed += 1
-                        endif
-                    endif
-                endif
-            elseif !heldByUs && idx >= 0
+        int b = i * 6
+        int entryKey = r[b]
+        bool isSwap = r[b + 3] != 0
+        bool heldByUs = r[b + 4] != 0
+        bool dress = r[b + 5] != 0
+        int idx = keys.Find(entryKey)
+        if heldByUs
+            addRows += 1
+        else
+            dropRows += 1
+        endif
+        if !heldByUs
+            if idx >= 0
                 DropPlacedFlag(cleans[idx], origs[idx], swaps[idx])
                 keys.Remove(idx)
                 origs.Remove(idx)
@@ -1779,18 +1802,38 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
                 swaps.Remove(idx)
                 dressed.Remove(idx)
             endif
+        elseif idx < 0 && isSwap && r[b + 2] == 0
+            ; debris carried out: the game's own ref (never precombined) hidden, nothing put there
+            ObjectReference junk = Game.GetForm(r[b + 1]) as ObjectReference
+            if junk
+                junk.DisableNoWait()
+                keys.Add(entryKey)
+                origs.Add(junk)
+                cleans.Add(None)
+                swaps.Add(true)
+                dressed.Add(true)
+            endif
+        elseif idx < 0
+            if dress && !msAsked
+                ms = CleanFlagSwap(ctl)
+                msAsked = true
+            endif
+            if !dress || ms  ; no clean swap in DPLC.esp: the game's flag stays as it is
+                rows.Add(i)
+            endif
         endif
         i += 1
     endwhile
+    bool more = dropped >= FLAG_DROP || addRows >= FLAG_ADD || (dropRoom > 0 && dropRows >= dropRoom)
     if rows.Length == 0
-        return
+        return more
     endif
-    ; ours laid down by the DLL in one call, disabled; the material swap set before each is shown
-    ; (the engine's own order), then shown. PlaceAtMe + PlaceRefTransform + a cursor marker
-    ; each waited frames: ~5 a flag.
-    int[] spawned = DPLC:Plugin.SpawnFlagRefs(rows)
+    ; ours and the swaps' stand-ins laid down, turned and scaled by the DLL in one call; one to be
+    ; dressed comes disabled: the material swap set before it is shown (the engine's own order)
+    int[] spawned = DPLC:Plugin.SpawnFlagRows(rows)
     int j = 0
     while j < rows.Length
+        int b = rows[j] * 6
         int refId = 0
         if j < spawned.Length
             refId = spawned[j]
@@ -1799,35 +1842,35 @@ Function CheckCapturedFlags(DPLC:Controller ctl) global
         if refId != 0
             clean = Game.GetForm(refId) as ObjectReference
         endif
-        int[] rid = DPLC:Plugin.FlagSwapIds(rows[j])
-        if clean && rid.Length >= 7
-            bool wantDress = rid[5] != 0
-            if wantDress && !msAsked
-                ms = CleanFlagSwap(ctl)
-                msAsked = true
+        if clean
+            bool isSwap = r[b + 3] != 0
+            bool wantDress = r[b + 5] != 0
+            ObjectReference orig = None
+            if isSwap
+                ; Fallout4.esm: its local FormID is its FormID (the DLL checked it is loaded)
+                orig = Game.GetForm(r[b + 1]) as ObjectReference
             endif
-            if wantDress && !ms
-                clean.Delete()  ; no clean swap in DPLC.esp: the game's flag stays as it is
+            if isSwap && !orig
+                clean.DisableNoWait()
+                clean.Delete()
             else
-                float[] tf = DPLC:Plugin.FlagSwapTransform(rows[j])
-                if tf.Length >= 7 && tf[6] > 0.05 && Math.Abs(tf[6] - 1.0) > 0.001
-                    clean.SetScale(tf[6])
-                endif
                 if wantDress
                     clean.SetMaterialSwap(ms)
+                    clean.EnableNoWait()
                 endif
-                clean.EnableNoWait()
-                keys.Add(rid[0])
-                origs.Add(None)
+                if isSwap
+                    orig.DisableNoWait()  ; the game's own ref hidden, ours stands in its place
+                endif
+                keys.Add(r[b])
+                origs.Add(orig)
                 cleans.Add(clean)
-                swaps.Add(false)
+                swaps.Add(isSwap)
                 dressed.Add(!wantDress)
             endif
-        elseif clean
-            clean.Delete()
         endif
         j += 1
     endwhile
+    return more
 EndFunction
 
 Function RestoreAllFlags(DPLC:Controller ctl) global

@@ -121,6 +121,27 @@ def tile_panels(src, w, h, rng):
     return layers
 
 
+def flat_normals(img, keep=0.35, radius=12):
+    """A normal map with its broad bumps taken out: the footlocker's panels carry dents, and laid
+    over and over across every face they showed as many dents pressed in (2026-12-06: "the crate
+    is dented in in many places, I don't like it"). Only the fine grain is kept (the map minus its
+    own blur), weakened to keep; the blue channel made again from the two others."""
+    r, g, _ = img.split()
+    hr =ImageChops.subtract(r, r.filter(ImageFilter.GaussianBlur(radius)), 1.0, 128)
+    hg = ImageChops.subtract(g, g.filter(ImageFilter.GaussianBlur(radius)), 1.0, 128)
+    hr = hr.point(lambda v: max(0, min(255, int(128 + (v - 128) * keep))))
+    hg = hg.point(lambda v: max(0, min(255, int(128 + (v - 128) * keep))))
+    pr, pg = hr.load(), hg.load()
+    b = Image.new("L", img.size)
+    pb = b.load()
+    w, h = img.size
+    for y in range(h):
+        for x in range(w):
+            nx, ny = (pr[x, y] - 128) / 127.0, (pg[x, y] - 128) / 127.0
+            pb[x, y] = int(128 + 127 * math.sqrt(max(0.0, 1.0 - nx * nx - ny * ny)))
+    return Image.merge("RGB", (hr, hg, b))
+
+
 def tile(img, w, h, scale=1.0):
     t = img.resize((int(img.width * scale), int(img.height * scale)), Image.BICUBIC)
     out = Image.new("RGB", (w, h))
@@ -421,7 +442,7 @@ def main():
             metal = Image.composite(rust_col, green, rusted)
             metal = Image.composite(iron, metal, bare.point(lambda v: int(v * 0.85)))
             d.paste(metal, (x, y))
-            n.paste(tile(src["rust_n"], w, h, 0.8), (x, y))
+            n.paste(flat_normals(tile(src["rust_n"], w, h, 0.8), 0.5, 8), (x, y))
             spec = Image.composite(Image.new("RGB", (w, h), (20, 25, 0)), Image.new("RGB", (w, h), (55, 70, 0)), rusted)
             spec = Image.composite(Image.new("RGB", (w, h), (95, 110, 0)), spec, bare)
             s.paste(spec, (x, y))
@@ -456,7 +477,7 @@ def main():
             face = Image.composite(stain_col, face, st)
             em = ImageChops.lighter(em, st)
         d.paste(face, (x, y))
-        n.paste(layers["fl_n"], (x, y))
+        n.paste(flat_normals(layers["fl_n"]), (x, y))
         spec = Image.composite(Image.new("RGB", (w, h), (25, 30, 0)), layers["fl_s"], em)
         s.paste(spec, (x, y))
     d.save(os.path.join(out, "crate_d.png"))

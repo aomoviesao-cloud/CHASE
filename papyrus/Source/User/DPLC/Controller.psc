@@ -71,6 +71,8 @@ int RunningVersion = 0  ; QUEST_VERSION this save's running quest was started wi
 int EnvTicks = 0
 int FlagTicks = 0
 int FlagLocSeq = -1
+int CrewTicks = 0
+int CrewLocSeq = -1
 
 int Property EVENT_AMBUSH = 1 AutoReadOnly
 int Property EVENT_REPELLED = 2 AutoReadOnly
@@ -223,6 +225,15 @@ float Property CREW_REACH = 3500.0 AutoReadOnly  ; a place being restored within
 int Property CREW_MAX = 3 AutoReadOnly  ; men at work at once (the foreman and a sweeper besides)
 float Property MARCH_LEG = 1800.0 AutoReadOnly
 float Property MARCH_STALL_MOVE = 120.0 AutoReadOnly
+; Seen 2026-12-06: the column ran with no guns in hand (the run-off package, CK part Q) and
+; stood at the end of each leg until the next tick. Now the next leg is given while the lead
+; man is still MARCH_RELEG from the end of this one (no halt), and with CK part Y the men walk
+; on their own march package: weapons in hand, at a walk, and they fight when shot at, then
+; walk on (the game's combat takes over a normal package). Without part Y: the run-off package
+; with weapons drawn at a slower pace.
+float Property MARCH_RELEG = 900.0 AutoReadOnly
+int Property MARCH_ALIAS = 27 AutoReadOnly  ; Marchers (CK part Y): ref collection with DPLC_March
+float Property MARCH_RUNOFF_SPEED = 70.0 AutoReadOnly  ; SpeedMult on the run-off package (no part Y)
 int VisibleMarch = 0
 Actor[] Marchers
 Actor[] HandOver   ; the column that just arrived, waiting to join the 3D battle
@@ -1329,6 +1340,8 @@ int MarchWaypointIndex = 0
 float MarchLastX = 0.0
 float MarchLastY = 0.0
 int MarchStalls = 0
+bool MarchCrowded = false
+RefCollectionAlias MarchCrowdCache = None
 Actor[] CrewMen
 ObjectReference[] CrewProps
 ObjectReference[] CrewSpots  ; the work furniture of each of PCrewMen, by index
@@ -3490,6 +3503,22 @@ int Property PMarchStalls
         MarchStalls = v
     EndFunction
 EndProperty
+bool Property PMarchCrowded  ; the column's men are in the walking collection already
+    bool Function Get()
+        return MarchCrowded
+    EndFunction
+    Function Set(bool v)
+        MarchCrowded = v
+    EndFunction
+EndProperty
+RefCollectionAlias Property PMarchCrowdCache
+    RefCollectionAlias Function Get()
+        return MarchCrowdCache
+    EndFunction
+    Function Set(RefCollectionAlias v)
+        MarchCrowdCache = v
+    EndFunction
+EndProperty
 Actor[] Property PCrewMen
     Actor[] Function Get()
         if !CrewMen
@@ -3814,14 +3843,21 @@ Event OnTimer(int aiTimerID)
     FlagTicks -= 1
     bool restorePass = FlagTicks <= 0 || FlagLocSeq != TickLocSeq
     if restorePass
-        DPLC:AmbientWorld3D.CheckCapturedFlags(self)
         FlagTicks = 3
+        if DPLC:AmbientWorld3D.CheckCapturedFlags(self)
+            FlagTicks = 1  ; more to put up or take away: again on the next tick
+        endif
         FlagLocSeq = TickLocSeq
     endif
     DPLC:Plugin.PerfMark("Flags")
-    if restorePass  ; the crew where things are being put back (same pass as the restored things)
+    ; the crew where things are being put back: every third tick or on a new place (a flags
+    ; pass may come every tick while it has more to do; the crew need not)
+    CrewTicks -= 1
+    if CrewTicks <= 0 || CrewLocSeq != TickLocSeq
         DPLC:Restore3D.CheckCrew(self)
         DPLC:Plugin.PerfMark("Crew")
+        CrewTicks = 3
+        CrewLocSeq = TickLocSeq
     endif
     DPLC:AmbientWorld3D.CheckInteriorPost(self)
     DPLC:Plugin.PerfMark("IntPost")

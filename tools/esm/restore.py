@@ -45,6 +45,15 @@ LAMP_EDID = re.compile(r"^(StreetLamp0[123]$|StreetLampBanner|ResidentialStreetL
                        r"ColonialLamppost01$|ColonialLamppostTall01$)", re.I)
 STATUE_EDID = re.compile(r"Statue", re.I)
 HOLE_EDID = re.compile(r"SmFlrPlatHole|ShackMidFloorHole", re.I)  # a floor square with a hole in it
+# the jagged edge of a floor whose next squares fell through (BldWoodPSmFlrPlatChunkEdge03): where
+# the floor goes on a few squares further at the same height, the gap is bridged with the
+# workshop's plank squares (2026-12-06: "why can't the wood be joined as a bridge")
+EDGE_EDID = re.compile(r"FlrPlatChunkEdge\d+$", re.I)
+BRIDGE_MAX_SQUARES = 3   # a gap of at most this many 256 squares is bridged
+# what lies about in a gap and does not stop a bridge (dust, decals, rubble, lights, trims)
+GAP_LITTER = re.compile(r"Decal|Debris|Rubble|RubChunk|Trash|Dust|Cobweb|Leaves|Puddle|Fog|Marker|Light|Ceil|Trim|Edge|"
+                        r"Paper|Clutter|Vine|Ivy|Root|Plank", re.I)
+BRIDGES_PER_PLACE = 30   # plank squares a place at most
 # an interior wall kit piece with a hole (BldBrickBgWallBotHole03): the game has a patch made for
 # each family (BldBrickBgWallBotHoleSealed01 / ...SealedConc01) that Bethesda sets at the very
 # place and turn of the holed piece (379 pairs in Fallout4.esm, every one at 0 offset)
@@ -62,6 +71,14 @@ SHEETS_PER_PANEL = 12
 # loose debris the crew carries out (only refs NOT in a precombined mesh: those are never touched)
 DEBRIS_EDID = re.compile(r"^(DebrisPile|Rubble_Pile|RubblePile|TrashEdge|TrashPile|TrashClump|OfficePaperDebris|PaperDebris|"
                          r"DebrisInteriorWoodPile|DecalDebris)", re.I)
+# what super mutants and raiders hung round a place (meat bags, chains, cages, bones): taken
+# down like the debris when not precombined (2026-12-06: a lamp "done" at Faneuil Hall still had
+# its meat bags and chains on it; the gore wrapped round the post itself, SuperMutantTotem, is
+# precombined there and stays)
+GORE_EDID = re.compile(r"^(MeatBag|MeatSack|SuperMutant_?Chain|SuperMutantCampCage|SuperMutantMeatHook|MeatHook|GoreBag|"
+                       r"BonesSkull|BonesRib|BonesPile|BonesHuman|Skeleton(Pile|Hanging))", re.I)
+GORE_PER_PLACE = 40
+GORE_REACH_UP = 700.0   # hung from a lamp's arm or a beam: the crew takes it down with a ladder
 # broken fittings with an intact twin in the game (TerminalBroken01 -> Terminal01,
 # Shack_Single_Plank01_Brkn -> Shack_Single_Plank01)
 BROKEN_WORD = re.compile(r"_?Brkn|Broken", re.I)
@@ -208,6 +225,17 @@ def main():
                     by_edid[fed.lower()] = fid
                 if fob is not None:
                     shapes[fid] = (fed, fob)
+                if typ == b"CONT" and fob is not None and GORE_EDID.search(fed):
+                    bases[fid] = ("gore", fed, fob, "")
+            if typ == b"MISC":
+                med, mob = "", None
+                for st, sv in subs(body(p, size, flags)):
+                    if st == b"EDID":
+                        med = sv.rstrip(b"\0").decode("latin1")
+                    elif st == b"OBND" and len(sv) >= 12:
+                        mob = struct.unpack_from("<6h", sv)
+                if mob is not None and GORE_EDID.search(med):
+                    bases[fid] = ("gore", med, mob, "")
             if typ in (b"STAT", b"MSTT"):
                 edid, obnd, modl = "", None, ""
                 for st, sv in subs(body(p, size, flags)):
@@ -226,10 +254,14 @@ def main():
                 if obnd is not None:
                     if DEBRIS_EDID.search(edid) and typ == b"STAT":
                         bases[fid] = ("debris", edid, obnd, modl)
+                    elif GORE_EDID.search(edid):
+                        bases[fid] = ("gore", edid, obnd, modl)
                     elif PAINTING_EDID.search(edid) and "dest" not in edid.lower():
                         bases[fid] = ("painting", edid, obnd, modl)
                     elif HOLE_EDID.search(edid) and abs((obnd[3] - obnd[0]) - 256) <= 8 and abs((obnd[4] - obnd[1]) - 256) <= 8:
                         bases[fid] = ("hole", edid, obnd, modl)
+                    elif EDGE_EDID.search(edid) and typ == b"STAT":
+                        bases[fid] = ("edge", edid, obnd, modl)
                     elif WALL_HOLE_EDID.match(edid) and typ == b"STAT":
                         bases[fid] = ("wallhole", edid, obnd, modl)
                     elif WALL_DMG_EDID.search(edid) and typ == b"STAT":
@@ -339,7 +371,7 @@ def main():
 
     # what stands round each floor square with a hole, in the cells that have one (a third pass:
     # every placed thing there, its base's bounds)
-    hole_cells = {r["cell"] for r in refs if bases[r["base"]][0] == "hole"}
+    hole_cells = {r["cell"] for r in refs if bases[r["base"]][0] in ("hole", "edge")}
     around = {}  # cell -> [(edid, obnd, pos, scale)]
     cur_cell = {"fid": 0}
 
@@ -532,6 +564,81 @@ def main():
         boards[sid] = boards.get(sid, 0) + 1
         stats["boards"] += 1
 
+    # ---- gaps in the floors bridged: from a floor's broken edge, over the squares that fell
+    # through, to where the floor goes on at the same height; nothing standing in the gap
+    def covers(ed, ob, pos, s, px, py, margin):
+        h = math.degrees(pos[5])
+        qx, qy = heading_right(h)
+        fx, fy = heading_forward(h)
+        dx, dy = px - pos[0], py - pos[1]
+        lx, ly = dx * qx + dy * qy, dx * fx + dy * fy
+        return ob[0] * s - margin <= lx <= ob[3] * s + margin and ob[1] * s - margin <= ly <= ob[4] * s + margin
+
+    bridges = {}
+    bridged = set()
+    for r in refs:
+        if bases[r["base"]][0] != "edge" or not r["interior"]:
+            continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid or bridges.get(sid, 0) >= BRIDGES_PER_PLACE:
+            continue
+        top = r["pos"][2] + bases[r["base"]][2][5] * r["scale"]
+        here = around.get(r["cell"], [])
+
+        def floor_at(px, py):
+            for ed, ob, pos, s in here:
+                if not FLOOR_PIECE.search(ed) or EDGE_EDID.search(ed) or "trim" in ed.lower():
+                    continue
+                if min(ob[3] - ob[0], ob[4] - ob[1]) * s < 192 or abs(pos[2] + ob[5] * s - top) > 10:
+                    continue
+                if covers(ed, ob, pos, s, px, py, 4.0):
+                    return True
+            return False
+
+        def blocked(px, py):
+            for ed, ob, pos, s in here:
+                if FLOOR_PIECE.search(ed) or GAP_LITTER.search(ed):
+                    continue
+                if pos[2] + ob[5] * s < top - 20 or pos[2] + ob[2] * s > top + 120:
+                    continue
+                if covers(ed, ob, pos, s, px, py, 0.0):
+                    return True
+            return False
+
+        # the edge piece stands on the line where the floor ends (the floor on its -x side, the
+        # gap from its +x side on): the gap's squares are centred 128, 384, ... out from it
+        rx_, ry_ = heading_right(math.degrees(r["pos"][5]))
+        if not floor_at(r["pos"][0] - rx_ * 128.0, r["pos"][1] - ry_ * 128.0):
+            if floor_at(r["pos"][0] + rx_ * 128.0, r["pos"][1] + ry_ * 128.0):
+                rx_, ry_ = -rx_, -ry_  # set the other way round: the floor on its +x side
+            else:
+                stats["bridge_no_near_side"] = stats.get("bridge_no_near_side", 0) + 1
+                continue
+        steps = [(r["pos"][0] + rx_ * (256.0 * k - 128.0), r["pos"][1] + ry_ * (256.0 * k - 128.0))
+                 for k in range(1, BRIDGE_MAX_SQUARES + 2)]
+        if floor_at(*steps[0]):
+            continue  # the next square is there: an edge's trim, no gap
+        far = next((k for k in range(1, len(steps)) if floor_at(*steps[k])), None)
+        if far is None:
+            stats["bridge_no_far_side"] = stats.get("bridge_no_far_side", 0) + 1
+            continue
+        gap = steps[:far]
+        if any(blocked(px, py) for px, py in gap):
+            stats["bridge_blocked"] = stats.get("bridge_blocked", 0) + 1
+            continue
+        for px, py in gap:
+            key = (r["cell"], round(px / 64.0), round(py / 64.0), round(top / 16.0))
+            if key in bridged:
+                continue
+            bridged.add(key)
+            e = entry(r, px, py, top + BOARD_LIFT, 0.0, 0.0, deg(r["pos"][5]), PLANK_FLOOR, sid, zid,
+                      False, False, False, STAGE_BOARDS, "boards")
+            e["scale"] = 1.0
+            e["_late"] = True  # after the boards already counted (their turns kept)
+            entries.append(e)
+            bridges[sid] = bridges.get(sid, 0) + 1
+            stats["bridge_planks"] = stats.get("bridge_planks", 0) + 1
+
     # ---- debris carried out: the game's own pile hidden while the place is ours (a swap with
     # nothing put in its place); never a precombined one
     debris = {}
@@ -545,6 +652,26 @@ def main():
                              0, sid, zid, True, False, False, STAGE_DEBRIS, "debris"))
         debris[sid] = debris.get(sid, 0) + 1
         stats["debris"] = stats.get("debris", 0) + 1
+
+    # ---- what mutants and raiders hung round the place taken down (as the debris: the game's own
+    # ref hidden while the place is ours, nothing in its place); never a precombined one
+    gore = {}
+    for r in refs:
+        if bases[r["base"]][0] != "gore" or r["xcri"]:
+            continue
+        if not r["interior"]:
+            land = world.land_at(r["pos"][0], r["pos"][1])
+            if land is not None and r["pos"][2] - land > GORE_REACH_UP:
+                continue
+        sid, zid = place_of(r, 2500.0)
+        if not sid or gore.get(sid, 0) >= GORE_PER_PLACE:
+            continue
+        e = entry(r, r["pos"][0], r["pos"][1], r["pos"][2], deg(r["pos"][3]), deg(r["pos"][4]), deg(r["pos"][5]),
+                  0, sid, zid, True, False, False, STAGE_DEBRIS, "debris")
+        e["_late"] = True
+        entries.append(e)
+        gore[sid] = gore.get(sid, 0) + 1
+        stats["gore"] = stats.get("gore", 0) + 1
 
     # ---- broken fittings set right: swapped for the game's intact twin where it stands
     broken = {}
@@ -800,7 +927,12 @@ def main():
         os.makedirs(os.path.join(assets, "preview"), exist_ok=True)
         sheet.save(os.path.join(assets, "preview", "paintings.png"))
 
-    entries.sort(key=lambda e: (e["kind"], e["interior"], e["siteId"], e["x"], e["y"]))
+    # what mutants hung up after every other thing of its kind: a thing's turn is its place among
+    # its kind at its site, and a save keeps how many of them are done; added in the middle they
+    # would shift the turns of the debris and rugs already done
+    entries.sort(key=lambda e: (e["kind"], e.get("_late", False), e["interior"], e["siteId"], e["x"], e["y"]))
+    for e in entries:
+        e.pop("_late", None)
     payload = {"cleanBase": f"0x{CLEAN_USA_FLAG:08X}", "flags": entries, "remaps": remaps}
     with open(out_path, "w", encoding="ascii", newline="\n") as fh:
         fh.write(json.dumps(payload, indent=1, ensure_ascii=True) + "\n")

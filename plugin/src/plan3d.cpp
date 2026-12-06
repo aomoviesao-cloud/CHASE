@@ -125,6 +125,33 @@ bool g_optTop = false;
 // 3D view drew nothing for a whole evening, 2026-12-05: a test model's world place logged as
 // 604, 0, 0 for 0, 650, 0). NiMatrix3::IDENTITY in the library has every row (1, 0, 0): use
 // MakeIdentity. The library is not ours to change.
+// The decal shapes inside a copied model taken out of the view: the UI renderer draws them
+// magenta (2026-12-06, still seen at Faneuil Hall after decal models were left out: the trash
+// piles against walls carry a puddle decal of their own, PuddleTownDecal01). Only on our copy,
+// never on the model the game itself uses. g_optGroundMats false also hides the landscape ground
+// materials (DebrisGroundTile) for a test from the console. Returns how many shapes it hid.
+bool g_optGroundMats = true;
+int HideDecalShapes(RE::NiAVObject* a_obj) {
+    if (!a_obj) return 0;
+    int hidden = 0;
+    if (auto* node = a_obj->IsNode()) {
+        for (auto& child : node->children)
+            if (child) hidden += HideDecalShapes(child.get());
+        return hidden;
+    }
+    if (auto* geom = a_obj->IsGeometry()) {
+        const auto* shader = geom->properties[1].get();
+        if (!shader) return 0;
+        std::string mat = shader->GetName().c_str() ? shader->GetName().c_str() : "";
+        std::transform(mat.begin(), mat.end(), mat.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (mat.find("decal") != std::string::npos || (!g_optGroundMats && mat.find("landscape\\ground") != std::string::npos)) {
+            geom->SetAppCulled(true);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 RE::NiNode* NewNode(std::uint32_t a_children) {
     auto* n = new RE::NiNode(a_children);
     n->local.rotate.MakeIdentity();
@@ -280,6 +307,14 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     View v;
     v.site = g_planSite;
     std::vector<std::string> lod;  // the outside's terrain LOD blocks (relative to Meshes\)
+    struct DoneAdd {
+        std::uint32_t base;
+        float x, y, z, rxDeg, ryDeg, rzDeg, scale;
+    };
+    struct {
+        std::vector<DoneAdd> add;          // what the crew put down (boards, covers, twins)
+        std::vector<RE::NiPoint3> hide;    // where the game's piece was taken away
+    } done;
     {
         auto& rt = Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
@@ -308,9 +343,19 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         v.cy = static_cast<float>((c->box[1] + c->box[4]) * 0.5);
         v.cz = static_cast<float>(c->box[2]);
         v.radius = static_cast<float>(0.5 * std::hypot(c->box[3] - c->box[0], c->box[4] - c->box[1]));
-        for (const auto& e : rt.Flags())
-            if (e.restoreKind >= 0 && e.siteId == v.site && (v.outside ? !e.interior : (e.interior && e.cellForm == v.cell)))
-                v.things.push_back({static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z), e.restoreKind, e.restoreOrdinal});
+        const auto& sim = rt.Sim();
+        for (const auto& e : rt.Flags()) {
+            if (e.restoreKind < 0 || e.siteId != v.site || !(v.outside ? !e.interior : (e.interior && e.cellForm == v.cell))) continue;
+            v.things.push_back({static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z), e.restoreKind, e.restoreOrdinal});
+            // what the crew has done shows in the 3D as it is in the world (2026-12-06: a hole
+            // boarded over in the game still showed open here): what it put down drawn, the
+            // game's piece it took away (debris, a swapped fitting) left out
+            if (e.restoreOrdinal < 0 || !sim.restoredItem(e.siteId, e.restoreKind, e.restoreOrdinal)) continue;
+            if (e.swap) done.hide.push_back({static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z)});
+            if (e.cleanForm != 0u)
+                done.add.push_back({e.cleanForm, static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
+                                    static_cast<float>(e.rx), static_cast<float>(e.ry), static_cast<float>(e.rz), static_cast<float>(e.scale)});
+        }
     }
     // (a room the player is in opens too: every piece is a copy of its model, nothing is taken
     // from the world)
@@ -341,7 +386,7 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     if (!renderer) return "The 3D view is not available.";
     v.root.reset(NewNode(2));
     v.turn = NewNode(1);
-    v.pivot = NewNode(static_cast<std::uint32_t>(want + lod.size()));
+    v.pivot = NewNode(static_cast<std::uint32_t>(want + lod.size() + done.add.size()));
     v.root->AttachChild(v.turn, true);
     v.turn->AttachChild(v.pivot, true);
     RE::BSModelDB::DBTraits::ArgsType args{};
@@ -358,8 +403,21 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
     // Each piece: a copy of its model (one model serves many pieces) under a node placed as the
     // game places the reference (angles in radians, x then y then z).
     std::unordered_map<std::uint32_t, RE::NiPointer<RE::NiNode>> models;
+    int hidden = 0, added = 0, decalShapes = 0;
     for (std::size_t i = 0; i < want; ++i) {
         const ScenePiece& pc = (*pieces)[i];
+        bool takenAway = false;
+        for (const auto& h : done.hide) {
+            const float dx = static_cast<float>(pc.x) - h.x, dy = static_cast<float>(pc.y) - h.y, dz = static_cast<float>(pc.z) - h.z;
+            if (dx * dx + dy * dy + dz * dz < 4.0f) {
+                takenAway = true;
+                break;
+            }
+        }
+        if (takenAway) {
+            ++hidden;
+            continue;
+        }
         auto it = models.find(pc.model);
         if (it == models.end()) {
             RE::NiPointer<RE::NiNode> model;
@@ -371,6 +429,7 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
             ++failed;
             continue;
         }
+        decalShapes += HideDecalShapes(copy);
         RE::NiNode* at = NewNode(1);
         at->local.translate = RE::NiPoint3{static_cast<float>(pc.x), static_cast<float>(pc.y), static_cast<float>(pc.z)};
         at->local.rotate.FromEulerAnglesXYZ(static_cast<float>(pc.rx), static_cast<float>(pc.ry), static_cast<float>(pc.rz));
@@ -382,6 +441,35 @@ std::string Open(Scaleform::GFx::Movie* a_movie, int a_door, std::uint32_t a_cel
         v.partZ.push_back(static_cast<float>(pc.z));
         ++copies;
     }
+    // what the crew put down, each the model of the base it placed (lights have none)
+    for (const auto& d : done.add) {
+        auto* form = RE::TESForm::GetFormByID(d.base);
+        const auto* tm = form ? form->As<RE::TESModel>() : nullptr;
+        const char* path = tm ? tm->GetModel() : nullptr;
+        if (!path || !*path) continue;
+        RE::NiPointer<RE::NiNode> model;
+        RE::BSModelDB::Demand((std::string("Meshes\\") + path).c_str(), &model, args);
+        RE::NiAVObject* copy = model ? CloneOf(model.get()) : nullptr;
+        if (!copy) {
+            ++failed;
+            continue;
+        }
+        decalShapes += HideDecalShapes(copy);
+        RE::NiNode* at = NewNode(1);
+        at->local.translate = RE::NiPoint3{d.x, d.y, d.z};
+        at->local.rotate.FromEulerAnglesXYZ(d.rxDeg * kDeg, d.ryDeg * kDeg, d.rzDeg * kDeg);
+        at->local.scale = d.scale > 0.05f ? d.scale : 1.0f;
+        at->AttachChild(copy, true);
+        v.pivot->AttachChild(at, true);
+        v.parts.push_back(at);
+        v.cloned.push_back(true);
+        v.partZ.push_back(d.z);
+        ++copies;
+        ++added;
+    }
+    if (hidden > 0 || added > 0)
+        Log("Plan3D: the crew's work shown: " + std::to_string(added) + " things put down, " + std::to_string(hidden) + " pieces taken away");
+    if (decalShapes > 0) Log("Plan3D: " + std::to_string(decalShapes) + " decal shapes left out of the copies");
     // the land round an outside: the game's terrain LOD blocks (already in world places)
     if (g_optTerrain)
         for (const auto& m : lod) {
@@ -669,6 +757,7 @@ std::string Option(const std::string& a_name, int a_value) {
     if (a_name == "deferred") g_optDeferred = on;
     else if (a_name == "viewport") g_optViewport = on;
     else if (a_name == "terrain") g_optTerrain = on;
+    else if (a_name == "groundmats") g_optGroundMats = on;  // 0: shapes with landscape ground materials hidden too
     else if (a_name == "lights") g_optLights = on;
     else if (a_name == "probe") g_optProbe = on;
     else if (a_name == "top") g_optTop = on;

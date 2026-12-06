@@ -562,8 +562,10 @@ Function UnregisterSoldier3D(Actor akActor) global native
 float[] Function SyncEnvironment() global native  ; [weatherCode 0..4, radioFreedomOn 0/1, lightsWanted 0/1, gameHour]
 bool Function IsCampLightForm(int aiFormId) global native
 int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys) global native  ; only rows with something to do: held and not up, or up and not held
-int[] Function FlagRefStates(ObjectReference[] akRefs, float afX, float afY, float afRadius, bool abInterior) global native  ; per ref: 0 gone/far, 1 up, 2 up with 3D
+int[] Function FlagRefStates(ObjectReference[] akRefs, float afX, float afY, float afRadius, bool abInterior) global native  ; per ref: -1 gone, 0 out of reach (far / other cell), 1 up, 2 up with 3D
 int[] Function SpawnFlagRefs(int[] aiRows) global native  ; disabled clean flags for those rows (not swaps): FormID or 0 each
+int[] Function FlagPassRows(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys, int aiMaxAdd, int aiMaxUp, int aiMaxDrop) global native  ; rows to act on now, 6 ints each: [entryKey, origRefId, cleanFormId, isSwap, heldByUs, dress]; drops first, then adds nearest first
+int[] Function SpawnFlagRows(int[] aiRows) global native  ; what those FlagPassRows rows put up (covers and swaps' stand-ins), placed, turned, scaled; disabled only when to be dressed: FormID or 0 each
 bool Function CleanSwapIsSetUp() global native  ; the clean swap's remap list already set this game run
 Function MarkCleanSwapSetUp() global native
 int[] Function FlagSwapIds(int aiIndex) global native  ; [entryKey, origRefId, cleanFormId, isSwap 0/1, heldByUs 0/1, dress 0/1, cover 0/1]
@@ -602,6 +604,7 @@ bool Function PlayDelayedArtilleryBoom(float afX, float afY, float afZ, float af
 bool Function PlayRadioCueChain(bool abUrgent = false) global native
 bool Function PlayRelayTeleportFX(Actor akActor, float afDuration = 2.0) global native
 bool Function SetLinkedRefNative(ObjectReference akRef, ObjectReference akTarget) global native
+int[] Function LinkGroupTo(Actor[] akGroup, ObjectReference akTarget, bool abLinkFighters) global native  ; per man: 0 gone/dead, 1 linked, 2 fighting (linked only with abLinkFighters, else unlinked)
 float[] Function RooftopWatchSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native
 int Function SpawnPowerWire(float afX1, float afY1, float afZ1, float afX2, float afY2, float afZ2, float afSlack = 24.0) global native
 int[] Function StringCampWires(ObjectReference[] akRefs) global native  ; a camp's wires in one call: their FormIDs

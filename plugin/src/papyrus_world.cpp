@@ -2884,6 +2884,42 @@ RE::BSFixedString Interior3DFloors(std::monostate) {
 // Console: the 3D room view's camera turning the wrong way -> flip the rotation's layout.
 void Plan3DFlip(std::monostate) { plan3d::FlipTranspose(); }
 
+// A flags.json / restore.json entry within reach of a pass: outdoors within a_rad of (a_x, a_y),
+// indoors in the active interior cell.
+bool FlagEntryInReach(const FlagSwapEntry& e, float a_x, float a_y, double a_rad, bool a_interior,
+                      RE::TESFormID a_interiorCellId) {
+    if (a_interior) return e.interior && e.cellForm == a_interiorCellId;
+    return !e.interior && distance({e.x, e.y}, {static_cast<double>(a_x), static_cast<double>(a_y)}) <= a_rad;
+}
+
+// Whether an entry should be up: its place or sector ours (or a post of ours there); a restored
+// thing once the place is ours and its crew has put this one back (2026-12-04: they waited on
+// the site's stage, which never grew for most places). Caller holds the runtime lock.
+bool FlagEntryHeld(const LogisticsSim& a_sim, const FlagSwapEntry& e) {
+    if (e.restoreKind >= 0) {
+        return !e.siteId.empty() && e.restoreOrdinal >= 0 && a_sim.restoreHeld(e.siteId) &&
+               a_sim.restoredItem(e.siteId, e.restoreKind, e.restoreOrdinal);
+    }
+    if (!e.siteId.empty()) {
+        if (const Site* s = a_sim.site(e.siteId); s && s->owner == "us") return true;
+        if (a_sim.ourPostAt(e.siteId) != nullptr) return true;
+    }
+    if (!e.zoneId.empty()) {
+        const auto& zones = a_sim.threat().zones();
+        const int zi = a_sim.findZone(e.zoneId);
+        if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() && zones[static_cast<std::size_t>(zi)].playerHeld)
+            return true;
+        if (a_sim.ourPostAt(e.zoneId) != nullptr) return true;
+    }
+    return false;
+}
+
+CachedFlagSwap MakeCachedFlag(std::int32_t a_key, const FlagSwapEntry& e, bool a_heldByUs) {
+    return {a_key, e.ref, e.cleanForm, e.swap, a_heldByUs, e.dress, e.cover,
+            static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
+            static_cast<float>(e.rx), static_cast<float>(e.ry), static_cast<float>(e.rz), static_cast<float>(e.scale)};
+}
+
 // Main thread (bound non-threadsafe): filters loaded flags.json entries near (a_x, a_y) or
 // inside the active interior cell and caches them for FlagSwapIds / FlagSwapTransform.
 // Only the entries with something to do: held by us and not up yet (a_placedKeys are the
@@ -2910,47 +2946,109 @@ std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radi
     if (!rt.Loaded()) return 0;
 
     const auto& sim = rt.Sim();
-    const auto& zones = sim.threat().zones();
     const auto& flags = rt.Flags();
     const double rad = static_cast<double>(std::max(0.0f, a_radius));
 
     for (std::size_t i = 0; i < flags.size(); ++i) {
         const auto& e = flags[i];
-        if (a_interior) {
-            if (!e.interior || e.cellForm != interiorCellId) continue;
-        } else {
-            if (e.interior || distance({e.x, e.y}, {static_cast<double>(a_x), static_cast<double>(a_y)}) > rad) {
-                continue;
-            }
-        }
-        bool heldByUs = false;
-        if (!e.siteId.empty()) {
-            if (const Site* s = sim.site(e.siteId); s && s->owner == "us") heldByUs = true;
-            if (!heldByUs && sim.ourPostAt(e.siteId) != nullptr) heldByUs = true;
-        }
-        if (!heldByUs && !e.zoneId.empty()) {
-            const int zi = sim.findZone(e.zoneId);
-            if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() &&
-                zones[static_cast<std::size_t>(zi)].playerHeld) {
-                heldByUs = true;
-            }
-            if (!heldByUs && sim.ourPostAt(e.zoneId) != nullptr) heldByUs = true;
-        }
-        // restored things: up once the place is ours and its crew has put this one back
-        // (2026-12-04: they waited on the site's stage, which never grew for most places)
-        if (e.restoreKind >= 0) {
-            heldByUs = !e.siteId.empty() && e.restoreOrdinal >= 0 && sim.restoreHeld(e.siteId) &&
-                       sim.restoredItem(e.siteId, e.restoreKind, e.restoreOrdinal);
-        }
+        if (!FlagEntryInReach(e, a_x, a_y, rad, a_interior, interiorCellId)) continue;
+        const bool heldByUs = FlagEntryHeld(sim, e);
         const auto key = static_cast<std::int32_t>(i + 1);
         const bool up = std::binary_search(a_placedKeys.begin(), a_placedKeys.end(), key);
         if (heldByUs == up) continue;  // up and held, or neither: nothing to do
-        g_flagSwapCache.push_back({key, e.ref, e.cleanForm, e.swap, heldByUs,
-                                   e.dress, e.cover, static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
-                                   static_cast<float>(e.rx), static_cast<float>(e.ry), static_cast<float>(e.rz),
-                                   static_cast<float>(e.scale)});
+        g_flagSwapCache.push_back(MakeCachedFlag(key, e, heldByUs));
     }
     return static_cast<std::int32_t>(g_flagSwapCache.size());
+}
+
+// Main thread (bound non-threadsafe): one flags pass in one call. PrepareFlagSwaps then
+// FlagSwapIds / FlagSwapTransform for every row it found cost a script call each, and every
+// row held but not placed came back each pass (seen 2026-12-05/06 near restored places:
+// flags up to 1.98 s a pass). This returns only the rows to act on now, 6 ints each:
+// [entryKey, origRefId, cleanFormId, isSwap 0/1, heldByUs 0/1, dress 0/1]: first what is up
+// and no longer held (at most a_maxDrop), then what is held and not up, nearest first (at most
+// a_maxAdd, and never more than a_maxUp up in all). A swap whose game ref is not loaded (or is
+// deleted) is left out and costs nothing. The rows are kept for SpawnFlagRows, in this order.
+std::vector<std::int32_t> FlagPassRows(std::monostate, float a_x, float a_y, float a_radius, bool a_interior,
+                                       std::vector<std::int32_t> a_placedKeys, std::int32_t a_maxAdd,
+                                       std::int32_t a_maxUp, std::int32_t a_maxDrop) {
+    // 6 ints a row stay within a Papyrus array (128): 21 rows at most
+    constexpr std::size_t kMaxRows = 21u;
+    const std::size_t maxDrop = std::min<std::size_t>(static_cast<std::size_t>(std::max(0, a_maxDrop)), 10u);
+    std::sort(a_placedKeys.begin(), a_placedKeys.end());
+    RE::TESFormID interiorCellId = 0u;
+    if (a_interior) {
+        auto* tes = RE::TES::GetSingleton();
+        if (!tes || !tes->interiorCell) {
+            std::scoped_lock lock(Runtime::Get().Mutex());
+            g_flagSwapCache.clear();
+            return {};
+        }
+        interiorCellId = tes->interiorCell->GetFormID();
+    }
+
+    std::vector<CachedFlagSwap> drops;
+    std::vector<std::pair<double, CachedFlagSwap>> adds;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        g_flagSwapCache.clear();
+        if (!rt.Loaded()) return {};
+        const auto& sim = rt.Sim();
+        const auto& flags = rt.Flags();
+        const double rad = static_cast<double>(std::max(0.0f, a_radius));
+        for (std::size_t i = 0; i < flags.size(); ++i) {
+            const auto& e = flags[i];
+            if (!FlagEntryInReach(e, a_x, a_y, rad, a_interior, interiorCellId)) continue;
+            const bool heldByUs = FlagEntryHeld(sim, e);
+            const auto key = static_cast<std::int32_t>(i + 1);
+            const bool up = std::binary_search(a_placedKeys.begin(), a_placedKeys.end(), key);
+            if (heldByUs == up) continue;
+            if (!heldByUs) {
+                if (drops.size() < maxDrop) drops.push_back(MakeCachedFlag(key, e, false));
+                continue;
+            }
+            const double dx = e.x - static_cast<double>(a_x);
+            const double dy = e.y - static_cast<double>(a_y);
+            adds.emplace_back(dx * dx + dy * dy, MakeCachedFlag(key, e, true));
+        }
+    }
+    std::stable_sort(adds.begin(), adds.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    std::vector<CachedFlagSwap> rows = std::move(drops);
+    const std::size_t up = a_placedKeys.size();
+    const std::size_t room = static_cast<std::size_t>(std::max(0, a_maxUp)) > up
+                                 ? static_cast<std::size_t>(std::max(0, a_maxUp)) - up
+                                 : 0u;
+    const std::size_t addCap = std::min({static_cast<std::size_t>(std::max(0, a_maxAdd)), room, kMaxRows - rows.size()});
+    std::size_t added = 0u;
+    for (const auto& [d2, c] : adds) {
+        if (added >= addCap) break;
+        if (c.isSwap) {
+            // the game's own ref (Fallout4.esm: its local FormID is its FormID) must be here
+            auto* form = RE::TESForm::GetFormByID(c.origRef);
+            auto* ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
+            if (!ref || ref->IsDeleted()) continue;
+        }
+        rows.push_back(c);
+        ++added;
+    }
+
+    std::vector<std::int32_t> out;
+    out.reserve(rows.size() * 6u);
+    for (const auto& c : rows) {
+        out.push_back(c.entryKeyId);
+        out.push_back(static_cast<std::int32_t>(c.origRef));
+        out.push_back(static_cast<std::int32_t>(c.cleanBase));
+        out.push_back(c.isSwap ? 1 : 0);
+        out.push_back(c.heldByUs ? 1 : 0);
+        out.push_back(c.dress ? 1 : 0);
+    }
+    {
+        std::scoped_lock lock(Runtime::Get().Mutex());
+        g_flagSwapCache = std::move(rows);
+    }
+    return out;
 }
 
 std::vector<std::int32_t> FlagSwapIds(std::monostate, std::int32_t a_index) {
@@ -3559,19 +3657,31 @@ std::vector<std::int32_t> SpawnRefsBatch(std::monostate, std::vector<std::int32_
 
 // Main thread (bound non-threadsafe): the state of each flag the scripts have up, in one call
 // (asking each ref IsDeleted / GetPositionX / GetPositionY / Is3DLoaded from Papyrus waits a
-// frame per call). Per ref: 0 gone (None, deleted, or outdoors farther than a_radius from
-// (a_x, a_y)), 1 up without 3D, 2 up with its 3D loaded.
+// frame per call). Per ref: -1 gone (None or deleted), 0 out of reach (outdoors farther than
+// a_radius from (a_x, a_y), or in an interior other than the one the player is in), 1 up
+// without 3D, 2 up with its 3D loaded. An outdoor flag stays up while he is inside (its
+// distance is checked again once he is out). The scripts take out-of-reach ones away a few a
+// pass; every flag went at once on each cell change before (hundreds of script calls in one
+// pass, and all placed again on the way out).
 std::vector<std::int32_t> FlagRefStates(std::monostate, std::vector<RE::TESObjectREFR*> a_refs, float a_x, float a_y,
                                         float a_radius, bool a_interior) {
     std::vector<std::int32_t> out;
     out.reserve(a_refs.size());
     const float r2 = a_radius * a_radius;
+    const RE::TESObjectCELL* here = nullptr;
+    if (auto* tes = RE::TES::GetSingleton()) here = tes->interiorCell;
     for (auto* ref : a_refs) {
         if (!ref || ref->IsDeleted()) {
-            out.push_back(0);
+            out.push_back(-1);
             continue;
         }
-        if (!a_interior) {
+        const RE::TESObjectCELL* cell = ref->GetParentCell();
+        if (cell && cell->IsInterior()) {
+            if (!a_interior || (here && cell != here)) {
+                out.push_back(0);
+                continue;
+            }
+        } else if (!a_interior) {
             const float dx = ref->GetPositionX() - a_x;
             const float dy = ref->GetPositionY() - a_y;
             if (dx * dx + dy * dy > r2) {
@@ -3613,6 +3723,44 @@ std::vector<std::int32_t> SpawnFlagRefs(std::monostate, std::vector<std::int32_t
         auto* form = dh->LookupForm(c.cleanBase, "Fallout4.esm");
         auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
         out[i] = static_cast<std::int32_t>(SpawnRefNative(obj, c.x, c.y, c.z, c.rx, c.ry, c.rz, true));
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): what the given rows of the last FlagPassRows put up, in
+// one call: our covers and restored things, and the clean stand-ins of swaps (the scripts
+// placed those with PlaceAtMe + PlaceRefTransform + SetScale, several frames each), each at its
+// place, turned and scaled. One to be dressed is left disabled so the scripts set the material
+// swap before it is shown (the engine's own order); the rest are shown at once. Hiding the
+// game's own ref of a swap stays with the scripts (DisableNoWait). Returns a FormID per row
+// (0: debris to clear, a bad row, or it failed).
+std::vector<std::int32_t> SpawnFlagRows(std::monostate, std::vector<std::int32_t> a_rows) {
+    std::vector<CachedFlagSwap> work;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        work.reserve(a_rows.size());
+        for (const auto row : a_rows) {
+            if (row < 0 || static_cast<std::size_t>(row) >= g_flagSwapCache.size()) {
+                work.push_back({});
+                continue;
+            }
+            work.push_back(g_flagSwapCache[static_cast<std::size_t>(row)]);
+        }
+    }
+    std::vector<std::int32_t> out(work.size(), 0);
+    for (std::size_t i = 0; i < work.size() && i < 32u; ++i) {
+        const auto& c = work[i];
+        if (c.entryKeyId == 0 || !c.heldByUs || c.cleanBase == 0u) continue;
+        // Fallout4.esm forms: the local FormID is the FormID
+        auto* form = RE::TESForm::GetFormByID(c.cleanBase);
+        auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
+        const auto id = SpawnRefNative(obj, c.x, c.y, c.z, c.rx, c.ry, c.rz, c.dress);
+        if (id == 0u) continue;
+        if (c.scale > 0.05f && std::abs(c.scale - 1.0f) > 0.001f) {
+            if (auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id)) ref->SetScale(c.scale);
+        }
+        out[i] = static_cast<std::int32_t>(id);
     }
     return out;
 }
@@ -4057,6 +4205,27 @@ bool SetLinkedRefNative(std::monostate, RE::TESObjectREFR* a_ref, RE::TESObjectR
     if (a_target && a_target->IsDeleted()) a_target = nullptr;
     a_ref->SetLinkedRef(a_target, nullptr);
     return true;
+}
+
+// Main thread (bound non-threadsafe): a whole group linked to a_target in one call (a column's
+// leg cost five script calls a man: IsDead, IsInCombat, Find, SetLinkedRef, EvaluatePackage;
+// seen 2026-12-06, 0.8-2.7 s a tick while a column was near). Per man: 0 gone or dead
+// (untouched), 1 linked, 2 fighting: linked too when a_linkFighters, else its link cleared.
+std::vector<std::int32_t> LinkGroupTo(std::monostate, std::vector<RE::Actor*> a_group, RE::TESObjectREFR* a_target,
+                                      bool a_linkFighters) {
+    std::vector<std::int32_t> out;
+    out.reserve(a_group.size());
+    if (a_target && a_target->IsDeleted()) a_target = nullptr;
+    for (auto* a : a_group) {
+        if (!a || a->IsDeleted() || a->IsDead(false)) {
+            out.push_back(0);
+            continue;
+        }
+        const bool fighting = a->IsInCombat();
+        a->SetLinkedRef(fighting && !a_linkFighters ? nullptr : a_target, nullptr);
+        out.push_back(fighting ? 2 : 1);
+    }
+    return out;
 }
 
 // Task thread (bound threadsafe): selects elevated rooftop watch perches near (x, y, z) facing enemyHeading.
@@ -4553,6 +4722,8 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(MarkCleanSwapSetUp);
     BIND_MAIN(FlagRefStates);
     BIND_MAIN(SpawnFlagRefs);
+    BIND_MAIN(FlagPassRows);
+    BIND_MAIN(SpawnFlagRows);
     BIND_MAIN(SpawnHeldCampBatch);
     BIND_MAIN(SpawnCheckpointBatch);
     BIND_MAIN(SpawnRefsBatch);
@@ -4565,6 +4736,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(PlayDelayedArtilleryBoom);
     BIND_MAIN(PlayRadioCueChain);
     BIND_MAIN(SetLinkedRefNative);
+    BIND_MAIN(LinkGroupTo);
     BIND_TASK(RooftopWatchSpots);
     BIND_MAIN(SpawnPowerWire);
     BIND_MAIN(StringCampWires);

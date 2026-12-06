@@ -8,6 +8,15 @@ RefCollectionAlias Function FleeCrowd(DPLC:Controller ctl) global
     return ctl.PCrowdCache
 EndFunction
 
+; The marching column's collection (CK part Y: DPLC_March, a walk to the linked reference with
+; weapons in hand); None until the quest has it.
+RefCollectionAlias Function MarchCrowd(DPLC:Controller ctl) global
+    if !ctl.PMarchCrowdCache
+        ctl.PMarchCrowdCache = ctl.GetAlias(ctl.MARCH_ALIAS) as RefCollectionAlias
+    endif
+    return ctl.PMarchCrowdCache
+EndFunction
+
 bool Function RunOff(DPLC:Controller ctl, Actor akWho, ObjectReference akGoal, float afSpeed = 135.0, bool abCowed = false) global
     if !akWho || !akGoal || !FleeCrowd(ctl)
         return false
