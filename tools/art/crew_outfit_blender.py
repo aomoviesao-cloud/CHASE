@@ -8,9 +8,13 @@ outfit mesh with PyNifly.
   tool belt  Sturges's (Clothes\\Sturgess), its pouches and tools, without what hangs above the
              waist (his welding mask, the bib straps)
   knee pads  the leather leg pieces, light (Armor\\Leather\\*_Leg_Lite_*): carpenter and foreman
-  bandana    the game's bandana (Armor\\DogGear\\Bandana*), recoloured faded cream
+  scarf      the metal helmet's neck scarf (Armor\\Metal\\MScarf), in the bandana's faded cream:
+             labourer (the game's bandana is worn over the mouth)
   apron      new: a leather work apron (carpenter), laid on the outfit's front, skinned with the
              outfit's own weights
+  armband    new: a band round the left upper arm (foreman), with the sleeve's weights
+  clipboard  the game's clipboard (Props\\Clipboard), stood up and tucked in at the left hip
+             (foreman), on the pelvis
 
 Gloves and hats are not built here: the outfit's records use the game's own meshes for them
 (Sturges's gloves, the hard hat, the Minutemen hat).
