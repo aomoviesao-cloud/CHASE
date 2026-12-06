@@ -336,9 +336,9 @@
   // DPLC.esp's material swap for clean U.S. flags at held places (local FormID as the CK
   // shows it, without the load order byte); 0: dressed flags are not placed.
   "cleanFlagSwap": "0x0000BE77",
-  "crewCarpenter": "0x00000000",
-  "crewLabourer": "0x00000000",
-  "crewForeman": "0x00000000",
+  "crewCarpenter": "0x0000D54D",
+  "crewLabourer": "0x0000D54E",
+  "crewForeman": "0x0000D54F",
   "checkpointLayoutHalfWidth": 376,
   "checkpointGuardSpots": [[520, -90], [520, 90], [-520, 0], [300, 575]],
   "checkpointBrahminSpot": [760, 260],
