@@ -828,6 +828,9 @@ Function SettlementRelief3D(DPLC:Controller ctl, string node, float afMen) globa
                 m += 1
             endwhile
             Actor[] defMen = DPLC:Ground.SpawnMen(defSoldier, defSpots, workshop)
+            if defMen.Length > 0  ; named first: a named one takes a man's place in defMen
+                DPLC:AmbientWorld3D.AssignNamedSoldiers(defMen, -1, node, ctl.PDefendBattle, 2)
+            endif
             m = 0
             while m < defMen.Length
                 if allies.Length < 24
@@ -836,7 +839,6 @@ Function SettlementRelief3D(DPLC:Controller ctl, string node, float afMen) globa
                 m += 1
             endwhile
             if defMen.Length > 0
-                DPLC:AmbientWorld3D.AssignNamedSoldiers(defMen, -1, node, ctl.PDefendBattle, 2)
                 if ctl.PDefendAttackers && ctl.PDefendAttackers.Length > 0
                     DPLC:Battle3D.StartFighting(ctl, defMen, ctl.PDefendAttackers)
                 endif

@@ -1056,6 +1056,12 @@ struct Balance {
     std::uint32_t crewCarpenter = 0u;
     std::uint32_t crewLabourer = 0u;
     std::uint32_t crewForeman = 0u;
+    // The faces named soldiers are placed as (Fallout4.esm local ids): the game's own Minutemen
+    // face NPCs (EncMinutemenFace*, full NPCs with the Minutemen outfit; We Are The Minutemen
+    // dresses the same records), by the sex of the soldier's name.
+    std::vector<std::uint32_t> soldierFacesMale = {0x1BF0AE, 0x1BF0AF, 0x1BF0B0, 0x1BF0B1, 0x1BF0B2, 0x1BF0B3,
+                                                   0x24A032, 0x24A033, 0x24A034, 0x24A035, 0x24A036, 0x24A037};
+    std::vector<std::uint32_t> soldierFacesFemale = {0x1BF0AB, 0x1BF0AC, 0x1BF0AD, 0x24A02F, 0x24A030, 0x24A031};
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

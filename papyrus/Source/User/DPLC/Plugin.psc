@@ -527,6 +527,7 @@ float[] Function HeldCampPiece(int aiIndex) global native
 int[] Function HeldCampForms() global native
 float[] Function HeldCampWatch(int aiIndex) global native
 int[] Function SiteClutterRefs(float afX, float afY, float afRadius, bool abWantDisable, bool abInterior) global native
+int[] Function SiteClutterToPutBack(float afX, float afY, float afRadius, bool abInterior) global native  ; super mutant roof patches an older sweep took away (disabled): enable them
 int Function InteriorSectorState() global native  ; 1 player-held interior, -1 enemy-held interior, 0 other
 Function RevealSite(string asId) global native
 Function RevealDisguisedSite(string asId) global native
@@ -556,7 +557,10 @@ float[] Function BattleSpotsEx() global native  ; [x, y, kind, factionCode] (1 g
 float[] Function BattleVolleyVector(float afBx, float afBy, float afBz, float afSpread, float afMinElev, float afMaxElev) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg, tx, ty, tz]
 float[] Function FlareAimVector(float afX, float afY, float afZ) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg]
 float[] Function ArtillerySkyArc(int aiBattle, float afTx, float afTy, float afTz) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg, batDist]
-int[] Function SoldiersForContext(int aiZone, string asNode, int aiBattle, int aiMax) global native
+int[] Function SoldiersForContext(int aiZone, string asNode, int aiBattle, int aiMax) global native  ; never one already standing somewhere
+int Function SoldierFace(int aiSoldierId) global native  ; Fallout4.esm local id of the face NPC he is always placed as, 0 none
+Function RefreshSoldierNames() global native  ; the names over placed soldiers' heads follow their rank (one call a tick)
+bool Function NameCrewMan(Actor akActor, int aiJob) global native  ; a crewman's own name: 0 carpenter, 1 labourer, 2 foreman
 bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native
 bool Function ApplySoldierName(Actor akActor, int aiSoldierId) global native  ; as ApplySoldierIdentity, but he keeps what he wears (the work crew)
 Function UnregisterSoldier3D(Actor akActor) global native

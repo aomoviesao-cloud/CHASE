@@ -535,7 +535,65 @@ def main():
             stats["statue_no_room"] += 1
 
     # ---- holes in the floors: the workshop's plank square laid over each (top at the floor's
-    # top plus a little), so the hole is boarded over the way a player would
+    # top plus a little), so the hole is boarded over the way a player would. The board is the
+    # size of the hole (2026-12-06: "your wood is always the same piece: a small hole, small
+    # wood"): the opening is measured from the square's own mesh, the plank square scaled to it
+    # with a hand's breadth over each side, and laid over the opening's middle.
+    hole_shape = {}  # model -> (cx, cy, w, d) of the opening in the square's own space, or None
+    meshes = {"fh": None}
+
+    def opening_of(model):
+        if model in hole_shape:
+            return hole_shape[model]
+        hole_shape[model] = None
+        try:
+            if meshes["fh"] is None:
+                from nif_footprint import load_ba2_index, read_ba2_blob, parse_nif_geometry
+                meshes["fh"], meshes["index"] = load_ba2_index(os.path.join(data_dir, "Fallout4 - Meshes.ba2"))
+                meshes["read"], meshes["parse"] = read_ba2_blob, parse_nif_geometry
+            key = ("meshes\\" + model).lower().replace("/", "\\")
+            if key not in meshes["index"]:
+                return None
+            verts, tris = meshes["parse"](meshes["read"](meshes["fh"], meshes["index"][key][1]))
+        except Exception:
+            return None
+        if not verts or not tris:
+            return None
+        top = max(v[2] for v in verts)
+        flat = []
+        for t in tris:
+            a, b, c = verts[t[0]], verts[t[1]], verts[t[2]]
+            if min(a[2], b[2], c[2]) >= top - 10:
+                flat.append((a, b, c))
+        if not flat:
+            return None
+        xs = [v[0] for v in verts]
+        ys = [v[1] for v in verts]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        step = 8.0
+
+        def inside(px, py, a, b, c):
+            d1 = (px - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (py - b[1])
+            d2 = (px - c[0]) * (b[1] - c[1]) - (b[0] - c[0]) * (py - c[1])
+            d3 = (px - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (py - a[1])
+            return not ((d1 < 0 or d2 < 0 or d3 < 0) and (d1 > 0 or d2 > 0 or d3 > 0))
+
+        open_cells = []
+        y = y0 + step * 1.5
+        while y < y1 - step:
+            x = x0 + step * 1.5
+            while x < x1 - step:
+                if not any(inside(x, y, *f) for f in flat):
+                    open_cells.append((x, y))
+                x += step
+            y += step
+        if len(open_cells) < 4:
+            return None
+        ox0, ox1 = min(p[0] for p in open_cells), max(p[0] for p in open_cells)
+        oy0, oy1 = min(p[1] for p in open_cells), max(p[1] for p in open_cells)
+        hole_shape[model] = ((ox0 + ox1) * 0.5, (oy0 + oy1) * 0.5, ox1 - ox0 + step, oy1 - oy0 + step)
+        return hole_shape[model]
+
     boards = {}
     for r in refs:
         if bases[r["base"]][0] != "hole":
@@ -551,7 +609,17 @@ def main():
         cx, cy = (x0 + x1) * 0.5 * r["scale"], (y0 + y1) * 0.5 * r["scale"]
         px = r["pos"][0] + rx_ * cx + fx * cy
         py = r["pos"][1] + ry_ * cx + fy * cy
-        ok, why = real_hole(r, px, py, r["pos"][2] + top)
+        ok, why = real_hole(r, px, py, r["pos"][2] + top)  # judged at the square's middle (turns kept)
+        square_at = (round(px, 2), round(py, 2))
+        board_scale = 1.0
+        shape = opening_of(bases[r["base"]][3]) if ok else None
+        if shape:
+            ox, oy = shape[0] * r["scale"], shape[1] * r["scale"]
+            px = r["pos"][0] + rx_ * ox + fx * oy
+            py = r["pos"][1] + ry_ * ox + fy * oy
+            span = max(shape[2], shape[3]) * r["scale"]
+            board_scale = round(min(1.0, max(0.375, (span + 48.0) / 256.0)), 3)
+            stats["holes_measured"] = stats.get("holes_measured", 0) + 1
         if not ok:
             stats["holes_not_open"] = stats.get("holes_not_open", 0) + 1
             stats["holes_" + ("covered" if why.startswith("a floor") else "furnished")] = \
@@ -559,7 +627,8 @@ def main():
             continue
         e = entry(r, px, py, r["pos"][2] + top + BOARD_LIFT, deg(r["pos"][3]), deg(r["pos"][4]), deg(r["pos"][5]),
                   PLANK_FLOOR, sid, zid, False, False, False, STAGE_BOARDS, "boards")
-        e["scale"] = 1.0
+        e["scale"] = board_scale
+        e["_at"] = square_at
         entries.append(e)
         boards[sid] = boards.get(sid, 0) + 1
         stats["boards"] += 1
@@ -930,9 +999,11 @@ def main():
     # what mutants hung up after every other thing of its kind: a thing's turn is its place among
     # its kind at its site, and a save keeps how many of them are done; added in the middle they
     # would shift the turns of the debris and rugs already done
-    entries.sort(key=lambda e: (e["kind"], e.get("_late", False), e["interior"], e["siteId"], e["x"], e["y"]))
+    # (a board laid over its hole's opening keeps the turn of the square it covers: "_at")
+    entries.sort(key=lambda e: (e["kind"], e.get("_late", False), e["interior"], e["siteId"]) + tuple(e.get("_at", (e["x"], e["y"]))))
     for e in entries:
         e.pop("_late", None)
+        e.pop("_at", None)
     payload = {"cleanBase": f"0x{CLEAN_USA_FLAG:08X}", "flags": entries, "remaps": remaps}
     with open(out_path, "w", encoding="ascii", newline="\n") as fh:
         fh.write(json.dumps(payload, indent=1, ensure_ascii=True) + "\n")

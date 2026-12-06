@@ -41,6 +41,15 @@ CLUTTER_EDID = re.compile(
     re.I,
 )
 
+# Super mutant camp building pieces: scrap sheets, beams and brackets often close a hole in a
+# roof or a floor, so the sweep never takes them (the sky showed through Faneuil Hall's ceiling
+# where they had been taken away). They are written as "keep": the game puts back any an older
+# sweep took.
+BUILDING_EDID = re.compile(
+    r"^SuperMutantCamp(?:Scrap|Beam|Bracket|Wall|Floor|Roof|Ramp|Stair|Platform|Plank|Walkway|Fence|Door|Gate|Shack|Tower|Bridge).*$",
+    re.I,
+)
+
 
 def subs(buf):
     i = 0
@@ -89,6 +98,7 @@ def pass_bases_and_xcri(start, end):
 
 
 safe_refs = set()
+keep_refs = set()
 stats = {
     "xcri_skipped": 0,
     "disabled_skipped": 0,
@@ -133,6 +143,8 @@ def pass_refs(start, end):
                     stats["xcri_skipped"] += 1
                 elif has_xesp:
                     stats["xesp_skipped"] += 1
+                elif BUILDING_EDID.match(bases[name][1]):
+                    keep_refs.add(fid)
                 else:
                     safe_refs.add(fid)
                     if "faneuil" in cur_cell.lower():
@@ -147,7 +159,7 @@ pass_refs(first_rec, len(data))
 assert safe_refs.isdisjoint(all_xcri), "XCRI reference leaked into safe_refs!"
 
 sorted_refs = [f"0x{fid:08X}" for fid in sorted(safe_refs)]
-payload = {"refs": sorted_refs, "count": len(sorted_refs)}
+payload = {"refs": sorted_refs, "keep": [f"0x{fid:08X}" for fid in sorted(keep_refs)], "count": len(sorted_refs)}
 with open(out_path, "w", encoding="ascii", newline="\n") as fh:
     json.dump(payload, fh, separators=(",", ":"))
     fh.write("\n")

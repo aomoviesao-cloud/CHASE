@@ -306,6 +306,17 @@ EndFunction
 ; Toggles precombine-safe vanilla enemy camp clutter (gore bags, cages, trophies) around
 ; a site or inside the current interior cell. Uses DisableNoWait / EnableNoWait only.
 Function CleanOrRestoreClutter(DPLC:Controller ctl, float afX, float afY, float afRadius, bool abClean, bool abInterior) global
+    ; the super mutants' scrap sheets, beams and brackets close roof holes: never taken, and those
+    ; an older sweep took are put back (2026-12-06: the sky showed through Faneuil Hall's ceiling)
+    int[] back = DPLC:Plugin.SiteClutterToPutBack(afX, afY, afRadius, abInterior)
+    int b = 0
+    while b < back.Length
+        ObjectReference piece = Game.GetFormFromFile(back[b], "Fallout4.esm") as ObjectReference
+        if piece
+            piece.EnableNoWait()
+        endif
+        b += 1
+    endwhile
     int[] ids = DPLC:Plugin.SiteClutterRefs(afX, afY, afRadius, abClean, abInterior)
     if !ids || ids.Length == 0
         return
@@ -1526,35 +1537,67 @@ EndFunction
 
 ; ---------------------------------------------------------------- named soldiers in 3D
 
-; abKeepClothes: names only, no rank kit put on them (the work crew in its outfit)
-Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax, bool abKeepClothes = false) global
-    if !akMen || akMen.Length == 0 || aiMax <= 0
-        return
+; A named soldier is always the same person (2026-12-06, the first step of soldiers' lives): he
+; is placed as his own face NPC (the game's Minutemen faces, dressed by We Are The Minutemen when
+; it is there), the same every time, and never at two places at once (the DLL leaves out those
+; already standing). One of the men just placed makes room for him: that man is taken away and
+; he stands in his spot, in the same slot of akMen (the caller's array). Returns the men taken
+; away, for callers that keep the men in other lists too.
+; abKeepClothes: names only, no rank kit and no face of his own (not used by the crew any more)
+Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax, bool abKeepClothes = false) global
+    Actor[] gone = new Actor[0]
+    if akMen.Length == 0 || aiMax <= 0
+        return gone
     endif
     int[] ids = DPLC:Plugin.SoldiersForContext(aiZone, asNode, aiBattle, aiMax)
-    if !ids || ids.Length == 0
-        return
+    if ids.Length == 0
+        return gone
     endif
-    ; each name on a body of its own sex (2026-12-06: "Cpl. Lena Alvarez" on a man); a name with
-    ; no body of its sex left waits for the next time the men are placed
-    ; 0 man, 1 woman, -1 none / dead / named: all asked in one DLL call (three calls a man before)
+    ; 0 man, 1 woman, -1 none / dead / named: all asked in one DLL call
     int[] sexes = DPLC:Plugin.GroupSexes(akMen)
     int k = 0
     while k < ids.Length
         if ids[k] > 0
             int want = DPLC:Plugin.SoldierIsFemale(ids[k]) as int
+            ActorBase face = None
+            if !abKeepClothes
+                int faceId = DPLC:Plugin.SoldierFace(ids[k])
+                if faceId > 0
+                    face = Game.GetFormFromFile(faceId, "Fallout4.esm") as ActorBase
+                endif
+            endif
             int m = sexes.Find(want)
+            if m < 0 && face
+                m = sexes.Find(1 - want)  ; his own face brings a body of his own sex
+            endif
             if m >= 0
                 sexes[m] = -1
+                Actor man = akMen[m]
+                if face
+                    Actor body = man.PlaceActorAtMe(face)
+                    if body
+                        body.SetAngle(0.0, 0.0, man.GetAngleZ())
+                        ObjectReference link = man.GetLinkedRef()
+                        if link
+                            body.SetLinkedRef(link)
+                        endif
+                        man.DisableNoWait()
+                        man.Delete()
+                        gone.Add(man)
+                        akMen[m] = body
+                        man = body
+                    endif
+                endif
                 if abKeepClothes
-                    DPLC:Plugin.ApplySoldierName(akMen[m], ids[k])
+                    DPLC:Plugin.ApplySoldierName(man, ids[k])
                 else
-                    DPLC:Plugin.ApplySoldierIdentity(akMen[m], ids[k])
+                    DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
                 endif
             endif
         endif
         k += 1
     endwhile
+    return gone
 EndFunction
 
 ; ---------------------------------------------------------------- live environment sync & smart camp lights

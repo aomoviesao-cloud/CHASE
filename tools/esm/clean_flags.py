@@ -170,6 +170,18 @@ def patch_bgsm_textures(blob, mapping):
     return bytes(out)
 
 
+def whole_cloth(blob):
+    """The cloth with no alpha test: the torn flag meshes cut their holes and frayed edges with the
+    alpha of their vertices, which no texture can fill (2026-12-06: the clean flag still showed
+    rows of small three-cornered holes). A clean flag is a whole cloth: nothing of it is cut away.
+    BGSM v2: byte 42 is AlphaTest (41 its reference)."""
+    data = bytearray(blob)
+    if data[:4] != b"BGSM" or len(data) < 43:
+        raise ValueError("not a BGSM material")
+    data[42] = 0
+    return bytes(data)
+
+
 def patch_bgsm_diffuse(blob, new_path):
     """The game's material with only its first texture (the diffuse) changed."""
     data = bytearray(blob)
@@ -507,7 +519,7 @@ def main():
         mpath = os.path.join(out_dir, "Materials", "DPLC", "Flags", ours + ".BGSM")
         os.makedirs(os.path.dirname(mpath), exist_ok=True)
         with open(mpath, "wb") as f:
-            f.write(patch_bgsm_textures(mats[src], CLOTH_TEXTURES))
+            f.write(whole_cloth(patch_bgsm_textures(mats[src], CLOTH_TEXTURES)))
         print("wrote", mpath)
 
     pal = palette_from_prewar(load_rgba(tex[PREWAR]))

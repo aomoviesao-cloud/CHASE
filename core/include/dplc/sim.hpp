@@ -296,6 +296,9 @@ struct Soldier {
     GameHours enlistedAt = 0.0;
     std::uint16_t battles = 0, wins = 0, missions = 0, missionsOk = 0, captured = 0;
     std::vector<SoldierNote> record;  // oldest first, at most LogisticsSim::historyCap()
+    // v41: the game's own face NPC he is placed as (Fallout4.esm local id; 0 none chosen yet):
+    // the same face every time he is seen (2026-12-06: his face changed at every placing).
+    std::uint32_t face = 0;
 };
 // Alive, not captured, not in a battle or on a mission, holding no post.
 inline bool soldierFree(const Soldier& s) { return s.status == 0 && s.posting == 0 && s.duty == Duty::None; }
@@ -660,6 +663,9 @@ public:
     bool recordSoldierDeath3D(std::uint32_t soldierId, const std::string& killerName, const std::string& locationName);
     std::vector<std::uint32_t> soldiersForContext(int zone, const std::string& nodeId, std::uint32_t battleId,
                                                   int maxCount) const;
+    // The face a named soldier is placed as, chosen once (by the sex of his name, the face fewest
+    // of the living wear) and kept for good; 0 for no soldier or no faces in balance.
+    std::uint32_t soldierFace(std::uint32_t id);
 
     // ----- spies (war2.cpp) -----
     // Sends a free agent on a mission (zone: an enemy sector; node: an occupied
@@ -781,6 +787,10 @@ public:
     std::vector<RestoreItemId> restoreQueue(const RestorePlace& p, int n) const;
     // The player's order about one thing (false: no such place or thing).
     bool orderRestore(const std::string& site, RestoreItemId item, RestoreOrder order);
+    // A thing the game will not let us change (its reference has an enable parent: the engine
+    // refuses to disable it): left for good, and no longer counted back if it was (2026-12-06:
+    // Faneuil Hall's debris counted 42 of 53 taken away while the pieces stayed). True if changed.
+    bool restoreCannotFix(const std::string& site, RestoreItemId item);
     // A place's per-thing marks sized to its totals; where only a count is known (saves
     // before v40) the first ones of the kind are back.
     static void syncRestoreItems(RestorePlace& p);
@@ -1379,7 +1389,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 40;  // 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 41;  // 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1710,6 +1720,8 @@ private:
     bool loadV39(ByteReader& r);
     void saveV40(ByteWriter& w) const;  // restored things one by one, the player's crew orders
     bool loadV40(ByteReader& r);
+    void saveV41(ByteWriter& w) const;  // named soldiers' faces (war6.cpp)
+    bool loadV41(ByteReader& r);
     void syncRestoreItems();  // every place's, after a load
     void stepRestore(double dt);
     void deliverMaterials(Caravan& c, GameHours when);

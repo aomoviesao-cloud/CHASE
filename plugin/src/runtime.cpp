@@ -39,8 +39,8 @@ void LogReport(const char* file, const ConfigReport& rep) {
     if (rep.ok() && rep.warnings.empty()) Log(std::string(file) + " loaded cleanly");
 }
 
-void ParseClutterRefs(const std::string& text, std::unordered_set<std::uint32_t>& out) {
-    const auto key = text.find("\"refs\"");
+void ParseClutterRefs(const std::string& text, std::unordered_set<std::uint32_t>& out, const char* a_key = "\"refs\"") {
+    const auto key = text.find(a_key);
     if (key == std::string::npos) return;
     const auto open = text.find('[', key + 6);
     if (open == std::string::npos) return;
@@ -196,10 +196,12 @@ bool Runtime::LoadData() {
         }
         std::unordered_set<std::uint32_t> roadPieces(roadPiecesList.begin(), roadPiecesList.end());
 
-        std::unordered_set<std::uint32_t> safeClutter;
+        std::unordered_set<std::uint32_t> safeClutter, keepClutter;
         if (ReadFile(DataDir() / "clutter.json", text)) {
             ParseClutterRefs(text, safeClutter);
-            Log("Clutter: " + std::to_string(safeClutter.size()) + " precombine-safe refs loaded");
+            ParseClutterRefs(text, keepClutter, "\"keep\"");
+            Log("Clutter: " + std::to_string(safeClutter.size()) + " precombine-safe refs loaded, " +
+                std::to_string(keepClutter.size()) + " camp-building pieces always kept");
         } else {
             Log("clutter.json missing: enemy camp clutter stays untouched");
         }
@@ -370,6 +372,7 @@ bool Runtime::LoadData() {
         auto oldZones = std::move(zones_);
         auto oldRoadPieces = std::move(roadPieces_);
         auto oldSafeClutter = std::move(safeClutter_);
+        auto oldKeepClutter = std::move(keepClutter_);
         auto oldSiteRefs = std::move(siteRefs_);
         auto oldVignettes = std::move(vignettes_);
         auto oldAnchors = std::move(anchors_);
@@ -387,6 +390,7 @@ bool Runtime::LoadData() {
             zones_ = std::move(zones);
             roadPieces_ = std::move(roadPieces);
             safeClutter_ = std::move(safeClutter);
+            keepClutter_ = std::move(keepClutter);
             siteRefs_ = std::move(siteRefs);
             vignettes_ = std::move(vignettes);
             anchors_ = std::move(anchors);
@@ -433,6 +437,7 @@ bool Runtime::LoadData() {
             zones_ = std::move(oldZones);
             roadPieces_ = std::move(oldRoadPieces);
             safeClutter_ = std::move(oldSafeClutter);
+            keepClutter_ = std::move(oldKeepClutter);
             siteRefs_ = std::move(oldSiteRefs);
             vignettes_ = std::move(oldVignettes);
             anchors_ = std::move(oldAnchors);

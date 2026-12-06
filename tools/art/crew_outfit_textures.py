@@ -25,7 +25,7 @@ import clean_flags as cf  # noqa: E402
 
 COLONIAL_BLUE = (46, 77, 115)
 WORKWEAR_BROWN = (122, 90, 67)
-FADED_CREAM = (196, 176, 158)  # the concept's #E6D0C4 dulled: on the game's bright cloth shading it read white
+FADED_CREAM = (150, 124, 92)  # the concept's cream dulled to its dusty tan: lighter, it read as a white neck brace in game (2026-12-06)
 LEATHER = (107, 74, 51)
 
 

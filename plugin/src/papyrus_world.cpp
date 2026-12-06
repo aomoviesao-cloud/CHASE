@@ -2069,11 +2069,10 @@ void PlaceRefTransform(std::monostate, RE::TESObjectREFR* a_ref, float a_x, floa
 // clutter FormIDs outdoors around (a_x, a_y) or in the current interior cell. Never
 // mutates references inside cell iteration (Papyrus toggles them via DisableNoWait /
 // EnableNoWait).
-std::vector<std::int32_t> SiteClutterRefs(std::monostate, float a_x, float a_y, float a_radius, bool a_wantDisable,
-                                          bool a_interior) {
+static std::vector<std::int32_t> ClutterNear(bool a_kept, float a_x, float a_y, float a_radius, bool a_wantDisable, bool a_interior) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    const auto& safe = rt.SafeClutter();
+    const auto& safe = a_kept ? rt.KeepClutter() : rt.SafeClutter();
     if (safe.empty()) return {};
     auto* tes = RE::TES::GetSingleton();
     if (!tes) return {};
@@ -2130,6 +2129,18 @@ std::vector<std::int32_t> SiteClutterRefs(std::monostate, float a_x, float a_y, 
         }
     }
     return out;
+}
+
+std::vector<std::int32_t> SiteClutterRefs(std::monostate, float a_x, float a_y, float a_radius, bool a_wantDisable,
+                                          bool a_interior) {
+    return ClutterNear(false, a_x, a_y, a_radius, a_wantDisable, a_interior);
+}
+
+// Main thread: the super mutant camp building pieces near here (scrap sheets, beams, brackets
+// over roof holes) that an older sweep took away: disabled ones, to be put back (2026-12-06: the
+// sky showed through Faneuil Hall's ceiling where the sweep had taken their roof patches).
+std::vector<std::int32_t> SiteClutterToPutBack(std::monostate, float a_x, float a_y, float a_radius, bool a_interior) {
+    return ClutterNear(true, a_x, a_y, a_radius, false, a_interior);
 }
 
 // Main thread (bound non-threadsafe): checks if the player is inside a sector's interior
@@ -2997,9 +3008,27 @@ std::vector<std::int32_t> FlagPassRows(std::monostate, float a_x, float a_y, flo
         const auto& sim = rt.Sim();
         const auto& flags = rt.Flags();
         const double rad = static_cast<double>(std::max(0.0f, a_radius));
+        static std::vector<bool> s_refLooked;  // each restore thing's game ref looked at once a run
+        if (s_refLooked.size() != flags.size()) s_refLooked.assign(flags.size(), false);
         for (std::size_t i = 0; i < flags.size(); ++i) {
             const auto& e = flags[i];
             if (!FlagEntryInReach(e, a_x, a_y, rad, a_interior, interiorCellId)) continue;
+            // a thing whose game ref has an enable parent cannot be taken away or swapped (the
+            // engine refuses: "cannot disable an object with an enable state parent", seen
+            // 2026-12-06 at Faneuil Hall): left for good, and not counted back
+            if (e.swap && e.restoreKind >= 0 && e.restoreOrdinal >= 0 && !e.siteId.empty() && !s_refLooked[i]) {
+                auto* form = RE::TESForm::GetFormByID(e.ref);
+                if (auto* ref = form ? form->As<RE::TESObjectREFR>() : nullptr) {
+                    s_refLooked[i] = true;
+                    if (ref->extraList && ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent) &&
+                        rt.Sim().restoreCannotFix(e.siteId, {e.restoreKind, e.restoreOrdinal})) {
+                        char buf[96];
+                        std::snprintf(buf, sizeof(buf), "Restore: %s %s #%d is tied to another (enable parent): left",
+                                      e.siteId.c_str(), restoreKindName(e.restoreKind), e.restoreOrdinal);
+                        Log(buf);
+                    }
+                }
+            }
             const bool heldByUs = FlagEntryHeld(sim, e);
             const auto key = static_cast<std::int32_t>(i + 1);
             const bool up = std::binary_search(a_placedKeys.begin(), a_placedKeys.end(), key);
@@ -4799,6 +4828,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(HeldCampForms);
     BIND_TASK(HeldCampWatch);
     BIND_MAIN(SiteClutterRefs);
+    BIND_MAIN(SiteClutterToPutBack);
     BIND_MAIN(InteriorSectorState);
     BIND_TASK(GroundAt);
     BIND_TASK(ParseFormId);

@@ -76,6 +76,9 @@ public:
     bool IsRoadPiece(std::uint32_t formId) const { return roadPieces_.contains(formId); }
     // Precombine-safe enemy faction clutter refs in Fallout4.esm (clutter.json).
     const std::unordered_set<std::uint32_t>& SafeClutter() const noexcept { return safeClutter_; }
+    // Super mutant camp building pieces (scrap sheets, beams, brackets: they close roof holes) the
+    // clutter sweep took away before 2026-12-06: put back, never taken again.
+    const std::unordered_set<std::uint32_t>& KeepClutter() const noexcept { return keepClutter_; }
     // What Fallout4.esm has around a node (site_refs.json); nullptr if nothing known.
     // The real ground round nodes and places (ground.json); empty if missing.
     const GroundMap& Ground() const { return ground_; }
@@ -147,6 +150,7 @@ private:
     std::vector<InfluenceZone> zones_;
     std::unordered_set<std::uint32_t> roadPieces_;
     std::unordered_set<std::uint32_t> safeClutter_;
+    std::unordered_set<std::uint32_t> keepClutter_;
     std::unordered_map<std::string, SiteRefs> siteRefs_;
     GroundMap ground_;
     VignetteLibrary vignettes_;

@@ -105,13 +105,17 @@ bool Function StartSession(DPLC:Controller ctl, int[] aiHere) global
         Actor man = player.PlaceActorAtMe(soldier)
         if man
             ctl.PInsideSquad.Add(man)
-            if follow
-                follow.AddRef(man)
-            endif
         endif
         k += 1
     endwhile
     DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.PInsideSquad, DPLC:Plugin.BattleZone(battle), DPLC:Plugin.BattlePlace(battle), battle, 2)
+    k = 0
+    while follow && k < ctl.PInsideSquad.Length  ; after the names: a named one takes a man's place
+        if ctl.PInsideSquad[k]
+            follow.AddRef(ctl.PInsideSquad[k])
+        endif
+        k += 1
+    endwhile
     BehindPlayer(ctl, ctl.PInsideSquad, player)
     string note = "Battle #" + battle + ": you go in."
     if ctl.PInsideSquad.Length > 0

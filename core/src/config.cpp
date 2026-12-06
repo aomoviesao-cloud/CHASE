@@ -889,6 +889,19 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     if (j.contains("crewCarpenter")) out.crewCarpenter = readFormId(j["crewCarpenter"]) & 0x00FFFFFFu;
     if (j.contains("crewLabourer")) out.crewLabourer = readFormId(j["crewLabourer"]) & 0x00FFFFFFu;
     if (j.contains("crewForeman")) out.crewForeman = readFormId(j["crewForeman"]) & 0x00FFFFFFu;
+    for (const auto& [key, list] : {std::pair<const char*, std::vector<std::uint32_t>*>{"soldierFacesMale", &out.soldierFacesMale},
+                                    std::pair<const char*, std::vector<std::uint32_t>*>{"soldierFacesFemale", &out.soldierFacesFemale}}) {
+        if (!j.contains(key) || !j[key].is_array()) continue;
+        std::vector<std::uint32_t> got;
+        for (const auto& v : j[key]) {
+            const std::uint32_t id = readFormId(v) & 0x00FFFFFFu;
+            if (id != 0u) got.push_back(id);
+        }
+        if (got.empty())
+            report.warnings.push_back(std::string("balance: '") + key + "' has no faces; keeping the default");
+        else
+            *list = std::move(got);
+    }
     if (j.contains("checkpointLineBudget") && j["checkpointLineBudget"].is_number_integer())
         out.checkpointLineBudget = std::clamp(j["checkpointLineBudget"].get<int>(), 0, 60);
     if (j.contains("checkpointLineBudgetPerTier") && j["checkpointLineBudgetPerTier"].is_number_integer())

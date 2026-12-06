@@ -419,10 +419,13 @@ void LogisticsSim::computeInfluence() {
     std::vector<Source> src;
     for (const NodeIndex n : ownedSettlements_)
         if (n < nodes && !isOccupied(n)) src.push_back({graph_.node(n).pos, balance_.influenceSettlement, 0});
-    for (const auto& s : settlements_)  // the occupiers hold it now
+    // the occupiers hold it now, with the weight of a settlement, as we did: a post's weight let
+    // a settlement of ours nearby wash over it (2026-12-06: Red Rocket, taken by raiders, stayed
+    // blue next to Sanctuary)
+    for (const auto& s : settlements_)
         if (s.occupied && s.node < nodes) {
             const int o = ownerCode(s.attacker);
-            if (o > 0) src.push_back({graph_.node(s.node).pos, balance_.influencePost, o});
+            if (o > 0) src.push_back({graph_.node(s.node).pos, balance_.influenceSettlement, o});
         }
     for (const auto& cp : threat_.checkpoints())
         if (cp.node < nodes && !cp.building)

@@ -1235,6 +1235,16 @@ std::vector<std::int32_t> SoldierIds(std::monostate) {
     return out;
 }
 
+// A Soldiers page row cut to its column (2026-12-06: "> Cpl. Mei Novak: commands Faneuil Hall" ran
+// over the next column): the name stays whole, what he does is cut with "..".
+constexpr std::size_t kSoldierColumn = 30;
+std::string fitColumn(std::string a_row) {
+    if (a_row.size() <= kSoldierColumn) return a_row;
+    a_row.resize(kSoldierColumn - 2);
+    while (!a_row.empty() && a_row.back() == ' ') a_row.pop_back();
+    return a_row + "..";
+}
+
 // One line each, as SoldierIds: "Sgt. Walter Nash: front commander", "+" if picked for the next order.
 std::vector<RE::BSFixedString> SoldierRows(std::monostate) {
     auto& rt = Runtime::Get();
@@ -1244,7 +1254,7 @@ std::vector<RE::BSFixedString> SoldierRows(std::monostate) {
     const auto& picks = rt.Sim().orderPicks();
     for (const Soldier* s : soldiersListed(rt.Sim())) {
         const bool picked = std::find(picks.begin(), picks.end(), s->id) != picks.end();
-        out.emplace_back(((picked ? "+ " : "") + soldierLabel(*s) + ": " + soldierDoing(rt.Sim(), *s)).c_str());
+        out.emplace_back(fitColumn((picked ? "+ " : "") + soldierLabel(*s) + ": " + soldierDoing(rt.Sim(), *s)).c_str());
     }
     return out;
 }
@@ -1333,14 +1343,14 @@ std::vector<RE::BSFixedString> DutyRows(std::monostate) {
         const Soldier* s = sim.onDuty(d, ref);
         return s ? soldierLabel(*s) : std::string("nobody");
     };
-    out.emplace_back(("Front commander: " + holder(Duty::Front, "")).c_str());
+    out.emplace_back(fitColumn("Front: " + holder(Duty::Front, "")).c_str());
     const auto& zones = sim.threat().zones();
     for (std::size_t i = 0; i < zones.size(); ++i)
         if (zones[i].playerHeld && !zones[i].skipped)
-            out.emplace_back((sim.zoneName(static_cast<int>(i)) + ": " + holder(Duty::Garrison, zones[i].id)).c_str());
+            out.emplace_back(fitColumn(sim.zoneName(static_cast<int>(i)) + ": " + holder(Duty::Garrison, zones[i].id)).c_str());
     for (const auto& cp : sim.threat().checkpoints())
         if (cp.node < rt.Graph().nodeCount())
-            out.emplace_back(("Post, " + rt.Graph().node(cp.node).name + ": " + holder(Duty::Post, rt.Graph().node(cp.node).id)).c_str());
+            out.emplace_back(fitColumn("Post, " + rt.Graph().node(cp.node).name + ": " + holder(Duty::Post, rt.Graph().node(cp.node).id)).c_str());
     return out;
 }
 
@@ -3608,6 +3618,9 @@ std::vector<float> PlayerSpot(std::monostate) {
 
 std::mutex g_namedSoldiersMutex;
 std::unordered_map<std::uint32_t, std::uint32_t> g_namedSoldiers3D;
+// the name last put over each named soldier's head (actor form id -> "Cpl. Mei Novak"), so a
+// promotion shows at once (2026-12-06: "Pvt." over her head while the page said "Cpl.")
+std::unordered_map<std::uint32_t, std::string> g_soldierLabels3D;
 std::uint32_t g_agent3DFormId = 0u;
 std::string g_agent3DName;
 std::string g_agent3DZone;
@@ -3971,17 +3984,129 @@ public:
     }
 };
 
+// The soldiers who stand somewhere in the world now (placed, alive, not taken away). A soldier is
+// placed at one spot at a time (2026-12-06: Mei Novak stood in the camp and inside at once, with
+// two faces). Main thread: reads the actors.
+std::vector<std::uint32_t> SoldiersStandingNow() {
+    std::vector<std::uint32_t> out;
+    std::scoped_lock slock(g_namedSoldiersMutex);
+    for (auto it = g_namedSoldiers3D.begin(); it != g_namedSoldiers3D.end();) {
+        auto* form = RE::TESForm::GetFormByID(it->first);
+        auto* a = form ? form->As<RE::Actor>() : nullptr;
+        if (!a || a->IsDeleted()) {
+            g_soldierLabels3D.erase(it->first);
+            it = g_namedSoldiers3D.erase(it);
+            continue;
+        }
+        if (!a->IsDead(false) && !a->IsDisabled()) out.push_back(it->second);
+        ++it;
+    }
+    return out;
+}
+
 std::vector<std::int32_t> SoldiersForContext(std::monostate, std::int32_t a_zone, RE::BSFixedString a_node,
                                              std::int32_t a_battle, std::int32_t a_max) {
+    std::vector<std::int32_t> out;
+    if (a_max <= 0) return out;
+    const auto standing = SoldiersStandingNow();
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    std::vector<std::int32_t> out;
-    if (!rt.Loaded() || a_max <= 0) return out;
+    if (!rt.Loaded()) return out;
+    // asked for more, those already standing elsewhere left out
+    const int ask = a_max + static_cast<int>(standing.size());
     const auto ids = rt.Sim().soldiersForContext(a_zone, a_node.c_str() ? a_node.c_str() : "",
-                                                 static_cast<std::uint32_t>(std::max(0, a_battle)), a_max);
-    out.reserve(ids.size());
-    for (const std::uint32_t id : ids) out.push_back(static_cast<std::int32_t>(id));
+                                                 static_cast<std::uint32_t>(std::max(0, a_battle)), ask);
+    for (const std::uint32_t id : ids) {
+        if (static_cast<int>(out.size()) >= a_max) break;
+        if (std::find(standing.begin(), standing.end(), id) != standing.end()) continue;
+        out.push_back(static_cast<std::int32_t>(id));
+    }
     return out;
+}
+
+// The game's face NPC (Fallout4.esm local id) a named soldier is placed as: the same face each
+// time; 0 none.
+std::int32_t SoldierFace(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_id <= 0) return 0;
+    return static_cast<std::int32_t>(rt.Sim().soldierFace(static_cast<std::uint32_t>(a_id)));
+}
+
+// Main thread: the name over each placed soldier's head follows his rank (a promotion, a new
+// post); one call a tick, only the changed names are set.
+void RefreshSoldierNames(std::monostate) {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> placed;
+    {
+        std::scoped_lock slock(g_namedSoldiersMutex);
+        placed.assign(g_namedSoldiers3D.begin(), g_namedSoldiers3D.end());
+    }
+    if (placed.empty()) return;
+    std::vector<std::pair<std::uint32_t, std::string>> labels;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return;
+        for (const auto& [actorId, soldierId] : placed) {
+            const Soldier* s = rt.Sim().soldier(soldierId);
+            if (s && s->status == 0) labels.emplace_back(actorId, soldierLabel(*s));
+        }
+    }
+    for (auto& [actorId, label] : labels) {
+        {
+            std::scoped_lock slock(g_namedSoldiersMutex);
+            auto it = g_soldierLabels3D.find(actorId);
+            if (it != g_soldierLabels3D.end() && it->second == label) continue;
+            g_soldierLabels3D[actorId] = label;
+        }
+        auto* form = RE::TESForm::GetFormByID(actorId);
+        auto* a = form ? form->As<RE::Actor>() : nullptr;
+        if (!a || a->IsDeleted() || a->IsDead(false)) continue;
+        if (!a->extraList) a->extraList = RE::make_smart<RE::ExtraDataList>();
+        if (a->extraList) a->extraList->SetOverrideName(label.c_str());
+    }
+}
+
+// Main thread: a restoration crewman's own name over his head ("Foreman Ada Kerr"): never a
+// soldier's (2026-12-06: Pvt. Henry Whitfield worked in the crew while the page had him ready).
+// The name is drawn from names.json by his sex, never one of the roster's, the same for the
+// same man.
+bool NameCrewMan(std::monostate, RE::Actor* a_actor, std::int32_t a_job) {
+    if (!a_actor || a_actor->IsDeleted()) return false;
+    static const char* const kJobs[] = {"Carpenter", "Labourer", "Foreman"};
+    const char* job = kJobs[std::clamp(a_job, 0, 2)];
+    const bool female = a_actor->GetSex() == RE::SEX::kFemale;
+    std::string name;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return false;
+        const auto& bal = rt.Sim().balance();
+        std::vector<const std::string*> firsts;
+        for (const auto& f : bal.firstNames) {
+            const bool isFemale = std::find(bal.femaleNames.begin(), bal.femaleNames.end(), f) != bal.femaleNames.end();
+            if (isFemale == female) firsts.push_back(&f);
+        }
+        if (firsts.empty() || bal.lastNames.empty()) {
+            name = job;
+        } else {
+            std::uint32_t h = a_actor->GetFormID() * 2654435761u;
+            for (int tries = 0; tries < 12; ++tries, h = h * 1664525u + 1013904223u) {
+                const std::string full = *firsts[(h >> 8) % firsts.size()] + " " + bal.lastNames[(h >> 16) % bal.lastNames.size()];
+                bool taken = false;
+                for (const auto& s : rt.Sim().roster())
+                    if (s.name == full) {
+                        taken = true;
+                        break;
+                    }
+                name = std::string(job) + " " + full;
+                if (!taken) break;
+            }
+        }
+    }
+    if (!a_actor->extraList) a_actor->extraList = RE::make_smart<RE::ExtraDataList>();
+    if (a_actor->extraList) a_actor->extraList->SetOverrideName(name.c_str());
+    return true;
 }
 
 bool IsModLoaded(RE::TESDataHandler* a_dh, std::string_view a_modName) {
@@ -4051,6 +4176,7 @@ bool ApplyIdentity(RE::Actor* a_actor, std::int32_t a_soldierId, bool a_keepGear
             it->second = static_cast<std::uint32_t>(a_soldierId);
             alreadyApplied = true;
         }
+        g_soldierLabels3D[actorId] = displayName;
     }
 
     auto* dh = RE::TESDataHandler::GetSingleton();
@@ -4179,6 +4305,7 @@ void UnregisterSoldier3D(std::monostate, RE::Actor* a_actor) {
     if (!a_actor) return;
     std::scoped_lock slock(g_namedSoldiersMutex);
     g_namedSoldiers3D.erase(a_actor->GetFormID());
+    g_soldierLabels3D.erase(a_actor->GetFormID());
 }
 
 // Main thread (bound non-threadsafe): registers an active disguised or revealed 3D agent
@@ -4364,7 +4491,10 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(OwnCheckpoints);
     BIND(BattleSpots);
     BIND(BattleSpotsEx);
-    BIND(SoldiersForContext);
+    BIND_MAIN(SoldiersForContext);
+    BIND(SoldierFace);
+    BIND_MAIN(RefreshSoldierNames);
+    BIND_MAIN(NameCrewMan);
     BIND_MAIN(ApplySoldierIdentity);
     BIND_MAIN(ApplySoldierName);
     BIND_MAIN(UnregisterSoldier3D);

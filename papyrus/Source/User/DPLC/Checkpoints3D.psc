@@ -451,7 +451,22 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
             k += 1
         endwhile
         if owner == "" && ctl.PSetSoldiers.Length > 0
-            DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.PSetSoldiers, -1, asNode, 0, 2)
+            Actor[] gone = DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.PSetSoldiers, -1, asNode, 0, 2)
+            int g = 0
+            while g < gone.Length  ; the named one stands in their place in the set's refs too
+                int at = ctl.PSetRefs.Find(gone[g])
+                if at >= 0
+                    ctl.PSetRefs.Remove(at)
+                endif
+                g += 1
+            endwhile
+            g = 0
+            while g < ctl.PSetSoldiers.Length
+                if ctl.PSetSoldiers[g] && ctl.PSetRefs.Find(ctl.PSetSoldiers[g]) < 0
+                    ctl.PSetRefs.Add(ctl.PSetSoldiers[g])
+                endif
+                g += 1
+            endwhile
         endif
         ; Someone always on watch (2026-11-22): a set with no guard post or tower gets an
         ; invisible place to stand watch at the first guard spot, facing the road.

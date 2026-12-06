@@ -176,6 +176,13 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
                     man = piece.PlaceActorAtMe(want)
                     if man
                         newMen.Add(man)
+                        int job = 0  ; their own names, never a soldier's (the roster's men stand elsewhere)
+                        if want == bases[1]
+                            job = 1
+                        elseif want == bases[2]
+                            job = 2
+                        endif
+                        DPLC:Plugin.NameCrewMan(man, job)
                     endif
                 endif
                 if man
@@ -197,9 +204,6 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         endif
         reuse += 1
     endwhile
-    if newMen.Length > 0
-        DPLC:AmbientWorld3D.AssignNamedSoldiers(newMen, -1, asSite, 0, 2, bases[0] != soldier)  ; in the work outfit: names only
-    endif
     ctl.PCrewMen = men
     ctl.PCrewSpots = spots
     ctl.PCrewProps = props
@@ -221,6 +225,9 @@ EndFunction
 ; those not yet loaded are tried again on the next crew pass.
 ; Every man asked in one DLL call; only those ready are snapped (2026-12-06: four calls a man on
 ; every pass while their 3D never came, some 270 ms a pass).
+; A man out of his work furniture is put back on every pass, not only once (2026-12-06 play: the
+; crew stood about holding rifles: snapped once, they walked off and nothing put them back). Their
+; guns (from the Minutemen template) are taken off first: a work crew carries tools.
 Function SnapCrew(DPLC:Controller ctl) global
     Actor[] men = ctl.PCrewMen
     ObjectReference[] spots = ctl.PCrewSpots
@@ -229,13 +236,26 @@ Function SnapCrew(DPLC:Controller ctl) global
     int k = 0
     while k < st.Length && k < men.Length && k < spots.Length
         if st[k] == 1
+            Disarm(men[k])
             men[k].SnapIntoInteraction(spots[k])
+            left += 1  ; checked again next pass: still out, put back again
         elseif st[k] == 2
             left += 1
         endif
         k += 1
     endwhile
     ctl.PCrewUnsnapped = left
+EndFunction
+
+Function Disarm(Actor akMan) global
+    int tries = 0
+    Weapon w = akMan.GetEquippedWeapon()
+    while w && tries < 3
+        akMan.UnequipItem(w, true, true)
+        akMan.RemoveItem(w, 99, true)
+        w = akMan.GetEquippedWeapon()
+        tries += 1
+    endwhile
 EndFunction
 
 Function AddPiece(int[] aiForms, float[] afXYZH, bool[] abSpot, int aiForm, float x, float y, float z, float afHeading, bool abSpot2) global

@@ -782,6 +782,14 @@ TEST(crew_follows_the_players_orders_thing_by_thing) {
     CHECK(back.nextRestoreItem(*back.restorePlace("plaza")) == (RestoreItemId{RestorePainting, 1}));
     CHECK(back.orderRestore("plaza", {RestoreBoards, 0}, RestoreOrder::First));  // First also unskips
     CHECK(back.nextRestoreItem(*back.restorePlace("plaza")) == (RestoreItemId{RestoreBoards, 0}));
+    // a thing the game will not let us change: left, and no longer counted back
+    CHECK(back.restoreCannotFix("plaza", {RestoreBoards, 1}));
+    CHECK(!back.restoredItem("plaza", RestoreBoards, 1) && back.restoredCount("plaza", RestoreBoards) == 0);
+    CHECK(back.restorePlace("plaza")->isSkipped(RestoreBoards, 1));
+    CHECK(back.restoreCannotFix("plaza", {RestoreBoards, 0}));  // also off the "first" list
+    CHECK(!back.restoreCannotFix("plaza", {RestoreBoards, 0}));  // nothing more to change
+    CHECK(back.nextRestoreItem(*back.restorePlace("plaza")) == (RestoreItemId{RestorePainting, 1}));
+    CHECK(!back.restoreCannotFix("plaza", {RestoreBoards, 5}) && !back.restoreCannotFix("nowhere", {RestoreBoards, 0}));
     // a place known only by counts (as saves before v40): the first ones are back
     RestorePlace old;
     old.total[RestoreLamp] = 4;
@@ -1753,6 +1761,30 @@ Balance noAmbushBalance() {
     return b;
 }
 }  // namespace
+
+// An occupied settlement's ground is its occupiers' on the map, even where a settlement of ours
+// reaches (2026-12-06: Red Rocket, taken by raiders, stayed blue next to Sanctuary).
+TEST(occupied_settlement_ground_is_the_occupiers) {
+    RoadGraph g = makeGraph();
+    Balance b = noAmbushBalance();
+    b.influenceSettlement = 400.0;  // ours would reach across the whole map
+    for (auto& d : b.doctrines)
+        if (d.faction == "gunners") d.defense = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    LogisticsSim sim(g, b, 4);
+    sim.threat().zones().push_back(gunnerZone("gz", {60000, 0}));
+    sim.threat().rebuild();
+    sim.setOwnedSettlements({"sanctuary", "depot"});
+    const NodeIndex depot = g.find("depot");
+    const NodeIndex home = g.find("sanctuary");
+    CHECK(sim.attackSettlement("depot"));
+    sim.advance(7.0);
+    CHECK(sim.isOccupied(depot));
+    const auto& inf = sim.influence();
+    const int at = sim.provinceAt(g.node(depot).pos);
+    const int ours = sim.provinceAt(g.node(home).pos);
+    CHECK(at >= 0 && inf[static_cast<std::size_t>(at)] > 0);  // theirs, not ours (0)
+    CHECK(ours >= 0 && inf[static_cast<std::size_t>(ours)] == 0);
+}
 
 TEST(fallen_settlement_is_occupied_and_cut_off) {
     RoadGraph g = makeGraph();
@@ -8072,6 +8104,52 @@ TEST(named_soldier_3d_kills_deaths_and_context) {
     }
     // Cap is respected.
     CHECK(csim.soldiersForContext(0, "bridge", *bid, 2).size() == 2);
+}
+
+TEST(named_soldier_keeps_one_face) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    b.firstNames = {"Rosa", "Walter"};
+    b.lastNames = {"Nash"};
+    b.femaleNames = {"Rosa"};
+    LogisticsSim sim(g, b, 77);
+    std::vector<std::uint32_t> ids;
+    for (int i = 0; i < 30; ++i) ids.push_back(sim.enlist(Rank::Private));
+    std::map<std::uint32_t, int> wearers;
+    int men = 0, women = 0;
+    for (const auto id : ids) {
+        const Soldier* s = sim.soldier(id);
+        CHECK(s != nullptr);
+        if (!s) continue;
+        const bool female = b.nameIsFemale(s->name);
+        const std::uint32_t face = sim.soldierFace(id);
+        const auto& list = female ? b.soldierFacesFemale : b.soldierFacesMale;
+        CHECK(std::find(list.begin(), list.end(), face) != list.end());  // a face of his own sex
+        CHECK(sim.soldierFace(id) == face);                               // the same every time
+        ++wearers[face];
+        (female ? women : men)++;
+    }
+    // the faces are shared out evenly: no face worn by two while another is worn by none
+    auto evenly = [&](const std::vector<std::uint32_t>& list, int people) {
+        const int most = (people + static_cast<int>(list.size()) - 1) / static_cast<int>(list.size());
+        for (const auto f : list) CHECK(wearers[f] <= most);
+    };
+    evenly(b.soldierFacesMale, men);
+    evenly(b.soldierFacesFemale, women);
+    CHECK(sim.soldierFace(999999) == 0u);
+    // kept in the save
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b, 1);
+    ByteReader r(w.data());
+    CHECK(back.load(r));
+    for (const auto id : ids) CHECK(back.soldier(id) && back.soldier(id)->face == sim.soldier(id)->face);
+    // faces from balance.json
+    Balance c;
+    ConfigReport rep;
+    CHECK(loadBalance(R"({"soldierFacesMale": ["0x001BF0AE"], "soldierFacesFemale": []})", c, rep));
+    CHECK(c.soldierFacesMale.size() == 1 && c.soldierFacesMale[0] == 0x1BF0AEu);
+    CHECK(c.soldierFacesFemale.size() == 6);  // an empty list keeps the default
 }
 
 TEST(load_flags_config_validation) {

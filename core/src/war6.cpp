@@ -318,6 +318,55 @@ std::vector<std::uint32_t> LogisticsSim::soldiersForContext(int zone, const std:
     return out;
 }
 
+std::uint32_t LogisticsSim::soldierFace(std::uint32_t id) {
+    Soldier* s = soldierMut(id);
+    if (!s) return 0;
+    if (s->face != 0) return s->face;
+    const bool female = balance_.nameIsFemale(s->name);
+    const auto& faces = female ? balance_.soldierFacesFemale : balance_.soldierFacesMale;
+    if (faces.empty()) return 0;
+    // the face fewest of the living wear; among those, one by his id so two new men differ
+    std::vector<int> used(faces.size(), 0);
+    for (const auto& o : roster_)
+        if (o.status != 1 && o.face != 0)
+            for (std::size_t k = 0; k < faces.size(); ++k)
+                if (faces[k] == o.face) ++used[k];
+    const int least = *std::min_element(used.begin(), used.end());
+    const std::size_t start = static_cast<std::size_t>(id) % faces.size();
+    for (std::size_t step = 0; step < faces.size(); ++step) {
+        const std::size_t k = (start + step) % faces.size();
+        if (used[k] == least) {
+            s->face = faces[k];
+            break;
+        }
+    }
+    return s->face;
+}
+
+// ---------------------------------------------------------------- save v41
+
+void LogisticsSim::saveV41(ByteWriter& w) const {
+    std::uint32_t n = 0;
+    for (const auto& s : roster_) n += s.face != 0 ? 1u : 0u;
+    w.u32(n);
+    for (const auto& s : roster_)
+        if (s.face != 0) {
+            w.u32(s.id);
+            w.u32(s.face);
+        }
+}
+
+bool LogisticsSim::loadV41(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 100000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0, face = 0;
+        if (!r.u32(id) || !r.u32(face)) return false;
+        if (Soldier* s = soldierMut(id)) s->face = face & 0x00FFFFFFu;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- save v31
 
 void LogisticsSim::saveV31(ByteWriter& w) const {

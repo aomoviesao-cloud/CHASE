@@ -118,6 +118,24 @@ bool LogisticsSim::orderRestore(const std::string& site, RestoreItemId item, Res
     return true;
 }
 
+bool LogisticsSim::restoreCannotFix(const std::string& site, RestoreItemId item) {
+    auto it = restorePlaces_.find(site);
+    if (it == restorePlaces_.end() || !item.valid() || item.kind >= RestoreKindCount) return false;
+    RestorePlace& p = it->second;
+    const auto ki = static_cast<std::size_t>(item.kind);
+    if (item.ordinal >= p.total[ki]) return false;
+    auto& b = p.back[ki];
+    const auto o = static_cast<std::size_t>(item.ordinal);
+    const bool changed = !listed(p.skipped, item.kind, item.ordinal) || (o < b.size() && b[o]);
+    if (o < b.size() && b[o]) {
+        b[o] = 0;
+        p.done[ki] = std::max(0, p.done[ki] - 1);
+    }
+    unlist(p.first, item);
+    if (!listed(p.skipped, item.kind, item.ordinal)) p.skipped.push_back(item);
+    return changed;
+}
+
 const char* materialName(int m) { return m >= 0 && m < MaterialCount ? kMaterialNames[m] : ""; }
 const char* restoreKindName(int k) { return k >= 0 && k < RestoreKindCount ? kKindNames[k] : ""; }
 
