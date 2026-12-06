@@ -4234,6 +4234,79 @@ std::vector<std::int32_t> CrewSnapStates(std::monostate, std::vector<RE::Actor*>
     return out;
 }
 
+// Main thread (bound non-threadsafe): each [x, y, z, heading] spot put on the loaded navmesh (read
+// only), in one call: [x, y, z, 1] on it, or [x, y, z, 0] as asked when no navmesh is near (the
+// caller then settles that one itself). A man placed one by one cost about five waits
+// (PlaceActorAtMe, SetPosition, MoveToNearestNavmeshLocation, RefSpot, SetPosition again): with
+// his spot known on the navmesh first it is two (seen 2026-12-06: a camp's ten men 1.6-1.9 s).
+// A spot inside a walkable triangle (not water) within 300 up or down takes the triangle's height
+// there; else the middle of the nearest such triangle within 250 across and 200 up or down.
+std::vector<float> NavmeshSpots(std::monostate, std::vector<float> a_xyzh) {
+    const std::size_t n = std::min<std::size_t>(a_xyzh.size() / 4u, 64u);
+    std::vector<float> out;
+    out.reserve(n * 4u);
+    if (n == 0u) return out;
+    struct Best {
+        float x = 0, y = 0, z = 0;
+        float score = 1e30f;  // inside: |dz|; nearest middle: 10000 + distance
+        bool ok = false;
+    };
+    std::vector<Best> best(n);
+    float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
+    for (std::size_t i = 0; i < n; ++i) {
+        minX = std::min(minX, a_xyzh[i * 4u]);
+        maxX = std::max(maxX, a_xyzh[i * 4u]);
+        minY = std::min(minY, a_xyzh[i * 4u + 1u]);
+        maxY = std::max(maxY, a_xyzh[i * 4u + 1u]);
+    }
+    if (auto* tes = RE::TES::GetSingleton()) {
+        std::vector<const RE::NavMesh*> meshes;
+        GatherLoadedNavMeshes(tes, minX - 300.0f, maxX + 300.0f, minY - 300.0f, maxY + 300.0f, meshes);
+        for (const RE::NavMesh* nm : meshes) {
+            const std::size_t nVerts = nm->vertices.size();
+            for (const auto& tri : nm->triangles) {
+                if ((tri.triangleFlags & 0x00000004u) != 0u) continue;  // WATER
+                if (tri.vertices[0] >= nVerts || tri.vertices[1] >= nVerts || tri.vertices[2] >= nVerts) continue;
+                const auto& a = nm->vertices[tri.vertices[0]].location;
+                const auto& b = nm->vertices[tri.vertices[1]].location;
+                const auto& c = nm->vertices[tri.vertices[2]].location;
+                const float tminX = std::min({a.x, b.x, c.x}), tmaxX = std::max({a.x, b.x, c.x});
+                const float tminY = std::min({a.y, b.y, c.y}), tmaxY = std::max({a.y, b.y, c.y});
+                if (tmaxX < minX - 250.0f || tminX > maxX + 250.0f || tmaxY < minY - 250.0f || tminY > maxY + 250.0f) continue;
+                const float det = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+                const float mx = (a.x + b.x + c.x) / 3.0f, my = (a.y + b.y + c.y) / 3.0f, mz = (a.z + b.z + c.z) / 3.0f;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const float px = a_xyzh[i * 4u], py = a_xyzh[i * 4u + 1u], pz = a_xyzh[i * 4u + 2u];
+                    if (px < tminX - 250.0f || px > tmaxX + 250.0f || py < tminY - 250.0f || py > tmaxY + 250.0f) continue;
+                    auto& bs = best[i];
+                    if (std::fabs(det) > 1e-3f && px >= tminX && px <= tmaxX && py >= tminY && py <= tmaxY) {
+                        const float l1 = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / det;
+                        const float l2 = ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / det;
+                        const float l3 = 1.0f - l1 - l2;
+                        if (l1 >= -0.001f && l2 >= -0.001f && l3 >= -0.001f) {
+                            const float z = l1 * a.z + l2 * b.z + l3 * c.z;
+                            const float dz = std::fabs(z - pz);
+                            if (dz <= 300.0f && dz < bs.score) bs = {px, py, z, dz, true};
+                            continue;
+                        }
+                    }
+                    const float d = std::hypot(mx - px, my - py);
+                    if (d <= 250.0f && std::fabs(mz - pz) <= 200.0f && 10000.0f + d < bs.score) bs = {mx, my, mz, 10000.0f + d, true};
+                }
+            }
+        }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& bs = best[i];
+        if (bs.ok) {
+            out.insert(out.end(), {bs.x, bs.y, bs.z, 1.0f});
+        } else {
+            out.insert(out.end(), {a_xyzh[i * 4u], a_xyzh[i * 4u + 1u], a_xyzh[i * 4u + 2u], 0.0f});
+        }
+    }
+    return out;
+}
+
 // Main thread (bound non-threadsafe): who of a group can be set on the enemy, in one call (the
 // scripts asked IsDead, two actor values and the foe's IsDead for every man when a battle
 // began). Per man a sum: 0 gone or dead; else 1, +2 his aggression under 1 (back from a fall-back:
@@ -4824,6 +4897,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(CrewSnapStates);
     BIND_MAIN(GroupSexes);
     BIND_MAIN(FightersState);
+    BIND_MAIN(NavmeshSpots);
     BIND_TASK(RooftopWatchSpots);
     BIND_MAIN(SpawnPowerWire);
     BIND_MAIN(StringCampWires);

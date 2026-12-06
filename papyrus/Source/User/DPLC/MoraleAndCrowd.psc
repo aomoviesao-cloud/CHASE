@@ -204,6 +204,44 @@ Function Sandbox(DPLC:Controller ctl, Actor akWho, bool abOn, ObjectReference ak
     endif
 EndFunction
 
+; A whole group into PostGuards round akHome: their links set in one DLL call, the collection
+; read once (2026-12-06: four calls a man, a camp's ten men some 600 ms as HeldSettle).
+Function SandboxGroup(DPLC:Controller ctl, Actor[] akMen, ObjectReference akHome) global
+    if akMen.Length == 0
+        return
+    endif
+    RefCollectionAlias crowd = ctl.GetAlias(ctl.POST_GUARDS_ALIAS) as RefCollectionAlias
+    if !crowd
+        return
+    endif
+    Actor[] inIt = ctl.PSandboxed
+    if !inIt
+        inIt = new Actor[0]
+        ctl.PSandboxed = inIt
+    endif
+    Actor[] fresh = new Actor[0]
+    int i = 0
+    while i < akMen.Length
+        if akMen[i] && inIt.Find(akMen[i]) < 0 && inIt.Length + fresh.Length < 120
+            fresh.Add(akMen[i])
+        endif
+        i += 1
+    endwhile
+    if fresh.Length == 0
+        return
+    endif
+    int[] st = DPLC:Plugin.LinkGroupTo(fresh, akHome, true)
+    i = 0
+    while i < fresh.Length
+        if i < st.Length && st[i] != 0
+            crowd.AddRef(fresh[i])
+            inIt.Add(fresh[i])
+            fresh[i].EvaluatePackage()
+        endif
+        i += 1
+    endwhile
+EndFunction
+
 ; Out of PostGuards only (DPLC:Watch puts him on watch).
 Function SandboxOut(DPLC:Controller ctl, Actor akWho) global
     Actor[] inIt = ctl.PSandboxed

@@ -423,21 +423,19 @@ Function SpawnCheckpointSet(DPLC:Controller ctl, string asNode) global
                 quads.Add(plan[3])
                 q += 1
             endwhile
-            int[] got = DPLC:Plugin.SpawnActorsBatch(soldier, quads, true)
-            if got.Length > 0
-                int g = 0
-                while g + 1 < got.Length
-                    if got[g] != 0
-                        Actor placed = Game.GetForm(got[g]) as Actor
-                        if placed
-                            if got[g + 1] == 0
-                                DPLC:Ground.Settle(placed)
-                            endif
-                            AddSetSoldier(ctl, placed, owner)
-                        endif
-                    endif
-                    g += 2
-                endwhile
+            ; DPLC:Ground.SpawnMen tries the DLL's batch first; one by one it puts every spot
+            ; on the navmesh in one call and a man costs two waits (2026-12-06: the cursor way
+            ; below, moved and settled for each man, some seven waits a man, 1.3-1.7 s a post)
+            Actor[] placedMen = DPLC:Ground.SpawnMen(soldier, quads, ctl.PSetAnchor)
+            int g = 0
+            while g < placedMen.Length
+                if placedMen[g]
+                    placedMen[g].SetAngle(0.0, 0.0, plan[3])  ; facing the road
+                    AddSetSoldier(ctl, placedMen[g], owner)
+                endif
+                g += 1
+            endwhile
+            if placedMen.Length > 0
                 k = batch  ; the rest (more than 30) one by one below
             endif
         endif

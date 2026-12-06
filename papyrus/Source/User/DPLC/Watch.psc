@@ -80,6 +80,7 @@ Function Settle(DPLC:Controller ctl, ObjectReference akHome, Actor[] akMen, Obje
             watchers = 1
         endif
     endif
+    Actor[] rest = new Actor[0]  ; the men off watch: into PostGuards together, below
     int i = 0
     while i < akMen.Length
         Actor man = akMen[i]
@@ -92,11 +93,12 @@ Function Settle(DPLC:Controller ctl, ObjectReference akHome, Actor[] akMen, Obje
                 on.Add(man)
                 TakeWatch(ctl, watch, man, akPosts[i])
             else
-                DPLC:MoraleAndCrowd.Sandbox(ctl, man, true, akHome)
+                rest.Add(man)
             endif
         endif
         i += 1
     endwhile
+    DPLC:MoraleAndCrowd.SandboxGroup(ctl, rest, akHome)
     float now = Utility.GetCurrentGameTime()
     if ctl.PWatchNext < now
         ctl.PWatchNext = now + ctl.WATCH_SHIFT_HOURS / 24.0

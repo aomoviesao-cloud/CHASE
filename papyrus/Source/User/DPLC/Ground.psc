@@ -26,6 +26,12 @@ Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt
     bool batch = got != None && got.Length >= 2
     ; One by one (the default): the ground under each spot read from the data first (no
     ; frame's wait), so a man costs about 4 waits, not 7. Only in the Commonwealth.
+    ; Each spot put on the loaded navmesh in one DLL call first (2026-12-06): a man found a place
+    ; there costs two waits (placed, set there), not five; the others as before.
+    float[] nav = new float[0]
+    if !batch && akAt && abOnGround
+        nav = DPLC:Plugin.NavmeshSpots(afXYZH)
+    endif
     bool known = false
     if !batch && akAt && abOnGround
         known = !akAt.IsInInterior() && akAt.GetWorldSpace() == Game.GetFormFromFile(0x0000003C, "Fallout4.esm")
@@ -48,6 +54,8 @@ Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt
                 if !abOnGround
                     man.SetPosition(x, y, z)  ; a roof, a cover spot: exactly there, facing as asked
                     man.SetAngle(0.0, 0.0, afXYZH[i * 4 + 3])
+                elseif i * 4 + 3 < nav.Length && nav[i * 4 + 3] > 0.5
+                    man.SetPosition(nav[i * 4], nav[i * 4 + 1], nav[i * 4 + 2])  ; on the navmesh already
                 else
                     float g = -1000000.0
                     if known
