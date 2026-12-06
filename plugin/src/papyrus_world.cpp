@@ -4207,6 +4207,77 @@ bool SetLinkedRefNative(std::monostate, RE::TESObjectREFR* a_ref, RE::TESObjectR
     return true;
 }
 
+// Main thread (bound non-threadsafe): each crew man against his work furniture in one call (the
+// scripts asked IsDead, GetFurnitureReference and Is3DLoaded twice for every man on every crew
+// pass; with men whose 3D never came, seen 2026-12-06, that was some 270 ms each pass). Per man:
+// 0 nothing to do (gone, dead, or in that furniture already), 1 to snap in now (both have their
+// 3D), 2 not yet (no 3D).
+std::vector<std::int32_t> CrewSnapStates(std::monostate, std::vector<RE::Actor*> a_men, std::vector<RE::TESObjectREFR*> a_spots) {
+    std::vector<std::int32_t> out;
+    out.reserve(a_men.size());
+    for (std::size_t i = 0; i < a_men.size(); ++i) {
+        auto* man = a_men[i];
+        auto* spot = i < a_spots.size() ? a_spots[i] : nullptr;
+        if (!man || !spot || man->IsDeleted() || spot->IsDeleted() || man->IsDead(false)) {
+            out.push_back(0);
+            continue;
+        }
+        if (auto* proc = man->currentProcess) {
+            const auto in = proc->GetOccupiedFurniture().get();
+            if (in && in.get() == spot) {
+                out.push_back(0);
+                continue;
+            }
+        }
+        out.push_back(man->Get3D() && spot->Get3D() ? 1 : 2);
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): who of a group can be set on the enemy, in one call (the
+// scripts asked IsDead, two actor values and the foe's IsDead for every man when a battle
+// began). Per man a sum: 0 gone or dead; else 1, +2 his aggression under 1 (back from a fall-back:
+// set it again), +4 his confidence under 1 too, +8 his foe (a_against[i % count]) alive.
+std::vector<std::int32_t> FightersState(std::monostate, std::vector<RE::Actor*> a_who, std::vector<RE::Actor*> a_against) {
+    std::vector<std::int32_t> out;
+    out.reserve(a_who.size());
+    auto* av = RE::ActorValue::GetSingleton();
+    for (std::size_t i = 0; i < a_who.size(); ++i) {
+        auto* a = a_who[i];
+        if (!a || a->IsDeleted() || a->IsDead(false)) {
+            out.push_back(0);
+            continue;
+        }
+        int s = 1;
+        if (av && av->aggression && a->GetActorValue(*av->aggression) < 1.0f) {
+            s += 2;
+            if (av->confidence && a->GetActorValue(*av->confidence) < 1.0f) s += 4;
+        }
+        if (!a_against.empty()) {
+            auto* foe = a_against[i % a_against.size()];
+            if (foe && !foe->IsDeleted() && !foe->IsDead(false)) s += 8;
+        }
+        out.push_back(s);
+    }
+    return out;
+}
+
+// Main thread (bound non-threadsafe): each one's sex in one call: 0 man, 1 woman, -1 none or dead
+// (the scripts asked IsDead, GetLeveledActorBase and GetSex for every man before a name was
+// given: ~700 ms for a camp of ten, seen 2026-12-06 as HeldNames).
+std::vector<std::int32_t> GroupSexes(std::monostate, std::vector<RE::Actor*> a_group) {
+    std::vector<std::int32_t> out;
+    out.reserve(a_group.size());
+    for (auto* a : a_group) {
+        if (!a || a->IsDeleted() || a->IsDead(false)) {
+            out.push_back(-1);
+            continue;
+        }
+        out.push_back(a->GetSex() == RE::SEX::kFemale ? 1 : 0);
+    }
+    return out;
+}
+
 // Main thread (bound non-threadsafe): a package's preferred speed, set in memory (the record in
 // the plugin file is not touched; set again on every game load): 0 walk, 1 jog, 2 run, 3 fast
 // walk. The Creation Kit shows no speed for the Travel template, and every package of ours came
@@ -4750,6 +4821,9 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SetLinkedRefNative);
     BIND_MAIN(LinkGroupTo);
     BIND_MAIN(SetPackageSpeed);
+    BIND_MAIN(CrewSnapStates);
+    BIND_MAIN(GroupSexes);
+    BIND_MAIN(FightersState);
     BIND_TASK(RooftopWatchSpots);
     BIND_MAIN(SpawnPowerWire);
     BIND_MAIN(StringCampWires);

@@ -35,7 +35,14 @@ Function CheckCrew(DPLC:Controller ctl) global
         endif
         return
     endif
-    HideCrew(ctl)
+    ; the next job at the same place: the men stay and go to its furniture; only the props are
+    ; laid again (2026-12-06: the whole crew was taken away and placed again for every thing put
+    ; back, 1-1.6 s each time: placing, naming and settling the men)
+    if jobKey != "" && site == ctl.PCrewSite && ctl.PCrewMen.Length > 0
+        HideCrewProps(ctl)
+    else
+        HideCrew(ctl)
+    endif
     ctl.PCrewKey = jobKey
     if jobKey != ""
         ShowCrew(ctl, site, st)
@@ -46,6 +53,7 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
     Actor player = DPLC:WorldData.Me(ctl)
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     if !soldier || !player
+        HideCrew(ctl)
         return
     endif
     bool waiting = afStatus[2] > 0.5
@@ -67,6 +75,7 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         i += 6
     endwhile
     if jobs.Length < 4
+        HideCrew(ctl)
         return
     endif
     ; Everything the crew uses, set on the ground in one DLL call (2026-12-04: piece by piece
@@ -108,6 +117,9 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
     ObjectReference[] props = new ObjectReference[0]
     ObjectReference[] spots = new ObjectReference[0]
     Actor[] men = new Actor[0]
+    Actor[] newMen = new Actor[0]
+    Actor[] had = ctl.PCrewMen  ; the men of the job before at this place (none after HideCrew)
+    int reuse = 0
     int i2 = 0
     while i2 < ids.Length
         ObjectReference piece = None
@@ -117,7 +129,20 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         if piece
             props.Add(piece)
             if isSpot[i2]
-                Actor man = piece.PlaceActorAtMe(soldier)
+                Actor man = None
+                while !man && reuse < had.Length
+                    if had[reuse] && !had[reuse].IsDead()
+                        man = had[reuse]
+                        man.MoveTo(piece)  ; to the next job (snapped in below)
+                    endif
+                    reuse += 1
+                endwhile
+                if !man
+                    man = piece.PlaceActorAtMe(soldier)
+                    if man
+                        newMen.Add(man)
+                    endif
+                endif
                 if man
                     men.Add(man)
                     spots.Add(piece)
@@ -126,13 +151,27 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         endif
         i2 += 1
     endwhile
-    DPLC:AmbientWorld3D.AssignNamedSoldiers(men, -1, asSite, 0, 2)
+    while reuse < had.Length  ; more men than this job has places for
+        if had[reuse]
+            if !had[reuse].IsDead()
+                DPLC:Plugin.UnregisterSoldier3D(had[reuse])
+            endif
+            had[reuse].DisableNoWait()
+            had[reuse].Delete()
+        endif
+        reuse += 1
+    endwhile
+    if newMen.Length > 0
+        DPLC:AmbientWorld3D.AssignNamedSoldiers(newMen, -1, asSite, 0, 2)
+    endif
     ctl.PCrewMen = men
     ctl.PCrewSpots = spots
     ctl.PCrewProps = props
     ctl.PCrewSite = asSite
     ctl.PCrewUnsnapped = men.Length
-    Utility.Wait(0.3)  ; their 3D comes a moment after they are placed
+    if newMen.Length > 0
+        Utility.Wait(0.3)  ; their 3D comes a moment after they are placed
+    endif
     SnapCrew(ctl)
     string what = "working"
     if waiting
@@ -144,22 +183,19 @@ EndFunction
 ; Each man into his work furniture once his 3D is there (a man without it cannot be snapped:
 ; "Cannot call SnapIntoInteraction on actors without 3D", 11 times in the 2026-12-04 play);
 ; those not yet loaded are tried again on the next crew pass.
+; Every man asked in one DLL call; only those ready are snapped (2026-12-06: four calls a man on
+; every pass while their 3D never came, some 270 ms a pass).
 Function SnapCrew(DPLC:Controller ctl) global
     Actor[] men = ctl.PCrewMen
     ObjectReference[] spots = ctl.PCrewSpots
+    int[] st = DPLC:Plugin.CrewSnapStates(men, spots)
     int left = 0
     int k = 0
-    while k < men.Length && k < spots.Length
-        Actor man = men[k]
-        ObjectReference spot = spots[k]
-        if man && spot && !man.IsDead()
-            if man.GetFurnitureReference() != spot
-                if man.Is3DLoaded() && spot.Is3DLoaded()
-                    man.SnapIntoInteraction(spot)
-                else
-                    left += 1
-                endif
-            endif
+    while k < st.Length && k < men.Length && k < spots.Length
+        if st[k] == 1
+            men[k].SnapIntoInteraction(spots[k])
+        elseif st[k] == 2
+            left += 1
         endif
         k += 1
     endwhile
@@ -264,8 +300,17 @@ Function HideCrew(DPLC:Controller ctl) global
         endif
         k += 1
     endwhile
+    HideCrewProps(ctl)
+    ctl.PCrewMen = new Actor[0]
+    ctl.PCrewUnsnapped = 0
+    ctl.PCrewSite = ""
+    ctl.PCrewKey = ""
+EndFunction
+
+; The crew's props and work furniture taken away (the men stay, for the next job here).
+Function HideCrewProps(DPLC:Controller ctl) global
     ObjectReference[] props = ctl.PCrewProps
-    k = 0
+    int k = 0
     while k < props.Length
         if props[k]
             props[k].DisableNoWait()
@@ -273,10 +318,6 @@ Function HideCrew(DPLC:Controller ctl) global
         endif
         k += 1
     endwhile
-    ctl.PCrewMen = new Actor[0]
-    ctl.PCrewSpots = new ObjectReference[0]
-    ctl.PCrewUnsnapped = 0
     ctl.PCrewProps = new ObjectReference[0]
-    ctl.PCrewSite = ""
-    ctl.PCrewKey = ""
+    ctl.PCrewSpots = new ObjectReference[0]
 EndFunction

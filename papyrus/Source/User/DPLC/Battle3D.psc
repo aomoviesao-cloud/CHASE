@@ -1049,21 +1049,26 @@ Function StartFighting(DPLC:Controller ctl, Actor[] akWho, Actor[] akAgainst) gl
     if akAgainst.Length == 0
         return
     endif
-    ActorValue temper = Game.GetAggressionAV()
+    ; everyone asked in one DLL call (four or five calls a man before, at every battle's start)
+    int[] st = DPLC:Plugin.FightersState(akWho, akAgainst)
+    ActorValue temper = None
     int k = 0
-    while k < akWho.Length
-        Actor a = akWho[k]
-        if a && !a.IsDead()
+    while k < akWho.Length && k < st.Length
+        int s = st[k]
+        if s > 0
+            Actor a = akWho[k]
             DPLC:MoraleAndCrowd.StopRunning(ctl, a)
-            if a.GetValue(temper) < 1.0
+            if Math.LogicalAnd(s, 2) != 0
+                if !temper
+                    temper = Game.GetAggressionAV()
+                endif
                 a.SetValue(temper, 1.0)  ; back from a feigned or ordered fall-back
-                if a.GetValue(Game.GetConfidenceAV()) < 1.0
+                if Math.LogicalAnd(s, 4) != 0
                     a.SetValue(Game.GetConfidenceAV(), 3.0)  ; brave again
                 endif
             endif
-            Actor foe = akAgainst[k % akAgainst.Length]
-            if foe && !foe.IsDead()
-                a.StartCombat(foe)
+            if Math.LogicalAnd(s, 8) != 0
+                a.StartCombat(akAgainst[k % akAgainst.Length])
             endif
         endif
         k += 1
