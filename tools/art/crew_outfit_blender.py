@@ -181,6 +181,8 @@ for p in polys:
     islands.setdefault(find(p.index), []).append(p)
 shirt, trousers = [], []
 shirt_verts = set()  # the shirt's points, for tucking it in under the belt
+trousers_verts = set()  # the trousers' points: where the waist is
+shirt_faces = set()  # the shirt's faces: its tails below the belt go
 for faces in islands.values():
     cs = [outfit.matrix_world @ f.center for f in faces]
     zmax, zmin = max(c.z for c in cs), min(c.z for c in cs)
@@ -195,7 +197,10 @@ for faces in islands.values():
         shirt += fan
         for f in faces:
             shirt_verts.update(f.vertices)
+            shirt_faces.add(f.index)
     elif zmax > 30.0:
+        for f in faces:
+            trousers_verts.update(f.vertices)
         trousers += fan     # (the boots, all below 30, keep their own; the waistband, once
                             # hidden under the shirt, shows now that it is tucked in)
 with open(os.path.join(ART, f"uv_shirt_{SEX}.json"), "w", encoding="utf-8") as fh:
@@ -204,44 +209,57 @@ with open(os.path.join(ART, f"uv_trousers_{SEX}.json"), "w", encoding="utf-8") a
     json.dump(trousers, fh)
 print(f"uv islands: {len(islands)}, shirt {len(shirt)} tris, trousers {len(trousers)} tris")
 
-# ---- the tool belt
-st = load(STURGES)
-belts = [o for o in st if o.type == "MESH" and "Belt" in o.name]
-drop([o for o in st if o not in belts and o.type == "MESH"])
-for b in belts:
-    n = keep_parts(b, lambda lo, hi, mid: mid < WAIST_TOP and lo > 45.0)
-    print("belt", b.name, "dropped", n, "verts above the waist")
-if VARIANT in ("labourer", "foreman"):  # fewer tools: the main belt mesh only, not the side pouches
-    small = sorted(belts, key=lambda o: len(o.data.vertices))
-    drop(small[:-1])
-    belts = small[-1:]
-onto(arma, belts)
-
-# ---- the shirt tucked in (the concept: the belt over a tucked-in shirt; 2026-12-06 the shirt's
-# hem hung over the belt and the belt sank under it): what of the shirt hangs below the belt's top
-# is gathered up just under it and drawn in a little, so the belt goes round it
-belt_z = sorted((b.matrix_world @ v.co).z for b in belts for v in b.data.vertices)
-belt_top = belt_z[int(len(belt_z) * 0.95)] if belt_z else 0.0
-if belt_top > 0.0:
-    mw, inv = outfit.matrix_world, outfit.matrix_world.inverted()
-    under = belt_top - 1.5
-    axis_pts = [mw @ outfit.data.vertices[i].co for i in shirt_verts]
-    ax = sum(p.x for p in axis_pts) / max(1, len(axis_pts))
-    ay = sum(p.y for p in axis_pts) / max(1, len(axis_pts))
+# ---- the waist: no game belt (2026-12-06: Sturges's tool belt, made for his overalls, lost its
+# strap round these trousers and its pouches hung in the air: "the belt is very bad"); our own
+# leather belt goes round the trousers' top (made below, once the apron is on), and the shirt is
+# tucked in under the trousers' waistband (drawn inside it, never lifted: lifting it left a gap
+# between the shirt and the trousers)
+belts = []
+mw, inv = outfit.matrix_world, outfit.matrix_world.inverted()
+tpts = [mw @ outfit.data.vertices[i].co for i in trousers_verts]
+front = [p for p in tpts if abs(p.x) < 10.0 and p.y > 0.0]
+BELT_Z = (max(p.z for p in front) - 3.2) if front else 0.0
+if BELT_Z > 0.0:
+    tb = bmesh.new()
+    tb.from_mesh(outfit.data)
+    tb.transform(mw)
+    bmesh.ops.delete(tb, geom=[fc for fc in tb.faces if not set(v.index for v in fc.verts) <= trousers_verts], context="FACES")
+    trousers_tree = BVHTree.FromBMesh(tb)
+    tb.free()
+    # each point of the shirt below the belt's top drawn in toward the body's middle until it is
+    # inside the trousers there (the trousers' outside found by a ray from outside in)
+    wpts = [p for p in tpts if abs(p.z - BELT_Z) < 3.0]
+    mx = sum(p.x for p in wpts) / max(1, len(wpts))
+    my = sum(p.y for p in wpts) / max(1, len(wpts))
     tucked = 0
     for i in shirt_verts:
         v = outfit.data.vertices[i]
         p = mw @ v.co
-        if p.z >= under:
+        if p.z >= BELT_Z + 1.5:
             continue
-        q = Vector((p.x, p.y, under - (under - p.z) * 0.06))
-        d = Vector((q.x - ax, q.y - ay, 0.0))
-        if d.length > 0.5:
-            q -= d.normalized() * 0.5
-        v.co = inv @ q
-        tucked += 1
+        d = Vector((p.x - mx, p.y - my, 0.0))
+        if d.length < 0.5:
+            continue
+        d.normalize()
+        hit = trousers_tree.ray_cast(Vector((mx, my, p.z)) + d * 60.0, -d, 120.0)
+        if hit[0] is None:
+            continue
+        r_in = (Vector((hit[0].x - mx, hit[0].y - my, 0.0))).length - 0.5
+        if (Vector((p.x - mx, p.y - my, 0.0))).length > r_in:
+            v.co = inv @ Vector((mx + d.x * r_in, my + d.y * r_in, p.z))
+            tucked += 1
     outfit.data.update()
-    print(f"shirt tucked in under {belt_top:.1f}: {tucked} points")
+    # what of the shirt still hangs below the belt (its front tails, cut as pieces of their own)
+    # is taken off: tucked in, it would be inside the trousers
+    ob = bmesh.new()
+    ob.from_mesh(outfit.data)
+    ob.faces.ensure_lookup_table()
+    tails = [fc for fc in ob.faces if fc.index in shirt_faces and max((mw @ v.co).z for v in fc.verts) < BELT_Z - 1.0]
+    bmesh.ops.delete(ob, geom=tails, context="FACES_ONLY")
+    ob.to_mesh(outfit.data)
+    ob.free()
+    outfit.data.update()
+    print(f"waist at {BELT_Z:.1f}: shirt tucked in, {tucked} points, {len(tails)} tail faces off")
 
 # ---- knee pads, bandana
 extra = []
@@ -310,7 +328,8 @@ def push_out(o, tree, margin, rigid_max=400):
             continue
         if len(part) <= rigid_max:
             n = sum((x[1] for x in needs), Vector()).normalized()
-            shift = n * max(x[2] for x in needs)
+            # out whole, but never far: a tool pushed further would hang in the air off the belt
+            shift = n * min(max(x[2] for x in needs), 3.0)
             for v in part:
                 v.co = inv @ (mw @ v.co + shift)
             moved += len(part)
@@ -625,7 +644,7 @@ if VARIANT in ("carpenter", "foreman"):
     tree, _ = outfit_tree()
     zs = [(outfit.matrix_world @ v.co).z for v in outfit.data.vertices]
     top = max(zs)
-    z_belt, z_chest, z_shoulder = top * 0.69, top * 0.86, top * 0.925
+    z_belt, z_chest, z_shoulder = (BELT_Z or top * 0.69), top * 0.86, top * 0.925
     braces = []
     for s in (-1, 1):  # the character's left is -X
         front = [(s * 7.0, z, "f") for z in [z_belt + k * (z_chest - z_belt) / 6 for k in range(7)]]
@@ -659,6 +678,71 @@ if VARIANT in ("carpenter", "foreman"):
         arm.object = arma
         extra.append(o)
     print(f"suspenders: {len(braces)} braces")
+
+# ---- our leather belt: a band round the trousers' top (over the tucked-in shirt and, for the
+# carpenter, over the apron), a hand's breadth wide, a little off the clothes, with their weights
+def weights_from_outfit(o):
+    for vg in list(o.vertex_groups):
+        o.vertex_groups.remove(vg)
+    for vg in outfit.vertex_groups:
+        o.vertex_groups.new(name=vg.name)
+    dt = o.modifiers.new("weights", "DATA_TRANSFER")
+    dt.object = outfit
+    dt.use_vert_data = True
+    dt.data_types_verts = {"VGROUP_WEIGHTS"}
+    dt.vert_mapping = "POLYINTERP_NEAREST"
+    dt.layers_vgroup_select_src = "ALL"
+    dt.layers_vgroup_select_dst = "NAME"
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.modifier_apply(modifier="weights")
+    o.parent = arma
+    arm = o.modifiers.new("Armature", "ARMATURE")
+    arm.object = arma
+
+
+if BELT_Z > 0.0:
+    under_belt = surface_tree([outfit] + [o for o in extra if o.name.startswith("CrewApron")])
+    ring_pts = [p for p in tpts if abs(p.z - BELT_Z) < 3.0]
+    cx = sum(p.x for p in ring_pts) / max(1, len(ring_pts))
+    cy = sum(p.y for p in ring_pts) / max(1, len(ring_pts))
+    seg, half = 96, 2.4
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new("UVMap")
+    rings = []
+    for dz in (-half, half):
+        ring = []
+        for k in range(seg):
+            a = 2 * math.pi * k / seg
+            d = Vector((math.cos(a), math.sin(a), 0.0))
+            o_ = Vector((cx, cy, BELT_Z + dz)) + d * 60.0
+            hit = under_belt.ray_cast(o_, -d, 120.0)
+            p = hit[0] + hit[1].normalized() * 0.7 if hit[0] is not None else Vector((cx, cy, BELT_Z + dz)) + d * 14.0
+            ring.append(bm.verts.new(Vector((p.x, p.y, BELT_Z + dz))))
+        rings.append(ring)
+    for k in range(seg):
+        j = (k + 1) % seg
+        f = bm.faces.new((rings[0][k], rings[0][j], rings[1][j], rings[1][k]))
+        for loop, (u, w) in zip(f.loops, ((k / seg, 0.0), ((k + 1) / seg, 0.0), ((k + 1) / seg, 0.12), (k / seg, 0.12))):
+            loop[uvl].uv = (u, w)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    mesh = bpy.data.meshes.new("CrewBelt")
+    bm.to_mesh(mesh)
+    bm.free()
+    belt = bpy.data.objects.new("CrewBelt", mesh)
+    bpy.context.scene.collection.objects.link(belt)
+    for fc in mesh.polygons:  # facing out
+        if fc.normal.dot(Vector((fc.center.x - cx, fc.center.y - cy, 0.0))) < 0:
+            fc.flip()
+    sol = belt.modifiers.new("thick", "SOLIDIFY")
+    sol.thickness = 0.35
+    sol.offset = 1.0
+    bpy.context.view_layer.objects.active = belt
+    bpy.ops.object.modifier_apply(modifier="thick")
+    mesh.materials.append(bpy.data.materials.new("CrewBelt"))
+    set_material(belt, *MAT_APRON)
+    weights_from_outfit(belt)
+    extra.append(belt)
+    print(f"belt: round the waist at {BELT_Z:.1f}")
 
 # ---- nothing sunk into the clothes: the game's pieces made for other outfits (the belt, the
 # knee pads, the bandana) moved out over the shirt, the trousers (and the apron, which the belt
