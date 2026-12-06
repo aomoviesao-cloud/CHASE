@@ -8199,6 +8199,10 @@ TEST(flag_covers_never_touch_the_game_ref) {
     ConfigReport brep;
     CHECK(loadBalance(R"({"cleanFlagSwap": "0x0100B700"})", b, brep));
     CHECK(b.cleanFlagSwap == 0x0000B700u);  // the load order byte is dropped
+    // the restoration crew's NPCs: none by default (the plain soldier), local ids when given
+    CHECK(b.crewCarpenter == 0u && b.crewLabourer == 0u && b.crewForeman == 0u);
+    CHECK(loadBalance(R"({"crewCarpenter": "0x0100D001", "crewLabourer": "0x0000D002", "crewForeman": "0x0300D003"})", b, brep));
+    CHECK(b.crewCarpenter == 0x0000D001u && b.crewLabourer == 0x0000D002u && b.crewForeman == 0x0000D003u);
 }
 
 TEST(load_interior_anchors_config_validation) {

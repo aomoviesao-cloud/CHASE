@@ -886,6 +886,9 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     if (j.contains("checkpointDynamicNavmesh") && j["checkpointDynamicNavmesh"].is_boolean())
         out.checkpointDynamicNavmesh = j["checkpointDynamicNavmesh"].get<bool>();
     if (j.contains("cleanFlagSwap")) out.cleanFlagSwap = readFormId(j["cleanFlagSwap"]) & 0x00FFFFFFu;
+    if (j.contains("crewCarpenter")) out.crewCarpenter = readFormId(j["crewCarpenter"]) & 0x00FFFFFFu;
+    if (j.contains("crewLabourer")) out.crewLabourer = readFormId(j["crewLabourer"]) & 0x00FFFFFFu;
+    if (j.contains("crewForeman")) out.crewForeman = readFormId(j["crewForeman"]) & 0x00FFFFFFu;
     if (j.contains("checkpointLineBudget") && j["checkpointLineBudget"].is_number_integer())
         out.checkpointLineBudget = std::clamp(j["checkpointLineBudget"].get<int>(), 0, 60);
     if (j.contains("checkpointLineBudgetPerTier") && j["checkpointLineBudgetPerTier"].is_number_integer())

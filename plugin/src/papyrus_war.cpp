@@ -4001,7 +4001,20 @@ bool IsWATMInstalled(RE::TESDataHandler* a_dh) {
 // Main thread (bound non-threadsafe): overrides crosshair/HUD name, applies rank/XP
 // health, stat, and perk scaling, equips vanilla rank kit ONLY when WATM is not active
 // (so WATM custom uniforms/weapons stay intact), and registers TESDeathEvent tracking.
+// a_keepGear: the name and the rank's scaling only, never the rank's kit (the restoration crew
+// in its work outfit, 2026-12-06).
+bool ApplyIdentity(RE::Actor* a_actor, std::int32_t a_soldierId, bool a_keepGear);
+
 bool ApplySoldierIdentity(std::monostate, RE::Actor* a_actor, std::int32_t a_soldierId) {
+    return ApplyIdentity(a_actor, a_soldierId, false);
+}
+
+// Main thread (bound non-threadsafe): as ApplySoldierIdentity, but the man keeps what he wears.
+bool ApplySoldierName(std::monostate, RE::Actor* a_actor, std::int32_t a_soldierId) {
+    return ApplyIdentity(a_actor, a_soldierId, true);
+}
+
+bool ApplyIdentity(RE::Actor* a_actor, std::int32_t a_soldierId, bool a_keepGear) {
     if (!a_actor || a_actor->IsDeleted() || a_actor->IsDead(false) || a_soldierId <= 0) return false;
 
     std::string displayName;
@@ -4089,6 +4102,7 @@ bool ApplySoldierIdentity(std::monostate, RE::Actor* a_actor, std::int32_t a_sol
 
     // WATM compatibility: if We Are The Minutemen is active, NEVER overwrite its
     // custom Minutemen uniform, armor, or weapon with vanilla gear.
+    if (a_keepGear) return true;
     const bool watmActive = IsWATMInstalled(dh);
     if (watmActive) {
         static bool s_loggedWatm = false;
@@ -4352,6 +4366,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(BattleSpotsEx);
     BIND(SoldiersForContext);
     BIND_MAIN(ApplySoldierIdentity);
+    BIND_MAIN(ApplySoldierName);
     BIND_MAIN(UnregisterSoldier3D);
     BIND_MAIN(RegisterAgent3D);
     BIND_MAIN(UnregisterAgent3D);

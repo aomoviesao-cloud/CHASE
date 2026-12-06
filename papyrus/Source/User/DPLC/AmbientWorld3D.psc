@@ -1526,7 +1526,8 @@ EndFunction
 
 ; ---------------------------------------------------------------- named soldiers in 3D
 
-Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax) global
+; abKeepClothes: names only, no rank kit put on them (the work crew in its outfit)
+Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax, bool abKeepClothes = false) global
     if !akMen || akMen.Length == 0 || aiMax <= 0
         return
     endif
@@ -1545,7 +1546,11 @@ Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBat
             int m = sexes.Find(want)
             if m >= 0
                 sexes[m] = -1
-                DPLC:Plugin.ApplySoldierIdentity(akMen[m], ids[k])
+                if abKeepClothes
+                    DPLC:Plugin.ApplySoldierName(akMen[m], ids[k])
+                else
+                    DPLC:Plugin.ApplySoldierIdentity(akMen[m], ids[k])
+                endif
             endif
         endif
         k += 1

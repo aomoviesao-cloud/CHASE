@@ -3101,6 +3101,17 @@ std::int32_t CleanFlagSwapId(std::monostate) {
     return static_cast<std::int32_t>(rt.Sim().balance().cleanFlagSwap);
 }
 
+// DPLC.esp's restoration crew NPC for a job (balance crewCarpenter / crewLabourer / crewForeman,
+// local FormIDs): 0 carpenter, 1 labourer, 2 foreman. 0: none (the plain Minutemen soldier).
+std::int32_t CrewBaseId(std::monostate, std::int32_t a_job) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return 0;
+    const auto& b = rt.Sim().balance();
+    const std::uint32_t id = a_job == 1 ? b.crewLabourer : a_job == 2 ? b.crewForeman : b.crewCarpenter;
+    return static_cast<std::int32_t>(id);
+}
+
 std::vector<float> FlagSwapTransform(std::monostate, std::int32_t a_index) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -4867,6 +4878,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(FlagSwapIds);
     BIND_TASK(FlagSwapTransform);
     BIND_TASK(CleanFlagSwapId);
+    BIND_TASK(CrewBaseId);
     BIND_MAIN(TacticalCoverSpots);
     BIND_MAIN(RoadNavWaypoints);
     BIND_MAIN(InteriorCampAnchorHere);

@@ -1050,6 +1050,12 @@ struct Balance {
     // the flags we place at held places (flags.json "dress"); 0: none, dressed flags are not
     // placed. Its remap list is set by the scripts at load.
     std::uint32_t cleanFlagSwap = 0x0000BE77u;  // DPLC_CleanUSFlags
+    // DPLC.esp's restoration crew (NPC_, local FormIDs): Minutemen faces from the game's own
+    // soldiers in the work outfit, by job: carpenter (hammer, wrench, paint), labourer (the
+    // broom), foreman (the clipboard). 0: the crew is the plain Minutemen soldier, as before.
+    std::uint32_t crewCarpenter = 0u;
+    std::uint32_t crewLabourer = 0u;
+    std::uint32_t crewForeman = 0u;
     // Glowing One: the attack x glowingAttack, the escort's morale - glowingMorale.
     double glowingAttack = 1.5;
     double glowingMorale = 15.0;

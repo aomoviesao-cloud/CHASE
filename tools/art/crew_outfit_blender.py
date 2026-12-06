@@ -1,0 +1,478 @@
+"""The restoration crew's work outfit, put together in Blender from the game's own pieces (the
+concept: base outfit + carpenter / labourer / foreman variants) and written out as a Fallout 4
+outfit mesh with PyNifly.
+
+  base       the Minutemen militia outfit (MinutemanUnderArmor): shirt with rolled sleeves over an
+             inner shirt, trousers, boots; recoloured by crew_outfit_textures.py (colonial blue
+             shirt, workwear brown trousers)
+  tool belt  Sturges's (Clothes\\Sturgess), its pouches and tools, without what hangs above the
+             waist (his welding mask, the bib straps)
+  knee pads  the leather leg pieces, light (Armor\\Leather\\*_Leg_Lite_*): carpenter and foreman
+  bandana    the game's bandana (Armor\\DogGear\\Bandana*), recoloured faded cream
+  apron      new: a leather work apron (carpenter), laid on the outfit's front, skinned with the
+             outfit's own weights
+
+Gloves and hats are not built here: the outfit's records use the game's own meshes for them
+(Sturges's gloves, the hard hat, the Minutemen hat).
+
+Writes <assets>\\Meshes\\DPLC\\Crew\\<Variant><M|F>.nif and <art>\\uv_lower_<m|f>.json (the
+trousers' UV triangles, for the recolour).
+
+usage: blender -b --factory-startup -P tools/art/crew_outfit_blender.py -- <art> <assets> <m|f> <carpenter|labourer|foreman>
+"""
+import json
+import math
+import os
+import sys
+
+import bmesh
+import bpy
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+args = sys.argv[sys.argv.index("--") + 1:]
+ART, ASSETS = (os.path.abspath(a) for a in args[:2])
+SEX, VARIANT = args[2], args[3]
+F = SEX == "f"
+NAME = {"carpenter": "Carpenter", "labourer": "Labourer", "foreman": "Foreman"}[VARIANT] + ("F" if F else "M")
+OUT = os.path.join(ASSETS, "Meshes", "DPLC", "Crew", NAME + ".nif")
+
+BASE = "meshes\\armor\\minutemanunderarmor\\" + ("funderarmor.nif" if F else "munderarmor.nif")
+STURGES = "meshes\\clothes\\sturgess\\" + ("sturgesftorso.nif" if F else "sturgesstorso.nif")
+KNEES = ["meshes\\armor\\leather\\" + ("f" if F else "m") + "_leg_lite_" + s + ".nif" for s in ("l", "r")]
+SCARF = "meshes\\armor\\metal\\mscarf.nif"          # AA_Metal_Helmet_Scarf (one size)
+CLIPBOARD = "meshes\\props\\clipboard.nif"          # Clipboard01
+WAIST_TOP = 92.0      # of Sturges's belt mesh only what is below this (his mask and straps are above)
+LOWER_Z = 87.0        # outfit faces below this are the trousers (recoloured brown)
+
+# our materials (crew_outfit_textures.py writes them and their textures)
+MAT_SHIRT = ("Materials\\DPLC\\Crew\\MinutemanWork.BGSM", "textures\\DPLC\\Crew\\MinutemanWork")
+MAT_BANDANA = ("Materials\\DPLC\\Crew\\Bandana.BGSM", "textures\\DPLC\\Crew\\Bandana")
+MAT_APRON = ("Materials\\DPLC\\Crew\\Apron.BGSM", "textures\\DPLC\\Crew\\Apron")
+MAT_ARMBAND = ("Materials\\DPLC\\Crew\\Armband.BGSM", "textures\\DPLC\\Crew\\Armband")
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.preferences.addon_enable(module="io_scene_nifly")
+os.chdir(ART)  # PyNifly finds the textures against the folder that holds meshes\ and textures\
+
+
+def load(rel):
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.pynifly(filepath=os.path.join(ART, rel))
+    return [o for o in bpy.data.objects if o not in before]
+
+
+def drop(objs):
+    for o in objs:
+        bpy.data.objects.remove(o, do_unlink=True)
+
+
+def physics(o):
+    return o.type == "MESH" and (o.name.startswith("Collidable") or o.name.startswith("Cloth:"))
+
+
+def onto(arma, objs):
+    """Meshes skinned to another import's skeleton moved onto ours (the same bone names)."""
+    for o in objs:
+        mw = o.matrix_world.copy()
+        o.parent = arma
+        o.matrix_world = mw
+        for m in o.modifiers:
+            if m.type == "ARMATURE":
+                m.object = arma
+
+
+def keep_parts(o, keep):
+    """Of a mesh, only the loose parts keep(lowest z, highest z, middle) allows."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.verts.ensure_lookup_table()
+    seen, gone = set(), []
+    for v in bm.verts:
+        if v.index in seen:
+            continue
+        stack, part = [v], []
+        seen.add(v.index)
+        while stack:
+            x = stack.pop()
+            part.append(x)
+            for e in x.link_edges:
+                y = e.other_vert(x)
+                if y.index not in seen:
+                    seen.add(y.index)
+                    stack.append(y)
+        zs = [(o.matrix_world @ p.co).z for p in part]
+        if not keep(min(zs), max(zs), sum(zs) / len(zs)):
+            gone.extend(part)
+    bmesh.ops.delete(bm, geom=gone, context="VERTS")
+    bm.to_mesh(o.data)
+    bm.free()
+    o.data.update()
+    return len(gone)
+
+
+def set_material(o, mat_path, tex_base):
+    """Our material and textures on a mesh: the custom properties PyNifly writes and the image
+    nodes it may read the texture names from (as for the supply crate)."""
+    for mat in o.data.materials:
+        if not mat:
+            continue
+        mat["BS_Shader_Block_Name"] = "BSLightingShaderProperty"
+        mat["BSLSP_Shader_Name"] = mat_path
+        mat["BSShaderTextureSet_Diffuse"] = tex_base + "_d.dds"
+        mat["BSShaderTextureSet_Normal"] = tex_base + "_n.dds"
+        mat["BSShaderTextureSet_Specular"] = tex_base + "_s.dds"
+        if not mat.node_tree:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type == "TEX_IMAGE" and node.image:
+                stem = os.path.splitext(os.path.basename(node.image.filepath))[0].lower()
+                for k in ("d", "n", "s"):
+                    if stem.endswith("_" + k):
+                        node.image.filepath = os.path.join(ART, tex_base.lower() + "_" + k + ".png")
+
+
+# ---- the base outfit and its skeleton
+base = load(BASE)
+arma = next(o for o in base if o.type == "ARMATURE")
+drop([o for o in base if physics(o)])
+outfit = next(o for o in bpy.data.objects if o.type == "MESH" and "UnderArmor" in o.name)
+body = [o for o in bpy.data.objects if o.type == "MESH" and "Body" in o.name]
+set_material(outfit, *MAT_SHIRT)
+print("base:", outfit.name, [b.name for b in body], "bones", len(arma.data.bones))
+
+# the trousers' UV triangles (faces below LOWER_Z), for the recolour
+# by the outfit's UV islands (pieces of cloth in the texture): a piece that reaches up past the
+# chest is the shirt (its hem hangs over the trousers: a height alone cannot tell them apart),
+# one between the boots and the waist the trousers; the boots and the forearms' wraps keep theirs
+uv = outfit.data.uv_layers.active.data
+polys = outfit.data.polygons
+parent = list(range(len(polys)))
+def find(i):
+    while parent[i] != i:
+        parent[i] = parent[parent[i]]
+        i = parent[i]
+    return i
+edge_owner = {}
+loops = outfit.data.loops
+for p in polys:
+    li_list = list(p.loop_indices)
+    for k, li in enumerate(li_list):
+        nxt = li_list[(k + 1) % len(li_list)]
+        a, b = loops[li].vertex_index, loops[nxt].vertex_index
+        ua = (round(uv[li].uv.x, 5), round(uv[li].uv.y, 5))
+        ub = (round(uv[nxt].uv.x, 5), round(uv[nxt].uv.y, 5))
+        # an edge whose two ends have the same UVs on both faces: one island (a seam does not)
+        key = (a, ua, b, ub) if a < b else (b, ub, a, ua)
+        other = edge_owner.get(key)
+        if other is not None:
+            parent[find(p.index)] = find(other)
+        else:
+            edge_owner[key] = p.index
+islands = {}
+for p in polys:
+    islands.setdefault(find(p.index), []).append(p)
+shirt, trousers = [], []
+for faces in islands.values():
+    cs = [outfit.matrix_world @ f.center for f in faces]
+    zmax, zmin = max(c.z for c in cs), min(c.z for c in cs)
+    xmax = max(abs(c.x) for c in cs)
+    fan = []
+    for f in faces:
+        loop = [tuple(uv[i].uv) for i in f.loop_indices]
+        fan += [[loop[0], loop[k], loop[k + 1]] for k in range(1, len(loop) - 1)]
+    if xmax > 27.0 and zmin > 70.0:
+        continue            # a forearm's wrap
+    if zmax > 98.0:
+        shirt += fan
+    elif zmax > 30.0 and zmin < LOWER_Z:
+        trousers += fan     # (the boots, all below 30, keep their own)
+with open(os.path.join(ART, f"uv_shirt_{SEX}.json"), "w", encoding="utf-8") as fh:
+    json.dump(shirt, fh)
+with open(os.path.join(ART, f"uv_trousers_{SEX}.json"), "w", encoding="utf-8") as fh:
+    json.dump(trousers, fh)
+print(f"uv islands: {len(islands)}, shirt {len(shirt)} tris, trousers {len(trousers)} tris")
+
+# ---- the tool belt
+st = load(STURGES)
+belts = [o for o in st if o.type == "MESH" and "Belt" in o.name]
+drop([o for o in st if o not in belts and o.type == "MESH"])
+for b in belts:
+    n = keep_parts(b, lambda lo, hi, mid: mid < WAIST_TOP and lo > 45.0)
+    print("belt", b.name, "dropped", n, "verts above the waist")
+if VARIANT in ("labourer", "foreman"):  # fewer tools: the main belt mesh only, not the side pouches
+    small = sorted(belts, key=lambda o: len(o.data.vertices))
+    drop(small[:-1])
+    belts = small[-1:]
+onto(arma, belts)
+
+# ---- knee pads, bandana
+extra = []
+if VARIANT in ("carpenter", "foreman"):
+    for k in KNEES:
+        got = load(k)
+        drop([o for o in got if physics(o) or (o.type == "MESH" and "Body" in o.name)])
+        extra += [o for o in got if o.type == "MESH" and o.name in bpy.data.objects]
+# the labourer's bandana: the game's bandana is worn over the mouth, so the scarf of the metal
+# helmet (a band round the neck, one size) in the bandana's faded cream
+if VARIANT == "labourer":
+    got = load(SCARF)
+    drop([o for o in got if physics(o) or (o.type == "MESH" and "Body" in o.name)])
+    scarf = [o for o in got if o.type == "MESH" and o.name in bpy.data.objects]
+    for o in scarf:
+        set_material(o, *MAT_BANDANA)
+    extra += scarf
+onto(arma, extra)
+
+
+def skin_to_bone(o, bone):
+    """A mesh moved with one bone only (its weights all 1 on it)."""
+    for vg in list(o.vertex_groups):
+        o.vertex_groups.remove(vg)
+    vg = o.vertex_groups.new(name=bone)
+    vg.add([v.index for v in o.data.vertices], 1.0, "REPLACE")
+    o.parent = arma
+    if not any(m.type == "ARMATURE" for m in o.modifiers):
+        m = o.modifiers.new("Armature", "ARMATURE")
+        m.object = arma
+
+
+def outfit_tree():
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = outfit.evaluated_get(deps)
+    me = ev.to_mesh()
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.transform(outfit.matrix_world)
+    t = BVHTree.FromBMesh(bm)
+    pts = [v.co.copy() for v in bm.verts]
+    bm.free()
+    ev.to_mesh_clear()
+    return t, pts
+
+
+# ---- the foreman: an armband on the left upper arm, a clipboard tucked in at the left hip
+if VARIANT == "foreman":
+    tree, pts = outfit_tree()
+    bone = arma.data.bones.get("Arm_UpperArm.L") or arma.data.bones.get("LArm_UpperArm")  # PyNifly's name for LArm_UpperArm
+    elbow = arma.data.bones.get("Arm_ForeArm1.L") or arma.data.bones.get("LArm_ForeArm1")
+    if bone and elbow:
+        # the arm's line from the shoulder joint to the elbow joint (the imported bones' own
+        # tails do not point along the limb)
+        head = arma.matrix_world @ bone.head_local
+        tail = arma.matrix_world @ elbow.head_local
+        axis = (tail - head).normalized()
+        mid = head + (tail - head) * 0.45
+        # the sleeve's points round the arm there (the slab across the arm also cuts the chest:
+        # only those near the arm's line)
+        radial = sorted(d for d in ((p - mid - axis * (p - mid).dot(axis)).length
+                                    for p in pts if abs((p - mid).dot(axis)) < 2.0) if d < 9.0)
+        r = (radial[int(len(radial) * 0.6)] if radial else 5.0) + 0.35
+        side = axis.orthogonal().normalized()
+        up = axis.cross(side).normalized()
+        bm = bmesh.new()
+        uvl = bm.loops.layers.uv.new("UVMap")
+        seg, height = 24, 3.6
+        rings = []
+        for k in (-0.5, 0.5):
+            ring = []
+            for i in range(seg):
+                a = 2 * math.pi * i / seg
+                ring.append(bm.verts.new(mid + axis * (k * height) + (side * math.cos(a) + up * math.sin(a)) * r))
+            rings.append(ring)
+        for i in range(seg):
+            j = (i + 1) % seg
+            f = bm.faces.new((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
+            for loop, (u, v) in zip(f.loops, ((i / seg, 0), ((i + 1) / seg, 0), ((i + 1) / seg, 1), (i / seg, 1))):
+                loop[uvl].uv = (u, v)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        mesh = bpy.data.meshes.new("CrewArmband")
+        bm.to_mesh(mesh)
+        bm.free()
+        band = bpy.data.objects.new("CrewArmband", mesh)
+        bpy.context.scene.collection.objects.link(band)
+        sol = band.modifiers.new("thick", "SOLIDIFY")
+        sol.thickness = 0.3
+        bpy.context.view_layer.objects.active = band
+        bpy.ops.object.modifier_apply(modifier="thick")
+        mat = bpy.data.materials.new("CrewArmband")
+        mat.use_nodes = True
+        tex_node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        png = os.path.join(ART, "textures", "dplc", "crew", "armband_d.png")
+        if os.path.exists(png):
+            tex_node.image = bpy.data.images.load(png)
+            mat.node_tree.links.new(tex_node.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+        mesh.materials.append(mat)
+        set_material(band, *MAT_ARMBAND)
+        # no weights of its own: it takes the sleeve's under it (below), so it moves as the sleeve does
+        band.parent = arma
+        m = band.modifiers.new("Armature", "ARMATURE")
+        m.object = arma
+        extra.append(band)
+        print(f"armband: radius {r:.1f} round {bone.name}")
+    got = load(CLIPBOARD)
+    clip = [o for o in got if o.type == "MESH"]
+    drop([o for o in got if o.type != "MESH" and o.type != "ARMATURE"])
+    if clip:
+        # it lies flat on the floor in the game: stood up, facing out (+Y), its clip on top,
+        # tucked into the belt at the left hip (the character's left is -X)
+        from mathutils import Matrix
+        rot = Matrix.Rotation(math.radians(180), 4, "Z") @ Matrix.Rotation(math.radians(90), 4, "X") @ Matrix.Rotation(math.radians(-8), 4, "Y")
+        zs = [(outfit.matrix_world @ v.co).z for v in outfit.data.vertices]
+        top = max(zs)
+        cx, cz = -10.5, top * 0.62
+        hit = tree.ray_cast(Vector((cx, 60.0, cz)), Vector((0, -1, 0)), 200.0)
+        cy = (hit[0].y if hit[0] else 9.0) + 1.6
+        for o in clip:
+            o.matrix_world = Matrix.Translation(Vector((cx, cy, cz))) @ rot @ Matrix.Scale(0.62, 4) @ o.matrix_world
+            bpy.context.view_layer.objects.active = o
+            o.select_set(True)
+            bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+            o.select_set(False)
+            skin_to_bone(o, "Pelvis")
+        extra += clip
+        print("clipboard at the left hip")
+
+# ---- the apron (carpenter): a leather apron laid on the outfit's front (+Y), under the belt
+if VARIANT == "carpenter":
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = outfit.evaluated_get(deps)
+    me = ev.to_mesh()
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.transform(outfit.matrix_world)
+    tree = BVHTree.FromBMesh(bm)
+    bm.free()
+    ev.to_mesh_clear()
+    zs = [(outfit.matrix_world @ v.co).z for v in outfit.data.vertices]
+    top = max(zs)
+    # proportions from the concept: the bib from the chest to the waist, the skirt to above the knee
+    z_bib, z_waist, z_hem = top * 0.905, top * 0.715, top * 0.40
+    z_flat = z_waist - 14.0  # down to here the apron lies on the body (the belt goes over it)
+    def half_width(z):
+        if z >= z_waist:
+            t = (z - z_waist) / (z_bib - z_waist)
+            return 11.0 - 2.0 * t
+        t = (z_waist - z) / (z_waist - z_hem)
+        return 13.0 + 1.5 * t
+    step = 1.4
+    rows = []
+    z = z_bib
+    while z >= z_hem - 0.01:
+        hw = half_width(z)
+        n = max(4, int(2 * hw / step))
+        row = []
+        for i in range(n + 1):
+            x = -hw + 2 * hw * i / n
+            hit = tree.ray_cast(Vector((x, 60.0, z)), Vector((0, -1, 0)), 200.0)
+            row.append([x, hit[0].y if hit[0] else None, z])
+        ys = [p[1] for p in row if p[1] is not None]
+        front = max(ys) if ys else 8.0
+        # below z_flat the skirt hangs straight across the thighs (a little flared); above it lies
+        # on the body; between them, one into the other
+        flat_w = min(1.0, max(0.0, (z_flat + 6.0 - z) / 6.0))
+        for p in row:
+            hug = (p[1] if p[1] is not None else front) + 0.6
+            hang = front + 0.9 + max(0.0, z_flat - z) * 0.05
+            p[1] = hug * (1.0 - flat_w) + max(hug, hang) * flat_w
+        rows.append(row)
+        z -= step
+    bm = bmesh.new()
+    grid = [[bm.verts.new(Vector(p)) for p in row] for row in rows]
+    uvl = bm.loops.layers.uv.new("UVMap")
+    for r in range(len(grid) - 1):
+        a, b = grid[r], grid[r + 1]
+        # rows differ in count: join by position along the row
+        for i in range(len(b) - 1):
+            ta = i / (len(b) - 1)
+            j = min(len(a) - 2, int(ta * (len(a) - 1)))
+            f = bm.faces.new((b[i], b[i + 1], a[j + 1], a[j]))
+            for loop in f.loops:
+                co = loop.vert.co
+                loop[uvl].uv = ((co.x + 20.0) / 40.0, (co.z - z_hem) / (z_bib - z_hem))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    mesh = bpy.data.meshes.new("CrewApron")
+    bm.to_mesh(mesh)
+    bm.free()
+    apron = bpy.data.objects.new("CrewApron", mesh)
+    bpy.context.scene.collection.objects.link(apron)
+    for f in mesh.polygons:  # facing out (+Y)
+        if f.normal.y < 0:
+            f.flip()
+    sol = apron.modifiers.new("thick", "SOLIDIFY")
+    sol.thickness = 0.35
+    sol.offset = 1.0
+    bpy.context.view_layer.objects.active = apron
+    bpy.ops.object.modifier_apply(modifier="thick")
+    # the outfit's own weights, from the nearest place on it
+    for vg in outfit.vertex_groups:
+        apron.vertex_groups.new(name=vg.name)
+    dt = apron.modifiers.new("weights", "DATA_TRANSFER")
+    dt.object = outfit
+    dt.use_vert_data = True
+    dt.data_types_verts = {"VGROUP_WEIGHTS"}
+    dt.vert_mapping = "POLYINTERP_NEAREST"
+    dt.layers_vgroup_select_src = "ALL"
+    dt.layers_vgroup_select_dst = "NAME"
+    bpy.ops.object.modifier_apply(modifier="weights")
+    mat =bpy.data.materials.new("CrewApron")
+    mat.use_nodes = True
+    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    png = os.path.join(ART, "textures", "dplc", "crew", "apron_d.png")
+    if os.path.exists(png):
+        tex.image = bpy.data.images.load(png)
+        mat.node_tree.links.new(tex.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+    mesh.materials.append(mat)
+    set_material(apron, *MAT_APRON)
+    apron.parent = arma
+    arm = apron.modifiers.new("Armature", "ARMATURE")
+    arm.object = arma
+    extra.append(apron)
+    print(f"apron: {len(mesh.vertices)} verts, bib {z_bib:.1f}, waist {z_waist:.1f}, hem {z_hem:.1f}")
+
+# ---- every vertex weighted: one with none takes the weights of the outfit's nearest vertex
+from mathutils.kdtree import KDTree  # noqa: E402
+
+src_w = outfit.matrix_world
+kd = KDTree(len(outfit.data.vertices))
+for v in outfit.data.vertices:
+    kd.insert(src_w @ v.co, v.index)
+kd.balance()
+src_names = {g.index: g.name for g in outfit.vertex_groups}
+bones = {b.name for b in arma.data.bones}
+keep = [arma, outfit] + body + belts + extra
+for o in keep:
+    if o.type != "MESH":
+        continue
+    # weights on bones our skeleton does not have (the belt's pouch and the bandana's cloth
+    # bones, for the game's cloth physics) go: those parts move with the outfit's nearest bones
+    for vg in list(o.vertex_groups):
+        if vg.name not in bones:
+            o.vertex_groups.remove(vg)
+    fixed = 0
+    for v in o.data.vertices:
+        if any(g.weight > 0.0001 for g in v.groups):
+            continue
+        _, idx, _ = kd.find(o.matrix_world @ v.co)
+        for g in outfit.data.vertices[idx].groups:
+            if g.weight <= 0.0001:
+                continue
+            name = src_names[g.group]
+            vg = o.vertex_groups.get(name) or o.vertex_groups.new(name=name)
+            vg.add([v.index], g.weight, "REPLACE")
+        fixed += 1
+    if fixed:
+        print(f"weights: {o.name}: {fixed} unweighted vertices given the outfit's nearest")
+
+# ---- out
+bpy.ops.object.select_all(action="DESELECT")
+for o in keep:
+    if o.name in bpy.data.objects:
+        o.select_set(True)
+for o in bpy.data.objects:
+    if o.type == "ARMATURE" and o is not arma:
+        o.select_set(False)
+bpy.context.view_layer.objects.active = arma
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+print("export", bpy.ops.export_scene.pynifly(filepath=OUT, target_game="FO4"))
+print("written", OUT, os.path.getsize(OUT) if os.path.exists(OUT) else -1)

@@ -118,8 +118,35 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
     ObjectReference[] spots = new ObjectReference[0]
     Actor[] men = new Actor[0]
     Actor[] newMen = new Actor[0]
+    ; the crew's own people by job, in the work outfit with Minutemen faces (DPLC.esp, CK part Z;
+    ; balance crewCarpenter / crewLabourer / crewForeman): the foreman at the clipboard, a
+    ; labourer at the broom, carpenters at the hammering, wrench and paint work; the plain
+    ; Minutemen soldier while the esp has none
+    ActorBase[] bases = new ActorBase[3]
+    int jb = 0
+    while jb < 3
+        int bid = DPLC:Plugin.CrewBaseId(jb)
+        if bid > 0
+            bases[jb] = Game.GetFormFromFile(bid, "DPLC.esp") as ActorBase
+        endif
+        if !bases[jb]
+            bases[jb] = soldier
+        endif
+        jb += 1
+    endwhile
     Actor[] had = ctl.PCrewMen  ; the men of the job before at this place (none after HideCrew)
-    int reuse = 0
+    ActorBase[] hadBase = new ActorBase[0]
+    bool[] used = new bool[0]
+    int hb = 0
+    while hb < had.Length
+        ActorBase ab = None
+        if had[hb] && !had[hb].IsDead()
+            ab = had[hb].GetActorBase()
+        endif
+        hadBase.Add(ab)  ; None for one dead or gone: never taken again, deleted below
+        used.Add(false)
+        hb += 1
+    endwhile
     int i2 = 0
     while i2 < ids.Length
         ObjectReference piece = None
@@ -129,16 +156,24 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         if piece
             props.Add(piece)
             if isSpot[i2]
+                ActorBase want = bases[0]
+                if forms[i2] == 0x00183AD4  ; NPCClipboardWithPen
+                    want = bases[2]
+                elseif forms[i2] == 0x000366B6  ; NPCPushBroomSweep
+                    want = bases[1]
+                endif
                 Actor man = None
-                while !man && reuse < had.Length
-                    if had[reuse] && !had[reuse].IsDead()
-                        man = had[reuse]
+                int k2 = 0
+                while !man && k2 < had.Length  ; one of the job before, in the same clothes
+                    if !used[k2] && hadBase[k2] && hadBase[k2] == want
+                        man = had[k2]
+                        used[k2] = true
                         man.MoveTo(piece)  ; to the next job (snapped in below)
                     endif
-                    reuse += 1
+                    k2 += 1
                 endwhile
                 if !man
-                    man = piece.PlaceActorAtMe(soldier)
+                    man = piece.PlaceActorAtMe(want)
                     if man
                         newMen.Add(man)
                     endif
@@ -151,8 +186,9 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         endif
         i2 += 1
     endwhile
-    while reuse < had.Length  ; more men than this job has places for
-        if had[reuse]
+    int reuse = 0
+    while reuse < had.Length  ; those this job has no place for
+        if had[reuse] && !used[reuse]
             if !had[reuse].IsDead()
                 DPLC:Plugin.UnregisterSoldier3D(had[reuse])
             endif
@@ -162,7 +198,7 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         reuse += 1
     endwhile
     if newMen.Length > 0
-        DPLC:AmbientWorld3D.AssignNamedSoldiers(newMen, -1, asSite, 0, 2)
+        DPLC:AmbientWorld3D.AssignNamedSoldiers(newMen, -1, asSite, 0, 2, bases[0] != soldier)  ; in the work outfit: names only
     endif
     ctl.PCrewMen = men
     ctl.PCrewSpots = spots
