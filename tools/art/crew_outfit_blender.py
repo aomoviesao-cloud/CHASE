@@ -10,8 +10,8 @@ outfit mesh with PyNifly.
   tool belt  Sturges's (Clothes\\Sturgess), its pouches and tools, without what hangs above the
              waist (his welding mask, the bib straps)
   knee pads  the leather leg pieces, light (Armor\\Leather\\*_Leg_Lite_*): carpenter and foreman
-  scarf      the metal helmet's neck scarf (Armor\\Metal\\MScarf), in the bandana's faded cream:
-             labourer (the game's bandana is worn over the mouth)
+  bandana    the game's bandana (Armor\\DogGear), brought down from the mouth and tied round the
+             neck, in a dusty tan: labourer
   apron      new: a leather work apron (carpenter), laid on the outfit's front, skinned with the
              outfit's own weights
   armband    new: a band round the left upper arm (foreman), with the sleeve's weights
@@ -46,7 +46,7 @@ OUT = os.path.join(ASSETS, "Meshes", "DPLC", "Crew", NAME + ".nif")
 BASE = "meshes\\clothes\\wastelandcommon\\" + ("outfitf.nif" if F else "outfitm.nif")
 STURGES = "meshes\\clothes\\sturgess\\" + ("sturgesftorso.nif" if F else "sturgesstorso.nif")
 KNEES = ["meshes\\armor\\leather\\" + ("f" if F else "m") + "_leg_lite_" + s + ".nif" for s in ("l", "r")]
-SCARF = "meshes\\armor\\metal\\mscarf.nif"          # AA_Metal_Helmet_Scarf (one size)
+BANDANA = "meshes\\armor\\doggear\\" + ("bandanaf.nif" if F else "bandanam.nif")  # AA_Bandana
 CLIPBOARD = "meshes\\props\\clipboard.nif"          # Clipboard01
 WAIST_TOP = 92.0      # of Sturges's belt mesh only what is below this (his mask and straps are above)
 LOWER_Z = 87.0        # outfit faces below this are the trousers (recoloured brown)
@@ -180,6 +180,7 @@ islands = {}
 for p in polys:
     islands.setdefault(find(p.index), []).append(p)
 shirt, trousers = [], []
+shirt_verts = set()  # the shirt's points, for tucking it in under the belt
 for faces in islands.values():
     cs = [outfit.matrix_world @ f.center for f in faces]
     zmax, zmin = max(c.z for c in cs), min(c.z for c in cs)
@@ -192,8 +193,11 @@ for faces in islands.values():
         continue            # a forearm's wrap
     if zmax > 98.0:
         shirt += fan
-    elif zmax > 30.0 and zmin < LOWER_Z:
-        trousers += fan     # (the boots, all below 30, keep their own)
+        for f in faces:
+            shirt_verts.update(f.vertices)
+    elif zmax > 30.0:
+        trousers += fan     # (the boots, all below 30, keep their own; the waistband, once
+                            # hidden under the shirt, shows now that it is tucked in)
 with open(os.path.join(ART, f"uv_shirt_{SEX}.json"), "w", encoding="utf-8") as fh:
     json.dump(shirt, fh)
 with open(os.path.join(ART, f"uv_trousers_{SEX}.json"), "w", encoding="utf-8") as fh:
@@ -213,6 +217,32 @@ if VARIANT in ("labourer", "foreman"):  # fewer tools: the main belt mesh only, 
     belts = small[-1:]
 onto(arma, belts)
 
+# ---- the shirt tucked in (the concept: the belt over a tucked-in shirt; 2026-12-06 the shirt's
+# hem hung over the belt and the belt sank under it): what of the shirt hangs below the belt's top
+# is gathered up just under it and drawn in a little, so the belt goes round it
+belt_z = sorted((b.matrix_world @ v.co).z for b in belts for v in b.data.vertices)
+belt_top = belt_z[int(len(belt_z) * 0.95)] if belt_z else 0.0
+if belt_top > 0.0:
+    mw, inv = outfit.matrix_world, outfit.matrix_world.inverted()
+    under = belt_top - 1.5
+    axis_pts = [mw @ outfit.data.vertices[i].co for i in shirt_verts]
+    ax = sum(p.x for p in axis_pts) / max(1, len(axis_pts))
+    ay = sum(p.y for p in axis_pts) / max(1, len(axis_pts))
+    tucked = 0
+    for i in shirt_verts:
+        v = outfit.data.vertices[i]
+        p = mw @ v.co
+        if p.z >= under:
+            continue
+        q = Vector((p.x, p.y, under - (under - p.z) * 0.06))
+        d = Vector((q.x - ax, q.y - ay, 0.0))
+        if d.length > 0.5:
+            q -= d.normalized() * 0.5
+        v.co = inv @ q
+        tucked += 1
+    outfit.data.update()
+    print(f"shirt tucked in under {belt_top:.1f}: {tucked} points")
+
 # ---- knee pads, bandana
 extra = []
 if VARIANT in ("carpenter", "foreman"):
@@ -220,16 +250,119 @@ if VARIANT in ("carpenter", "foreman"):
         got = load(k)
         drop([o for o in got if physics(o) or (o.type == "MESH" and "Body" in o.name)])
         extra += [o for o in got if o.type == "MESH" and o.name in bpy.data.objects]
-# the labourer's bandana: the game's bandana is worn over the mouth, so the scarf of the metal
-# helmet (a band round the neck, one size) in the bandana's faded cream
-if VARIANT == "labourer":
-    got = load(SCARF)
-    drop([o for o in got if physics(o) or (o.type == "MESH" and "Body" in o.name)])
-    scarf = [o for o in got if o.type == "MESH" and o.name in bpy.data.objects]
-    for o in scarf:
-        set_material(o, *MAT_BANDANA)
-    extra += scarf
 onto(arma, extra)
+
+
+def surface_tree(objs):
+    """One BVH of the given meshes as they stand (world space)."""
+    deps = bpy.context.evaluated_depsgraph_get()
+    bm = bmesh.new()
+    for o in objs:
+        ev = o.evaluated_get(deps)
+        me = ev.to_mesh()
+        part = bmesh.new()
+        part.from_mesh(me)
+        part.transform(o.matrix_world)
+        tmp = bpy.data.meshes.new("tmp")
+        part.to_mesh(tmp)
+        part.free()
+        bm.from_mesh(tmp)
+        bpy.data.meshes.remove(tmp)
+        ev.to_mesh_clear()
+    t = BVHTree.FromBMesh(bm)
+    bm.free()
+    return t
+
+
+def push_out(o, tree, margin, rigid_max=400):
+    """Nothing of o inside the surface: each loose part a little outside it (2026-12-06: the tool
+    belt and the knee pads sank into the work shirt and trousers). A small part (a tool, a
+    pouch) is moved out whole, so it keeps its shape; a big one (the belt's strap, a knee pad)
+    point by point. Returns how many points moved."""
+    mw, inv = o.matrix_world, o.matrix_world.inverted()
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.verts.ensure_lookup_table()
+    seen, moved = set(), 0
+    for v0 in bm.verts:
+        if v0.index in seen:
+            continue
+        stack, part = [v0], []
+        seen.add(v0.index)
+        while stack:
+            x = stack.pop()
+            part.append(x)
+            for e in x.link_edges:
+                y = e.other_vert(x)
+                if y.index not in seen:
+                    seen.add(y.index)
+                    stack.append(y)
+        needs = []
+        for v in part:
+            p = mw @ v.co
+            loc, nrm, _, _ = tree.find_nearest(p)
+            if loc is None:
+                continue
+            need = margin - (p - loc).dot(nrm)
+            if need > 0.0:
+                needs.append((v, nrm.normalized(), need, p))
+        if not needs:
+            continue
+        if len(part) <= rigid_max:
+            n = sum((x[1] for x in needs), Vector()).normalized()
+            shift = n * max(x[2] for x in needs)
+            for v in part:
+                v.co = inv @ (mw @ v.co + shift)
+            moved += len(part)
+        else:
+            for v, nrm, need, p in needs:
+                v.co = inv @ (p + nrm * need)
+            moved += len(needs)
+    bm.to_mesh(o.data)
+    bm.free()
+    o.data.update()
+    return moved
+
+
+# the labourer's bandana (2026-12-06: the metal helmet's scarf stood round the neck like a
+# collar): the game's own bandana, which is worn over the mouth, brought down and tied round the
+# neck over the collar, with the outfit's weights there
+if VARIANT == "labourer":
+    got = load(BANDANA)
+    drop([o for o in got if physics(o) or (o.type == "MESH" and "Body" in o.name)])
+    cloth = [o for o in got if o.type == "MESH" and o.name in bpy.data.objects]
+    onto(arma, cloth)
+    collar = [outfit.matrix_world @ v.co for v in outfit.data.vertices]
+    top = max(p.z for p in collar)
+    ring = [p for p in collar if p.z > top - 3.0]
+    neck = Vector((sum(p.x for p in ring) / len(ring), sum(p.y for p in ring) / len(ring), top))
+    neck_r = sum(((p.x - neck.x) ** 2 + (p.y - neck.y) ** 2) ** 0.5 for p in ring) / len(ring)
+    for o in cloth:
+        pts = [o.matrix_world @ v.co for v in o.data.vertices]
+        c = Vector((sum(p.x for p in pts) / len(pts), sum(p.y for p in pts) / len(pts), max(p.z for p in pts)))
+        r = sum(((p.x - c.x) ** 2 + (p.y - c.y) ** 2) ** 0.5 for p in pts) / len(pts)
+        k = max(0.8, min(1.6, (neck_r + 1.0) / max(r, 0.1)))
+        inv = o.matrix_world.inverted()
+        for v, p in zip(o.data.vertices, pts):
+            q = Vector((neck.x + (p.x - c.x) * k, neck.y + (p.y - c.y) * k, neck.z + 2.5 + (p.z - c.z)))
+            v.co = inv @ q
+        o.data.update()
+        for vg in list(o.vertex_groups):
+            o.vertex_groups.remove(vg)
+        for vg in outfit.vertex_groups:
+            o.vertex_groups.new(name=vg.name)
+        dt = o.modifiers.new("weights", "DATA_TRANSFER")
+        dt.object = outfit
+        dt.use_vert_data = True
+        dt.data_types_verts = {"VGROUP_WEIGHTS"}
+        dt.vert_mapping = "POLYINTERP_NEAREST"
+        dt.layers_vgroup_select_src = "ALL"
+        dt.layers_vgroup_select_dst = "NAME"
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.modifier_apply(modifier="weights")
+        set_material(o, *MAT_BANDANA)
+        print(f"bandana: round the neck at {neck.z:.1f}, scaled {k:.2f}")
+    extra += cloth
 
 
 def skin_to_bone(o, bone):
@@ -526,6 +659,22 @@ if VARIANT in ("carpenter", "foreman"):
         arm.object = arma
         extra.append(o)
     print(f"suspenders: {len(braces)} braces")
+
+# ---- nothing sunk into the clothes: the game's pieces made for other outfits (the belt, the
+# knee pads, the bandana) moved out over the shirt, the trousers (and the apron, which the belt
+# goes over)
+apron_objs = [o for o in extra if o.name.startswith("CrewApron")]
+over_shirt = surface_tree([outfit] + apron_objs)
+for b in belts:
+    print(f"push out: {b.name}: {push_out(b, over_shirt, 0.6)} points")
+for o in extra:
+    if "leg_lite" in o.name.lower():
+        print(f"push out: {o.name}: {push_out(o, over_shirt, 0.4)} points")
+if VARIANT == "labourer":
+    over_neck = surface_tree([outfit] + body)
+    for o in extra:
+        if o.name.lower().startswith("bandana"):
+            print(f"push out: {o.name}: {push_out(o, over_neck, 0.4, rigid_max=0)} points")
 
 # ---- every vertex weighted: one with none takes the weights of the outfit's nearest vertex
 from mathutils.kdtree import KDTree  # noqa: E402
