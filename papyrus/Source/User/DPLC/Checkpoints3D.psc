@@ -174,7 +174,9 @@ Function CheckAutoCheckpoint(DPLC:Controller ctl) global
     while i < sites.Length
         string payer = PayableCached(ctl, sites[i], benches, parts, counts)
         if payer != ""
+            DPLC:Plugin.PerfMark("AutoCheckpointPayable")
             int id = SendBuildConvoy(ctl, sites[i], payer, true)
+            DPLC:Plugin.PerfMark("AutoCheckpointSend")
             if id > 0
                 DPLC:Events.Note("C.H.A.S.E.: convoy #" + id + " to build at " + DPLC:Plugin.NodeName(sites[i]) + ".")
                 DPLC:Events.Note("Materials from " + DPLC:Plugin.NodeName(payer) + " and nearby.")

@@ -1629,6 +1629,7 @@ Function CheckZoneSweeps(DPLC:Controller ctl) global
             string facName = DPLC:Plugin.ZoneFaction(zone)
             Faction who = Game.GetFormFromFile(FactionFormOf(ctl, facName), "Fallout4.esm") as Faction
             int[] ids = DPLC:Plugin.SweepTargetsZone(area[0], area[1], area[2] * 1.5 + 1500.0, loc, who)
+            DPLC:Plugin.PerfMark("SweepScan")
             int killed = 0
             if ids.Length > 0
                 killed = KillAll(ctl, ActorsOf(ctl, ids), IsCreatureFaction(ctl, facName), perTick - totalKilled)

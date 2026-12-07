@@ -3843,6 +3843,7 @@ Event OnTimer(int aiTimerID)
     DPLC:AmbientWorld3D.CheckHeldSectors(self)
     DPLC:Plugin.PerfMark("HeldSectors")
     DPLC:Plugin.RefreshSoldierNames()  ; a promotion shows over his head at once
+    DPLC:Plugin.PerfMark("SoldierNames")
     FlagTicks -= 1
     bool restorePass = FlagTicks <= 0 || FlagLocSeq != TickLocSeq
     if restorePass
@@ -3857,9 +3858,13 @@ Event OnTimer(int aiTimerID)
     ; pass may come every tick while it has more to do; the crew need not)
     CrewTicks -= 1
     if CrewTicks <= 0 || CrewLocSeq != TickLocSeq
+        string previousCrewJob = CrewKey
         DPLC:Restore3D.CheckCrew(self)
         DPLC:Plugin.PerfMark("Crew")
         CrewTicks = 3
+        if CrewKey != previousCrewJob && CrewUnsnapped > 0
+            CrewTicks = 1  ; verify the new furniture on the next tick
+        endif
         CrewLocSeq = TickLocSeq
     endif
     DPLC:AmbientWorld3D.CheckInteriorPost(self)
@@ -3881,13 +3886,15 @@ Event OnTimer(int aiTimerID)
     DPLC:SettlementWar.CheckRaidWipeOut(self)
     DPLC:Plugin.PerfMark("LyingLow")
     DPLC:Battle3D.CheckBattle3D(self)
+    DPLC:Plugin.PerfMark("Battle3D")
     if CmdActor  ; Preston or Ronnie came to the fight (Commander3D)
         DPLC:Commander3D.Watch(self)
+        DPLC:Plugin.PerfMark("BattleCommander")
     endif
     if InsideBattle != 0 || !TickOutdoors  ; the player inside an assault's place (Inside3D)
         DPLC:Inside3D.Check(self)
+        DPLC:Plugin.PerfMark("Inside3D")
     endif
-    DPLC:Plugin.PerfMark("Battle3D")
     DPLC:DistantFX.CheckDistantBattle(self)
     DPLC:Plugin.PerfMark("DistantBattle")
     DPLC:Plugin.PerfEnd()

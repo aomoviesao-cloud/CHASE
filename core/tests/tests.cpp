@@ -1429,6 +1429,43 @@ TEST(assault_takes_a_sector_and_raids_weaken_one) {
     CHECK(taken);
 }
 
+TEST(automatic_garrison_keeps_assault_survivors_for_one_day) {
+    RoadGraph g = makeGraph();
+    const Balance b = quietBalance();
+    LogisticsSim sim(g, b);
+    sim.threat().zones().push_back(raiderZone());
+    sim.threat().rebuild();
+    sim.returnTroops(60.0);
+    sim.setAutoGarrison(true);
+    CHECK(sim.orderAssault(0, 40, 0, BattlePlan::Flank).has_value());
+    sim.advance(12.0);
+    double takenAt = -1.0;
+    for (const auto& e : sim.drainEvents()) {
+        if (e.type == EventType::ZoneTaken) takenAt = e.time;
+        CHECK(e.type != EventType::GarrisonMoved || e.ours >= 0.0);
+    }
+    CHECK(takenAt >= 0.0);
+    const double survivors = sim.threat().zones()[0].garrison;
+    CHECK(survivors > 30.0);
+    CHECK_NEAR(sim.assignGarrison(0, -3.0), -3.0, 1e-9);
+
+    LogisticsSim reloaded(g, b);
+    reloaded.threat().zones().push_back(raiderZone());
+    ByteWriter w;
+    sim.save(w);
+    ByteReader r(w.data());
+    CHECK(reloaded.load(r) && r.atEnd());
+    CHECK(reloaded.autoGarrison());
+    reloaded.advanceTo(takenAt + 23.75);
+    CHECK_NEAR(reloaded.threat().zones()[0].garrison, survivors - 3.0, 1e-9);
+    reloaded.advanceTo(takenAt + 24.0);
+    CHECK_NEAR(reloaded.threat().zones()[0].garrison, 2.0, 1e-9);
+    bool withdrawn = false;
+    for (const auto& e : reloaded.drainEvents())
+        if (e.type == EventType::GarrisonMoved && e.zone == 0 && e.ours < 0.0) withdrawn = true;
+    CHECK(withdrawn);
+}
+
 TEST(spoiling_attack_and_defense_battles) {
     RoadGraph g = makeGraph();
     Balance b = quietBalance();

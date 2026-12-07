@@ -36,6 +36,7 @@ struct InfluenceZone {
     // War layer (runtime, saved).
     bool playerHeld = false;     // taken by the player; `faction` wants it back
     double garrison = 0.0;       // player soldiers stationed here
+    GameHours assaultGarrisonUntil = 0.0;  // automatic withdrawals wait after capture
     GameHours strayUntil = 0.0;  // routed: stragglers raise the threat until then
     bool underAttack = false;
     bool playerDefending = false;  // the player came; the 3D fight decides

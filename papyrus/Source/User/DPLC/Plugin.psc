@@ -259,7 +259,7 @@ string Function RestoreHere(float afX, float afY, float afRadius, bool abInterio
 float[] Function RestoreStatus(string asSite) global native  ; [held, next kind, waiting, work 0..1, done/total x4 (flags, boards, lamps, paintings), stock x5 (wood, steel, glass, copper, cloth), on the way, reserve x5, done/total x2 (debris, furniture)]
 string Function RestoreName(string asSite) global native
 string[] Function RestorePlacesHeld() global native  ; held places with restore things, those at work first
-float[] Function RestoreItems(string asSite, int aiMax) global native  ; rows [x, y, z, kind, back, next] in the crew's order
+float[] Function RestoreCrewJobs(string asSite, int aiMax) global native  ; [x, y, z, kind] for local work spots
 string[] Function RestorePlan(string asSite) global native  ; [walls, streets, items, centre, radius, doors] for the Places page's plan
 int Function RestoreOrderThing(bool abInside, int aiIndex, int aiOrder) global native  ; 0 first, 1 leave, 2 again -> state (0 to do, 1 now, 2 back, 3 left, 4 first), -1 none
 int[] Function RestoreThing(bool abInside, int aiIndex) global native  ; [kind, state] of a plan / room thing
@@ -362,6 +362,7 @@ int[] Function VacantZones() global native
 ; Tick timer: PerfStart, PerfMark(part just finished) after each part, PerfEnd.
 float[] Function PlayerSpot() global native
 int Function GroupDead(Actor[] akGroup) global native   ; how many are dead, in one call
+float[] Function BattleGroupStatus(Actor[] akEnemy, Actor[] akOurs, Actor[] akYard, Actor[] akReserve, ObjectReference akMarker, float afNear) global native
 float[] Function GroupStatus(Actor[] akGroup, ObjectReference akCenter, float afNear) global native  ; [dead, alive, alive within afNear, leader dead]
 float[] Function GroupFlags(Actor[] akGroup, ObjectReference akRef) global native  ; 2 a man: [flags 1 dead 2 gone 4 disabled 8 same cell 16 fighting, distance]
 string[] Function ClearedScan() global native  ; the game's cleared flags of lairs and sectors applied; notes for the player
@@ -561,6 +562,7 @@ int[] Function SoldiersForContext(int aiZone, string asNode, int aiBattle, int a
 int Function SoldierFace(int aiSoldierId) global native  ; Fallout4.esm local id of the face NPC he is always placed as, 0 none
 Function RefreshSoldierNames() global native  ; the names over placed soldiers' heads follow their rank (one call a tick)
 bool Function NameCrewMan(Actor akActor, int aiJob) global native  ; a crewman's own name: 0 carpenter, 1 labourer, 2 foreman
+int[] Function SoldierAppearanceRows(int[] aiSoldiers, bool abKeepClothes) global native  ; [sex, face FormID] per name
 bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native
 bool Function ApplySoldierName(Actor akActor, int aiSoldierId) global native  ; as ApplySoldierIdentity, but he keeps what he wears (the work crew)
 Function UnregisterSoldier3D(Actor akActor) global native
@@ -569,6 +571,7 @@ bool Function IsCampLightForm(int aiFormId) global native
 int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys) global native  ; only rows with something to do: held and not up, or up and not held
 int[] Function FlagRefStates(ObjectReference[] akRefs, float afX, float afY, float afRadius, bool abInterior) global native  ; per ref: -1 gone, 0 out of reach (far / other cell), 1 up, 2 up with 3D
 int[] Function SpawnFlagRefs(int[] aiRows) global native  ; disabled clean flags for those rows (not swaps): FormID or 0 each
+bool Function HasEnableParent(ObjectReference akRef) global native
 int[] Function FlagPassRows(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys, int aiMaxAdd, int aiMaxUp, int aiMaxDrop) global native  ; rows to act on now, 6 ints each: [entryKey, origRefId, cleanFormId, isSwap, heldByUs, dress]; drops first, then adds nearest first
 int[] Function SpawnFlagRows(int[] aiRows) global native  ; what those FlagPassRows rows put up (covers and swaps' stand-ins), placed, turned, scaled; disabled only when to be dressed: FormID or 0 each
 bool Function CleanSwapIsSetUp() global native  ; the clean swap's remap list already set this game run
@@ -613,7 +616,7 @@ bool Function SetLinkedRefNative(ObjectReference akRef, ObjectReference akTarget
 float[] Function NavmeshSpots(float[] afXYZH) global native  ; per spot [x, y, z, 1 on the loaded navmesh / 0 none near]
 int[] Function FightersState(Actor[] akWho, Actor[] akAgainst) global native  ; per man: 0 gone/dead, else 1 +2 aggression < 1 +4 confidence < 1 +8 foe (akAgainst[i % n]) alive
 int[] Function GroupSexes(Actor[] akGroup) global native  ; per one: 0 man, 1 woman, -1 none or dead
-int[] Function CrewSnapStates(Actor[] akMen, ObjectReference[] akSpots) global native  ; per man: 0 nothing to do, 1 snap now (3D both), 2 not yet
+int[] Function CrewSnapStates(Actor[] akMen, ObjectReference[] akSpots) global native  ; per man: 0 gone/dead, 1 ready, 2 needs 3D, 3 at work
 int Function SetPackageSpeed(Package akPackage, int aiSpeed) global native  ; in memory, each game load: 0 walk, 1 jog, 2 run, 3 fast walk; returns the old speed, -1 none
 int[] Function LinkGroupTo(Actor[] akGroup, ObjectReference akTarget, bool abLinkFighters) global native  ; per man: 0 gone/dead, 1 linked, 2 fighting (linked only with abLinkFighters, else unlinked)
 float[] Function RooftopWatchSpots(float afX, float afY, float afZ, float afEnemyHeading, int aiCount, float afRadius) global native

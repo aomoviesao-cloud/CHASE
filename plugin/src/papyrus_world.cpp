@@ -2094,7 +2094,8 @@ static std::vector<std::int32_t> ClutterNear(bool a_kept, float a_x, float a_y, 
             const float dy = a_ref->data.location.y - a_y;
             if (dx * dx + dy * dy > r2) return RE::BSContainer::ForEachResult::kContinue;
         }
-        if (a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray)) {
+        if (a_ref->extraList && (a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray) ||
+                                 a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent))) {
             return RE::BSContainer::ForEachResult::kContinue;
         }
         const bool disabled = a_ref->IsDisabled();
@@ -2646,32 +2647,41 @@ std::vector<RE::BSFixedString> RestorePlacesHeld(std::monostate) {
     return out;
 }
 
-// The things of a place for its plan and its crew: rows of [x, y, z, kind, back (0/1), next
-// (1: the crew's current job)] for every restore entry of the site, in the crew's order
-// (a_max rows at most, 0 all). Interior entries are in their cell's own coordinates.
-std::vector<float> RestoreItems(std::monostate, RE::BSFixedString a_site, std::int32_t a_max) {
+// Up to a_max work spots [x, y, z, kind] in the current interior or outside.
+// The active job leads when it belongs here. Interior coordinates are local to their cell.
+std::vector<float> RestoreCrewJobs(std::monostate, RE::BSFixedString a_site, std::int32_t a_max) {
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes || a_max <= 0) return {};
+    const auto* cell = tes->interiorCell;
+    const RE::TESFormID cellId = cell ? cell->GetFormID() : 0u;
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    std::vector<float> out;
-    if (!rt.Loaded()) return out;
+    if (!rt.Loaded()) return {};
     const auto& sim = rt.Sim();
     const std::string site = a_site.c_str();
     const RestorePlace* p = sim.restorePlace(site);
-    if (!p) return out;
+    if (!p) return {};
     const RestoreItemId next = sim.nextRestoreItem(*p);
-    struct Row { int kind, ordinal; const FlagSwapEntry* e; };
-    std::vector<Row> rows;
-    for (const auto& e : rt.Flags())
-        if (e.restoreKind >= 0 && e.siteId == site) rows.push_back({e.restoreKind, e.restoreOrdinal, &e});
-    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
-        return a.kind != b.kind ? a.kind < b.kind : a.ordinal < b.ordinal;
+    const FlagSwapEntry* first = nullptr;
+    std::vector<const FlagSwapEntry*> jobs;
+    for (const auto& e : rt.Flags()) {
+        if (e.restoreKind < 0 || e.siteId != site || e.interior != (cell != nullptr) ||
+            (cell && e.cellForm != cellId) || p->isBack(e.restoreKind, e.restoreOrdinal) ||
+            p->isSkipped(e.restoreKind, e.restoreOrdinal)) continue;
+        if (e.restoreKind == next.kind && e.restoreOrdinal == next.ordinal) first = &e;
+        else jobs.push_back(&e);
+    }
+    std::stable_sort(jobs.begin(), jobs.end(), [](const FlagSwapEntry* a, const FlagSwapEntry* b) {
+        return a->restoreKind != b->restoreKind ? a->restoreKind < b->restoreKind : a->restoreOrdinal < b->restoreOrdinal;
     });
-    for (const auto& r : rows) {
-        if (a_max > 0 && out.size() / 6 >= static_cast<std::size_t>(a_max)) break;
-        const bool back = p->isBack(r.kind, r.ordinal);
-        const bool isNext = r.kind == next.kind && r.ordinal == next.ordinal;
-        out.insert(out.end(), {static_cast<float>(r.e->x), static_cast<float>(r.e->y), static_cast<float>(r.e->z),
-                               static_cast<float>(r.kind), back ? 1.0f : 0.0f, isNext ? 1.0f : 0.0f});
+    if (first) jobs.insert(jobs.begin(), first);
+    const std::size_t count = std::min(jobs.size(), static_cast<std::size_t>(std::min(a_max, 32)));
+    std::vector<float> out;
+    out.reserve(count * 4);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& e = *jobs[i];
+        out.insert(out.end(), {static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z),
+                               static_cast<float>(e.restoreKind)});
     }
     return out;
 }
@@ -2972,6 +2982,10 @@ std::int32_t PrepareFlagSwaps(std::monostate, float a_x, float a_y, float a_radi
     return static_cast<std::int32_t>(g_flagSwapCache.size());
 }
 
+bool HasEnableParent(std::monostate, RE::TESObjectREFR* a_ref) {
+    return a_ref && a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent);
+}
+
 // Main thread (bound non-threadsafe): one flags pass in one call. PrepareFlagSwaps then
 // FlagSwapIds / FlagSwapTransform for every row it found cost a script call each, and every
 // row held but not placed came back each pass (seen 2026-12-05/06 near restored places:
@@ -3020,7 +3034,7 @@ std::vector<std::int32_t> FlagPassRows(std::monostate, float a_x, float a_y, flo
                 auto* form = RE::TESForm::GetFormByID(e.ref);
                 if (auto* ref = form ? form->As<RE::TESObjectREFR>() : nullptr) {
                     s_refLooked[i] = true;
-                    if (ref->extraList && ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent) &&
+                    if (HasEnableParent({}, ref) &&
                         rt.Sim().restoreCannotFix(e.siteId, {e.restoreKind, e.restoreOrdinal})) {
                         char buf[96];
                         std::snprintf(buf, sizeof(buf), "Restore: %s %s #%d is tied to another (enable parent): left",
@@ -3057,7 +3071,7 @@ std::vector<std::int32_t> FlagPassRows(std::monostate, float a_x, float a_y, flo
             // the game's own ref (Fallout4.esm: its local FormID is its FormID) must be here
             auto* form = RE::TESForm::GetFormByID(c.origRef);
             auto* ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
-            if (!ref || ref->IsDeleted()) continue;
+            if (!ref || ref->IsDeleted() || HasEnableParent({}, ref)) continue;
         }
         rows.push_back(c);
         ++added;
@@ -4104,7 +4118,9 @@ std::vector<std::int32_t> SpawnGroundedBatch(std::monostate, std::vector<std::in
     std::vector<std::int32_t> out;
     out.reserve(count);
     auto* dh = RE::TESDataHandler::GetSingleton();
-    if (!dh) return out;
+    const auto* tes = RE::TES::GetSingleton();
+    if (!dh || !tes) return out;
+    const bool interior = tes->interiorCell != nullptr;
     for (std::size_t i = 0; i < count; ++i) {
         const float x = a_xyzh[i * 4u], y = a_xyzh[i * 4u + 1u], z = a_xyzh[i * 4u + 2u], h = a_xyzh[i * 4u + 3u];
         auto* form = a_forms[i] != 0 ? dh->LookupForm(static_cast<std::uint32_t>(a_forms[i]), "Fallout4.esm") : nullptr;
@@ -4115,7 +4131,7 @@ std::vector<std::int32_t> SpawnGroundedBatch(std::monostate, std::vector<std::in
         }
         float gz = kUnknown;
         bool wet = false;
-        {
+        if (!interior) {
             auto& rt = Runtime::Get();
             std::scoped_lock lock(rt.Mutex());
             const Vec2 p{static_cast<double>(x), static_cast<double>(y)};
@@ -4250,8 +4266,7 @@ bool SetLinkedRefNative(std::monostate, RE::TESObjectREFR* a_ref, RE::TESObjectR
 // Main thread (bound non-threadsafe): each crew man against his work furniture in one call (the
 // scripts asked IsDead, GetFurnitureReference and Is3DLoaded twice for every man on every crew
 // pass; with men whose 3D never came, seen 2026-12-06, that was some 270 ms each pass). Per man:
-// 0 nothing to do (gone, dead, or in that furniture already), 1 to snap in now (both have their
-// 3D), 2 not yet (no 3D).
+// 0 gone or dead, 1 ready to snap, 2 waiting for 3D, 3 in the assigned furniture.
 std::vector<std::int32_t> CrewSnapStates(std::monostate, std::vector<RE::Actor*> a_men, std::vector<RE::TESObjectREFR*> a_spots) {
     std::vector<std::int32_t> out;
     out.reserve(a_men.size());
@@ -4265,7 +4280,7 @@ std::vector<std::int32_t> CrewSnapStates(std::monostate, std::vector<RE::Actor*>
         if (auto* proc = man->currentProcess) {
             const auto in = proc->GetOccupiedFurniture().get();
             if (in && in.get() == spot) {
-                out.push_back(0);
+                out.push_back(3);
                 continue;
             }
         }
@@ -4901,7 +4916,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(RestoreStatus);
     BIND_TASK(RestoreName);
     BIND_TASK(RestorePlacesHeld);
-    BIND_TASK(RestoreItems);
+    BIND_MAIN(RestoreCrewJobs);
     BIND_TASK(RestorePlan);
     BIND_TASK(RestoreCostText);
     BIND_TASK(MapRestoreMarks);
@@ -4920,6 +4935,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(MarkCleanSwapSetUp);
     BIND_MAIN(FlagRefStates);
     BIND_MAIN(SpawnFlagRefs);
+    BIND_MAIN(HasEnableParent);
     BIND_MAIN(FlagPassRows);
     BIND_MAIN(SpawnFlagRows);
     BIND_MAIN(SpawnHeldCampBatch);

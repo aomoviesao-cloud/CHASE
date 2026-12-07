@@ -1121,6 +1121,7 @@ void LogisticsSim::stepCreatures(double dt) {
                 z.center = graph_.node(pick[std::min(pick.size() - 1, static_cast<std::size_t>(rng_.uniform() * pick.size()))]).pos;
             z.modifier = rng_.chance(balance_.roamPresence) ? 1.0 : 0.0;  // mostly elsewhere
             z.playerHeld = false;
+            z.assaultGarrisonUntil = 0.0;
             z.roamAt = now_ + balance_.roamHours;
             changed = true;
             continue;
@@ -1138,6 +1139,7 @@ void LogisticsSim::stepCreatures(double dt) {
                 returnTroops(z.garrison);
                 z.garrison = 0.0;
                 z.playerHeld = false;
+                z.assaultGarrisonUntil = 0.0;
                 z.underAttack = false;
                 z.playerDefending = false;
                 z.sweepPending = false;
@@ -1701,6 +1703,7 @@ void LogisticsSim::loseZone(int zone, bool withdrawn) {
     }
     z.garrison = 0.0;
     z.playerHeld = false;
+    z.assaultGarrisonUntil = 0.0;
     z.underAttack = false;
     z.playerDefending = false;
     z.sweepPending = false;
@@ -4260,8 +4263,11 @@ void LogisticsSim::finishBattle(Battle& b) {
             break;
         case BattleKind::Assault:
             if (won && zoneOk) {
+                const bool alreadyHeld = zones[b.zone].playerHeld;
                 takeZone(b.zone, b.enemyRouted || b.plan == BattlePlan::Encircle, b.plan);
-                zones[b.zone].garrison += b.minutemen;  // the victors hold it
+                auto& z = zones[b.zone];
+                z.garrison += b.minutemen;  // the victors hold it
+                if (!alreadyHeld && z.playerHeld) z.assaultGarrisonUntil = now_ + 24.0;
                 // The game never saw this lair cleared: when the player walks in, its
                 // generic enemies are found dead (game layer, lairNeedsSweep).
                 zones[b.zone].sweepPending = true;
@@ -4757,6 +4763,7 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.u8(z.playerDefending ? 1 : 0);
         w.f64(z.attackDeadline);
         w.f64(z.attackPower);
+        w.f64(z.assaultGarrisonUntil);  // v42
     }
 
     // checkpoints
@@ -5104,6 +5111,7 @@ bool LogisticsSim::load(ByteReader& r) {
             if (!r.u8(held) || !r.f64(s.garrison) || !r.f64(s.strayUntil) || !r.u8(attack) ||
                 !r.u8(defending) || !r.f64(s.attackDeadline) || !r.f64(s.attackPower))
                 return fail();
+            if (version >= 42 && !r.f64(s.assaultGarrisonUntil)) return fail();
             s.playerHeld = held != 0;
             s.underAttack = attack != 0;
             s.playerDefending = defending != 0;
@@ -5113,6 +5121,7 @@ bool LogisticsSim::load(ByteReader& r) {
             z.modifier = std::max(0.0, s.modifier);
             z.playerHeld = s.playerHeld;
             z.garrison = std::max(0.0, s.garrison);
+            z.assaultGarrisonUntil = s.playerHeld ? std::max(0.0, s.assaultGarrisonUntil) : 0.0;
             z.strayUntil = s.strayUntil;
             z.underAttack = s.underAttack && s.playerHeld;
             z.playerDefending = s.playerDefending && z.underAttack;

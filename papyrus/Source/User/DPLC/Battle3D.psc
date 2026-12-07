@@ -202,32 +202,22 @@ Function CheckBattle3D(DPLC:Controller ctl) global
             CloseIn(ctl, ctl.POur3D)
         endif
     endif
-    ; Each group counted once a tick, in one DLL call each (seen 2026-11-21: asking every
-    ; fighter in turn cost 0.4-0.55 s a tick, each call waiting for a frame).
+    ; Count all groups in one snapshot, including the vanilla yard and reserve.
     Actor[] enemy3D = ctl.PEnemy3D
     Actor[] yardVanilla = ctl.PYardVanilla
     Actor[] our3D = ctl.POur3D
     Actor[] reserve3D = ctl.PReserve3D
     float fled = ctl.FLED_DISTANCE
-    float[] es = DPLC:Plugin.GroupStatus(enemy3D, marker, fled)  ; [dead, alive, near, leader dead]
-    float[] os = DPLC:Plugin.GroupStatus(our3D, marker, fled)
-    int enemyDead = 0
-    int ourDead = 0
-    if es.Length >= 4
-        enemyDead = es[0] as int
+    ; Enemy, ours and yard each have [dead, alive, near, leader dead], then reserve dead.
+    float[] groups = DPLC:Plugin.BattleGroupStatus(enemy3D, our3D, yardVanilla, reserve3D, marker, fled)
+    if groups.Length < 13
+        return
     endif
-    if os.Length >= 4
-        ourDead = os[0] as int
-    endif
-    int vanillaDead = 0
-    int vanillaNear = 0
-    if yardVanilla && yardVanilla.Length > 0
-        float[] vs = DPLC:Plugin.GroupStatus(yardVanilla, marker, fled)
-        if vs.Length >= 4
-            vanillaDead = vs[0] as int
-            vanillaNear = vs[2] as int
-        endif
-    endif
+    int enemyDead = groups[0] as int
+    int ourDead = groups[4] as int
+    int vanillaDead = groups[8] as int
+    int vanillaNear = groups[10] as int
+    bool theirLeaderDead = groups[3] > 0.5
     ; Morale on both sides. Encircled, they cannot run (unless they saw it coming).
     bool trapped = plan == ctl.PLAN_ENCIRCLE && !ctl.PBattle3DReady
     ; they break when this share of them is down (their defense plan: dug in 0.75, a rabble 0.3)
@@ -235,7 +225,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     if theirBreak <= 0.0
         theirBreak = 0.5
     endif
-    bool enemyBreaks = DPLC:MoraleAndCrowd.FactionBreaks(ctl, side3D) && enemy3D.Length > 0 && ((side3D == "gunners" && es.Length >= 4 && es[3] > 0.5 && theirBreak < 0.7) || enemyDead >= enemy3D.Length * theirBreak)
+    bool enemyBreaks = DPLC:MoraleAndCrowd.FactionBreaks(ctl, side3D) && enemy3D.Length > 0 && ((side3D == "gunners" && theirLeaderDead && theirBreak < 0.7) || enemyDead >= enemy3D.Length * theirBreak)
     if !ctl.PEnemy3DBroken && !trapped && enemyBreaks
         ctl.PEnemy3DBroken = true
         DPLC:MoraleAndCrowd.TakeCaptives(ctl, false, false)  ; those close by give up, the rest run
@@ -244,7 +234,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
         if side3D == "gunners" && !orderly
             Debug.Notification("The Gunners' line falls apart. They scatter!")
         else
-            DPLC:MoraleAndCrowd.AnnounceBreak(ctl, side3D, side3D == "gunners" && es.Length >= 4 && es[3] > 0.5)
+            DPLC:MoraleAndCrowd.AnnounceBreak(ctl, side3D, side3D == "gunners" && theirLeaderDead)
         endif
     endif
     bool ourBroken = ctl.POur3DBroken
@@ -263,10 +253,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     if our3D.Length > 0
         oursLost = ctl.PBattle3DOurs * (ourDead as float / our3D.Length as float)
     endif
-    int totalTrackedEnemy = enemy3D.Length
-    if yardVanilla
-        totalTrackedEnemy += yardVanilla.Length
-    endif
+    int totalTrackedEnemy = enemy3D.Length + yardVanilla.Length
     if totalTrackedEnemy > 0
         enemyLost = ctl.PBattle3DEnemy * ((enemyDead + vanillaDead) as float / totalTrackedEnemy as float)
     endif
@@ -285,8 +272,8 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     int theirs = 0
     if ctl.PEnemy3DBroken
         theirs = DPLC:MoraleAndCrowd.StillFighting(ctl, enemy3D, marker, true, ctl.FLEE_ENEMY3D)
-    elseif es.Length >= 4
-        theirs = es[1] as int
+    else
+        theirs = groups[1] as int
     endif
     if vanillaNear > 0
         if theirs == 0 && !ourBroken && ctl.PCloseInTicks == 0
@@ -298,12 +285,10 @@ Function CheckBattle3D(DPLC:Controller ctl) global
     int ours = 0
     if ourBroken
         ours = DPLC:MoraleAndCrowd.StillFighting(ctl, our3D, marker, true, ctl.FLEE_OURS3D)
-    elseif os.Length >= 4
-        ours = os[1] as int
+    else
+        ours = groups[5] as int
     endif
-    if reserve3D.Length > 0
-        ours += reserve3D.Length - DPLC:MoraleAndCrowd.DeadIn(ctl, reserve3D)
-    endif
+    ours += reserve3D.Length - (groups[12] as int)
     if theirs == 0
         DPLC:MoraleAndCrowd.TakeCaptives(ctl, true, true)  ; won: the living near it give up, the game's own too
         if ctl.PEnemy3DBroken
@@ -546,6 +531,7 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
             t += 1
         endwhile
     endif
+    DPLC:Plugin.PerfMark("BattleYardScan")
     ; More of the game's own standing there than the war has left in the yard (our men's
     ; rounds before the player came): the rest are found dead, so the yard holds what the
     ; war counts (at least two come, to be watched).
@@ -584,6 +570,7 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     if already > 0
         DPLC:Plugin.NoteDiagnostic("Battle #" + aiBattle + " 3D: " + already + " of theirs already there, " + theirCount + " come")
     endif
+    DPLC:Plugin.PerfMark("BattleYardSetup")
     ; The plan, and whether this enemy has learned to meet it.
     float[] info = DPLC:Plugin.BattlePlanInfo(aiBattle)
     ctl.PBattle3DPlan = ctl.PLAN_FRONTAL
@@ -641,6 +628,7 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
         DPLC:SettlementWar.TriggerRelayFX(ctl.PEnemy3D)
     endif
 
+    DPLC:Plugin.PerfMark("BattleSpawnEnemy")
     ; Ours: the column the player saw marching in joins the main group first (no swap
     ; in front of him); the rest are placed by the plan.
     ctl.POur3D = new Actor[0]
@@ -679,7 +667,9 @@ Function StartBattle3D(DPLC:Controller ctl, int aiBattle, float[] afState, Actor
     if sceneNow.Length >= 5 && progress >= 0.1
         LayFallen(ctl, ourSide, sceneNow[2], sceneNow[3], 1800.0 * near)
     endif
+    DPLC:Plugin.PerfMark("BattleSpawnOurs")
     DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.POur3D, DPLC:Plugin.BattleZone(aiBattle), DPLC:Plugin.BattlePlace(aiBattle), aiBattle, 3)
+    DPLC:Plugin.PerfMark("BattleNames")
 
     ; How each side defends (2026-11-22): the share of its men down before it breaks; their
     ; ambush when we attack: a third of them were waiting at our flank; their sally: they

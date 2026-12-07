@@ -1012,7 +1012,7 @@ void LogisticsSim::stepFronts(double dt) {
             if (z.garrison < target && manpower_ >= 1.0) {
                 const double move = std::min(target - z.garrison, std::floor(manpower_ * 0.5));
                 if (move >= 1.0) moved = assignGarrison(zi, move);
-            } else if (z.garrison > target + 1.0) {
+            } else if (z.garrison > target + 1.0 && now_ >= z.assaultGarrisonUntil) {
                 moved = assignGarrison(zi, -(z.garrison - target));
             }
             if (moved != 0.0) {

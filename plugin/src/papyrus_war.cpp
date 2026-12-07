@@ -3237,6 +3237,19 @@ std::vector<float> GroupStatus(std::monostate, std::vector<RE::Actor*> a_group, 
     return {dead, alive, near, leaderDead ? 1.0f : 0.0f};
 }
 
+// One snapshot for the four groups that decide a 3D battle tick.
+std::vector<float> BattleGroupStatus(std::monostate, std::vector<RE::Actor*> a_enemy, std::vector<RE::Actor*> a_ours,
+                                     std::vector<RE::Actor*> a_yard, std::vector<RE::Actor*> a_reserve,
+                                     RE::TESObjectREFR* a_marker, float a_near) {
+    auto out = GroupStatus({}, std::move(a_enemy), a_marker, a_near);
+    const auto ours = GroupStatus({}, std::move(a_ours), a_marker, a_near);
+    const auto yard = GroupStatus({}, std::move(a_yard), a_marker, a_near);
+    out.insert(out.end(), ours.begin(), ours.end());
+    out.insert(out.end(), yard.begin(), yard.end());
+    out.push_back(static_cast<float>(GroupDead({}, std::move(a_reserve))));
+    return out;
+}
+
 // Each one's distance from a_from, -1 if gone (None) and -2 if dead, in one call. Runs on
 // the main thread (bound false).
 std::vector<float> GroupDistances(std::monostate, std::vector<RE::Actor*> a_group, RE::TESObjectREFR* a_from) {
@@ -4123,6 +4136,27 @@ bool IsWATMInstalled(RE::TESDataHandler* a_dh) {
     return IsModLoaded(a_dh, "WeAreTheMinutemen.esp") || IsModLoaded(a_dh, "W.A.T.Minutemen.esp");
 }
 
+// [sex, face FormID] per roster entry. WATM outfits and weapons come from the
+// existing leveled soldier. A face-only NPC has its own civilian outfit.
+std::vector<std::int32_t> SoldierAppearanceRows(std::monostate, std::vector<std::int32_t> a_ids, bool a_keepClothes) {
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    const bool keepBody = a_keepClothes || !dh || IsWATMInstalled(dh);
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded()) return {};
+    auto& sim = rt.Sim();
+    const std::size_t count = std::min<std::size_t>(a_ids.size(), 64);
+    std::vector<std::int32_t> out;
+    out.reserve(count * 2);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto id = static_cast<std::uint32_t>(a_ids[i]);
+        const Soldier* soldier = a_ids[i] > 0 ? sim.soldier(id) : nullptr;
+        out.push_back(soldier ? static_cast<int>(sim.balance().nameIsFemale(soldier->name)) : -1);
+        out.push_back(soldier && !keepBody ? static_cast<std::int32_t>(sim.soldierFace(id)) : 0);
+    }
+    return out;
+}
+
 // Main thread (bound non-threadsafe): overrides crosshair/HUD name, applies rank/XP
 // health, stat, and perk scaling, equips vanilla rank kit ONLY when WATM is not active
 // (so WATM custom uniforms/weapons stay intact), and registers TESDeathEvent tracking.
@@ -4495,6 +4529,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SoldierFace);
     BIND_MAIN(RefreshSoldierNames);
     BIND_MAIN(NameCrewMan);
+    BIND_MAIN(SoldierAppearanceRows);
     BIND_MAIN(ApplySoldierIdentity);
     BIND_MAIN(ApplySoldierName);
     BIND_MAIN(UnregisterSoldier3D);
@@ -4681,6 +4716,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(GroupDead);
     BIND_MAIN(GroupAlive);
     BIND_MAIN(GroupStatus);
+    BIND_MAIN(BattleGroupStatus);
     BIND_MAIN(GroupIdleFar);
     BIND_MAIN(GroupDistances);
     BIND(ClearedScan);  // the Locations' cleared flags and the simulation only: no frame wait

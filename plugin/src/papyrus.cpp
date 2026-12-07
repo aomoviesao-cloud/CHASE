@@ -536,7 +536,7 @@ void SetModGate(std::monostate, std::int32_t a_index, bool a_present) {
     std::string left;
     for (const auto& z : rt.Sim().threat().zones())
         if (z.skipWith == gate) left += " " + z.id;
-    Log("Mod gate " + gate + (a_present ? ": found, left out:" : ": not found, kept:") + left);
+    Log("Mod gate " + gate + (a_present ? ": found, left out:" : ": not found, kept:") + (left.empty() ? " none" : left));
 }
 
 // ------------------------------------------------------------- events

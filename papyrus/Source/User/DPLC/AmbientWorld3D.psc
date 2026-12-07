@@ -309,8 +309,12 @@ Function CleanOrRestoreClutter(DPLC:Controller ctl, float afX, float afY, float 
     ; the super mutants' scrap sheets, beams and brackets close roof holes: never taken, and those
     ; an older sweep took are put back (2026-12-06: the sky showed through Faneuil Hall's ceiling)
     int[] back = DPLC:Plugin.SiteClutterToPutBack(afX, afY, afRadius, abInterior)
+    int limit = 128
+    if abInterior
+        limit = 6  ; the next interior pass picks up the rest
+    endif
     int b = 0
-    while b < back.Length
+    while b < back.Length && b < limit
         ObjectReference piece = Game.GetFormFromFile(back[b], "Fallout4.esm") as ObjectReference
         if piece
             piece.EnableNoWait()
@@ -318,12 +322,9 @@ Function CleanOrRestoreClutter(DPLC:Controller ctl, float afX, float afY, float 
         b += 1
     endwhile
     int[] ids = DPLC:Plugin.SiteClutterRefs(afX, afY, afRadius, abClean, abInterior)
-    if !ids || ids.Length == 0
-        return
-    endif
     int changed = 0
     int k = 0
-    while k < ids.Length
+    while k < ids.Length && k + b < limit
         ObjectReference r = Game.GetFormFromFile(ids[k], "Fallout4.esm") as ObjectReference
         if r
             if abClean
@@ -1537,12 +1538,9 @@ EndFunction
 
 ; ---------------------------------------------------------------- named soldiers in 3D
 
-; A named soldier is always the same person (2026-12-06, the first step of soldiers' lives): he
-; is placed as his own face NPC (the game's Minutemen faces, dressed by We Are The Minutemen when
-; it is there), the same every time, and never at two places at once (the DLL leaves out those
-; already standing). One of the men just placed makes room for him: that man is taken away and
-; he stands in his spot, in the same slot of akMen (the caller's array). Returns the men taken
-; away, for callers that keep the men in other lists too.
+; Named soldiers use their own face NPC without We Are The Minutemen. With that mod
+; the existing body is named so its uniform and weapon carry over. The DLL leaves out
+; soldiers already standing elsewhere. Returns any bodies replaced in the caller's array.
 ; abKeepClothes: names only, no rank kit and no face of his own (not used by the crew any more)
 Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax, bool abKeepClothes = false) global
     Actor[] gone = new Actor[0]
@@ -1553,18 +1551,17 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
     if ids.Length == 0
         return gone
     endif
-    ; 0 man, 1 woman, -1 none / dead / named: all asked in one DLL call
+    ; WATM uses the original leveled bodies so their modded gear comes with them.
+    int[] appearance = DPLC:Plugin.SoldierAppearanceRows(ids, abKeepClothes)
     int[] sexes = DPLC:Plugin.GroupSexes(akMen)
     int k = 0
-    while k < ids.Length
-        if ids[k] > 0
-            int want = DPLC:Plugin.SoldierIsFemale(ids[k]) as int
+    while k < ids.Length && k * 2 + 1 < appearance.Length
+        int want = appearance[k * 2]
+        if want >= 0
             ActorBase face = None
-            if !abKeepClothes
-                int faceId = DPLC:Plugin.SoldierFace(ids[k])
-                if faceId > 0
-                    face = Game.GetFormFromFile(faceId, "Fallout4.esm") as ActorBase
-                endif
+            int faceId = appearance[k * 2 + 1]
+            if faceId > 0
+                face = Game.GetFormFromFile(faceId, "Fallout4.esm") as ActorBase
             endif
             int m = sexes.Find(want)
             if m < 0 && face
@@ -1716,7 +1713,7 @@ EndFunction
 ; Takes one placed flag away (its persistent swap cleared first, so the save keeps nothing).
 ; abKnownAlive: FlagRefStates already said it is there (saves asking IsDeleted, a frame).
 Function DropPlacedFlag(ObjectReference akClean, ObjectReference akOrig, bool abSwap, bool abKnownAlive = false) global
-    if abSwap && akOrig
+    if abSwap && akOrig && !DPLC:Plugin.HasEnableParent(akOrig)
         akOrig.EnableNoWait()
     endif
     if akClean && (abKnownAlive || !akClean.IsDeleted())
@@ -1735,8 +1732,8 @@ EndFunction
 ; later (seen 2026-12-06: one of Faneuil Hall's five buntings stayed dirty until he went out
 ; and in again, the room's restored things had taken the passes before it).
 bool Function CheckCapturedFlags(DPLC:Controller ctl) global
-    int FLAG_ADD = 10
-    int FLAG_DROP = 10
+    int FLAG_ADD = 5
+    int FLAG_DROP = 5
     int FLAG_MAX_UP = 300
     bool interior = !ctl.PTickOutdoors
     int[] keys = ctl.PFlagSwapKeys
@@ -1764,6 +1761,7 @@ bool Function CheckCapturedFlags(DPLC:Controller ctl) global
     ; 2 up with its 3D. Out of reach ones go a few a pass (they are not seen meanwhile); outdoor
     ; ones stay up while he is inside.
     int[] states = DPLC:Plugin.FlagRefStates(cleans, ctl.PTickX, ctl.PTickY, 6500.0, interior)
+    DPLC:Plugin.PerfMark("FlagsCheck")
     int p = keys.Length - 1
     while p >= 0
         ObjectReference c = cleans[p]
@@ -1803,6 +1801,7 @@ bool Function CheckCapturedFlags(DPLC:Controller ctl) global
         endif
         p -= 1
     endwhile
+    DPLC:Plugin.PerfMark("FlagsExisting")
     ; only the rows to act on now, 6 ints each: [entryKey, origRefId, cleanFormId, isSwap,
     ; heldByUs, dress]; up and no longer held first, then held and not up, nearest first
     int dropRoom = FLAG_DROP - dropped
@@ -1810,6 +1809,7 @@ bool Function CheckCapturedFlags(DPLC:Controller ctl) global
         dropRoom = 0
     endif
     int[] r = DPLC:Plugin.FlagPassRows(ctl.PTickX, ctl.PTickY, 5500.0, interior, keys, FLAG_ADD, FLAG_MAX_UP, dropRoom)
+    DPLC:Plugin.PerfMark("FlagsPlan")
     int n = r.Length / 6
     if n <= 0
         return dropped >= FLAG_DROP
@@ -1868,6 +1868,7 @@ bool Function CheckCapturedFlags(DPLC:Controller ctl) global
     ; ours and the swaps' stand-ins laid down, turned and scaled by the DLL in one call; one to be
     ; dressed comes disabled: the material swap set before it is shown (the engine's own order)
     int[] spawned = DPLC:Plugin.SpawnFlagRows(rows)
+    DPLC:Plugin.PerfMark("FlagsSpawn")
     int j = 0
     while j < rows.Length
         int b = rows[j] * 6
@@ -1966,6 +1967,7 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     ; the men sleep where the place's own people slept (Bethesda's beds): a lamp or a footlocker
     ; by each, so the beds read as ours
     int dressed = DressInteriorBeds(pieces)
+    DPLC:Plugin.PerfMark("IntPostBeds")
     float[] anc = DPLC:Plugin.InteriorCampAnchorHere()
     if anc.Length < 5
         if dressed > 0
@@ -2046,7 +2048,7 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
 
     int[] spawned = DPLC:Plugin.SpawnRefsBatch(forms, tfs, true)
     int okCount = 0
-    if spawned && spawned.Length > 0
+    if spawned.Length > 0
         int k = 0
         while k < spawned.Length
             if spawned[k] != 0
@@ -2068,11 +2070,10 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     endif
 
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
-    float px = player.GetPositionX()
-    float py = player.GetPositionY()
-    float pz = player.GetPositionZ()
+    float[] playerSpot = DPLC:Plugin.RefSpot(player)
+    DPLC:Plugin.PerfMark("IntPostPieces")
     int m = 0
-    while soldier && m < 2
+    while soldier && playerSpot.Length >= 3 && m < 2
         Actor man = player.PlaceActorAtMe(soldier)
         if man
             float sideSign = 1.0
@@ -2081,13 +2082,14 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
             endif
             float gx = ax + rx * (r * 0.45 * sideSign)
             float gy = ay + ry * (r * 0.45 * sideSign)
-            man.MoveTo(player, gx - px, gy - py, az - pz, false)
+            man.MoveTo(player, gx - playerSpot[0], gy - playerSpot[1], az - playerSpot[2], false)
             man.SetAngle(0.0, 0.0, heading)
             man.MoveToNearestNavmeshLocation()
             men.Add(man)
         endif
         m += 1
     endwhile
+    DPLC:Plugin.PerfMark("IntPostGuards")
     AssignNamedSoldiers(men, -1, "", 0, 2)
     ctl.PIntPostCell = curCell
     DPLC:Plugin.NoteDiagnostic("Interior post shown: " + pieces.Length + " pieces (" + dressed + " by the beds), " + men.Length + " guards, radius " + (r as int))
@@ -2157,7 +2159,7 @@ EndFunction
 Function HideInteriorPost(DPLC:Controller ctl) global
     Actor[] men = ctl.PIntPostMen
     int k = 0
-    while men && k < men.Length
+    while k < men.Length
         Actor m = men[k]
         if m
             if !m.IsDead()
@@ -2172,7 +2174,7 @@ Function HideInteriorPost(DPLC:Controller ctl) global
     endwhile
     ObjectReference[] pieces = ctl.PIntPostPieces
     k = 0
-    while pieces && k < pieces.Length
+    while k < pieces.Length
         ObjectReference p = pieces[k]
         if p && !p.IsDeleted()
             p.DisableNoWait()

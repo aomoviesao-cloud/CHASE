@@ -22,18 +22,27 @@ Function Check(DPLC:Controller ctl) global
         endif
         return
     endif
+    int[] entryTargets = new int[0]
+    Cell entryCell = None
     if battle != here[0]
         if battle != 0
             EndSession(ctl, false)
         endif
-        if !StartSession(ctl, here)
+        Actor entrant = DPLC:WorldData.Me(ctl)
+        entryCell = entrant.GetParentCell()
+        if !StartSession(ctl, here, entryTargets)
             return
         endif
     endif
     Actor player = DPLC:WorldData.Me(ctl)
     Cell room = player.GetParentCell()
     if ctl.PInsideCells.Find(room) < 0
-        NewRoom(ctl, room, player)
+        if room == entryCell
+            NewRoom(ctl, room, player, entryTargets)
+        else
+            NewRoom(ctl, room, player, DPLC:Plugin.SweepTargets(ctl.PInsideLoc, ctl.PInsideFaction))
+        endif
+        DPLC:Plugin.PerfMark("InsideRoom")
     endif
     ; Each group read once a tick, in one DLL call each (seen 2026-11-21: asking every
     ; one in turn cost 0.5-1.1 s a tick inside, each call waiting for a frame).
@@ -57,7 +66,7 @@ bool Function HasFlag(float[] afFlags, int aiIndex, int aiFlag) global
     return Math.LogicalAnd(afFlags[aiIndex * 2] as int, aiFlag) != 0
 EndFunction
 
-bool Function StartSession(DPLC:Controller ctl, int[] aiHere) global
+bool Function StartSession(DPLC:Controller ctl, int[] aiHere, int[] aiEntryTargets) global
     int battle = aiHere[0]
     int extrasLeft = 0
     if ctl.PInsideLastBattle == battle
@@ -68,13 +77,20 @@ bool Function StartSession(DPLC:Controller ctl, int[] aiHere) global
     Faction fac = Game.GetFormFromFile(DPLC:SettlementWar.FactionFormOf(ctl, side), "Fallout4.esm") as Faction
     int gameHeads = aiHere[1]
     if loc && fac
-        int liveHere = DPLC:Plugin.SweepTargets(loc, fac).Length
+        int[] ids = DPLC:Plugin.SweepTargets(loc, fac)
+        int i = 0
+        while i < ids.Length
+            aiEntryTargets.Add(ids[i])
+            i += 1
+        endwhile
+        int liveHere = ids.Length
         if liveHere == 0
             gameHeads = 0
         elseif gameHeads <= 0
             gameHeads = liveHere
         endif
     endif
+    DPLC:Plugin.PerfMark("InsideScan")
     float[] entry = DPLC:Plugin.EnterInside(battle, gameHeads, extrasLeft)
     if entry.Length < 4 || entry[0] < 0.5
         return false
@@ -116,7 +132,9 @@ bool Function StartSession(DPLC:Controller ctl, int[] aiHere) global
         endif
         k += 1
     endwhile
+    DPLC:Plugin.PerfMark("InsideSquad")
     BehindPlayer(ctl, ctl.PInsideSquad, player)
+    DPLC:Plugin.PerfMark("InsidePlaceSquad")
     string note = "Battle #" + battle + ": you go in."
     if ctl.PInsideSquad.Length > 0
         note += " " + ctl.PInsideSquad.Length + " of our men follow you."
@@ -128,9 +146,9 @@ EndFunction
 
 ; A room he has not been in since he came in: some of theirs found dead (our men's fight
 ; there before), extras where theirs stand, our men step in behind him.
-Function NewRoom(DPLC:Controller ctl, Cell akRoom, Actor akPlayer) global
+Function NewRoom(DPLC:Controller ctl, Cell akRoom, Actor akPlayer, int[] aiTargets) global
     ctl.PInsideCells.Add(akRoom)
-    Actor[] there = DPLC:SettlementWar.ActorsOf(ctl, DPLC:Plugin.SweepTargets(ctl.PInsideLoc, ctl.PInsideFaction))
+    Actor[] there = DPLC:SettlementWar.ActorsOf(ctl, aiTargets)
     Actor[] fresh = new Actor[0]
     int k = 0
     while k < there.Length

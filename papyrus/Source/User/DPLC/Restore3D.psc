@@ -17,7 +17,7 @@ Function CheckCrew(DPLC:Controller ctl) global
     float[] st = new float[0]
     if site != ""
         st = DPLC:Plugin.RestoreStatus(site)
-        if st.Length >= 12 && st[0] > 0.5 && st[1] >= 0.0
+        if st.Length >= 27 && st[0] > 0.5 && st[1] >= 0.0
             ; the job: the next kind, how many are back, waiting or working
             int done = 0
             int k = 0
@@ -25,12 +25,21 @@ Function CheckCrew(DPLC:Controller ctl) global
                 done += st[4 + k * 2] as int
                 k += 1
             endwhile
-            jobKey = site + "|" + (st[1] as int) + "|" + done + "|" + (st[2] > 0.5)
+            done += (st[23] as int) + (st[25] as int)  ; debris and fittings
+            int cellID = 0
+            if !ctl.PTickOutdoors
+                Cell room = DPLC:WorldData.Me(ctl).GetParentCell()
+                if room
+                    cellID = room.GetFormID()
+                endif
+            endif
+            jobKey = site + "|" + cellID + "|" + (st[1] as int) + "|" + done + "|" + (st[2] > 0.5)
         endif
     endif
     UpdateStatus(ctl, site, st)
+    DPLC:Plugin.PerfMark("CrewStatus")
     if jobKey == ctl.PCrewKey
-        if ctl.PCrewUnsnapped > 0
+        if ctl.PCrewMen.Length > 0
             SnapCrew(ctl)
         endif
         return
@@ -43,6 +52,7 @@ Function CheckCrew(DPLC:Controller ctl) global
     else
         HideCrew(ctl)
     endif
+    DPLC:Plugin.PerfMark("CrewCleanup")
     ctl.PCrewKey = jobKey
     if jobKey != ""
         ShowCrew(ctl, site, st)
@@ -57,23 +67,7 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         return
     endif
     bool waiting = afStatus[2] > 0.5
-    float[] items = DPLC:Plugin.RestoreItems(asSite, 0)
-    ; the jobs: the current one first, then the next not yet back (up to CREW_MAX)
-    float[] jobs = new float[0]
-    int i = 0
-    while i + 5 < items.Length
-        if items[i + 5] > 0.5
-            AddJob(jobs, items, i)
-        endif
-        i += 6
-    endwhile
-    i = 0
-    while i + 5 < items.Length && jobs.Length / 4 < ctl.CREW_MAX
-        if items[i + 4] < 0.5 && items[i + 5] < 0.5
-            AddJob(jobs, items, i)
-        endif
-        i += 6
-    endwhile
+    float[] jobs = DPLC:Plugin.RestoreCrewJobs(asSite, ctl.CREW_MAX)
     if jobs.Length < 4
         HideCrew(ctl)
         return
@@ -113,11 +107,12 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
         ; boards or flags still to do: one sweeps up round the first job
         AddPiece(forms, xyzh, isSpot, 0x000366B6, jobs[0] - 180.0, jobs[1] - 60.0, jobs[2], Utility.RandomFloat(0.0, 360.0), true)  ; NPCPushBroomSweep
     endif
+    DPLC:Plugin.PerfMark("CrewPlan")
     int[] ids = DPLC:Plugin.SpawnGroundedBatch(forms, xyzh)
+    DPLC:Plugin.PerfMark("CrewProps")
     ObjectReference[] props = new ObjectReference[0]
     ObjectReference[] spots = new ObjectReference[0]
     Actor[] men = new Actor[0]
-    Actor[] newMen = new Actor[0]
     ; the crew's own people by job, in the work outfit with Minutemen faces (DPLC.esp, CK part Z;
     ; balance crewCarpenter / crewLabourer / crewForeman): the foreman at the clipboard, a
     ; labourer at the broom, carpenters at the hammering, wrench and paint work; the plain
@@ -175,7 +170,6 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
                 if !man
                     man = piece.PlaceActorAtMe(want)
                     if man
-                        newMen.Add(man)
                         int job = 0  ; their own names, never a soldier's (the roster's men stand elsewhere)
                         if want == bases[1]
                             job = 1
@@ -208,16 +202,14 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus) global
     ctl.PCrewSpots = spots
     ctl.PCrewProps = props
     ctl.PCrewSite = asSite
-    ctl.PCrewUnsnapped = men.Length
-    if newMen.Length > 0
-        Utility.Wait(0.3)  ; their 3D comes a moment after they are placed
-    endif
-    SnapCrew(ctl)
+    ctl.PCrewUnsnapped = 0
+    DPLC:Plugin.PerfMark("CrewActors")
+    SnapCrew(ctl, true)
     string what = "working"
     if waiting
         what = "waiting for materials"
     endif
-    DPLC:Plugin.NoteDiagnostic("Crew at " + DPLC:Plugin.RestoreName(asSite) + ": " + men.Length + " men, " + props.Length + " pieces, " + what + ", " + ctl.PCrewUnsnapped + " not at work yet")
+    DPLC:Plugin.NoteDiagnostic("Crew at " + DPLC:Plugin.RestoreName(asSite) + ": " + men.Length + " men, " + props.Length + " pieces, " + what)
 EndFunction
 
 ; Each man into his work furniture once his 3D is there (a man without it cannot be snapped:
@@ -228,23 +220,35 @@ EndFunction
 ; A man out of his work furniture is put back on every pass, not only once (2026-12-06 play: the
 ; crew stood about holding rifles: snapped once, they walked off and nothing put them back). Their
 ; guns (from the Minutemen template) are taken off first: a work crew carries tools.
-Function SnapCrew(DPLC:Controller ctl) global
+Function SnapCrew(DPLC:Controller ctl, bool abInitial = false) global
     Actor[] men = ctl.PCrewMen
     ObjectReference[] spots = ctl.PCrewSpots
     int[] st = DPLC:Plugin.CrewSnapStates(men, spots)
-    int left = 0
+    int loading = 0
+    int refused = 0
+    int accepted = 0
+    int working = 0
     int k = 0
     while k < st.Length && k < men.Length && k < spots.Length
         if st[k] == 1
             Disarm(men[k])
-            men[k].SnapIntoInteraction(spots[k])
-            left += 1  ; checked again next pass: still out, put back again
+            if men[k].SnapIntoInteraction(spots[k])
+                accepted += 1
+            else
+                refused += 1
+            endif
         elseif st[k] == 2
-            left += 1
+            loading += 1
+        elseif st[k] == 3
+            working += 1
         endif
         k += 1
     endwhile
-    ctl.PCrewUnsnapped = left
+    int remaining = loading + refused + accepted
+    if abInitial || refused > 0 || remaining != ctl.PCrewUnsnapped
+        DPLC:Plugin.NoteDiagnostic("Crew work at " + ctl.PCrewSite + ": " + working + " in furniture, " + accepted + " snap accepted, " + refused + " refused, " + loading + " waiting for 3D")
+    endif
+    ctl.PCrewUnsnapped = remaining
 EndFunction
 
 Function Disarm(Actor akMan) global
@@ -334,13 +338,6 @@ Function UpdateStatus(DPLC:Controller ctl, string asSite, float[] st) global
     Var[] m = new Var[1]
     m[0] = mats
     UI.Invoke("HUDMenu", ctl.PStatusPath + ".SetMaterials", m)
-EndFunction
-
-Function AddJob(float[] afJobs, float[] afItems, int aiRow) global
-    afJobs.Add(afItems[aiRow])
-    afJobs.Add(afItems[aiRow + 1])
-    afJobs.Add(afItems[aiRow + 2])
-    afJobs.Add(afItems[aiRow + 3])
 EndFunction
 
 Function HideCrew(DPLC:Controller ctl) global
