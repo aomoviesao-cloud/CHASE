@@ -142,14 +142,10 @@ int LogisticsSim::ownerCode(const std::string& faction) const {
 
 std::vector<Vec2> LogisticsSim::edgePath(EdgeIndex e) const {
     if (e >= graph_.edgeCount()) return {};
-    const RoadEdge& ed = graph_.edge(e);
-    const std::string& a = graph_.node(ed.a).id;
-    const std::string& b = graph_.node(ed.b).id;
-    for (const auto& p : roadPaths_) {
-        if (sameId(p.a, a) && sameId(p.b, b)) return p.points;
-        if (sameId(p.a, b) && sameId(p.b, a)) return {p.points.rbegin(), p.points.rend()};
-    }
-    return {graph_.node(ed.a).pos, graph_.node(ed.b).pos};
+    const auto& edge = graph_.edge(e);
+    std::vector<Vec2> points;
+    for (const auto& p : graph_.remainingPath(e, edge.a, 0.0)) points.push_back(p.pos);
+    return points;
 }
 
 void LogisticsSim::setNativeGone(const std::string& native, bool gone) {
@@ -600,9 +596,14 @@ std::vector<LogisticsSim::MapArrow> LogisticsSim::mapArrows() const {
         MapArrow a;
         a.owner = 0;
         a.men = c.escortTroops + c.escortSynths;
-        a.path.push_back(caravanPos(c));
-        for (std::size_t i = c.stepIndex; i < c.route.steps.size(); ++i)
-            if (c.route.steps[i].to < nodes) a.path.push_back(graph_.node(c.route.steps[i].to).pos);
+        for (std::size_t i = c.stepIndex; i < c.route.steps.size(); ++i) {
+            const auto& step = c.route.steps[i];
+            const auto& edge = graph_.edge(step.edge);
+            if (edge.blocked) break;
+            const double t = i == c.stepIndex ? c.progress / edge.length : 0.0;
+            for (const auto& p : graph_.remainingPath(step.edge, step.from, t))
+                if (a.path.empty() || distance(a.path.back(), p.pos) > 0.001) a.path.push_back(p.pos);
+        }
         if (a.path.size() >= 2) out.push_back(std::move(a));
     }
     // theirs along the road they would take
@@ -613,7 +614,9 @@ std::vector<LogisticsSim::MapArrow> LogisticsSim::mapArrows() const {
             const auto r = planRoute(graph_.node(a).id, graph_.node(b).id, CarrierKind::Brahmin);
             if (r && !r->empty()) {
                 path.push_back(graph_.node(a).pos);
-                for (const auto& s : r->steps) path.push_back(graph_.node(s.to).pos);
+                for (const auto& s : r->steps)
+                    for (const auto& p : graph_.remainingPath(s.edge, s.from, 0.0))
+                        if (distance(path.back(), p.pos) > 0.001) path.push_back(p.pos);
             }
         }
         path.push_back(to);
@@ -714,9 +717,29 @@ void LogisticsSim::checkEncirclement() {
     for (const NodeIndex n : ownedSettlements_)
         if (n < nodes && !isOccupied(n)) homes[n] = 1;
     std::vector<NodeIndex> startOf(zones.size(), kInvalidNode);  // where each sector meets the roads
-    for (std::size_t i = 0; i < zones.size(); ++i)
-        if (!zones[i].skipped && (zones[i].playerHeld || (!zones[i].vacant && zones[i].activity > 0.0)))
-            startOf[i] = orderTargetNode(OrderKind::Assault, zones[i].id);
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const auto& zone = zones[i];
+        if (zone.skipped || (!zone.playerHeld && (zone.vacant || zone.activity <= 0.0))) continue;
+        for (NodeIndex n = 0; n < nodes; ++n)
+            if (zoneOfLair(n) == static_cast<int>(i)) {
+                startOf[i] = n;
+                break;
+            }
+        if (startOf[i] != kInvalidNode) continue;
+        // Encirclement models strategic access to the network. An assault
+        // requires its own physical approach and resolves that separately.
+        double best = std::numeric_limits<double>::infinity();
+        for (NodeIndex n = 0; n < nodes; ++n) {
+            const auto& road = graph_.node(n);
+            if (road.kind == NodeKind::Settlement ||
+                (road.kind == NodeKind::Junction && !road.zone.empty())) continue;
+            const double d = distance(road.pos, zone.center);
+            if (d < best) {
+                best = d;
+                startOf[i] = n;
+            }
+        }
+    }
     for (std::size_t i = 0; i < zones.size(); ++i) {
         auto& z = zones[i];
         const int zi = static_cast<int>(i);

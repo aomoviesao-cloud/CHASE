@@ -867,7 +867,8 @@ std::vector<float> EventPosition(std::monostate, std::int32_t i) {
     if (!e) return {};
     double z = 0.0;
     if (e->node != kInvalidNode && e->node < rt.Graph().nodeCount()) z = rt.Graph().node(e->node).z;
-    return {static_cast<float>(e->pos.x), static_cast<float>(e->pos.y), static_cast<float>(z)};
+    return {static_cast<float>(e->pos.x), static_cast<float>(e->pos.y),
+            static_cast<float>(e->roadHeight.value_or(z)), e->roadHeight ? 1.0f : 0.0f};
 }
 
 RE::BSFixedString EventNodeId(std::monostate, std::int32_t i) {

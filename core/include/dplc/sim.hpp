@@ -341,6 +341,7 @@ struct SimEvent {
     CaravanId caravan = 0;
     GameHours time = 0.0;
     Vec2 pos;
+    std::optional<double> roadHeight;
     NodeIndex node = kInvalidNode;  // destination, lair, or origin depending on type
     std::string faction;
     double holdHours = 0.0;  // AmbushStarted: how long the caravan can hold
@@ -1063,7 +1064,7 @@ public:
     // An active camp of ours within reach of p.
     bool footholdNear(Vec2 p, double reach) const;
     // Roads as they run on the map (road_paths.json), set by the game layer at load.
-    void setRoadPaths(std::vector<RoadPath> paths) { roadPaths_ = std::move(paths); }
+    void setRoadPaths(const std::vector<RoadPath>& paths) { for (const auto& path : paths) graph_.setPath(path); }
     // The way an edge runs, from its node a to b: the map's path if known, else the
     // straight line.
     std::vector<Vec2> edgePath(EdgeIndex e) const;
@@ -1471,7 +1472,6 @@ private:
     std::vector<std::pair<std::string, double>> prisoners_;  // enemy zone id -> our men held there
     std::vector<Foothold> footholds_;  // from footholds.json; active from the game (not saved)
     std::vector<WildPoint> wild_;      // from wild.json (not saved)
-    std::vector<RoadPath> roadPaths_;  // from road_paths.json (not saved)
     std::vector<std::string> nativesGone_;  // setNativeGone (not saved)
     Vec2 playerSpot_;
     bool playerOutdoors_ = false;

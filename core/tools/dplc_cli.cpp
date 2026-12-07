@@ -615,6 +615,19 @@ int main(int argc, char** argv) {
     }
     loadRoads(text, graph, rr);
     errors += printReport("roads.json", rr);
+    if (readFile(dir + "/road_paths.json", text)) {
+        std::vector<RoadPath> paths;
+        ConfigReport pr;
+        if (loadRoadPaths(text, paths, pr))
+            for (const auto& path : paths) graph.setPath(path);
+        errors += printReport("road_paths.json", pr);
+    }
+    if (readFile(dir + "/walk_routes.json", text)) {
+        ConfigReport wr;
+        if (!loadWalkRoutes(text, graph, wr) && wr.errors.empty())
+            wr.errors.push_back("Invalid road geometry or approaches");
+        errors += printReport("walk_routes.json", wr);
+    }
     if (readFile(dir + "/zones.json", text)) {
         loadZones(text, zones, zr);
         errors += printReport("zones.json", zr);

@@ -29,6 +29,11 @@ struct RoadNode {
     Biome biome = Biome::Rural;  // environment kit ("rural", "highway", "urban")
 };
 
+struct RoadPoint {
+    Vec2 pos;
+    double z = 0.0;
+};
+
 struct RoadEdge {
     NodeIndex a = kInvalidNode;
     NodeIndex b = kInvalidNode;
@@ -36,6 +41,12 @@ struct RoadEdge {
     double length = 0.0;  // world units
     bool split = false;   // replaced by two segments through an addRoadside node
     EdgeIndex splitOf = kInvalidEdge;  // original edge split when this edge was added
+
+    std::vector<RoadPoint> path;
+    std::vector<double> offsets;  // fractions of the physical path, independent of simulation time
+    std::string walkReason;
+    bool verified = false;
+    bool blocked = false;
 
     NodeIndex other(NodeIndex n) const { return n == a ? b : a; }
 };
@@ -52,12 +63,16 @@ struct RouteStep {
 struct RoadPath {
     std::string a, b;
     std::vector<Vec2> points;
+    std::vector<double> heights;
+    std::string reason;
+    bool verified = false;
 };
 
 struct Route {
     std::vector<RouteStep> steps;
     double totalLength = 0.0;
     double cost = 0.0;
+    std::string detourReason;
     bool empty() const { return steps.empty(); }
 };
 
@@ -80,6 +95,9 @@ public:
 
     // Position along an edge, t in [0,1] measured from `from`.
     Vec2 pointOnEdge(EdgeIndex e, NodeIndex from, double t) const;
+    RoadPoint roadPoint(EdgeIndex e, NodeIndex from, double t) const;
+    void setPath(const RoadPath& path);
+    std::vector<RoadPoint> remainingPath(EdgeIndex e, NodeIndex from, double t) const;
 
     // A* search. edgeCost(edge, hoursToTraverse) returns the cost of using that
     // edge; it must be >= hoursToTraverse for the heuristic to stay admissible.
@@ -87,7 +105,7 @@ public:
     using EdgeCostFn = std::function<double(EdgeIndex, double hours)>;
     using SpeedFn = std::function<double(RoadKind)>;
     std::optional<Route> findRoute(NodeIndex start, NodeIndex goal, const SpeedFn& speedForRoad,
-                                   const EdgeCostFn& edgeCost) const;
+                                   const EdgeCostFn& edgeCost, bool allowBlocked = false) const;
 
     // Nodes whose removal disconnects part of the network (true chokepoints).
     std::vector<NodeIndex> articulationPoints() const;
@@ -102,7 +120,7 @@ public:
 
     // Posts anywhere on a road. The road nearest to p
     // within maxDist (its edge, and p projected onto it in *at), kInvalidEdge if none.
-    EdgeIndex nearestEdge(Vec2 p, double maxDist, Vec2* at = nullptr) const;
+    EdgeIndex nearestEdge(Vec2 p, double maxDist, Vec2* at = nullptr, double* along = nullptr) const;
     // Adds a node on that road at the projected point, joined to both ends of the
     // edge (the edge itself stays, so indices never shift). kInvalidNode if no road
     // is within maxDist or the id is taken.

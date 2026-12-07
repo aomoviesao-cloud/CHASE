@@ -61,6 +61,16 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
         return hours * (1.0 + balance_.riskAversion * threat_.edgeThreat(e));
     };
     auto route = graph_.findRoute(a, b, speed, cost);
+    std::string detour;
+    if (const auto direct = route ? graph_.findRoute(a, b, speed, cost, true) : std::nullopt; direct) {
+        for (const auto& step : direct->steps) {
+            const auto& edge = graph_.edge(step.edge);
+            if (!edge.blocked) continue;
+            detour = "Avoids " + graph_.node(step.from).name + " to " + graph_.node(step.to).name +
+                     ": " + edge.walkReason;
+            break;
+        }
+    }
     // An enemy post or occupied settlement on the way: go round it if that costs at most
     // enemyPostDetour x the weighted route cost, else push through. A post that only takes a
     // toll is paid through unless going round is nearly free (tollDetour; 2026-12-04).
@@ -85,13 +95,20 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
     };
     if (through(*route, danger)) {
         auto avoid = avoiding(danger);
-        if (avoid && !through(*avoid, danger) && avoid->cost <= route->cost * balance_.enemyPostDetour + kEps) route = avoid;
+        if (avoid && !through(*avoid, danger) && avoid->cost <= route->cost * balance_.enemyPostDetour + kEps) {
+            route = avoid;
+            if (detour.empty()) detour = "Avoids a hostile checkpoint or occupation";
+        }
     }
     if (through(*route, toll)) {
         auto either = [&](NodeIndex n) { return danger(n) || toll(n); };
         auto avoid = avoiding(either);
-        if (avoid && !through(*avoid, either) && avoid->cost <= route->cost * balance_.tollDetour + kEps) route = avoid;
+        if (avoid && !through(*avoid, either) && avoid->cost <= route->cost * balance_.tollDetour + kEps) {
+            route = avoid;
+            if (detour.empty()) detour = "Avoids a toll or a search";
+        }
     }
+    route->detourReason = std::move(detour);
     return route;
 }
 
@@ -2532,6 +2549,17 @@ void LogisticsSim::stepCaravan(Caravan& c, double dt) {
     while (budget > kEps && c.state == CaravanState::EnRoute && !c.arrived()) {
         const RouteStep& step = c.route.steps[c.stepIndex];
         const RoadEdge& edge = graph_.edge(step.edge);
+        if (edge.blocked) {
+            // An older save can contain a crossing invalidated by the terrain data.
+            // At the road entry, seek an alternate route without discarding the convoy.
+            if (c.progress > kEps) break;
+            auto alternate = planRoute(graph_.node(step.from).id, graph_.node(c.destination).id, c.carrier);
+            if (!alternate || alternate->empty()) break;
+            c.route.steps.resize(c.stepIndex);
+            c.route.steps.insert(c.route.steps.end(), alternate->steps.begin(), alternate->steps.end());
+            c.route.detourReason = std::move(alternate->detourReason);
+            continue;
+        }
         const double speed = balance_.speed(edge.road) * spec.speedMult;
         if (speed <= 0.0) break;
 
@@ -2729,6 +2757,9 @@ void LogisticsSim::startAmbush(Caravan& c, GameHours when, const std::string& fa
     e.time = when;
     e.pos = pos;
     e.node = step.to;
+    const auto& edge = graph_.edge(step.edge);
+    if (edge.verified && !edge.blocked)
+        e.roadHeight = graph_.roadPoint(step.edge, step.from, c.progress / edge.length).z;
     e.faction = c.attackerFaction;
     e.holdHours = hold;
     e.winChance = c.winChance;
@@ -3543,14 +3574,9 @@ NodeIndex LogisticsSim::orderTargetNode(OrderKind kind, const std::string& targe
     if (zone < 0) return kInvalidNode;
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
         if (zoneOfLair(n) == zone) return n;
-    NodeIndex best = kInvalidNode;
-    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
-        if (graph_.node(n).kind == NodeKind::Settlement) continue;
-        if (best == kInvalidNode || distance(graph_.node(n).pos, threat_.zones()[zone].center) <
-                                        distance(graph_.node(best).pos, threat_.zones()[zone].center))
-            best = n;
-    }
-    return best;
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
+        if (sameId(graph_.node(n).zone, target)) return n;
+    return kInvalidNode;
 }
 
 std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::string& target, double minutemen,
@@ -3600,7 +3626,10 @@ std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::str
             route = std::move(r);
         }
     }
-    if (origin == kInvalidNode) {  // nowhere to march from: the old way, at once
+    if (origin == kInvalidNode) {
+        // Keep the immediate order only when there are no settlements to dispatch from.
+        // An unreachable approach must never turn a road march into an instant assault.
+        if (!ownedSettlements_.empty() && std::find(ownedSettlements_.begin(), ownedSettlements_.end(), dest) == ownedSettlements_.end()) return std::nullopt;
         const auto id = sendOrder(kind, target, minutemen, synths, plan);
         if (!id) return std::nullopt;
         if (battle) *battle = *id;

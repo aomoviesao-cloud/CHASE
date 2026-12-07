@@ -6685,6 +6685,9 @@ TEST(world_clear_spot) {
 // so ambushes along the road do not silently downgrade the ordered Barrage to Frontal.
 TEST(barrage_march_reserves_battery_against_road_ambushes) {
     RoadGraph g = makeGraph();
+    g.addNode({"approach_raider_den", "Raider Den approach", NodeKind::Junction, {40000, 0},
+               0.0, "", "", "", "raider_den"});
+    g.addEdge("bridge", "approach_raider_den", RoadKind::Dirt);
     Balance b = quietBalance();
     b.artilleryNode = "sanctuary";
     b.artilleryRange = 80000.0;
@@ -9457,6 +9460,48 @@ TEST(gunners_give_up_only_encircled_with_mercy) {
     harsh.threat().zones().push_back(gunnerZone("front", {0, 0}));
     CHECK(harsh.lairCleared("hq", true, BattlePlan::Encircle));
     CHECK(harsh.lastSalvage().recruits == 0.0);
+}
+
+TEST(walk_routes_positions_approaches_and_blocked_crossings) {
+    RoadGraph g;
+    g.addNode({"home", "Home", NodeKind::Settlement, {0, 0}});
+    g.addNode({"other_lair", "Other lair", NodeKind::Lair, {2000, 0}});
+    g.addNode({"bridge", "Bridge", NodeKind::Bridge, {1000, 300}});
+    const auto crossing = g.addEdge("home", "other_lair", RoadKind::Street);
+    const auto first = g.addEdge("home", "bridge", RoadKind::Street, 2000);
+    g.addEdge("bridge", "other_lair", RoadKind::Street);
+    ConfigReport report;
+    CHECK(loadWalkRoutes(R"({
+      "approaches": [{"id":"approach_weston", "zone":"weston", "name":"Weston", "pos":[800,1300,30], "via":"bridge"}],
+      "paths": [
+        {"a":"home", "b":"other_lair", "points":[], "reason":"Bridge deck missing"},
+        {"a":"home", "b":"bridge", "points":[[0,0,10],[500,400,90],[1000,0,30]]},
+        {"a":"bridge", "b":"approach_weston", "points":[[1000,0,30],[800,1300,30]]}
+      ]})", g, report));
+    CHECK(g.edge(crossing).blocked);
+    CHECK_NEAR(g.edge(first).length, 2000, 1e-9);
+    CHECK_NEAR(g.roadPoint(first, g.find("home"), 0.5).pos.y, 400, 1e-9);
+    CHECK_NEAR(g.roadPoint(first, g.find("bridge"), 0.5).z, 90, 1e-9);
+    CHECK(g.remainingPath(first, g.find("home"), 0.5).size() == 2);
+
+    Balance balance = noAmbushBalance();
+    LogisticsSim sim(g, balance, 30);
+    const auto route = sim.planRoute("home", "other_lair", CarrierKind::Brahmin);
+    CHECK(route && route->steps.size() == 2 && route->detourReason.find("Bridge deck missing") != std::string::npos);
+    InfluenceZone weston = raiderZone();
+    weston.id = "weston";
+    weston.center = {800, 1300};
+    sim.threat().zones().push_back(weston);
+    weston.id = "unmapped";
+    sim.threat().zones().push_back(weston);
+    CHECK(sim.orderTargetNode(LogisticsSim::OrderKind::Assault, "weston") == g.find("approach_weston"));
+    CHECK(sim.orderTargetNode(LogisticsSim::OrderKind::Assault, "unmapped") == kInvalidNode);
+
+    RoadGraph oldGraph = makeGraph();
+    const auto oldEdge = oldGraph.edgesAt(oldGraph.find("sanctuary")).front();
+    const auto& edge = oldGraph.edge(oldEdge);
+    CHECK(distance(oldGraph.pointOnEdge(oldEdge, edge.a, 0.5),
+                   lerp(oldGraph.node(edge.a).pos, oldGraph.node(edge.b).pos, 0.5)) < 1e-9);
 }
 
 int main() {

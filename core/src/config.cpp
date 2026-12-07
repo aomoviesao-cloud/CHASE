@@ -376,6 +376,49 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
     return true;
 }
 
+bool loadWalkRoutes(const std::string& text, RoadGraph& graph, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "walk_routes.json")) return false;
+    if (!j.is_object() || !j.contains("paths") || !j["paths"].is_array() ||
+        !j.contains("approaches") || !j["approaches"].is_array()) {
+        report.errors.push_back("walk_routes.json: expected paths and approaches");
+        return false;
+    }
+    auto next = graph;
+    for (const auto& a : j["approaches"]) {
+        if (!a.is_object() || !a.contains("pos")) return false;
+        RoadNode node;
+        node.id = readString(a, "id");
+        node.zone = readString(a, "zone");
+        node.name = readString(a, "name");
+        node.kind = NodeKind::Junction;
+        const auto& p = a["pos"];
+        if (node.zone.empty() || !readVec2(p, node.pos) || p.size() != 3 || !p[2].is_number()) return false;
+        node.z = p[2].get<double>();
+        if (next.addNode(node) == kInvalidNode ||
+            next.addEdge(readString(a, "via"), node.id, RoadKind::Dirt) == kInvalidEdge) return false;
+    }
+    for (const auto& p : j["paths"]) {
+        if (!p.is_object() || !p.contains("points") || !p["points"].is_array()) return false;
+        RoadPath path;
+        path.a = readString(p, "a");
+        path.b = readString(p, "b");
+        path.reason = readString(p, "reason");
+        path.verified = readBool(p, "verified", true);
+        if (next.find(path.a) == kInvalidNode || next.find(path.b) == kInvalidNode) return false;
+        for (const auto& pt : p["points"]) {
+            Vec2 pos;
+            if (!readVec2(pt, pos) || pt.size() != 3 || !pt[2].is_number()) return false;
+            path.points.push_back(pos);
+            path.heights.push_back(pt[2].get<double>());
+        }
+        if (path.points.empty() && path.reason.empty()) return false;
+        next.setPath(path);
+    }
+    graph = std::move(next);
+    return true;
+}
+
 bool loadRoadPaths(const std::string& text, std::vector<RoadPath>& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "road_paths.json")) return false;

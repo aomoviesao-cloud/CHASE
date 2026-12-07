@@ -20,8 +20,8 @@ Function CheckMarchers(DPLC:Controller ctl) global
         elseif ctl.PMarchGoal
             ; the next leg while the lead man is still on this one: the column never halts at a
             ; leg's end to wait for the next tick
-            if lead.GetDistance(ctl.PMarchGoal) <= ctl.MARCH_RELEG
-                if WaypointReached(ctl, lead, ctl.MARCH_RELEG)
+            if lead.GetDistance(ctl.PMarchGoal) <= 80.0
+                if WaypointReached(ctl, lead, 85.0)
                     ctl.PMarchWaypointIndex += 1  ; else the leg was cut short: the rest of it now
                 endif
                 ctl.PMarchStalls = 0
@@ -39,15 +39,8 @@ Function CheckMarchers(DPLC:Controller ctl) global
                         DPLC:Plugin.NoteDiagnostic("March #" + ctl.PVisibleMarch + ": stood still at " + (lead.GetPositionX() as int) + ", " + (lead.GetPositionY() as int) + " (" + ctl.PMarchStalls + "), walking on")
                     endif
                     if ctl.PMarchStalls % 3 == 0
-                        ctl.PMarchWaypointIndex += 1  ; that leg will not do: the next one
-                        if ctl.PMarchWaypointIndex * 3 + 2 >= ctl.PMarchWaypoints.Length
-                            MarchOn(ctl, at)
-                            ctl.PMarchLastX = lead.GetPositionX()
-                            ctl.PMarchLastY = lead.GetPositionY()
-                            return
-                        endif
+                        WalkMarchersToLeg(ctl, at)
                     endif
-                    WalkMarchersToLeg(ctl, at)
                 endif
             endif
         endif
@@ -79,7 +72,9 @@ Function ShowMarchers(DPLC:Controller ctl, int aiMarch, float[] afAt) global
         return
     endif
     ctl.PDistantCursor.SetPosition(afAt[0], afAt[1], afAt[2])
-    DPLC:Ground.Settle(ctl.PDistantCursor)
+    if afAt.Length < 6 || afAt[5] == 0.0
+        DPLC:Ground.Settle(ctl.PDistantCursor)
+    endif
     int men = Math.Ceiling(DPLC:Plugin.ConvoyTroops(aiMarch))
     if men > ctl.MARCH_MAX
         men = ctl.MARCH_MAX
@@ -137,12 +132,14 @@ Function MarchOn(DPLC:Controller ctl, float[] afAt) global
     ; from where the men are, not from the war's position (they may lag behind it)
     float fx = afAt[0]
     float fy = afAt[1]
+    float fz = afAt[2]
     Actor lead = MarchLead(ctl)
     if lead
         fx = lead.GetPositionX()
         fy = lead.GetPositionY()
+        fz = lead.GetPositionZ()
     endif
-    ctl.PMarchWaypoints = DPLC:Plugin.RoadNavWaypoints(fx, fy, afAt[3], afAt[4], 6)
+    ctl.PMarchWaypoints = DPLC:Plugin.ConvoyWaypoints(ctl.PVisibleMarch, fx, fy, fz)
     ctl.PMarchWaypointIndex = 0
     WalkMarchersToLeg(ctl, afAt)
 EndFunction
@@ -152,32 +149,33 @@ Function WalkMarchersToLeg(DPLC:Controller ctl, float[] afAt) global
     if !ctl.PMarchGoal
         return
     endif
-    float gx = ctl.PMarchGoalX
-    float gy = ctl.PMarchGoalY
-    float gz = afAt[2]
     float[] wps = ctl.PMarchWaypoints
     int wi = ctl.PMarchWaypointIndex * 3
-    if wi >= 0 && wi + 2 < wps.Length
-        gx = wps[wi]
-        gy = wps[wi + 1]
-        gz = wps[wi + 2]
+    if wi < 0 || wi + 2 >= wps.Length
+        return
     endif
-    ; a short leg: at most MARCH_LEG ahead of the lead man (a path into cells that are not
-    ; loaded fails at once and the column stands)
+    float gx = wps[wi]
+    float gy = wps[wi + 1]
+    float gz = wps[wi + 2]
+    float[] spot = new float[4]
+    spot[0] = gx
+    spot[1] = gy
+    spot[2] = gz
+    float[] live = DPLC:Plugin.NavmeshSpots(spot)
+    if live.Length < 4 || live[3] == 0.0
+        return  ; the next cell may still be loading
+    endif
+    float dx = live[0] - gx
+    float dy = live[1] - gy
+    if dx * dx + dy * dy > 1600.0 || Math.Abs(live[2] - gz) > 120.0
+        return  ; do not snap the column over a gap or onto a different deck
+    endif
+    float ground = DPLC:Plugin.RaycastGround(live[0], live[1], live[2], 64.0, 96.0)
+    if ground < -999998.0
+        return
+    endif
+    ctl.PMarchGoal.SetPosition(live[0], live[1], live[2])
     Actor lead = MarchLead(ctl)
-    if lead
-        float lx = lead.GetPositionX()
-        float ly = lead.GetPositionY()
-        float d = Math.Sqrt((gx - lx) * (gx - lx) + (gy - ly) * (gy - ly))
-        if d > ctl.MARCH_LEG
-            float f = ctl.MARCH_LEG / d
-            gx = lx + (gx - lx) * f
-            gy = ly + (gy - ly) * f
-            gz = lead.GetPositionZ()
-        endif
-    endif
-    ctl.PMarchGoal.SetPosition(gx, gy, gz)
-    DPLC:Ground.Settle(ctl.PMarchGoal)
     ; The walk: a package to the linked reference, which the game keeps them on (a
     ; PathToReference order is dropped by their own package after a few steps; 2026-12-04: a
     ; column met on the road still stood, 400 units in ten looks).
@@ -287,7 +285,7 @@ Function HideMarchers(DPLC:Controller ctl) global
         k += 1
     endwhile
     k = 0
-    while ctl.PMarchers && k < ctl.PMarchers.Length
+    while k < ctl.PMarchers.Length
         if ctl.PMarchers[k]
             if !ctl.PMarchers[k].IsDead()
                 DPLC:Plugin.UnregisterSoldier3D(ctl.PMarchers[k])
@@ -1538,8 +1536,8 @@ EndFunction
 
 ; ---------------------------------------------------------------- named soldiers in 3D
 
-; Named soldiers use their own face NPC without We Are The Minutemen. With that mod
-; the existing body is named so its uniform and weapon carry over. The DLL leaves out
+; Named soldiers use their roster face. The optional WATM prototype handles two
+; roster faces. Other WATM soldiers retain the original body and its inventory. The DLL leaves out
 ; soldiers already standing elsewhere. Returns any bodies replaced in the caller's array.
 ; abKeepClothes: names only, no rank kit and no face of his own (not used by the crew any more)
 Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax, bool abKeepClothes = false) global
@@ -1551,7 +1549,6 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
     if ids.Length == 0
         return gone
     endif
-    ; WATM uses the original leveled bodies so their modded gear comes with them.
     int[] appearance = DPLC:Plugin.SoldierAppearanceRows(ids, abKeepClothes)
     int[] sexes = DPLC:Plugin.GroupSexes(akMen)
     int k = 0
@@ -1560,7 +1557,9 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
         if want >= 0
             ActorBase face = None
             int faceId = appearance[k * 2 + 1]
-            if faceId > 0
+            if faceId < 0
+                face = Game.GetFormFromFile(0 - faceId, "DPLC-WATM-Faces.esp") as ActorBase
+            elseif faceId > 0
                 face = Game.GetFormFromFile(faceId, "Fallout4.esm") as ActorBase
             endif
             int m = sexes.Find(want)
@@ -1583,6 +1582,9 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
                         gone.Add(man)
                         akMen[m] = body
                         man = body
+                        if faceId < 0
+                            DPLC:Plugin.NoteDiagnostic("WATM face prototype: roster " + ids[k] + ", base " + (0 - faceId))
+                        endif
                     endif
                 endif
                 if abKeepClothes

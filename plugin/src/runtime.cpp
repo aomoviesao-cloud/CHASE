@@ -156,11 +156,17 @@ bool Runtime::LoadData() {
         } else {
             Log("sites.json missing: places do not develop");
         }
-        std::vector<RoadPath> roadPaths;  // the roads as they run on the map
         if (ReadFile(DataDir() / "road_paths.json", text)) {
             ConfigReport pathsRep;
-            loadRoadPaths(text, roadPaths, pathsRep);
+            std::vector<RoadPath> roadPaths;
+            if (loadRoadPaths(text, roadPaths, pathsRep))
+                for (const auto& path : roadPaths) graph.setPath(path);
             LogReport("road_paths.json", pathsRep);
+        }
+        if (ReadFile(DataDir() / "walk_routes.json", text)) {
+            ConfigReport walkReport;
+            if (loadWalkRoutes(text, graph, walkReport)) LogReport("walk_routes.json", walkReport);
+            else Log("walk_routes.json rejected: using map traces");
         }
         std::vector<Foothold> footholds;  // camps another mod gives the Minutemen (You and What Army 2)
         if (ReadFile(DataDir() / "footholds.json", text)) {
@@ -406,7 +412,6 @@ bool Runtime::LoadData() {
             sim_->sites() = std::move(sites);
             sim_->footholds() = std::move(footholds);  // on as the game says (Papyrus ScanFootholds)
             sim_->wild() = std::move(wild);
-            sim_->setRoadPaths(std::move(roadPaths));
             sim_->updateZoneActivity();  // quest-faction zones start inactive
             sim_->threat().rebuild();
             // restore.json: how many things of each kind each place has, and each one's turn

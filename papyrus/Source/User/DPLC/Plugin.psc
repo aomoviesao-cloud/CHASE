@@ -142,7 +142,8 @@ int Function StartMarch(int aiKind, string asTarget, float afMinutemen, float af
 float Function MarchHoursLeft(int aiConvoy) global native  ; -1 none
 bool Function EventMarch(int aiIndex) global native        ; the event's convoy is an army
 int[] Function MarchIds() global native                    ; armies on the march
-float[] Function ConvoyPosition(int aiConvoy) global native  ; [x, y, z, next x, next y], empty if gone
+float[] Function ConvoyPosition(int aiConvoy) global native  ; [x, y, z, next x, next y, verified], empty if gone
+float[] Function ConvoyWaypoints(int aiConvoy, float afX, float afY, float afZ) global native
 string Function MarchLine(int aiConvoy) global native      ; "Army #n to X: men, state, about h"
 string Function ConvoyDestination(int aiConvoy) global native  ; node id, "" if gone
 string Function MarchTarget(int aiConvoy) global native  ; the order's target id (sector or node), "" if none

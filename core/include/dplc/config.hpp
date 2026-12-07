@@ -30,6 +30,7 @@ bool loadZones(const std::string& jsonText, std::vector<InfluenceZone>& out, Con
 // sites.json (tools/esm/sites.py): every outdoor place with its role.
 bool loadSites(const std::string& jsonText, std::vector<Site>& out, ConfigReport& report);
 // road_paths.json: each road as it runs on the Pip-Boy map.
+bool loadWalkRoutes(const std::string& jsonText, RoadGraph& graph, ConfigReport& report);
 bool loadRoadPaths(const std::string& jsonText, std::vector<RoadPath>& out, ConfigReport& report);
 // wild.json: creatures with no place of their kind near ([x, y, side]).
 bool loadWild(const std::string& jsonText, std::vector<WildPoint>& out, ConfigReport& report);

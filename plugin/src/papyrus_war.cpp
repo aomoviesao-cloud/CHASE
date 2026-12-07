@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -250,7 +251,9 @@ std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a
     const auto id = rt.Sim().startMarch(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan), &battle);
     rt.Sim().clearPendingOfficers();
     if (!id) {
-        Log(std::string("March refused: ") + a_target.c_str());
+        const auto dest = rt.Sim().orderTargetNode(OrderKindOf(a_kind), a_target.c_str());
+        Log(std::string("March refused: ") + a_target.c_str() +
+            (dest == kInvalidNode ? " (no local road approach)" : ""));
         return 0;
     }
     SyncLyingLowFlag(rt.Sim());
@@ -259,6 +262,10 @@ std::int32_t StartMarch(std::monostate, std::int32_t a_kind, RE::BSFixedString a
         Log("Army #" + std::to_string(*id) + " marching from " + rt.Graph().node(c->origin).id + " to " +
             rt.Graph().node(c->destination).id + " (" + a_target.c_str() + "), " +
             std::to_string(static_cast<int>(c->escortTroops + c->escortSynths)) + " men");
+        std::string route = "March route: " + rt.Graph().node(c->origin).id;
+        for (const auto& step : c->route.steps) route += " -> " + rt.Graph().node(step.to).id;
+        if (!c->route.detourReason.empty()) route += " (" + c->route.detourReason + ")";
+        Log(route);
     } else if (battle == 0) {  // no man's land, nowhere to march from: held at once
         Log(std::string("No man's land occupied at once: ") + a_target.c_str());
         return kOccupiedAtOnce;
@@ -297,6 +304,8 @@ std::vector<float> ConvoyPosition(std::monostate, std::int32_t a_convoy) {
     const auto at = rt.Loaded() ? rt.Sim().caravanPosition(static_cast<CaravanId>(a_convoy)) : std::nullopt;
     if (!c || !at) return {};
     NodeIndex from = c->origin, to = c->destination;
+    RoadPoint road{*at, rt.Graph().node(to).z};
+    bool verified = false;
     double t = 0.0;
     if (c->stepIndex < c->route.steps.size()) {
         const auto& s = c->route.steps[c->stepIndex];
@@ -304,11 +313,60 @@ std::vector<float> ConvoyPosition(std::monostate, std::int32_t a_convoy) {
         to = s.to;
         const double len = rt.Graph().edge(s.edge).length;
         t = len > 0.0 ? std::clamp(c->progress / len, 0.0, 1.0) : 0.0;
+        road = rt.Graph().roadPoint(s.edge, from, t);
+        verified = rt.Graph().edge(s.edge).verified && !rt.Graph().edge(s.edge).blocked;
     }
-    const auto& a = rt.Graph().node(from);
     const auto& b = rt.Graph().node(to);
-    return {static_cast<float>(at->x), static_cast<float>(at->y), static_cast<float>(a.z + (b.z - a.z) * t),
-            static_cast<float>(b.pos.x), static_cast<float>(b.pos.y)};
+    return {static_cast<float>(road.pos.x), static_cast<float>(road.pos.y), static_cast<float>(road.z),
+            static_cast<float>(b.pos.x), static_cast<float>(b.pos.y), verified ? 1.0f : 0.0f};
+}
+
+// Upcoming legs of the current simulated road. Resume at the lead actor while
+// that actor is visible, so the presentation tick does not drop turns.
+std::vector<float> ConvoyWaypoints(std::monostate, std::int32_t a_id, float x, float y, float z) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    const auto* c = rt.Loaded() ? rt.Sim().caravan(static_cast<CaravanId>(a_id)) : nullptr;
+    if (!c || c->stepIndex >= c->route.steps.size()) return {};
+    const auto& step = c->route.steps[c->stepIndex];
+    const auto& edge = rt.Graph().edge(step.edge);
+    if (edge.blocked) return {};
+    const auto path = rt.Graph().remainingPath(step.edge, step.from, 0.0);
+    if (path.size() < 2) return {};
+    std::size_t next = 1;
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const auto& a = path[i - 1];
+        const auto& b = path[i];
+        const double dx = b.pos.x - a.pos.x, dy = b.pos.y - a.pos.y;
+        const double len = dx * dx + dy * dy;
+        if (len <= 0.001) continue;
+        const double t = std::clamp(((x - a.pos.x) * dx + (y - a.pos.y) * dy) / len, 0.0, 1.0);
+        const auto p = lerp(a.pos, b.pos, t);
+        const double d = distance({x, y}, p) + std::abs(z - (a.z + (b.z - a.z) * t));
+        if (d < best) {
+            best = d;
+            next = i;
+        }
+    }
+    std::vector<float> out;
+    auto append = [&](const RoadPoint& p) {
+        out.insert(out.end(), {static_cast<float>(p.pos.x), static_cast<float>(p.pos.y), static_cast<float>(p.z)});
+    };
+    const double maxLeg = 1300.0;
+    for (std::size_t i = next; i < path.size() && out.size() < 90; ++i) {
+        const auto& a = path[i - 1];
+        const auto& b = path[i];
+        const double len = distance(a.pos, b.pos);
+        const int cuts = std::max(1, static_cast<int>(std::ceil(len / maxLeg)));
+        for (int k = 1; k <= cuts && out.size() < 90; ++k) {
+            const double t = static_cast<double>(k) / cuts;
+            const RoadPoint p{lerp(a.pos, b.pos, t), a.z + (b.z - a.z) * t};
+            if (i == next && distance(p.pos, {x, y}) < 65.0 && i + 1 < path.size()) continue;
+            append(p);
+        }
+    }
+    return out;
 }
 
 // Where a convoy or army is going (node id), "" if gone.
@@ -4136,11 +4194,12 @@ bool IsWATMInstalled(RE::TESDataHandler* a_dh) {
     return IsModLoaded(a_dh, "WeAreTheMinutemen.esp") || IsModLoaded(a_dh, "W.A.T.Minutemen.esp");
 }
 
-// [sex, face FormID] per roster entry. WATM outfits and weapons come from the
-// existing leveled soldier. A face-only NPC has its own civilian outfit.
+// [sex, face] per roster entry. Positive forms are local to Fallout4.esm.
+// Negative forms are local to the optional WATM prototype. Zero keeps the existing actor.
 std::vector<std::int32_t> SoldierAppearanceRows(std::monostate, std::vector<std::int32_t> a_ids, bool a_keepClothes) {
     auto* dh = RE::TESDataHandler::GetSingleton();
-    const bool keepBody = a_keepClothes || !dh || IsWATMInstalled(dh);
+    const bool watm = dh && IsWATMInstalled(dh);
+    const bool prototype = watm && IsModLoaded(dh, "DPLC-WATM-Faces.esp");
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return {};
@@ -4152,7 +4211,18 @@ std::vector<std::int32_t> SoldierAppearanceRows(std::monostate, std::vector<std:
         const auto id = static_cast<std::uint32_t>(a_ids[i]);
         const Soldier* soldier = a_ids[i] > 0 ? sim.soldier(id) : nullptr;
         out.push_back(soldier ? static_cast<int>(sim.balance().nameIsFemale(soldier->name)) : -1);
-        out.push_back(soldier && !keepBody ? static_cast<std::int32_t>(sim.soldierFace(id)) : 0);
+        std::int32_t form = 0;
+        if (soldier && !a_keepClothes && dh && (!watm || prototype)) {
+            const auto face = sim.soldierFace(id);
+            if (!watm) {
+                form = static_cast<std::int32_t>(face);
+            } else if (face == 0x1BF0AEu) {
+                form = -0x800;  // EncMinutemenFaceM01
+            } else if (face == 0x1BF0ABu) {
+                form = -0x801;  // EncMinutemenFaceF01
+            }
+        }
+        out.push_back(form);
     }
     return out;
 }
@@ -4494,6 +4564,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(MarchHoursLeft);
     BIND(MarchIds);
     BIND(ConvoyPosition);
+    BIND(ConvoyWaypoints);
     BIND(ConvoyDestination);
     BIND(MarchTarget);
     BIND(MarchKind);

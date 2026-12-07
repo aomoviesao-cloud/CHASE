@@ -18,6 +18,32 @@ namespace dplc::plugin {
 
 namespace {
 
+std::vector<Vec2> SimplifyRoadLine(const std::vector<Vec2>& path) {
+    if (path.size() < 3) return path;
+    std::vector<Vec2> out{path.front()};
+    const double tolerance = 80.0;
+    std::size_t first = 0;
+    while (first + 1 < path.size()) {
+        std::size_t last = first + 1;
+        for (; last + 1 < path.size(); ++last) {
+            const Vec2 a = path[first], b = path[last + 1];
+            const double dx = b.x - a.x, dy = b.y - a.y;
+            const double squared = dx * dx + dy * dy;
+            bool fits = squared > 0.0;
+            for (std::size_t k = first + 1; fits && k <= last; ++k) {
+                const Vec2 p = path[k];
+                const double t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / squared, 0.0, 1.0);
+                fits = distance(p, lerp(a, b, t)) <= tolerance;
+            }
+            if (!fits) break;
+        }
+        out.push_back(path[last]);
+        first = last;
+    }
+    return out;
+}
+
+
 struct MapItem {
     std::string line;
     std::string info;
@@ -243,6 +269,8 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
                 it.info += "Held by: " + Title(side) + "\nStrength: " + Dec(strength) + " of 5\n";
                 it.action = "assault|" + z.id;
             }
+            if (!z.playerHeld && sim.orderTargetNode(LogisticsSim::OrderKind::Assault, z.id) == kInvalidNode)
+                it.info += "March: no verified local approach\n";
             if (front) it.info += "Front: yes\n";
             if (cut > 0.0) {
                 it.info += std::string(z.playerHeld ? "Cut off: no road home is ours"
@@ -364,7 +392,18 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             if (c.ammoRun) {
                 it.info += "Cargo: " + Num(c.ammoShells) + " artillery shells\n";
             }
-            it.info += "Arrives in: about " + Num(std::ceil(left)) + " h\n";
+            std::string routeNote = c.route.detourReason;
+            for (std::size_t i = c.stepIndex; routeNote.empty() && i < c.route.steps.size(); ++i) {
+                const auto& s = c.route.steps[i];
+                const auto& edge = g.edge(s.edge);
+                if (!edge.walkReason.empty())
+                    routeNote = edge.walkReason + "\n" + g.node(s.from).name + " to " + g.node(s.to).name;
+            }
+            if (!routeNote.empty()) it.info += "Route: " + routeNote + "\n";
+            if (c.stepIndex < c.route.steps.size() && g.edge(c.route.steps[c.stepIndex].edge).blocked)
+                it.info += "Waiting at a blocked crossing\n";
+            else
+                it.info += "Arrives in: about " + Num(std::ceil(left)) + " h\n";
             if (c.state == CaravanState::UnderAttack) {
                 it.info += "UNDER ATTACK!\n";
                 if (!c.attackerFaction.empty()) {
@@ -785,7 +824,7 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
     std::vector<std::string> items;
     for (EdgeIndex ei = 0; ei < g.edgeCount(); ++ei) {
         const auto& edge = g.edge(ei);
-        if (edge.split || edge.a >= nodeCount || edge.b >= nodeCount) continue;
+        if (edge.split || edge.blocked || edge.a >= nodeCount || edge.b >= nodeCount) continue;
         const Vec2 posA = g.node(edge.a).pos;
         const Vec2 posB = g.node(edge.b).pos;
         int level = -1;
@@ -795,18 +834,16 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
                                                sim.threat().samplePoint(posB).value));
             level = v < 2.0 ? 0 : v < 3.0 ? 1 : v < 4.0 ? 2 : 3;
         }
-        // along the road as it runs on the map (road_paths.json), not straight from end to
-        // end (seen 2026-11-20: dashed lines cut across the map); points closer than
-        // 1200 apart are merged, so the line count stays low
-        const std::vector<Vec2> way = sim.edgePath(ei);
-        std::vector<Vec2> pts;
-        for (const Vec2& p : way)
-            if (pts.empty() || distance(pts.back(), p) >= 1200.0) pts.push_back(p);
-        if (!way.empty() && (pts.size() < 2 || distance(pts.back(), way.back()) > 1.0)) pts.push_back(way.back());
+        // The road polyline comes from the same edge as convoy progress and SOS.
+        // Render straight runs with fewer map segments while retaining tight bends.
+        const auto way = sim.edgePath(ei);
+        auto pts = SimplifyRoadLine(way);
         if (pts.size() < 2) pts = {posA, posB};
-        for (std::size_t k = 1; k < pts.size(); ++k)
+        for (std::size_t k = 1; k < pts.size(); ++k) {
+            if (distance(pts[k - 1], pts[k]) < 1.0) continue;
             items.push_back("r|" + Num(pts[k - 1].x) + "|" + Num(pts[k - 1].y) + "|" + Num(pts[k].x) + "|" + Num(pts[k].y) + "|" +
                             std::to_string(level));
+        }
     }
 
     for (const auto& arrow : sim.mapArrows()) {
@@ -814,7 +851,7 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
             arrow.owner == 0 ? std::string("minutemen") : MapSide(sim, sim.provinceOwnerName(arrow.owner));
         if (who.empty()) continue;
         std::string pts;
-        for (const auto& p : arrow.path) {
+        for (const auto& p : SimplifyRoadLine(arrow.path)) {
             pts += (pts.empty() ? "" : ",") + Num(p.x) + "," + Num(p.y);
         }
         items.push_back("a|" + who + "|" + Num(arrow.men) + "|" + pts);

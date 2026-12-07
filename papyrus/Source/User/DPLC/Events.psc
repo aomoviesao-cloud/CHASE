@@ -202,9 +202,11 @@ Function OnAmbush(DPLC:Controller ctl, int i, int aiConvoy) global
     ; between two road nodes (seen 2026-11-21: the SOS marker stood under the ground until
     ; the player came); the navmesh puts it right once the place is loaded (SpawnFight).
     float z = pos[2]
-    float g = DPLC:Plugin.GroundAt(pos[0], pos[1], pos[2] + 300.0)
-    if g > -999998.0
-        z = g
+    if pos.Length < 4 || pos[3] == 0.0
+        float g = DPLC:Plugin.GroundAt(pos[0], pos[1], pos[2] + 300.0)
+        if g > -999998.0
+            z = g
+        endif
     endif
     ctl.PSOSMarker.SetPosition(pos[0], pos[1], z)
     ctl.SOSAlias.ForceRefTo(ctl.PSOSMarker)
@@ -388,8 +390,11 @@ EndFunction
 Function SpawnFight(DPLC:Controller ctl) global
     ctl.PSpawnedAttackers = new Actor[0]
     ctl.PSpawnedConvoy = new Actor[0]
-    ; The player is near, so the navmesh is loaded: stand the spot on walkable ground.
-    DPLC:Ground.Settle(ctl.PSOSMarker)
+    ; Verified road coordinates keep their deck height when the fight spawns.
+    float[] road = DPLC:Plugin.ConvoyPosition(ctl.PActiveSOS)
+    if road.Length < 6 || road[5] == 0.0
+        DPLC:Ground.Settle(ctl.PSOSMarker)
+    endif
 
     if ctl.PActiveSOSMarch
         ; An army on the march: its Minutemen (up to six of them in 3D), no Brahmin.

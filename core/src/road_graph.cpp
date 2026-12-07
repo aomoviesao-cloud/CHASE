@@ -53,15 +53,75 @@ NodeIndex RoadGraph::find(const std::string& id) const {
 }
 
 Vec2 RoadGraph::pointOnEdge(EdgeIndex e, NodeIndex from, double t) const {
-    const RoadEdge& edge = edges_.at(e);
-    const Vec2 start = nodes_.at(from).pos;
-    const Vec2 end = nodes_.at(edge.other(from)).pos;
-    return lerp(start, end, std::clamp(t, 0.0, 1.0));
+    return roadPoint(e, from, t).pos;
+}
+
+RoadPoint RoadGraph::roadPoint(EdgeIndex e, NodeIndex from, double t) const {
+    const auto& edge = edges_.at(e);
+    t = std::clamp(t, 0.0, 1.0);
+    if (edge.path.size() == 1) return edge.path.front();
+    if (edge.path.empty()) {
+        const auto& start = node(from);
+        const auto& end = node(edge.other(from));
+        return {lerp(start.pos, end.pos, t), start.z + (end.z - start.z) * t};
+    }
+    if (from == edge.b) t = 1.0 - t;
+    const auto next = std::upper_bound(edge.offsets.begin(), edge.offsets.end(), t);
+    if (next == edge.offsets.end()) return edge.path.back();
+    const auto i = static_cast<std::size_t>(next - edge.offsets.begin());
+    const auto& a = edge.path[i - 1];
+    const auto& b = edge.path[i];
+    const double f = (t - edge.offsets[i - 1]) / (edge.offsets[i] - edge.offsets[i - 1]);
+    return {lerp(a.pos, b.pos, f), a.z + (b.z - a.z) * f};
+}
+
+void RoadGraph::setPath(const RoadPath& path) {
+    const auto a = find(path.a), b = find(path.b);
+    if (a == kInvalidNode || b == kInvalidNode) return;
+    for (auto i : edgesAt(a)) {
+        auto& edge = edges_[i];
+        if (edge.other(a) != b) continue;
+        edge.walkReason = path.reason;
+        edge.verified = path.verified;
+        edge.blocked = path.verified && path.points.empty();
+        if (path.points.empty()) continue;  // retain the map trace for an unverified crossing
+        edge.path.clear();
+        edge.offsets.clear();
+        double length = 0.0;
+        for (std::size_t k = 0; k < path.points.size(); ++k) {
+            const std::size_t j = edge.a == a ? k : path.points.size() - 1 - k;
+            const double t = path.points.size() > 1 ? static_cast<double>(j) / (path.points.size() - 1) : 0.0;
+            const double z = path.heights.size() == path.points.size() ? path.heights[j] :
+                node(a).z + (node(b).z - node(a).z) * t;
+            if (!edge.path.empty()) {
+                const double step = distance(edge.path.back().pos, path.points[j]);
+                if (step <= 0.001) continue;
+                length += step;
+            }
+            edge.path.push_back({path.points[j], z});
+            edge.offsets.push_back(length);
+        }
+        if (length > 0.0)
+            for (double& x : edge.offsets) x /= length;
+    }
+}
+
+std::vector<RoadPoint> RoadGraph::remainingPath(EdgeIndex i, NodeIndex from, double t) const {
+    const auto& edge = edges_.at(i);
+    if (edge.path.size() < 2) return {roadPoint(i, from, t), roadPoint(i, from, 1.0)};
+    std::vector<RoadPoint> points{roadPoint(i, from, t)};
+    const bool forward = from == edge.a;
+    for (std::size_t k = 0; k < edge.path.size(); ++k) {
+        const auto j = forward ? k : edge.path.size() - k - 1;
+        const double at = forward ? edge.offsets[j] : 1.0 - edge.offsets[j];
+        if (at > t) points.push_back(edge.path[j]);
+    }
+    return points;
 }
 
 std::optional<Route> RoadGraph::findRoute(NodeIndex start, NodeIndex goal,
                                           const SpeedFn& speedForRoad,
-                                          const EdgeCostFn& edgeCost) const {
+                                          const EdgeCostFn& edgeCost, bool allowBlocked) const {
     if (start >= nodes_.size() || goal >= nodes_.size()) return std::nullopt;
     if (start == goal) return Route{};
 
@@ -93,7 +153,7 @@ std::optional<Route> RoadGraph::findRoute(NodeIndex start, NodeIndex goal,
 
         for (EdgeIndex ei : adjacency_[cur]) {
             const RoadEdge& e = edges_[ei];
-            if (e.split) continue;
+            if (e.split || (e.blocked && !allowBlocked)) continue;
             const NodeIndex next = e.other(cur);
             if (closed[next]) continue;
             const double speed = speedForRoad(e.road);
@@ -199,21 +259,30 @@ NodeIndex RoadGraph::nearestNode(Vec2 p, std::optional<NodeKind> kind,
     return best;
 }
 
-EdgeIndex RoadGraph::nearestEdge(Vec2 p, double maxDist, Vec2* at) const {
+EdgeIndex RoadGraph::nearestEdge(Vec2 p, double maxDist, Vec2* at, double* along) const {
     EdgeIndex best = kInvalidEdge;
     double bestDist = maxDist;
     for (EdgeIndex e = 0; e < edges_.size(); ++e) {
-        if (edges_[e].split) continue;
-        const Vec2 a = nodes_[edges_[e].a].pos, b = nodes_[edges_[e].b].pos;
-        const double dx = b.x - a.x, dy = b.y - a.y;
-        const double len2 = dx * dx + dy * dy;
-        const double t = len2 > 0.0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0, 1.0) : 0.0;
-        const Vec2 q{a.x + dx * t, a.y + dy * t};
-        const double d = distance(p, q);
-        if (d <= bestDist) {
-            bestDist = d;
-            best = e;
-            if (at) *at = q;
+        const auto& edge = edges_[e];
+        if (edge.split || edge.blocked) continue;
+        auto project = [&](Vec2 a, Vec2 b, double from, double to) {
+            const double dx = b.x - a.x, dy = b.y - a.y;
+            const double len2 = dx * dx + dy * dy;
+            const double t = len2 > 0.0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0, 1.0) : 0.0;
+            const Vec2 q = lerp(a, b, t);
+            const double d = distance(p, q);
+            if (d <= bestDist) {
+                bestDist = d;
+                best = e;
+                if (at) *at = q;
+                if (along) *along = from + (to - from) * t;
+            }
+        };
+        if (edge.path.size() < 2) {
+            project(node(edge.a).pos, node(edge.b).pos, 0.0, 1.0);
+        } else {
+            for (std::size_t i = 1; i < edge.path.size(); ++i)
+                project(edge.path[i - 1].pos, edge.path[i].pos, edge.offsets[i - 1], edge.offsets[i]);
         }
     }
     return best;
@@ -221,22 +290,21 @@ EdgeIndex RoadGraph::nearestEdge(Vec2 p, double maxDist, Vec2* at) const {
 
 NodeIndex RoadGraph::addRoadside(Vec2 p, const std::string& id, const std::string& name, double maxDist) {
     Vec2 q;
-    const EdgeIndex bestEdge = nearestEdge(p, maxDist, &q);
+    double fraction = 0.0;
+    const EdgeIndex bestEdge = nearestEdge(p, maxDist, &q, &fraction);
     if (bestEdge == kInvalidEdge || id.empty() || find(id) != kInvalidNode) return kInvalidNode;
     const RoadEdge road = edges_[bestEdge];
     const NodeIndex aIdx = road.a;
     const NodeIndex bIdx = road.b;
     const RoadNode& a = nodes_[aIdx];
     const RoadNode& b = nodes_[bIdx];
-    const double along = distance(a.pos, q), total = std::max(1.0, distance(a.pos, b.pos));
+    const auto roadAt = roadPoint(bestEdge, aIdx, fraction);
     RoadNode n;
     n.id = id;
     n.name = name;
     n.kind = NodeKind::Junction;
-    // where it was asked for (the player stands on the real road; the map's road is a
-    // straight line between its nodes, the real one bends)
     n.pos = p;
-    n.z = a.z + (b.z - a.z) * (along / total);
+    n.z = roadAt.z;
     double heading = std::atan2(b.pos.x - a.pos.x, b.pos.y - a.pos.y) * 180.0 / 3.14159265358979;
     if (heading < 0.0) heading += 360.0;
     n.heading = heading;
@@ -256,8 +324,19 @@ NodeIndex RoadGraph::addRoadside(Vec2 p, const std::string& id, const std::strin
         auto& adj = adjacency_[end];
         adj.erase(std::remove(adj.begin(), adj.end(), bestEdge), adj.end());
     }
-    const EdgeIndex e1 = addEdge(id, aId, road.road, road.length * along / total);
-    const EdgeIndex e2 = addEdge(id, bId, road.road, road.length * (1.0 - along / total));
+    const EdgeIndex e1 = addEdge(id, aId, road.road, std::max(1.0, road.length * fraction));
+    const EdgeIndex e2 = addEdge(id, bId, road.road, std::max(1.0, road.length * (1.0 - fraction)));
+    if (road.path.size() >= 2) {
+        for (NodeIndex end : {aIdx, bIdx}) {
+            const double offset = end == aIdx ? 1.0 - fraction : fraction;
+            RoadPath part{id, node(end).id, {}, {}, road.walkReason, road.verified};
+            for (const auto& point : remainingPath(bestEdge, end == aIdx ? bIdx : aIdx, offset)) {
+                part.points.push_back(point.pos);
+                part.heights.push_back(point.z);
+            }
+            setPath(part);
+        }
+    }
     if (e1 != kInvalidEdge) edges_[e1].splitOf = bestEdge;
     if (e2 != kInvalidEdge) edges_[e2].splitOf = bestEdge;
     return newIdx;
