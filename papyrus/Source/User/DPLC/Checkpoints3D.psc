@@ -1,6 +1,12 @@
 Scriptname DPLC:Checkpoints3D Hidden
 {Modular helper extracted from DPLC:Controller.}
 
+Struct BuildDebit
+    ObjectReference Bench
+    Form Scrap
+    int Count
+EndStruct
+
 Component Function CheckpointComponent(DPLC:Controller ctl, int aiID) global
     return Game.GetFormFromFile(aiID, "Fallout4.esm") as Component
 EndFunction
@@ -40,21 +46,42 @@ string Function CheckpointPayer(DPLC:Controller ctl, string asSite, int aiTier =
     return suppliers[0]
 EndFunction
 
-Function TakePooled(DPLC:Controller ctl, string[] asSuppliers, Component akPart, int aiCount) global
+; Record each workbench's contribution using the count before and after the engine call.
+bool Function TakePooled(ObjectReference[] akBenches, Component akPart, Form akScrap, int aiCount, BuildDebit[] akDebits) global
     int need = aiCount
     int i = 0
-    while i < asSuppliers.Length && need > 0
-        ObjectReference bench = DPLC:WorldData.NodeRef(ctl, asSuppliers[i])
-        if bench
-            int take = bench.GetComponentCount(akPart)
-            if take > need
-                take = need
+    while i < akBenches.Length && need > 0 && akDebits.Length < 128
+        ObjectReference bench = akBenches[i]
+        int before = bench.GetComponentCount(akPart)
+        int take = before
+        if take > need
+            take = need
+        endif
+        if take > 0
+            bench.RemoveComponents(akPart, take, true)
+            int removed = before - bench.GetComponentCount(akPart)
+            if removed > take
+                removed = take
             endif
-            if take > 0
-                bench.RemoveComponents(akPart, take, true)
-                need -= take
+            if removed > 0
+                BuildDebit debit = new BuildDebit
+                debit.Bench = bench
+                debit.Scrap = akScrap
+                debit.Count = removed
+                akDebits.Add(debit)
+                need -= removed
             endif
         endif
+        i += 1
+    endwhile
+    return need == 0
+EndFunction
+
+Function RefundBuildDebits(BuildDebit[] akDebits) global
+    int i = 0
+    while i < akDebits.Length
+        BuildDebit debit = akDebits[i]
+        debit.Bench.AddItem(debit.Scrap, debit.Count, true)
         i += 1
     endwhile
 EndFunction
@@ -78,38 +105,71 @@ string Function MaterialsText(DPLC:Controller ctl, int aiTier) global
 EndFunction
 
 int Function SendBuildConvoy(DPLC:Controller ctl, string asSite, string asPayer, bool abAutomatic, int aiTier = -1) global
+    int ticket = DPLC:Plugin.BeginCheckpointPayment()
+    if ticket == 0
+        return 0
+    endif
+    int id = PayAndDispatchBuild(ctl, asSite, asPayer, abAutomatic, aiTier)
+    DPLC:Plugin.EndCheckpointPayment(ticket)
+    return id
+EndFunction
+
+int Function PayAndDispatchBuild(DPLC:Controller ctl, string asSite, string asPayer, bool abAutomatic, int aiTier) global
     int tier = aiTier
     if tier < 0
         tier = DPLC:Plugin.SiteTier(asSite)
     endif
-    ObjectReference bench = DPLC:WorldData.NodeRef(ctl, asPayer)
-    if tier < 0 || !bench || DPLC:Plugin.BuildRefusal(asPayer, asSite) != 0
-        return 0  ; nothing taken yet
+    Actor player = DPLC:WorldData.Me(ctl)
+    if tier < 0 || !player || !DPLC:WorldData.NodeRef(ctl, asPayer) || DPLC:Plugin.BuildRefusal(asPayer, asSite) != 0
+        return 0
     endif
-    float troops = DPLC:Plugin.TierTroops(tier) as float
     int[] parts = DPLC:Plugin.TierComponents(tier)
     int[] scraps = DPLC:Plugin.TierScraps(tier)
     int[] counts = DPLC:Plugin.TierCounts(tier)
-    string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
+    if parts.Length != scraps.Length || parts.Length != counts.Length
+        return 0
+    endif
     Form[] items = new Form[0]
+    Component[] components = new Component[0]
     int k = 0
     while k < parts.Length
-        TakePooled(ctl, suppliers, CheckpointComponent(ctl, parts[k]), counts[k])
-        items.Add(Game.GetFormFromFile(scraps[k], "Fallout4.esm"))
+        Form scrap = Game.GetFormFromFile(scraps[k], "Fallout4.esm")
+        Component part = CheckpointComponent(ctl, parts[k])
+        if !scrap || !part || counts[k] <= 0
+            DPLC:Plugin.NoteDiagnostic("Checkpoint payment: invalid material for " + asSite)
+            return 0
+        endif
+        items.Add(scrap)
+        components.Add(part)
         k += 1
     endwhile
+    string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
+    ObjectReference[] benches = new ObjectReference[0]
+    k = 0
+    while k < suppliers.Length
+        ObjectReference supplier = DPLC:WorldData.NodeRef(ctl, suppliers[k])
+        if supplier
+            benches.Add(supplier)
+        endif
+        k += 1
+    endwhile
+    BuildDebit[] debits = new BuildDebit[0]
+    k = 0
+    while k < components.Length
+        if !TakePooled(benches, components[k], items[k], counts[k], debits)
+            RefundBuildDebits(debits)
+            DPLC:Plugin.NoteDiagnostic("Checkpoint payment: materials short for " + asSite)
+            return 0
+        endif
+        k += 1
+    endwhile
+    float troops = DPLC:Plugin.TierTroops(tier) as float
     float bonus = DPLC:Plugin.RecruitBonus()
-    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, DPLC:WorldData.Me(ctl).GetLevel(), bonus, 0.0)
+    float power = DPLC:Plugin.EscortPower(troops, 0.0, 0.0, 0.0, player.GetLevel(), bonus, 0.0)
     float morale = DPLC:Plugin.EscortMorale(troops, 0.0, 0.0, 0.0, bonus, 0.0)
     int id = DPLC:Plugin.DispatchBuild(asPayer, asSite, power, morale, items, counts, abAutomatic, tier)
     if id <= 0
-        k = 0
-        while k < items.Length
-            if items[k]
-                bench.AddItem(items[k], counts[k], true)
-            endif
-            k += 1
-        endwhile
+        RefundBuildDebits(debits)
     endif
     return id
 EndFunction

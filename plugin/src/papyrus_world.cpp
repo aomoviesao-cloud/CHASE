@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <new>
 #include <optional>
@@ -28,6 +29,10 @@ namespace dplc::plugin {
 namespace {
 
 constexpr std::int32_t kSiteBatch = 100;  // a Papyrus array holds at most 128
+
+std::mutex g_checkpointPaymentMutex;
+std::int32_t g_checkpointPaymentTicket = 0;
+std::int32_t g_nextCheckpointPaymentTicket = 0;
 
 const CheckpointTier* TierAt(std::int32_t a_tier) {
     const auto& tiers = Runtime::Get().BalanceData().checkpointTiers;
@@ -1435,6 +1440,20 @@ std::int32_t BuildRefusal(std::monostate, RE::BSFixedString a_origin, RE::BSFixe
 }
 
 // Main thread (bound non-threadsafe): inspects live RE::TESForm* elements.
+// Serialize automatic and manual payments while their Papyrus calls touch workbenches.
+std::int32_t BeginCheckpointPayment(std::monostate) {
+    std::scoped_lock lock(g_checkpointPaymentMutex);
+    if (g_checkpointPaymentTicket != 0) return 0;
+    if (g_nextCheckpointPaymentTicket == std::numeric_limits<std::int32_t>::max()) g_nextCheckpointPaymentTicket = 0;
+    g_checkpointPaymentTicket = ++g_nextCheckpointPaymentTicket;
+    return g_checkpointPaymentTicket;
+}
+
+void EndCheckpointPayment(std::monostate, std::int32_t a_ticket) {
+    std::scoped_lock lock(g_checkpointPaymentMutex);
+    if (g_checkpointPaymentTicket == a_ticket) g_checkpointPaymentTicket = 0;
+}
+
 std::int32_t DispatchBuild(std::monostate, RE::BSFixedString a_origin, RE::BSFixedString a_site, float a_escortPower,
                            float a_morale, std::vector<RE::TESForm*> a_items, std::vector<std::int32_t> a_counts,
                            bool a_automatic, std::int32_t a_tier) {
@@ -4745,6 +4764,11 @@ int ZoneOfLocation(const LogisticsSim& a_sim, const RoadGraph& a_graph, const RE
     return -1;
 }
 
+void ResetCheckpointPayment() {
+    std::scoped_lock lock(g_checkpointPaymentMutex);
+    g_checkpointPaymentTicket = 0;
+}
+
 void RegisterWorldEventSinks() {
     static bool s_workshopRegistered = false;
     static WorkshopItemSink s_workshopSink;
@@ -4850,6 +4874,8 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(RefSpot);
     BIND_MAIN(SpawnSpots);
     BIND_TASK(BuildRefusal);
+    BIND_TASK(BeginCheckpointPayment);
+    BIND_TASK(EndCheckpointPayment);
     BIND_MAIN(DispatchBuild);
     BIND_TASK(CheckpointSites);
     BIND_TASK(SiteDanger);

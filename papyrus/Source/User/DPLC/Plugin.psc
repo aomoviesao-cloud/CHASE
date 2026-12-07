@@ -92,6 +92,8 @@ float[] Function FactionHome(string asFaction, float afX, float afY) global nati
 string[] Function OwnCheckpoints(float afX, float afY) global native  ; ours, nearest first
 float[] Function BattleSpots() global native  ; [x, y, kind, faction 1 gunners / 2 other] per battle under way
 int Function BuildRefusal(string asOrigin, string asSite) global native  ; 0 = it would go (check before paying)
+int Function BeginCheckpointPayment() global native
+Function EndCheckpointPayment(int aiTicket) global native
 int Function DispatchBuild(string asOrigin, string asSite, float afEscortPower, float afMorale, Form[] akItems, int[] aiCounts, bool abAutomatic, int aiTier = -1) global native  ; aiTier < 0: the one the danger recommends
 int Function TierCount() global native
 ; Roadside posts and sites (2026-11-12). RoadsideSite: a node for a post on the road at

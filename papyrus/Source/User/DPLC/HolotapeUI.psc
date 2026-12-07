@@ -513,7 +513,7 @@ Function ShowOrder(DPLC:Controller ctl) global
         elseif chance < 0.0
             text += "Win chance: refused (no troops, or already under way)"
         else
-            text += "Win chance: about " + ((chance * 100.0) as int) + " percent"
+            text += "Win chance: about " + ((chance * 100.0) as int) + "%"
             if chance < ctl.LOW_CHANCE
                 text += "\nWARNING: likely to fail."
             endif
@@ -527,10 +527,10 @@ string Function RaidHint(DPLC:Controller ctl, string asTarget) global
     if ctl.POrderKind != ctl.ORDER_RAID
         return ""
     endif
-    string hint = "\nRaid: loot home, them weak a few days. No ground taken."
+    string hint = "\nRaid: Bring home loot and weaken the enemy for a few days. The enemy keeps the territory."
     float take = DPLC:Plugin.ForecastOrder(ctl.ORDER_ASSAULT, asTarget, OrderTroopCount(ctl), 0.0, ctl.PLAN_FRONTAL)
     if take >= 0.7
-        hint += "\nAn assault would likely take it (about " + ((take * 100.0) as int) + " percent)."
+        hint += "\nAn assault would likely take it (about " + ((take * 100.0) as int) + "%)."
     endif
     return hint
 EndFunction

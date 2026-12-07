@@ -8,6 +8,8 @@ namespace dplc::plugin {
 // Binds every native function of the DPLC:Plugin script.
 bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm);
 
+void ResetCheckpointPayment();
+
 // Registers the native TESDeathEvent, TESLocationClearedEvent, and TESHitEvent sinks.
 void RegisterDeathEventSink();
 

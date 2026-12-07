@@ -156,6 +156,7 @@ void OnLoad(const F4SE::SerializationInterface* a_intfc) {
 }
 
 void OnRevert(const F4SE::SerializationInterface*) {
+    dplc::plugin::ResetCheckpointPayment();
     ResetDplcMenuOverlay();
     dplc::plugin::PerfReset();
     auto& rt = dplc::plugin::Runtime::Get();

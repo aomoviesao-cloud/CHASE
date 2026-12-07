@@ -265,7 +265,8 @@ EndFunction
 Function OpenEscortKit()
     if !EscortKit
         if !DPLC_EscortLocker
-            Debug.MessageBox("DPLC: escort gear needs DPLC_EscortLocker (CK round 2).")
+            DPLC:Plugin.NoteDiagnostic("Convoy crate: DPLC_EscortLocker property is missing.")
+            Debug.MessageBox("The escort locker is unavailable.")
             return
         endif
         EscortKit = PlaceAtMe(DPLC_EscortLocker, 1, true)

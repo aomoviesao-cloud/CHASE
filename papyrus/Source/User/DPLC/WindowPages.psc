@@ -30,7 +30,7 @@ Function RenderGarrisons(DPLC:Controller ctl) global
     info += "Automatic: " + OnOff(DPLC:Plugin.AutoGarrisonOn()) + "\n"
     info += "\nMen stationed hold the place when it is attacked; the rest wait in the reserve for orders."
     if DPLC:Plugin.AutoGarrisonOn()
-        info += " Automatic garrisons move them by themselves: the front gets men, the rear keeps few."
+        info += " Automatic garrisons send more men to the front and keep a smaller force in the rear."
     endif
     if ctl.PWindowNote != ""
         info += "\n\n" + ctl.PWindowNote
