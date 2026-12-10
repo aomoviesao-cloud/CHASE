@@ -4407,12 +4407,12 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
     std::vector<float> candidates;
     std::vector<std::pair<std::size_t, std::size_t>> ranges(count);
     for (std::size_t i = 0; i < count; ++i) {
-        if (!a_workSpots[i]) continue;
         const auto row = i * 4u;
         const std::size_t first = candidates.size();
         for (const auto& offset : kOffsets) {
             if (candidates.size() >= 64u * 4u) break;  // NavmeshSpots' batch limit
             candidates.insert(candidates.end(), {a_xyzh[row] + offset[0], a_xyzh[row + 1] + offset[1], a_xyzh[row + 2], 0.0f});
+            if (!a_workSpots[i]) break;
         }
         ranges[i] = {first, candidates.size()};
     }
@@ -4421,25 +4421,47 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
     for (std::size_t i = 0; i < count; ++i) {
         const auto row = i * 4u;
         const float x = a_xyzh[row], y = a_xyzh[row + 1], z = a_xyzh[row + 2];
+        const auto [first, last] = ranges[i];
         if (!a_workSpots[i]) {
             const float ground = RaycastGround({}, x, y, z, 64.0f, 144.0f);
-            if (ground > kNoFloor) locations[i] = RE::NiPoint3{x, y, ground};
+            if (ground > kNoFloor) {
+                locations[i] = RE::NiPoint3{x, y, ground};
+            } else if (first < last && snapped[first + 3] != 0.0f &&
+                       snapped[first + 2] >= z - 144.0f && snapped[first + 2] <= z + 56.0f &&
+                       std::hypot(snapped[first] - x, snapped[first + 1] - y) <= 64.0f) {
+                locations[i] = RE::NiPoint3{snapped[first], snapped[first + 1], snapped[first + 2]};
+            }
             continue;
         }
-        const auto [first, last] = ranges[i];
         for (std::size_t k = first; k < last; k += 4) {
             const float px = snapped[k], py = snapped[k + 1], pz = snapped[k + 2];
             if (snapped[k + 3] == 0.0f || pz < z - 144.0f || pz > z + 56.0f ||
                 std::hypot(px - candidates[k], py - candidates[k + 1]) > 90.0f) continue;
-            const float ground = RaycastGround({}, px, py, pz, 48.0f, 54.0f);
-            if (ground < kNoFloor || std::fabs(ground - pz) > 24.0f) continue;
+            const float hit = RaycastGround({}, px, py, pz, 48.0f, 54.0f);
+            if (hit > kNoFloor && std::fabs(hit - pz) > 24.0f) continue;
+            const float ground = hit > kNoFloor ? hit : pz;
             const float radius = a_forms[i] == 0x00183AD4 ? 68.0f : 48.0f;
-            auto sameFloor = [&](float dx, float dy) {
-                const float hit = RaycastGround({}, px + dx, py + dy, ground, 32.0f, 56.0f);
-                return std::fabs(hit - ground) <= 24.0f;
-            };
-            if (!sameFloor(radius, 0.0f) || !sameFloor(-radius, 0.0f) ||
-                !sameFloor(0.0f, radius) || !sameFloor(0.0f, -radius)) continue;
+            // Some loaded interiors don't answer projectile floor raycasts. The
+            // whole footprint must still lie on the same walkable layer there.
+            const std::vector<float> feet{px + radius, py, pz, 0.0f, px - radius, py, pz, 0.0f,
+                                          px, py + radius, pz, 0.0f, px, py - radius, pz, 0.0f};
+            std::vector<float> missing;
+            bool clear = true;
+            for (std::size_t j = 0; j < feet.size() && clear; j += 4) {
+                const float foot = RaycastGround({}, feet[j], feet[j + 1], ground, 32.0f, 56.0f);
+                if (foot < kNoFloor) {
+                    missing.insert(missing.end(), {feet[j], feet[j + 1], feet[j + 2], 0.0f});
+                } else if (std::fabs(foot - ground) > 24.0f) {
+                    clear = false;
+                }
+            }
+            if (!clear) continue;
+            const auto footing = NavmeshSpots({}, missing);
+            for (std::size_t j = 0; j < footing.size() && clear; j += 4) {
+                clear = footing[j + 3] != 0.0f && std::fabs(footing[j + 2] - pz) <= 28.0f &&
+                        std::hypot(footing[j] - missing[j], footing[j + 1] - missing[j + 1]) <= 12.0f;
+            }
+            if (!clear) continue;
             bool occupied = false;
             for (std::size_t j = 0; j < i && !occupied; ++j) {
                 if (!a_workSpots[j] || !locations[j]) continue;

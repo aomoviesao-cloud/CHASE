@@ -139,16 +139,15 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus, ObjectRe
     if !akClipboard && ids.Length > 0 && ids[0] == 0 && !ctl.PTickOutdoors
         ; A balcony may have no room around the clipboard. Try the room's known camp floor.
         float[] anchor = DPLC:Plugin.InteriorCampAnchorHere()
+        int extra = 0
         if anchor.Length >= 4
-            int[] altForms = new int[0]
-            float[] altPos = new float[0]
-            bool[] altWork = new bool[0]
-            AddPiece(altForms, altPos, altWork, 0x00183AD4, anchor[0] + 144.0, anchor[1], anchor[2], anchor[3], true)
-            int[] fallback = DPLC:Plugin.SpawnCrewBatch(altForms, altPos, altWork)
-            if fallback.Length > 0
-                ids[0] = fallback[0]
-            endif
+            extra = FindForemanFloor(anchor[0], anchor[1], anchor[2], anchor[3])
         endif
+        if extra == 0
+            ; The player's loaded room is authoritative when a site has no authored anchor.
+            extra = FindForemanFloor(player.GetPositionX(), player.GetPositionY(), player.GetPositionZ(), player.GetAngleZ())
+        endif
+        ids[0] = extra
     endif
     DPLC:Plugin.PerfMark("CrewProps")
     ObjectReference[] props = new ObjectReference[0]
@@ -269,6 +268,18 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus, ObjectRe
         what = "waiting for materials"
     endif
     DPLC:Plugin.NoteDiagnostic("Crew at " + DPLC:Plugin.RestoreName(asSite) + ": " + men.Length + " men, " + props.Length + " pieces, " + what)
+EndFunction
+
+int Function FindForemanFloor(float x, float y, float z, float heading) global
+    int[] forms = new int[0]
+    float[] positions = new float[0]
+    bool[] work = new bool[0]
+    AddPiece(forms, positions, work, 0x00183AD4, x + 144.0, y, z, heading, true)
+    int[] result = DPLC:Plugin.SpawnCrewBatch(forms, positions, work)
+    if result.Length > 0
+        return result[0]
+    endif
+    return 0
 EndFunction
 
 ; Each man into his work furniture once his 3D is there (a man without it cannot be snapped:

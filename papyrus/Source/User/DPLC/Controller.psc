@@ -169,6 +169,9 @@ int Property INST308_NUCLEAR_FAMILY = 0x000BAD00 AutoReadOnly  ; the player beco
 ; The one ambush currently marked on the map (Phase 1 tracks the latest SOS).
 ObjectReference SOSMarker  ; placed at the first SOS, then moved for every later one
 int ActiveSOS = 0
+int Property PSOSFlareConvoy = 0 Auto Hidden
+ObjectReference Property PDistressFlareVisual Auto Hidden
+float Property PDistressFlareUntil = 0.0 Auto Hidden
 string ActiveSOSFaction = ""
 bool ActiveSOSGlowing = false  ; a Glowing One leads the creatures
 bool ActiveSOSMarch = false    ; the convoy is an army on the march: soldiers, no Brahmin

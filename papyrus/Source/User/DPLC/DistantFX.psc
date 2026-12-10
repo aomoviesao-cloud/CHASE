@@ -418,16 +418,16 @@ Function FireNoWait(Weapon akWeapon, ObjectReference akFrom, Ammo akAmmo) global
     akWeapon.CallFunctionNoWait("Fire", args)
 EndFunction
 
-Function FireDistressFlare(DPLC:Controller ctl, float afX, float afY, float afZ) global
+bool Function FireDistressFlare(DPLC:Controller ctl, float afX, float afY, float afZ) global
     if !ctl.PTickOutdoors
-        return
+        return false
     endif
     if DPLC:WorldData.PlayerDist(ctl, afX, afY) > ctl.FlareVisibleDistance
-        return
+        return false
     endif
     float[] vec = DPLC:Plugin.FlareAimVector(afX, afY, afZ)
     if !vec || vec.Length < 6
-        return
+        return false
     endif
     ; placed once in the Commonwealth, then only moved there (flares fire outdoors only):
     ; not taken back to the anchor each time (a frame); the shot itself queued (a frame)
@@ -438,14 +438,46 @@ Function FireDistressFlare(DPLC:Controller ctl, float afX, float afY, float afZ)
     endif
     Weapon flareWep = Game.GetFormFromFile(0x001025AC, "Fallout4.esm") as Weapon
     Ammo flareAmmo = Game.GetFormFromFile(0x001025AE, "Fallout4.esm") as Ammo
-    if marker && flareWep && flareAmmo
-        marker.SetPosition(vec[0], vec[1], vec[2])
-        DPLC:Plugin.PlaceRefTransform(marker, vec[0], vec[1], vec[2], vec[3], vec[4], vec[5])
+    if !marker
+        return false
+    endif
+    marker.SetPosition(vec[0], vec[1], vec[2])
+    marker.SetAngle(vec[3], vec[4], vec[5])
+    if flareWep && flareAmmo
         FireNoWait(flareWep, marker, flareAmmo)
     endif
+    ; The original projectile can be hard to see when fired from an invisible marker.
+    ; A moving, emissive flare is visible above the ambush and is cleaned up on a timer.
+    Form litFlare = Game.GetFormFromFile(0x000A1339, "Fallout4.esm")  ; FlareEmergencyLight
+    if !litFlare
+        return flareWep != None && flareAmmo != None
+    endif
+    ObjectReference flareVisual = marker.PlaceAtMe(litFlare, 1, false, false, true)
+    if !flareVisual
+        return false
+    endif
+    ClearDistressFlare(ctl)
+    flareVisual.SetPosition(vec[0], vec[1], vec[2])
+    flareVisual.TranslateTo(vec[0], vec[1], vec[2] + 1500.0, 0.0, 0.0, 0.0, 850.0)
+    ctl.PDistressFlareVisual = flareVisual
+    ctl.PDistressFlareUntil = Utility.GetCurrentRealTime() + 12.0
+    DPLC:Plugin.NoteDiagnostic("Distress flare rising at " + (vec[0] as int) + ", " + (vec[1] as int))
+    return true
+EndFunction
+
+Function ClearDistressFlare(DPLC:Controller ctl) global
+    ObjectReference flareVisual = ctl.PDistressFlareVisual
+    if flareVisual
+        flareVisual.DisableNoWait()
+        flareVisual.Delete()
+    endif
+    ctl.PDistressFlareVisual = None
+    ctl.PDistressFlareUntil = 0.0
 EndFunction
 
 Function ClearBallisticMarkers(DPLC:Controller ctl) global
+    ClearDistressFlare(ctl)
+    ctl.PSOSFlareConvoy = 0
     if ctl.PDistantShooter
         ctl.PDistantShooter.DisableNoWait()
         ctl.PDistantShooter.Delete()

@@ -8,7 +8,7 @@
 #include <cmath>
 #include <queue>
 
-#include "dplc/sim.hpp"
+#include "ground_travel.hpp"
 
 namespace dplc {
 
@@ -606,29 +606,14 @@ std::vector<LogisticsSim::MapArrow> LogisticsSim::mapArrows() const {
         }
         if (a.path.size() >= 2) out.push_back(std::move(a));
     }
-    // theirs along the road they would take
-    auto roadPath = [&](Vec2 from, Vec2 to) {
-        std::vector<Vec2> path{from};
-        const NodeIndex a = graph_.nearestNode(from), b = graph_.nearestNode(to);
-        if (a != kInvalidNode && b != kInvalidNode && a != b) {
-            const auto r = planRoute(graph_.node(a).id, graph_.node(b).id, CarrierKind::Brahmin);
-            if (r && !r->empty()) {
-                path.push_back(graph_.node(a).pos);
-                for (const auto& s : r->steps)
-                    for (const auto& p : graph_.remainingPath(s.edge, s.from, 0.0))
-                        if (distance(path.back(), p.pos) > 0.001) path.push_back(p.pos);
-            }
-        }
-        path.push_back(to);
-        return path;
-    };
     const auto& zones = threat_.zones();
     auto zoneOk = [&](int z) { return z >= 0 && static_cast<std::size_t>(z) < zones.size(); };
     for (const auto& r : reliefs_) {
         if (r.arrived || !r.seen || !zoneOk(r.fromZone)) continue;
         const Battle* b = battle(r.battle);
         if (!b) continue;
-        out.push_back({1 + r.fromZone, r.troops, roadPath(zones[static_cast<std::size_t>(r.fromZone)].center, b->pos)});
+        const auto path = r.airOrRelay ? std::vector<Vec2>{r.fromPos, r.toPos} : groundRoadPath(*this, graph_, r.fromPos, r.toPos);
+        if (path.size() >= 2) out.push_back({1 + r.fromZone, r.troops, path});
     }
     for (std::size_t i = 0; i < zones.size(); ++i) {
         const auto& z = zones[i];
@@ -637,16 +622,19 @@ std::vector<LogisticsSim::MapArrow> LogisticsSim::mapArrows() const {
         for (std::size_t k = 0; k < zones.size(); ++k) {
             const auto& o = zones[k];
             if (o.playerHeld || o.skipped || o.vacant || o.activity <= 0.0 || !sameId(o.faction, z.faction)) continue;
-            if (from < 0 || distance(o.center, z.center) < distance(zones[static_cast<std::size_t>(from)].center, z.center))
+            if ((from < 0 || distance(o.center, z.center) < distance(zones[static_cast<std::size_t>(from)].center, z.center)) &&
+                !groundRoadPath(*this, graph_, o.center, z.center).empty())
                 from = static_cast<int>(k);
         }
-        if (from >= 0 && intelOn(from))
-            out.push_back({1 + from, enemyTroops(z.attackPower), roadPath(zones[static_cast<std::size_t>(from)].center, z.center)});
+        if (from >= 0 && intelOn(from)) {
+            const auto path = groundRoadPath(*this, graph_, zones[static_cast<std::size_t>(from)].center, z.center);
+            if (path.size() >= 2) out.push_back({1 + from, enemyTroops(z.attackPower), path});
+        }
     }
     for (const auto& s : settlements_) {
         if (!s.underAttack || !zoneOk(s.attackerZone) || s.node >= nodes || !intelOn(s.attackerZone)) continue;
-        out.push_back({1 + s.attackerZone, enemyTroops(s.attackPower),
-                       roadPath(zones[static_cast<std::size_t>(s.attackerZone)].center, graph_.node(s.node).pos)});
+        const auto path = groundRoadPath(*this, graph_, zones[static_cast<std::size_t>(s.attackerZone)].center, graph_.node(s.node).pos);
+        if (path.size() >= 2) out.push_back({1 + s.attackerZone, enemyTroops(s.attackPower), path});
     }
     return out;
 }

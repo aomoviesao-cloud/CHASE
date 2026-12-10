@@ -1,4 +1,4 @@
-"""Create the optional two-NPC DPLC WATM prototype from local game files."""
+"""Create deterministic roster bodies with WATM gear from local game files."""
 
 import argparse
 from pathlib import Path
@@ -9,7 +9,11 @@ from interior_anchors import subs
 
 
 PATCH = "DPLC-WATM-Faces.esp"
-FACE_RECORDS = ((0x1BF0AE, 0x800, False), (0x1BF0AB, 0x801, True))
+# Match SoldierAppearanceRows and preserve the two existing local prototype IDs.
+FACE_FORMS = (0x1BF0AE, 0x1BF0AB, *range(0x1BF0AF, 0x1BF0B4), *range(0x24A032, 0x24A038),
+              *range(0x1BF0AC, 0x1BF0AE), *range(0x24A02F, 0x24A032))
+FEMALE_FORMS = {*range(0x1BF0AB, 0x1BF0AE), *range(0x24A02F, 0x24A032)}
+FACE_RECORDS = tuple((form, 0x800 + i, form in FEMALE_FORMS) for i, form in enumerate(FACE_FORMS))
 INVENTORY_TEMPLATE = 0x01000857  # WATM EncMinutemen10, whose gear is defined directly
 USE_INVENTORY = 1 << 8
 
@@ -55,7 +59,7 @@ def new_soldier(source, local_id, female):
         if tag in (b"TPLT", b"TPTA", b"VMAD"):
             raise ValueError(f"Unexpected template or scripts on vanilla face {fid:08X}")
         if tag == b"EDID":
-            data = (b"DPLC_WATM_FaceFemale01\0" if female else b"DPLC_WATM_FaceMale01\0")
+            data = f"DPLC_WATM_Face_{fid:08X}\0".encode("ascii")
         elif tag == b"FULL":
             data = b"Minuteman\0"  # original FULL is a localized string ID
         elif tag == b"ACBS":
@@ -96,7 +100,7 @@ def main():
         raise ValueError("WATM gear template delegates its inventory")
 
     records = b"".join(new_soldier(faces[fid], local_id, female) for fid, local_id, female in FACE_RECORDS)
-    header = subrecord(b"HEDR", struct.pack("<fII", 1.0, len(FACE_RECORDS) + 1, 0x802))
+    header = subrecord(b"HEDR", struct.pack("<fII", 1.0, len(FACE_RECORDS) + 1, 0x800 + len(FACE_RECORDS)))
     for master in (vanilla, watm):
         header += subrecord(b"MAST", master.name.encode("ascii") + b"\0")
         header += subrecord(b"DATA", bytes(8))
@@ -106,8 +110,8 @@ def main():
         raise ValueError("Use an output directory outside the game's Data directory")
     plugin.write_bytes(record(b"TES4", 0, 131, header) + group + records)
     final = list(read_records(plugin, {b"TES4", b"NPC_"}))
-    if len(final) != 3:
-        raise ValueError("Expected the plugin header and exactly two new NPC records")
+    if len(final) != len(FACE_RECORDS) + 1:
+        raise ValueError("Expected a WATM body for every roster face")
     for (_, fid, _, fields), (source, expected, female) in zip(final[1:], FACE_RECORDS):
         traits = dict(fields)
         if fid != 0x02000000 | expected or bool(traits[b"ACBS"][0] & 1) != female:

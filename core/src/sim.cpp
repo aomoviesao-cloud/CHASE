@@ -58,7 +58,12 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
     const double mult = balance_.carrier(carrier).speedMult;
     auto speed = [&](RoadKind r) { return balance_.speed(r) * mult; };
     auto cost = [&](EdgeIndex e, double hours) {
-        return hours * (1.0 + balance_.riskAversion * threat_.edgeThreat(e));
+        const RoadEdge& edge = graph_.edge(e);
+        // A short damaged road still costs time to negotiate safely. A trace with
+        // no verified walking corridor is less reliable than an open path.
+        const double surface = (edge.road == RoadKind::Rubble ? 0.50 : 0.0) +
+                               (!edge.verified && !edge.walkReason.empty() ? 0.65 : 0.0);
+        return hours * (1.0 + surface + balance_.riskAversion * threat_.edgeThreat(e));
     };
     auto route = graph_.findRoute(a, b, speed, cost);
     std::string detour;
@@ -2550,13 +2555,15 @@ void LogisticsSim::stepCaravan(Caravan& c, double dt) {
         const RouteStep& step = c.route.steps[c.stepIndex];
         const RoadEdge& edge = graph_.edge(step.edge);
         if (edge.blocked) {
-            // An older save can contain a crossing invalidated by the terrain data.
-            // At the road entry, seek an alternate route without discarding the convoy.
-            if (c.progress > kEps) break;
+            // A saved convoy can already be on a path newly identified as water.
+            // Return it to the dry entry before searching for another route.
+            c.progress = 0.0;
             auto alternate = planRoute(graph_.node(step.from).id, graph_.node(c.destination).id, c.carrier);
             if (!alternate || alternate->empty()) break;
             c.route.steps.resize(c.stepIndex);
             c.route.steps.insert(c.route.steps.end(), alternate->steps.begin(), alternate->steps.end());
+            c.route.totalLength = 0.0;
+            for (const auto& leg : c.route.steps) c.route.totalLength += graph_.edge(leg.edge).length;
             c.route.detourReason = std::move(alternate->detourReason);
             continue;
         }

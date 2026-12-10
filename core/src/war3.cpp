@@ -7,7 +7,7 @@
 #include <cmath>
 
 #include "dplc/battle.hpp"
-#include "dplc/sim.hpp"
+#include "ground_travel.hpp"
 
 namespace dplc {
 
@@ -96,7 +96,13 @@ std::vector<LogisticsSim::EnemyReliefView> LogisticsSim::activeEnemyReliefs() co
         v.toPos = r.toPos;
         const double span = std::max(0.01, r.arrive - r.departedAt);
         const double t = std::clamp((now_ - r.departedAt) / span, 0.0, 1.0);
-        v.pos = lerp(r.fromPos, r.toPos, t);
+        if (r.airOrRelay) {
+            v.pos = lerp(r.fromPos, r.toPos, t);
+        } else {
+            const auto route = groundRoadPath(*this, graph_, r.fromPos, r.toPos);
+            if (route.empty()) continue;
+            v.pos = roadProgress(route, t);
+        }
         v.hoursLeft = std::max(0.0, r.arrive - now_);
         v.seen = r.seen;
         v.airOrRelay = r.airOrRelay;
@@ -130,6 +136,7 @@ bool LogisticsSim::pickReliefSource(const std::string& faction, int excludeZone,
                            share * (1.0 - reliefAway(zi));
         if (men < 1.0) continue;
         if (bestZone < 0 || dist < bestZoneDist) {
+            if (!airOrRelay && groundRoadPath(*this, graph_, z.center, toPos).empty()) continue;
             bestZone = zi;
             bestZoneDist = dist;
             bestZoneMen = men;
@@ -153,6 +160,7 @@ bool LogisticsSim::pickReliefSource(const std::string& faction, int excludeZone,
         const double dist = distance(graph_.node(cp.node).pos, toPos);
         if (dist > maxRange) continue;
         if (bestPostIdx < 0 || dist < bestPostDist) {
+            if (!airOrRelay && groundRoadPath(*this, graph_, graph_.node(cp.node).pos, toPos).empty()) continue;
             bestPostIdx = static_cast<int>(i);
             bestPostDist = dist;
         }
@@ -219,7 +227,14 @@ void LogisticsSim::dispatchRelief(ReliefArmy r, const Doctrine& d) {
         return "nearby forces";
     };
 
-    const double dist = distance(r.fromPos, r.toPos);
+    std::vector<Vec2> path;
+    double dist = distance(r.fromPos, r.toPos);
+    if (!r.airOrRelay) {
+        path = groundRoadPath(*this, graph_, r.fromPos, r.toPos);
+        if (path.empty()) return;
+        dist = 0.0;
+        for (std::size_t i = 1; i < path.size(); ++i) dist += distance(path[i - 1], path[i]);
+    }
     r.departedAt = now_;
     // The Brotherhood by vertibird (fast), the Institute's synths by relay (at once),
     // the rest on foot.
@@ -242,7 +257,11 @@ void LogisticsSim::dispatchRelief(ReliefArmy r, const Doctrine& d) {
         for (const auto& cp : threat_.checkpoints()) {
             if (!cp.manned() || cp.node >= graph_.nodeCount()) continue;
             const Vec2 cpPos = graph_.node(cp.node).pos;
-            if (pointToSegmentDistance(cpPos, r.fromPos, r.toPos) > reach) continue;
+            bool onRoad = false;
+            for (std::size_t i = 1; i < path.size() && !onRoad; ++i) {
+                onRoad = pointToSegmentDistance(cpPos, path[i - 1], path[i]) <= reach;
+            }
+            if (!onRoad) continue;
             const double loss = std::min(r.troops * 0.45, cp.troops * 1.5 + cp.strength * 2.0);
             r.troops -= loss;
             r.arrive += 0.5;

@@ -7,15 +7,16 @@
 #include <algorithm>
 #include <cmath>
 
-#include "dplc/sim.hpp"
+#include "ground_travel.hpp"
 
 namespace dplc {
 
 namespace {
 constexpr std::int16_t kNoArmy = -9999;
 constexpr std::int16_t kGap = -9998;
+}  // namespace
 
-Vec2 alongPath(const std::vector<Vec2>& way, double t) {
+Vec2 roadProgress(const std::vector<Vec2>& way, double t) {
     if (way.empty()) return {};
     double total = 0.0;
     for (std::size_t i = 0; i + 1 < way.size(); ++i) total += distance(way[i], way[i + 1]);
@@ -28,6 +29,22 @@ Vec2 alongPath(const std::vector<Vec2>& way, double t) {
     return way.back();
 }
 
+std::vector<Vec2> groundRoadPath(const LogisticsSim& sim, const RoadGraph& graph, Vec2 from, Vec2 to) {
+    const NodeIndex a = graph.nearestNode(from), b = graph.nearestNode(to);
+    if (a == kInvalidNode || b == kInvalidNode) return {};
+    if (a == b) return {graph.node(a).pos};
+    const auto route = sim.planRoute(graph.node(a).id, graph.node(b).id, CarrierKind::Brahmin);
+    if (!route) return {};
+    std::vector<Vec2> path;
+    for (const auto& step : route->steps) {
+        for (const auto& p : graph.remainingPath(step.edge, step.from, 0.0)) {
+            if (path.empty() || distance(path.back(), p.pos) > 0.001) path.push_back(p.pos);
+        }
+    }
+    return path;
+}
+
+namespace {
 // The part of a path from its start to a share t of its length.
 std::vector<Vec2> pathUpTo(const std::vector<Vec2>& way, double t) {
     std::vector<Vec2> out;
@@ -58,19 +75,6 @@ std::vector<LogisticsSim::MapArmy> LogisticsSim::mapArmies() const {
     const auto& zones = threat_.zones();
     const std::size_t nodes = graph_.nodeCount();
     auto zoneOk = [&](int z) { return z >= 0 && static_cast<std::size_t>(z) < zones.size(); };
-    auto roadPath = [&](Vec2 from, Vec2 to) {
-        std::vector<Vec2> path{from};
-        const NodeIndex a = graph_.nearestNode(from), b = graph_.nearestNode(to);
-        if (a != kInvalidNode && b != kInvalidNode && a != b) {
-            const auto r = planRoute(graph_.node(a).id, graph_.node(b).id, CarrierKind::Brahmin);
-            if (r && !r->empty()) {
-                path.push_back(graph_.node(a).pos);
-                for (const auto& s : r->steps) path.push_back(graph_.node(s.to).pos);
-            }
-        }
-        path.push_back(to);
-        return path;
-    };
     auto lineCut = [&](MapArmy& a) {
         for (const auto& s : lineSamples(a))
             if (s.second) a.cut = true;
@@ -83,10 +87,22 @@ std::vector<LogisticsSim::MapArmy> LogisticsSim::mapArmies() const {
         a.men = c.escortTroops + c.escortSynths;
         a.pos = caravanPos(c);
         a.caravan = c.id;
-        if (c.origin < nodes) a.trail.push_back(graph_.node(c.origin).pos);
-        for (std::size_t i = 0; i < c.stepIndex && i < c.route.steps.size(); ++i)
-            if (c.route.steps[i].to < nodes) a.trail.push_back(graph_.node(c.route.steps[i].to).pos);
-        a.trail.push_back(a.pos);
+        auto append = [&](Vec2 p) {
+            if (a.trail.empty() || distance(a.trail.back(), p) > 0.001) a.trail.push_back(p);
+        };
+        for (std::size_t i = 0; i < c.stepIndex && i < c.route.steps.size(); ++i) {
+            const auto& step = c.route.steps[i];
+            for (const auto& p : graph_.remainingPath(step.edge, step.from, 0.0)) append(p.pos);
+        }
+        if (c.stepIndex < c.route.steps.size()) {
+            const auto& step = c.route.steps[c.stepIndex];
+            const auto& edge = graph_.edge(step.edge);
+            if (!edge.blocked) {
+                const auto walked = graph_.remainingPath(step.edge, step.to, 1.0 - c.progress / edge.length);
+                for (auto it = walked.rbegin(); it != walked.rend(); ++it) append(it->pos);
+            }
+        }
+        if (a.trail.empty()) append(a.pos);
         lineCut(a);
         out.push_back(std::move(a));
     }
@@ -97,19 +113,20 @@ std::vector<LogisticsSim::MapArmy> LogisticsSim::mapArmies() const {
         for (std::size_t k = 0; k < zones.size(); ++k) {
             const auto& o = zones[k];
             if (o.playerHeld || o.skipped || o.vacant || o.activity <= 0.0 || !sameId(o.faction, faction)) continue;
-            if (from < 0 || distance(o.center, to) < distance(zones[static_cast<std::size_t>(from)].center, to))
+            if ((from < 0 || distance(o.center, to) < distance(zones[static_cast<std::size_t>(from)].center, to)) &&
+                !groundRoadPath(*this, graph_, o.center, to).empty())
                 from = static_cast<int>(k);
         }
         return from;
     };
-    auto coming = [&](int from, Vec2 to, GameHours deadline, double hold, double men) {
+    auto coming = [&](int from, const std::vector<Vec2>& path, GameHours deadline, double hold, double men) {
         if (!zoneOk(from) || hold <= 0.0) return;
-        const auto path = roadPath(zones[static_cast<std::size_t>(from)].center, to);
+        if (path.empty()) return;
         const double t = std::clamp(1.0 - (deadline - now_) / hold, 0.0, 1.0);
         MapArmy a;
         a.owner = 1 + from;
         a.men = men;
-        a.pos = alongPath(path, t);
+        a.pos = roadProgress(path, t);
         a.trail = pathUpTo(path, t);
         lineCut(a);
         out.push_back(std::move(a));
@@ -117,20 +134,19 @@ std::vector<LogisticsSim::MapArmy> LogisticsSim::mapArmies() const {
     for (std::size_t i = 0; i < zones.size(); ++i) {
         const auto& z = zones[i];
         if (!z.playerHeld || !z.underAttack || z.warnAt > 0.0 || zoneInBattle(static_cast<int>(i))) continue;
-        coming(nearestTheirs(z.faction, z.center), z.center, z.attackDeadline, balance_.zoneHoldHours, enemyTroops(z.attackPower));
+        const int from = nearestTheirs(z.faction, z.center);
+        if (zoneOk(from)) coming(from, groundRoadPath(*this, graph_, zones[from].center, z.center), z.attackDeadline, balance_.zoneHoldHours, enemyTroops(z.attackPower));
     }
     for (const auto& s : settlements_) {
         if (!s.underAttack || s.warnAt > 0.0 || s.node >= nodes || settlementInBattle(s.node)) continue;
         const int from = zoneOk(s.attackerZone) ? s.attackerZone : nearestTheirs(s.attacker, graph_.node(s.node).pos);
-        coming(from, graph_.node(s.node).pos, s.attackDeadline, balance_.zoneHoldHours, enemyTroops(s.attackPower));
+        if (zoneOk(from)) coming(from, groundRoadPath(*this, graph_, zones[from].center, graph_.node(s.node).pos), s.attackDeadline, balance_.zoneHoldHours, enemyTroops(s.attackPower));
     }
     for (const auto& r : reliefs_) {
         if (r.arrived || !r.seen || !zoneOk(r.fromZone)) continue;
-        const Battle* b = battle(r.battle);
-        if (!b) continue;
-        const Vec2 home = zones[static_cast<std::size_t>(r.fromZone)].center;
-        const double hours = distance(home, b->pos) / std::max(1.0, balance_.reliefSpeed);
-        coming(r.fromZone, b->pos, r.arrive, std::max(0.25, hours), r.troops);
+        if (!battle(r.battle)) continue;
+        const auto path = r.airOrRelay ? std::vector<Vec2>{r.fromPos, r.toPos} : groundRoadPath(*this, graph_, r.fromPos, r.toPos);
+        coming(r.fromZone, path, r.arrive, std::max(0.25, r.arrive - r.departedAt), r.troops);
     }
     // the beaten going home: no line, the ground goes with them
     for (const auto& r : retreats_) {
@@ -138,7 +154,8 @@ std::vector<LogisticsSim::MapArmy> LogisticsSim::mapArmies() const {
         a.owner = r.owner;
         a.men = r.men + r.synths;
         const double span = std::max(1e-6, r.arrive - r.leave);
-        a.pos = lerp(r.from, r.to, std::clamp((now_ - r.leave) / span, 0.0, 1.0));
+        const auto path = groundRoadPath(*this, graph_, r.from, r.to);
+        a.pos = path.empty() ? r.from : roadProgress(path, (now_ - r.leave) / span);
         a.home = true;
         out.push_back(std::move(a));
     }

@@ -237,7 +237,10 @@ Function OnAmbush(DPLC:Controller ctl, int i, int aiConvoy) global
     endif
 
     FireFlare(ctl, ctl.RedFlareExplosion)
-    DPLC:DistantFX.FireDistressFlare(ctl, pos[0], pos[1], z)
+    ctl.PSOSFlareConvoy = 0
+    if DPLC:DistantFX.FireDistressFlare(ctl, pos[0], pos[1], z)
+        ctl.PSOSFlareConvoy = aiConvoy
+    endif
 EndFunction
 
 Function RadioCue(DPLC:Controller ctl, bool abUrgent = false) global
@@ -298,10 +301,19 @@ Function FireFlare(DPLC:Controller ctl, Explosion akFlare) global
 EndFunction
 
 Function UpdateActiveSOS(DPLC:Controller ctl) global
-    if ctl.PActiveSOS == 0
+    if ctl.PDistressFlareVisual && Utility.GetCurrentRealTime() >= ctl.PDistressFlareUntil
+        DPLC:DistantFX.ClearDistressFlare(ctl)
+    endif
+    if ctl.PActiveSOS == 0 || !ctl.PSOSMarker
         return
     endif
     Actor player = DPLC:WorldData.Me(ctl)
+    if ctl.PTickOutdoors && ctl.PSOSFlareConvoy != ctl.PActiveSOS
+        ObjectReference markerForFlare = ctl.PSOSMarker
+        if player.GetWorldSpace() == markerForFlare.GetWorldSpace() && DPLC:DistantFX.FireDistressFlare(ctl, markerForFlare.GetPositionX(), markerForFlare.GetPositionY(), markerForFlare.GetPositionZ())
+            ctl.PSOSFlareConvoy = ctl.PActiveSOS
+        endif
+    endif
 
     if !ctl.PActiveSOSEngaged
         ; Flat distance: the spot's height comes from the road node and may be off

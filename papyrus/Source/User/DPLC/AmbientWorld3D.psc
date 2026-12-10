@@ -1536,8 +1536,7 @@ EndFunction
 
 ; ---------------------------------------------------------------- named soldiers in 3D
 
-; Named soldiers use their roster face. The optional WATM prototype handles two
-; roster faces. Other WATM soldiers retain the original body and its inventory. The DLL leaves out
+; Named soldiers use their roster face. The WATM add-on supplies fixed faces with WATM gear. The DLL leaves out
 ; soldiers already standing elsewhere. Returns any bodies replaced in the caller's array.
 ; abKeepClothes: names only, no rank kit and no face of his own (not used by the crew any more)
 Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax, bool abKeepClothes = false) global
@@ -1569,7 +1568,7 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
             if m >= 0
                 sexes[m] = -1
                 Actor man = akMen[m]
-                if face
+                if face && man.GetActorBase() != face
                     Actor body = man.PlaceActorAtMe(face)
                     if body
                         body.SetAngle(0.0, 0.0, man.GetAngleZ())
@@ -1583,7 +1582,7 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
                         akMen[m] = body
                         man = body
                         if faceId < 0
-                            DPLC:Plugin.NoteDiagnostic("WATM face prototype: roster " + ids[k] + ", base " + (0 - faceId))
+                            DPLC:Plugin.NoteDiagnostic("WATM roster face: roster " + ids[k] + ", base " + (0 - faceId))
                         endif
                     endif
                 endif

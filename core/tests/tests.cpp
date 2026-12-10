@@ -9504,6 +9504,24 @@ TEST(walk_routes_positions_approaches_and_blocked_crossings) {
                    lerp(oldGraph.node(edge.a).pos, oldGraph.node(edge.b).pos, 0.5)) < 1e-9);
 }
 
+TEST(ground_planner_prefers_an_open_verified_road_to_a_short_rubble_trace) {
+    RoadGraph graph;
+    graph.addNode({"west", "West", NodeKind::Settlement, {0, 0}});
+    graph.addNode({"east", "East", NodeKind::Settlement, {2000, 0}});
+    graph.addNode({"dry", "Dry turn", NodeKind::Junction, {1000, 500}});
+    graph.addEdge("west", "east", RoadKind::Rubble);
+    graph.addEdge("west", "dry", RoadKind::Street);
+    graph.addEdge("dry", "east", RoadKind::Street);
+    graph.setPath({"west", "east", {{0, 0}, {2000, 0}}, {}, "Walkable connection unverified", false});
+    graph.setPath({"west", "dry", {{0, 0}, {1000, 500}}, {}, "", true});
+    graph.setPath({"dry", "east", {{1000, 500}, {2000, 0}}, {}, "", true});
+    LogisticsSim sim(graph, noAmbushBalance());
+    const auto route = sim.planRoute("west", "east", CarrierKind::Brahmin);
+    CHECK(route && route->steps.size() == 2 && route->steps.front().to == graph.find("dry"));
+    const auto reverse = sim.planRoute("east", "west", CarrierKind::Brahmin);
+    CHECK(reverse && reverse->steps.size() == 2 && reverse->steps.front().to == graph.find("dry"));
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the test it was in
     int failedTests = 0;
