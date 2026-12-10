@@ -89,7 +89,8 @@
     {"id": "cambridge_pd_lair", "name": "Cambridge Police Station", "kind": "lair", "pos": [-28908, 10172, 1711], "biome": "urban", "faction": "brotherhood", "zone": "cambridge_pd", "form": "Fallout4.esm|0x00037355", "location": "Fallout4.esm|0x0001FA4A"},
     {"id": "park_street_lair", "name": "Park Street Station", "kind": "lair", "pos": [14878, -15941, 485], "biome": "urban", "faction": "triggermen", "zone": "park_street", "form": "Fallout4.esm|0x0013B6EB", "location": "Fallout4.esm|0x00042904"},
     {"id": "cit_rotunda_lair", "name": "CIT Rotunda", "kind": "lair", "pos": [-16794, -2777, 927], "biome": "urban", "faction": "institute", "zone": "cit_rotunda", "form": "Fallout4.esm|0x0024870A", "location": "Fallout4.esm|0x002263B9"},
-    {"id": "old_north_lair", "name": "Old North Church", "kind": "lair", "pos": [29037, 1093, 656], "biome": "urban", "faction": "railroad", "zone": "old_north", "location": "Fallout4.esm|0x00066EFD"}
+    {"id": "old_north_lair", "name": "Old North Church", "kind": "lair", "pos": [29037, 1093, 656], "biome": "urban", "faction": "railroad", "zone": "old_north", "location": "Fallout4.esm|0x00066EFD"},
+    {"id": "approach_weston_water", "name": "Weston Water Treatment Plant", "kind": "junction", "pos": [-61293.98, -1865.68, 435.23], "zone": "weston_water"}
   ],
   "edges": [
     {"a": "sanctuary", "b": "sanctuary_bridge", "road": "street"},
@@ -197,6 +198,8 @@
     {"a": "faneuil_hall", "b": "old_north_lair", "road": "street"},
     {"a": "covenant", "b": "tenpines_bluff", "road": "dirt"},
     {"a": "abernathy", "b": "sunshine_tidings_co_op", "road": "dirt"},
-    {"a": "croup_manor", "b": "nordhagen_beach", "road": "rubble"}
+    {"a": "croup_manor", "b": "nordhagen_beach", "road": "rubble"},
+    {"a": "graygarden", "b": "approach_weston_water", "road": "dirt"},
+    {"a": "oberland_station", "b": "approach_weston_water", "road": "dirt", "length": 25613.93}
   ]
 }

@@ -1423,7 +1423,12 @@ package
             var k:int = 0;
             while (raw[l] != null && k < raw[l].length)
             {
-               rows.push(Str(raw[l][k]).split("|"));
+               var row:Array = Str(raw[l][k]).split("|");
+               if (l == 3 && row.length > 7)
+               {
+                  row[7] = this.WorldLine(String(row[7]));
+               }
+               rows.push(row);
                k++;
             }
             this.layers[l] = rows;
@@ -1671,6 +1676,19 @@ package
       // ---- what moves: march arrows, watch rings (MapLines; entries
       // joined by ';', 30 a string, as the places)
 
+      private function WorldLine(points:String) : Array
+      {
+         var line:Array = [];
+         var xy:Array = points.split(",");
+         var i:int = 0;
+         while (i + 1 < xy.length)
+         {
+            line.push(this.W2T(Number(xy[i]), Number(xy[i + 1])));
+            i += 2;
+         }
+         return line;
+      }
+
       private function ParseLines(param1:Array) : void
       {
          var parts:Array = [];
@@ -1701,14 +1719,7 @@ package
             }
             else if (f[0] == "a" && f.length >= 4)
             {
-               var xy:Array = String(f[3]).split(",");
-               var p:Array = [];
-               var n:int = 0;
-               while (n + 1 < xy.length)
-               {
-                  p.push(this.W2T(Number(xy[n]), Number(xy[n + 1])));
-                  n += 2;
-               }
+               var p:Array = this.WorldLine(String(f[3]));
                var name:String = String(f[1]);
                var colour:uint = COLOURS.hasOwnProperty(name) ? uint(COLOURS[name]) : 0xC0C0C0;
                if (p.length >= 2)
@@ -3106,21 +3117,29 @@ package
             }
             i++;
          }
-         // convoys: a dashed line to where they go (armies are arrows, below)
+         // Convoys draw their remaining road geometry from the simulation.
          var road:Array = this.layers[3];
          i = 0;
          while (i < road.length)
          {
             var row:Array = road[i];
             i++;
-            if (int(row[6]) == 1 && this.lineArrows.length > 0)
+            var points:Array = row.length > 7 ? row[7] as Array : null;
+            if (points == null || points.length < 2)
             {
                continue;
             }
-            var from:Point = this.ToView(this.W2T(Number(row[1]), Number(row[2])));
-            var to:Point = this.ToView(this.W2T(Number(row[3]), Number(row[4])));
             g.lineStyle(1.5, this.hud, 0.6, false, "none");
-            this.DashedLine(g, from.x, from.y, to.x, to.y, 14);
+            var from:Point = this.ToView(points[0]);
+            var to:Point = from;
+            var next:int = 1;
+            while (next < points.length)
+            {
+               to = this.ToView(points[next]);
+               this.DashedLine(g, from.x, from.y, to.x, to.y, 14);
+               from = to;
+               next++;
+            }
             this.Ring(g, to.x, to.y, 4);
          }
          // march arrows along the road ahead, as wide as the army is big

@@ -4285,7 +4285,7 @@ bool SetLinkedRefNative(std::monostate, RE::TESObjectREFR* a_ref, RE::TESObjectR
 // Main thread (bound non-threadsafe): each crew man against his work furniture in one call (the
 // scripts asked IsDead, GetFurnitureReference and Is3DLoaded twice for every man on every crew
 // pass; with men whose 3D never came, seen 2026-12-06, that was some 270 ms each pass). Per man:
-// 0 gone or dead, 1 ready to snap, 2 waiting for 3D, 3 in the assigned furniture.
+// 0 gone or dead, 1 near enough to use the spot, 2 waiting for 3D, 3 at work, 4 needs to walk.
 std::vector<std::int32_t> CrewSnapStates(std::monostate, std::vector<RE::Actor*> a_men, std::vector<RE::TESObjectREFR*> a_spots) {
     std::vector<std::int32_t> out;
     out.reserve(a_men.size());
@@ -4303,7 +4303,16 @@ std::vector<std::int32_t> CrewSnapStates(std::monostate, std::vector<RE::Actor*>
                 continue;
             }
         }
-        out.push_back(man->Get3D() && spot->Get3D() ? 1 : 2);
+        if (!man->Get3D() || !spot->Get3D()) {
+            out.push_back(2);
+            continue;
+        }
+        const auto& from = man->data.location;
+        const auto& to = spot->data.location;
+        const auto* tes = RE::TES::GetSingleton();
+        const bool roomMatches = !tes || !tes->interiorCell || man->GetParentCell() == spot->GetParentCell();
+        const bool nearby = std::hypot(from.x - to.x, from.y - to.y) <= 84.0f && std::fabs(from.z - to.z) <= 32.0f;
+        out.push_back(roomMatches && nearby ? 1 : 4);
     }
     return out;
 }
@@ -4377,6 +4386,88 @@ std::vector<float> NavmeshSpots(std::monostate, std::vector<float> a_xyzh) {
         } else {
             out.insert(out.end(), {a_xyzh[i * 4u], a_xyzh[i * 4u + 1u], a_xyzh[i * 4u + 2u], 0.0f});
         }
+    }
+    return out;
+}
+
+// A furniture origin alone can be on a balcony edge even when the actor's animation
+// extends past it. Use loaded navigation and check the actual floor around it.
+std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_t> a_forms,
+                                       std::vector<float> a_xyzh, std::vector<bool> a_workSpots) {
+    const std::size_t count = std::min({a_forms.size(), a_xyzh.size() / 4u, a_workSpots.size(), std::size_t{40}});
+    std::vector<std::int32_t> out(count, 0);
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return out;
+
+    constexpr float kNoFloor = -999998.0f;
+    constexpr std::array<std::array<float, 2>, 9> kOffsets{{
+        {{0, 0}}, {{-120, 0}}, {{120, 0}}, {{0, -120}}, {{0, 120}},
+        {{-160, -160}}, {{160, -160}}, {{-160, 160}}, {{160, 160}}
+    }};
+    std::vector<float> candidates;
+    std::vector<std::pair<std::size_t, std::size_t>> ranges(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!a_workSpots[i]) continue;
+        const auto row = i * 4u;
+        const std::size_t first = candidates.size();
+        for (const auto& offset : kOffsets) {
+            if (candidates.size() >= 64u * 4u) break;  // NavmeshSpots' batch limit
+            candidates.insert(candidates.end(), {a_xyzh[row] + offset[0], a_xyzh[row + 1] + offset[1], a_xyzh[row + 2], 0.0f});
+        }
+        ranges[i] = {first, candidates.size()};
+    }
+    const auto snapped = NavmeshSpots({}, candidates);
+    std::vector<std::optional<RE::NiPoint3>> locations(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto row = i * 4u;
+        const float x = a_xyzh[row], y = a_xyzh[row + 1], z = a_xyzh[row + 2];
+        if (!a_workSpots[i]) {
+            const float ground = RaycastGround({}, x, y, z, 64.0f, 144.0f);
+            if (ground > kNoFloor) locations[i] = RE::NiPoint3{x, y, ground};
+            continue;
+        }
+        const auto [first, last] = ranges[i];
+        for (std::size_t k = first; k < last; k += 4) {
+            const float px = snapped[k], py = snapped[k + 1], pz = snapped[k + 2];
+            if (snapped[k + 3] == 0.0f || pz < z - 144.0f || pz > z + 56.0f ||
+                std::hypot(px - candidates[k], py - candidates[k + 1]) > 90.0f) continue;
+            const float ground = RaycastGround({}, px, py, pz, 48.0f, 54.0f);
+            if (ground < kNoFloor || std::fabs(ground - pz) > 24.0f) continue;
+            const float radius = a_forms[i] == 0x00183AD4 ? 68.0f : 48.0f;
+            auto sameFloor = [&](float dx, float dy) {
+                const float hit = RaycastGround({}, px + dx, py + dy, ground, 32.0f, 56.0f);
+                return std::fabs(hit - ground) <= 24.0f;
+            };
+            if (!sameFloor(radius, 0.0f) || !sameFloor(-radius, 0.0f) ||
+                !sameFloor(0.0f, radius) || !sameFloor(0.0f, -radius)) continue;
+            bool occupied = false;
+            for (std::size_t j = 0; j < i && !occupied; ++j) {
+                if (!a_workSpots[j] || !locations[j]) continue;
+                const auto& other = *locations[j];
+                occupied = std::fabs(ground - other.z) <= 32.0f && std::hypot(px - other.x, py - other.y) < 84.0f;
+            }
+            if (occupied) continue;
+            locations[i] = RE::NiPoint3{px, py, ground};
+            break;
+        }
+    }
+    // Probe the whole scene first so a ray cannot land on something we just placed.
+    const auto* tes = RE::TES::GetSingleton();
+    if (tes && !tes->interiorCell) {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        for (auto& location : locations) {
+            if (!location) continue;
+            const auto water = rt.Ground().waterAt({location->x, location->y});
+            if (water && location->z < *water + 10.0f) location.reset();
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!locations[i]) continue;
+        auto* form = dh->LookupForm<RE::TESBoundObject>(static_cast<std::uint32_t>(a_forms[i]), "Fallout4.esm");
+        if (!form) continue;
+        const auto& pos = *locations[i];
+        out[i] = static_cast<std::int32_t>(SpawnRefNative(form, pos.x, pos.y, pos.z, 0.0f, 0.0f, a_xyzh[i * 4u + 3u], false));
     }
     return out;
 }
@@ -4971,6 +5062,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(SyncWorkshopsNative);
     BIND_MAIN(RaycastGround);
     BIND_MAIN(SpawnGroundedBatch);
+    BIND_MAIN(SpawnCrewBatch);
     BIND_MAIN(HasLineOfSight3D);
     BIND_MAIN(PlaySound3DAt);
     BIND_MAIN(PlayDelayedArtilleryBoom);

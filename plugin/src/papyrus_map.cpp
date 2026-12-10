@@ -43,6 +43,24 @@ std::vector<Vec2> SimplifyRoadLine(const std::vector<Vec2>& path) {
     return out;
 }
 
+std::string ConvoyRoadLine(const RoadGraph& graph, const Caravan& convoy) {
+    std::vector<Vec2> points;
+    for (std::size_t i = convoy.stepIndex; i < convoy.route.steps.size(); ++i) {
+        const auto& step = convoy.route.steps[i];
+        const auto& edge = graph.edge(step.edge);
+        if (edge.blocked || edge.path.empty()) return {};
+        const double progress = i == convoy.stepIndex ? convoy.progress / edge.length : 0.0;
+        for (const auto& point : graph.remainingPath(step.edge, step.from, progress)) {
+            if (points.empty() || distance(points.back(), point.pos) > 0.001) points.push_back(point.pos);
+        }
+    }
+    std::string out;
+    for (const auto& point : SimplifyRoadLine(points)) {
+        if (!out.empty()) out += ',';
+        out += Num(point.x) + "," + Num(point.y);
+    }
+    return out;
+}
 
 struct MapItem {
     std::string line;
@@ -357,6 +375,7 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             MapItem it;
             it.line = std::to_string(c.id) + "|" + Num(at->x) + "|" + Num(at->y) + "|" + Num(dest.pos.x) + "|" +
                       Num(dest.pos.y) + "|" + Num(totalMen) + "|" + std::to_string(type);
+            if (!c.march) it.line += "|" + ConvoyRoadLine(g, c);
             double left = 0.0;
             const double speedMult = std::max(0.01, sim.balance().carrier(c.carrier).speedMult);
             for (std::size_t i = c.stepIndex; i < c.route.steps.size(); ++i) {

@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import struct
 
+from bridge_surfaces import BridgeSurfaces
 from chokes import read_navmeshes
 from interior_anchors import point_seg_dist_2d, strip_comments
 
@@ -25,9 +26,75 @@ def cell(p, size):
     return int(p[0] // size), int(p[1] // size)
 
 
+def sample_segment(a, b, spacing):
+    steps = max(1, math.ceil(math.dist(a, b) / spacing))
+    for i in range(steps + 1):
+        yield tuple(x + (y - x) * i / steps for x, y in zip(a, b))
+
+
+def project_onto_edge(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    squared = dx * dx + dy * dy
+    if not squared:
+        return a
+    t = max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / squared))
+    return tuple(x + (y - x) * t for x, y in zip(a, b))
+
+
+def shared_portal(a, b, c, d):
+    # Across a cell border the destination triangle may cover only part of the
+    # source edge. Find a traversable overlap, even when the midpoint misses it.
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    width = math.hypot(dx, dy)
+    if width < 24:
+        return None
+    offsets = sorted(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / width for p in (c, d))
+    lo, hi = max(0.0, offsets[0]), min(width, offsets[1])
+    if hi - lo < 24:
+        return None
+    start = tuple(x + (y - x) * lo / width for x, y in zip(a, b))
+    end = tuple(x + (y - x) * hi / width for x, y in zip(a, b))
+    if any(math.dist(p, project_onto_edge(p, c, d)) > 20 for p in (start, end)):
+        return None
+    source = midpoint(start, end)
+    return source, project_onto_edge(source, c, d)
+
+
+def select_anchor(nav, node):
+    pos = node["pos"]
+    limits = ((1000, 260), (1100, 600)) if node["kind"] == "bridge" else (
+        (1000, 260), (1300, 1200), (350, 2500)
+    )
+    for radius, height in limits:
+        anchor = next((tri for tri in nav.nearest(pos, radius, height) if nav.neighbors(tri)), None)
+        if anchor is not None:
+            return anchor
+    return None
+
+
+def road_route(nav, start, end, trace):
+    points, _ = nav.route(start, end, trace, 700)
+    if points:
+        return points, ""
+    points, _ = nav.route(start, end, trace, 6000)
+    if points is None:
+        points, _ = nav.route(start, end, trace, 12000)
+        if points and math.fsum(math.dist(a, b) for a, b in zip(points, points[1:])) > (
+            2 * math.fsum(math.dist(a, b) for a, b in zip(trace, trace[1:])) + 4000
+        ):
+            points = None
+    return (points, "Detour around blocked ground") if points else (None, "Walkable connection unverified")
+
+
+def round_points(points):
+    rounded = [[round(v, 2) for v in point] for point in (points or ())]
+    return [p for i, p in enumerate(rounded) if i == 0 or p != rounded[i - 1]]
+
+
 class Ground:
-    def __init__(self, path):
+    def __init__(self, path, bridges=None):
         self.data = data = path.read_bytes()
+        self.bridges = bridges
         magic, version, default, count, floors, obstacles, roads = struct.unpack_from("<4sIf4I", data)
         if magic != b"DPLW" or version != 2:
             raise ValueError("Expected world.bin version 2")
@@ -41,8 +108,6 @@ class Ground:
         for x, y, bottom, hx, hy, height, heading in struct.iter_unpack(
             "<fffHHHH", data[offset:offset + floors * 20]
         ):
-            if height == 0:
-                continue
             reach = math.hypot(hx, hy)
             for gx in range(int((x - reach) // 512), int((x + reach) // 512) + 1):
                 for gy in range(int((y - reach) // 512), int((y + reach) // 512) + 1):
@@ -73,13 +138,11 @@ class Ground:
             c, s = math.cos(heading), math.sin(heading)
             if abs(dx*c - dy*s) <= hx + 12 and abs(dx*s + dy*c) <= hy + 12:
                 return True
-        return False
+        return self.bridges is not None and self.bridges.supports(p)
 
     @lru_cache(maxsize=160000)
     def segment(self, a, b):
-        steps = max(1, math.ceil(math.dist(a, b) / 100))
-        return all(self.supports(tuple(x + (y-x)*i/steps for x, y in zip(a, b)))
-                   for i in range(steps + 1))
+        return all(self.supports(p) for p in sample_segment(a, b, 100))
 
 
 class Navigation:
@@ -123,7 +186,8 @@ class Navigation:
         p = self.centers[key]
         result = []
         for k, link in enumerate(tri[3:6]):
-            if tri[7] & (0x100 << k):
+            external_link = bool(tri[7] & (0x100 << k))
+            if external_link:
                 if link >= len(external):
                     continue
                 _, other_mesh, other_tri, _ = external[link]
@@ -136,28 +200,24 @@ class Navigation:
             a, b = verts[tri[k]], verts[tri[(k + 1) % 3]]
             if math.dist(a, b) < 24:
                 continue
-            # The portal must also lie on the destination triangle. This rules out
-            # jumping between decks, through one-way drop links or across missing spans.
             other_verts, other_tris, _ = self.meshes[other[0]]
             other_indices = other_tris[other[1]]
             portal = midpoint(a, b)
-            matching = None
             for j in range(3):
-                c, d = other_verts[other_indices[j]], other_verts[other_indices[(j+1)%3]]
-                if point_seg_dist_2d(*portal[:2], *c[:2], *d[:2]) > 12:
+                c, d = other_verts[other_indices[j]], other_verts[other_indices[(j + 1) % 3]]
+                if not external_link and (a, b) in ((c, d), (d, c)):
+                    crossing = portal, portal
+                elif external_link:
+                    crossing = shared_portal(a, b, c, d)
+                else:
                     continue
-                dx, dy = d[0] - c[0], d[1] - c[1]
-                denom = dx*dx + dy*dy
-                if denom == 0:
+                if not crossing:
                     continue
-                t = max(0, min(1, ((portal[0]-c[0])*dx + (portal[1]-c[1])*dy)/denom))
-                target = tuple(u + (v-u)*t for u, v in zip(c, d))
-                if math.dist(portal, target) <= 20:
-                    matching = target
+                edge_from, edge_to = crossing
+                if (self.ground.segment(p, edge_from) and self.ground.segment(edge_from, edge_to)
+                        and self.ground.segment(edge_to, q)):
+                    result.append((other, edge_from, edge_to))
                     break
-            if matching is None or not self.ground.segment(p, portal) or not self.ground.segment(matching, q):
-                continue
-            result.append((other, portal, matching))
         return result
 
     def route(self, start, goal, trace, limit):
@@ -183,8 +243,9 @@ class Navigation:
                     width = max(width, distance_from_trace(key))
                     key, portal, matching = came_from[key]
                     points.extend((matching, portal, self.centers[key]))
-                # Portals and centres are retained so a turn cannot cut a corner.
-                return list(dict.fromkeys(reversed(points))), width
+                # Remove only consecutive duplicates so a returning path keeps its turns.
+                points.reverse()
+                return [points[0]] + [b for a, b in zip(points, points[1:]) if a != b], width
             p = self.centers[key]
             for other, portal, matching in self.neighbors(key):
                 deviation = distance_from_trace(other)
@@ -214,45 +275,45 @@ def main():
     trace_by_edge = {(p["a"], p["b"]): p["points"] for p in traces}
     for p in traces:
         trace_by_edge[p["b"], p["a"]] = list(reversed(p["points"]))
+    road_traces = {
+        (e["a"], e["b"]): trace_by_edge.get((e["a"], e["b"]),
+                                                [nodes[e["a"]]["pos"][:2], nodes[e["b"]]["pos"][:2]])
+        for e in roads["edges"]
+    }
     seeds = list(nodes.values())
-    seeds += [{"pos": p} for trace in traces for p in trace["points"]]
+    seeds += [{"pos": p} for trace in road_traces.values()
+              for a, b in zip(trace, trace[1:]) for p in sample_segment(a, b, 4096)]
     seeds += [{"pos": z["center"]} for z in zones if "center" in z]
-    ground = Ground(args.data / "world.bin")
-    nav = Navigation(read_navmeshes(args.esm, seeds, 5800), ground)
+    bridges = BridgeSurfaces(args.esm)
+    print(f"Bridge model surfaces: {bridges.surface_count}", flush=True)
+    ground = Ground(args.data / "world.bin", bridges)
+    nav = Navigation(read_navmeshes(args.esm, seeds, 12000), ground)
     print(f"Surface-supported triangles: {len(nav.centers)}", flush=True)
     anchors = {}
     for key, n in nodes.items():
-        near = nav.nearest(n["pos"], 1000, 260)
-        if not near and n["kind"] != "bridge":
-            near = nav.nearest(n["pos"], 1300, 1200)
-        if near:
-            anchors[key] = near[0]
+        anchor = select_anchor(nav, n)
+        if anchor is not None:
+            anchors[key] = anchor
 
     paths = []
 
     def record(a, b, result, reason="", blocked=False):
-        points, _ = result
-        points = [list(map(lambda v: round(v, 2), p)) for p in points] if points else []
+        points = round_points(result[0])
         paths.append(dict(a=a, b=b, points=points, reason=reason, verified=bool(points) or blocked))
         if not points or reason:
             print(f"{a} -> {b}: {reason}", flush=True)
 
     for e in roads["edges"]:
         a, b = e["a"], e["b"]
-        trace = trace_by_edge.get((a, b), [nodes[a]["pos"], nodes[b]["pos"]])
+        trace = road_traces[a, b]
+        if {a, b} == {"warwick_homestead", "spectacle_island"}:
+            record(a, b, (None, 0), "No connected dry crossing", True)
+            continue
         if a not in anchors or b not in anchors:
             record(a, b, (None, 0), "Road endpoint has no walkable ground")
             continue
-        result = nav.route(anchors[a], anchors[b], trace, 700)
-        reason = ""
-        if result[0] is None:
-            result = nav.route(anchors[a], anchors[b], trace, 6000)
-            reason = "Detour around blocked ground" if result[0] else "Walkable connection unverified"
-        # This water crossing contain neither a mapped road nor a NavMesh connection.
-        unsupported_crossing = {a, b} == {"warwick_homestead", "spectacle_island"}
-        if unsupported_crossing and not result[0]:
-            reason = "No connected dry crossing"
-        record(a, b, result, reason, unsupported_crossing)
+        points, reason = road_route(nav, anchors[a], anchors[b], trace)
+        record(a, b, (points, 0), reason)
 
     approaches = []
     linked = {n["zone"] for n in nodes.values() if n.get("zone")}
@@ -266,8 +327,15 @@ def main():
             for key in anchors
             if math.dist(center, nodes[key]["pos"][:2]) <= 24000
         )[:4]
-        nearby = nav.nearest(center, min(1500, z["radius"]), None)
-        for goal in nearby[:4]:
+        nearby = nav.nearest(center, min(2300, z["radius"]))
+        goals = {}
+        for goal in nearby:
+            p = nav.centers[goal]
+            if nav.neighbors(goal):
+                goals.setdefault((cell(p, 384), round(p[2] / 200)), goal)
+            if len(goals) == 10:
+                break
+        for goal in goals.values():
             p = nav.centers[goal]
             possible = []
             for _, key in candidates:
