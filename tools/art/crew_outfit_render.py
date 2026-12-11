@@ -158,7 +158,8 @@ for nif in NIFS:
                                           ("side", (-400, 0, 62), 62, 140.0, (700, 1150)),
                                           ("back", (0, -400, 62), 62, 140.0, (700, 1150)),
                                           ("waist", (-150, 370, waist_z + 6), waist_z, 44.0, (1100, 620)),
-                                          ("waistback", (150, -370, waist_z + 6), waist_z, 44.0, (1100, 620))):
+                                          ("waistback", (150, -370, waist_z + 6), waist_z, 44.0, (1100, 620)),
+                                          ("chest", (-110, 380, 112), 104, 40.0, (1000, 760))):
         scene.render.resolution_x, scene.render.resolution_y = res
         cam.data.ortho_scale = scale
         cam.location = loc

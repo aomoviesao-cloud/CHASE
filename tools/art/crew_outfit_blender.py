@@ -82,7 +82,8 @@ def drop(objs):
 
 
 def physics(o):
-    return o.type == "MESH" and (o.name.startswith("Collidable") or o.name.startswith("Cloth:"))
+    # (and a prop's collision shape, bhkPhysicsSystem: taken for the pencil itself, it hid it)
+    return o.type == "MESH" and (o.name.startswith("Collidable") or o.name.startswith("Cloth:") or o.name.startswith("bhk"))
 
 
 def onto(arma, objs):
@@ -542,53 +543,99 @@ def push_out(o, tree, margin, rigid_max=400):
     return moved
 
 
-# the labourer's bandana (2026-12-06: the metal helmet's scarf stood round the neck like a
-# collar): the game's own bandana, which is worn over the mouth, brought down and tied round the
-# neck over the collar, with the outfit's weights there
+# the labourer's neckerchief (the concept's: a blue bandana tied round the neck over the collar, its
+# point hanging in front): made here, a band round the collar and a triangle down into the vest's V
+# (2026-12-11: the game's bandana, a mask over the mouth brought down to the neck, sat above the
+# collar in pieces), the outfit's weights, the bandana's cloth
 if VARIANT == "labourer":
-    got = load(BANDANA)
-    drop([o for o in got if physics(o) or (o.type == "MESH" and "Body" in o.name)])
-    cloth = [o for o in got if o.type == "MESH" and o.name in bpy.data.objects]
-    onto(arma, cloth)
-    collar = [outfit.matrix_world @ v.co for v in outfit.data.vertices]
-    top = max(p.z for p in collar)
-    ring = [p for p in collar if p.z > top - 3.0]
+    pts_all = [mw @ v.co for v in outfit.data.vertices]
+    top = max(p.z for p in pts_all)
+    ring = [p for p in pts_all if p.z > top - 3.0]
     neck = Vector((sum(p.x for p in ring) / len(ring), sum(p.y for p in ring) / len(ring), top))
     neck_r = sum(((p.x - neck.x) ** 2 + (p.y - neck.y) ** 2) ** 0.5 for p in ring) / len(ring)
-    for o in cloth:
-        pts = [o.matrix_world @ v.co for v in o.data.vertices]
-        c = Vector((sum(p.x for p in pts) / len(pts), sum(p.y for p in pts) / len(pts), max(p.z for p in pts)))
-        r = sum(((p.x - c.x) ** 2 + (p.y - c.y) ** 2) ** 0.5 for p in pts) / len(pts)
-        k = max(0.8, min(1.6, (neck_r + 1.0) / max(r, 0.1)))
-        inv = o.matrix_world.inverted()
-        for v, p in zip(o.data.vertices, pts):
-            q = Vector((neck.x + (p.x - c.x) * k, neck.y + (p.y - c.y) * k, neck.z + 2.5 + (p.z - c.z)))
-            # its knot's tails hang down the back, not straight out behind the neck (2026-12-11: they
-            # stood out level behind the head): what is past a hand round the neck falls that far
-            dxy = Vector((q.x - neck.x, q.y - neck.y, 0.0))
-            reach = neck_r + 3.0
-            if dxy.length > reach:
-                over = dxy.length - reach
-                dxy = dxy.normalized() * (reach + over * 0.15)
-                q = Vector((neck.x + dxy.x, neck.y + dxy.y, q.z - over))
-            v.co = inv @ q
-        o.data.update()
-        for vg in list(o.vertex_groups):
-            o.vertex_groups.remove(vg)
-        for vg in outfit.vertex_groups:
-            o.vertex_groups.new(name=vg.name)
-        dt = o.modifiers.new("weights", "DATA_TRANSFER")
-        dt.object = outfit
-        dt.use_vert_data = True
-        dt.data_types_verts = {"VGROUP_WEIGHTS"}
-        dt.vert_mapping = "POLYINTERP_NEAREST"
-        dt.layers_vgroup_select_src = "ALL"
-        dt.layers_vgroup_select_dst = "NAME"
-        bpy.context.view_layer.objects.active = o
-        bpy.ops.object.modifier_apply(modifier="weights")
-        set_material(o, *MAT_BANDANA)
-        print(f"bandana: round the neck at {neck.z:.1f}, scaled {k:.2f}")
-    extra += cloth
+    tree_n = surface_tree([outfit] + ([vest] if vest else []))
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new("UVMap")
+    seg = 48
+    rows = []
+    # on the neck inside the collar, showing over its edge (round the collar it stood like a neck
+    # brace, 2026-12-11)
+    for z in (top - 2.2, top - 1.2, top - 0.1, top + 0.8):
+        zr = min(z, top - 0.8)  # above the collar's edge nothing to rest on: as just under it
+        row = []
+        for k in range(seg):
+            a = 2 * math.pi * k / seg
+            d = Vector((math.cos(a), math.sin(a), 0.0))
+            o_ = Vector((neck.x, neck.y, zr))
+            hit = tree_n.ray_cast(o_ + d * 40.0, -d, 80.0)
+            r = (hit[0] - o_).dot(d) if hit[0] is not None else neck_r
+            # rolled: thickest in the middle of its height
+            bulge = 0.35 if z in (top - 1.2, top - 0.1) else 0.0
+            row.append(bm.verts.new(Vector((neck.x, neck.y, z)) + d * (max(neck_r * 0.8, r - 1.0) + bulge)))
+        rows.append(row)
+    for r_ in range(len(rows) - 1):
+        for k in range(seg):
+            j = (k + 1) % seg
+            f = bm.faces.new((rows[r_][k], rows[r_][j], rows[r_ + 1][j], rows[r_ + 1][k]))
+            for lp, (u, w) in zip(f.loops, ((k, r_), (k + 1, r_), (k + 1, r_ + 1), (k, r_ + 1))):
+                lp[uvl].uv = (u / seg * 2.0, w * 0.12)
+    # the point in front: rows from the band's lower edge down into the V, narrowing to a tip, each
+    # point laid on the shirt (or the vest) seen from the front, a little off it
+    n_rows, n_cols = 10, 8
+    z0, z1, half0 = top - 0.5, top - 9.0, 4.0
+    grid = []
+    for j in range(n_rows + 1):
+        t = j / n_rows
+        z = z0 + (z1 - z0) * t
+        hw = max(0.15, half0 * (1.0 - t))
+        xs = [neck.x + (i / n_cols - 0.5) * 2 * hw for i in range(n_cols + 1)]
+        # one sheet in front of everything at that height (the collar's lapels, the shirt between
+        # them): laid point by point it went behind the lapels, 2026-12-11
+        ys = []
+        for x in xs + [neck.x - hw - 1.0, neck.x + hw + 1.0]:
+            hit = tree_n.ray_cast(Vector((x, 60.0, z)), Vector((0, -1, 0)), 200.0)
+            if hit[0] is not None:
+                ys.append(hit[0].y)
+        y = (max(ys) if ys else neck.y + neck_r) + 0.5
+        # curved round the chest, its sides falling back (a flat plate read as a bib)
+        grid.append([bm.verts.new(Vector((x, y - 1.2 * ((x - neck.x) / max(hw, 0.5)) ** 2, z))) for x in xs])
+    for j in range(n_rows):
+        for i in range(n_cols):
+            f = bm.faces.new((grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]))
+            for lp in f.loops:
+                co = lp.vert.co
+                lp[uvl].uv = ((co.x - neck.x) / 9.0 + 0.5, (co.z - z1) / 9.0)  # the cloth's print at its size
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    mesh = bpy.data.meshes.new("CrewNeckerchief")
+    bm.to_mesh(mesh)
+    bm.free()
+    nk = bpy.data.objects.new("CrewNeckerchief", mesh)
+    bpy.context.scene.collection.objects.link(nk)
+    for fc in mesh.polygons:  # facing out (away from the neck, the point toward the front)
+        if fc.normal.dot(Vector((fc.center.x - neck.x, fc.center.y - neck.y, 0.0))) < 0:
+            fc.flip()
+    sol = nk.modifiers.new("thick", "SOLIDIFY")
+    sol.thickness = 0.2
+    sol.offset = -1.0
+    bpy.context.view_layer.objects.active = nk
+    bpy.ops.object.modifier_apply(modifier="thick")
+    mesh.materials.append(bpy.data.materials.new("CrewNeckerchief"))
+    set_material(nk, *MAT_BANDANA)
+    for vg in outfit.vertex_groups:
+        nk.vertex_groups.new(name=vg.name)
+    dt = nk.modifiers.new("weights", "DATA_TRANSFER")
+    dt.object = outfit
+    dt.use_vert_data = True
+    dt.data_types_verts = {"VGROUP_WEIGHTS"}
+    dt.vert_mapping = "POLYINTERP_NEAREST"
+    dt.layers_vgroup_select_src = "ALL"
+    dt.layers_vgroup_select_dst = "NAME"
+    bpy.ops.object.modifier_apply(modifier="weights")
+    nk.parent = arma
+    am = nk.modifiers.new("Armature", "ARMATURE")
+    am.object = arma
+    extra.append(nk)
+    print(f"bandana: round the collar at {top:.1f}, its point down to {z1:.1f}")
 
 
 def skin_to_bone(o, bone):
@@ -633,7 +680,7 @@ if VARIANT == "foreman":
         # only those near the arm's line)
         radial = sorted(d for d in ((p - mid - axis * (p - mid).dot(axis)).length
                                     for p in pts if abs((p - mid).dot(axis)) < 2.0) if d < 9.0)
-        r = (radial[int(len(radial) * 0.6)] if radial else 5.0) + 0.35
+        r = (radial[int(len(radial) * 0.5)] if radial else 5.0) + 0.15  # close on the sleeve
         # the middle of the band's texture (its emblem) on the arm's outer side, a little to the
         # front: up in the bind pose (the arms out to the sides), out once the arm hangs down
         want = Vector((0.0, 0.5, 0.87))
@@ -673,10 +720,9 @@ if VARIANT == "foreman":
             mat.node_tree.links.new(tex_node.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
         mesh.materials.append(mat)
         set_material(band, *MAT_ARMBAND)
-        # no weights of its own: it takes the sleeve's under it (below), so it moves as the sleeve does
-        band.parent = arma
-        m = band.modifiers.new("Armature", "ARMATURE")
-        m.object = arma
+        # held by the upper arm alone, a stiff band round it (2026-12-11: with the sleeve's mixed
+        # weights from its nearest points it was pulled flat beside the arm once the arm hung down)
+        skin_to_bone(band, bone.name)
         extra.append(band)
         with open(os.path.join(ART, f"armband_{SEX}.json"), "w", encoding="utf-8") as fh:
             json.dump({"around": 2 * math.pi * r, "height": height}, fh)  # its size, for the emblem's shape
@@ -731,7 +777,7 @@ if VARIANT == "carpenter":
     z = z_bib
     while z >= z_hem - 0.01:
         hw = half_width(z)
-        n = max(4, int(2 * hw / step))
+        n = 22  # the same in every row (rows of different counts joined left holes, 2026-12-11)
         row = []
         for i in range(n + 1):
             x = -hw + 2 * hw * i / n
@@ -739,6 +785,13 @@ if VARIANT == "carpenter":
             row.append([x, hit[0].y if hit[0] else None, z])
         ys = [p[1] for p in row if p[1] is not None]
         front = max(ys) if ys else 8.0
+        # stiff leather bridges a hollow under it (2026-12-11: it sank into the tucked shirt's fold
+        # over the belly, a dark notch above the belt): each point at least as far out as the lower
+        # of the highest points on its two sides
+        got = [p[1] if p[1] is not None else front for p in row]
+        for i in range(len(row)):
+            left, right = max(got[:i + 1]), max(got[i:])
+            row[i][1] = max(got[i], min(left, right))
         # below z_flat the skirt hangs straight across the thighs (a little flared); above it lies
         # on the body; between them, one into the other
         flat_w = min(1.0, max(0.0, (z_flat + 6.0 - z) / 6.0))
@@ -755,8 +808,7 @@ if VARIANT == "carpenter":
         a, b = grid[r], grid[r + 1]
         # rows differ in count: join by position along the row
         for i in range(len(b) - 1):
-            ta = i / (len(b) - 1)
-            j = min(len(a) - 2, int(ta * (len(a) - 1)))
+            j = i
             f = bm.faces.new((b[i], b[i + 1], a[j + 1], a[j]))
             for loop in f.loops:
                 co = loop.vert.co
@@ -1168,15 +1220,25 @@ if VARIANT == "foreman":
         if not pen:
             continue
         o = pen[0]
-        z = z_pocket + 1.2
-        hit = tree.ray_cast(Vector((x, 60.0, z)), Vector((0, -1, 0)), 200.0)
-        y = (hit[0].y if hit[0] else 9.0) + 0.6
+        # in the pocket: only what stands out of its top is kept (whole, it hung down over the
+        # pocket like a chopstick, 2026-12-11)
+        pocket_top = z_pocket + 1.2  # the painted flap's lower edge (the pocket's mouth as seen)
+        z = pocket_top + 3.2 - 7.9 * 0.55  # its top a little over the pocket
+        hit = tree.ray_cast(Vector((x, 60.0, pocket_top)), Vector((0, -1, 0)), 200.0)
+        y = (hit[0].y if hit[0] else 9.0) + 0.5
         o.matrix_world = (Matrix.Translation(Vector((x, y, z))) @ Matrix.Rotation(math.radians(tilt), 4, "Y")
-                          @ Matrix.Rotation(math.radians(90), 4, "X") @ Matrix.Scale(0.62, 4) @ o.matrix_world)
+                          @ Matrix.Rotation(math.radians(90), 4, "X") @ Matrix.Scale(0.55, 4) @ o.matrix_world)
         bpy.context.view_layer.objects.active = o
         o.select_set(True)
         bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
         o.select_set(False)
+        pb_ = bmesh.new()
+        pb_.from_mesh(o.data)
+        bmesh.ops.bisect_plane(pb_, geom=pb_.verts[:] + pb_.edges[:] + pb_.faces[:], dist=0.0001,
+                               plane_co=Vector((0, 0, pocket_top)), plane_no=Vector((0, 0, -1)), clear_outer=True)
+        pb_.to_mesh(o.data)
+        pb_.free()
+        o.data.update()
         o.name = f"CrewPencil{k}"
         skin_to_bone(o, "Chest")
         extra.append(o)

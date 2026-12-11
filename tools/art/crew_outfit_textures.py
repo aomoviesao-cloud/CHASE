@@ -14,7 +14,7 @@ pockets, the Minutemen emblem (the game's own wall decal, its alpha the emblem's
 
 Where the marks go (pockets, emblem, buttons, knees, the apron's bib, the armband's size) comes from
 crew_outfit_blender.py (<art>\\marks_<m|f>.json, apron_<m|f>.json, armband_<m|f>.json); a mark that
-lands in another place on the woman's UVs is painted at both.
+on both is painted once, between the two (one far apart on the woman's UVs at both).
 
 Each: _d / _n / _s .dds into <assets>\\Textures\\DPLC\\Crew (and .png into <art>\\textures\\dplc\\crew
 for Blender's previews), and a .BGSM into <assets>\\Materials\\DPLC\\Crew: the game's own material
@@ -166,6 +166,40 @@ def load_marks(art, stem):
     return got
 
 
+def merged_marks(got):
+    """The man's and the woman's marks as one: the same mark on both (their UVs a hair apart) at
+    the middle of the two, painted once (2026-12-11: painted at both, the emblem, pockets, buttons and
+    knee patches showed twice, a little apart); one far apart on the two kept twice."""
+    if len(got) < 2:
+        return got[0] if got else {}
+
+    def avg(a, b):
+        if abs(a["c"][0] - b["c"][0]) > 0.03 or abs(a["c"][1] - b["c"][1]) > 0.03:
+            return None
+        out = dict(a)
+        for k in ("c", "x", "z"):
+            out[k] = [(a[k][0] + b[k][0]) / 2, (a[k][1] + b[k][1]) / 2]
+        return out
+
+    m, f = got[0], got[1]
+    res = {}
+    for key in set(m) | set(f):
+        a, b = m.get(key), f.get(key)
+        if isinstance(a, list) or isinstance(b, list):
+            a, b = a or [], b or []
+            items = []
+            for i in range(max(len(a), len(b))):
+                x = a[i] if i < len(a) else None
+                y = b[i] if i < len(b) else None
+                both = avg(x, y) if x and y else None
+                items += [both] if both else [v for v in (x, y) if v]
+            res[key] = items
+        else:
+            both = avg(a, b) if a and b else None
+            res[key] = both or a or b
+    return res
+
+
 def place(layer_rgba, mark, size, mirror=True):
     """layer_rgba (a picture of the mark as seen from the front, w x h units of the mark) laid on
     a texture of `size` where the mark says: the UVs of its centre, a unit across (+X, the man's
@@ -302,7 +336,7 @@ def main():
     px_unit = int(size[0] * 0.0098)  # about the cloth's own: 0.0098 UV a unit (seen on the front)
     shirt = uv_mask(size, [os.path.join(art, "uv_shirt_m.json"), os.path.join(art, "uv_shirt_f.json")])
     trousers = uv_mask(size, [os.path.join(art, "uv_trousers_m.json"), os.path.join(art, "uv_trousers_f.json")])
-    marks = load_marks(art, "marks")
+    marks = [merged_marks(load_marks(art, "marks"))]
     work = colorize(d, DUSTY_TAN, shirt, contrast=0.7, fade=0.15)
     work = modulate(work, canvas(size), 0.07, shirt)
     work = dust(work, size, 11, (150, 128, 96), 0.45, shirt)
@@ -484,6 +518,9 @@ def main():
         e_units = height * 0.78
         ew, eh = max(8, int(aw * e_units / around)), int(ah * e_units / height)
         em = emblem_layer(art, EMBLEM_CREAM, max(ew, eh), 91).resize((ew, eh), Image.LANCZOS)
+        # turned round: the band's v runs from the shoulder (0) to the elbow and its u to the front,
+        # so drawn upright it showed upside down and mirrored on the arm (2026-12-11)
+        em = em.rotate(180)
         band.paste(em, (aw // 2 - ew // 2, ah // 2 - eh // 2), em)
     save(band, art, assets, "Armband_d")
     save(Image.new("RGB", (aw, ah), (128, 128, 255)), art, assets, "Armband_n")
