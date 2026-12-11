@@ -573,6 +573,10 @@ bool Function SetSoldierOutfit(int aiSoldier, int[] aiForms) global native  ; em
 bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native
 bool Function ApplySoldierName(Actor akActor, int aiSoldierId) global native  ; as ApplySoldierIdentity, but he keeps what he wears (the work crew)
 Function UnregisterSoldier3D(Actor akActor) global native
+; With WATM: a named soldier's own clothes from WATM's list, the same each time he is placed.
+; [n to take off, their ids..., ids to put on...]; empty: he wears them already.
+int[] Function NamedOutfitFix(Actor akActor) global native
+int[] Function NamedOutfitsDue() global native  ; actor ids the game dressed again since, at most 4
 float[] Function SyncEnvironment() global native  ; [weatherCode 0..4, radioFreedomOn 0/1, lightsWanted 0/1, gameHour]
 bool Function IsCampLightForm(int aiFormId) global native
 int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys) global native  ; only rows with something to do: held and not up, or up and not held

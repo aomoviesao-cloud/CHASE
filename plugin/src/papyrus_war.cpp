@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -3710,6 +3711,10 @@ std::unordered_map<std::uint32_t, std::string> g_soldierLabels3D;
 // Duarte), so an entry counts only while the same body still holds the id; otherwise a stranger
 // would wear the old name, and his death would kill the soldier on the roster.
 std::unordered_map<std::uint32_t, std::pair<const void*, std::uint32_t>> g_namedBodies3D;
+// Named bodies that wear their soldier's own WATM clothes (NamedOutfitFix), and how many times
+// each was dressed (a man whose clothes never settle is left alone after a few tries).
+std::unordered_set<std::uint32_t> g_ownClothes3D;
+std::unordered_map<std::uint32_t, int> g_dressTries3D;
 
 std::uint32_t BaseIdOf(const RE::TESObjectREFR* a_ref) {
     const auto* base = a_ref ? a_ref->GetObjectReference() : nullptr;
@@ -3724,6 +3729,8 @@ bool SameNamedBody(std::uint32_t a_id, const RE::TESObjectREFR* a_ref) {
     g_namedSoldiers3D.erase(a_id);
     g_soldierLabels3D.erase(a_id);
     g_namedBodies3D.erase(a_id);
+    g_ownClothes3D.erase(a_id);
+    g_dressTries3D.erase(a_id);
     return false;
 }
 
@@ -3814,6 +3821,8 @@ public:
                     if (SameNamedBody(dyingId, dyingRef)) dyingSoldierId = soldier;
                     g_namedSoldiers3D.erase(dyingId);
                     g_namedBodies3D.erase(dyingId);
+                    g_ownClothes3D.erase(dyingId);
+                    g_dressTries3D.erase(dyingId);
                 }
                 if (dyingId == g_agent3DFormId) {
                     agentDied = true;
@@ -4445,8 +4454,11 @@ bool ApplyIdentity(RE::Actor* a_actor, std::int32_t a_soldierId, bool a_keepGear
         static bool s_loggedWatm = false;
         if (!s_loggedWatm) {
             s_loggedWatm = true;
-            Log("Compatibility: WATM active; keeping WATM outfits/weapons on named soldiers (HUD name + rank scaling only)");
+            Log("Compatibility: WATM active; named soldiers wear WATM's own clothes, the same each time (weapons untouched)");
         }
+        std::scoped_lock slock(g_namedSoldiersMutex);
+        g_ownClothes3D.insert(actorId);
+        g_dressTries3D.erase(actorId);
         return true;
     }
 
@@ -4518,6 +4530,170 @@ void UnregisterSoldier3D(std::monostate, RE::Actor* a_actor) {
     g_namedSoldiers3D.erase(a_actor->GetFormID());
     g_soldierLabels3D.erase(a_actor->GetFormID());
     g_namedBodies3D.erase(a_actor->GetFormID());
+    g_ownClothes3D.erase(a_actor->GetFormID());
+    g_dressTries3D.erase(a_actor->GetFormID());
+}
+
+// ---------------------------------------------------------------- named soldiers' own clothes
+
+namespace {
+std::uint64_t MixSeed(std::uint64_t a_x) {
+    a_x += 0x9E3779B97F4A7C15ull;
+    a_x = (a_x ^ (a_x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    a_x = (a_x ^ (a_x >> 27)) * 0x94D049BB133111EBull;
+    return a_x ^ (a_x >> 31);
+}
+
+// One leveled pick as the game makes it (entries at or below the level; only the highest such
+// level unless the list calculates from all levels; chance none; use all), but from the
+// soldier's own seed instead of the game's dice, so the same man draws the same each time.
+void ResolveClothes(RE::TESForm* a_form, int a_level, std::uint64_t& a_rng, std::vector<RE::TESBoundObject*>& a_out,
+                    int a_depth) {
+    if (!a_form || a_depth > 8) return;
+    auto roll = [&](int a_mod) {
+        a_rng = MixSeed(a_rng);
+        return static_cast<int>(a_rng % static_cast<std::uint64_t>(std::max(1, a_mod)));
+    };
+    if (a_form->Is(RE::ENUM_FORM_ID::kARMO)) {
+        if (auto* armor = a_form->As<RE::TESBoundObject>()) a_out.push_back(armor);
+        return;
+    }
+    if (!a_form->Is(RE::ENUM_FORM_ID::kLVLI)) return;
+    auto* list = a_form->As<RE::TESLeveledList>();
+    if (!list || !list->leveledLists) return;
+    const int chance = list->chanceGlobal ? static_cast<int>(list->chanceGlobal->GetValue()) : list->chanceNone;
+    if (chance > 0 && roll(100) < chance) return;
+    const int count = static_cast<std::uint8_t>(list->baseListCount);
+    const bool fromAll = (list->llFlags & 0x01) != 0;
+    const bool useAll = (list->llFlags & 0x04) != 0;
+    std::vector<const RE::LEVELED_OBJECT*> eligible;
+    int top = -1;
+    for (int i = 0; i < count; ++i) {
+        const auto& e = list->leveledLists[i];
+        if (!e.form || e.level > a_level) continue;
+        eligible.push_back(&e);
+        top = std::max(top, static_cast<int>(e.level));
+    }
+    if (eligible.empty()) return;
+    if (useAll) {
+        for (const auto* e : eligible) {
+            if (e->chanceNone > 0 && roll(100) < e->chanceNone) continue;
+            ResolveClothes(e->form, a_level, a_rng, a_out, a_depth + 1);
+        }
+        return;
+    }
+    if (!fromAll)
+        eligible.erase(std::remove_if(eligible.begin(), eligible.end(), [&](const auto* e) { return e->level != top; }),
+                       eligible.end());
+    const auto* pick = eligible[static_cast<std::size_t>(roll(static_cast<int>(eligible.size())))];
+    if (pick->chanceNone > 0 && roll(100) < pick->chanceNone) return;
+    ResolveClothes(pick->form, a_level, a_rng, a_out, a_depth + 1);
+}
+
+// The clothes a named soldier wears at this level: WATM's Minutemen outfit (the template the
+// roster bodies take their gear from), drawn with his own seed; one piece a body slot.
+std::vector<RE::TESBoundObject*> SoldierClothes(std::uint32_t a_soldierId, int a_level) {
+    std::vector<RE::TESBoundObject*> out;
+    auto* tpl = RE::TESForm::GetFormByID<RE::TESNPC>(0x001BF0B7u);  // EncMinutemen01Template
+    const RE::BGSOutfit* outfit = tpl ? tpl->defOutfit : nullptr;
+    if (!outfit) return out;
+    std::uint64_t rng = MixSeed(0xD91Cull * 0x100000001ull + a_soldierId);
+    std::vector<RE::TESBoundObject*> drawn;
+    for (auto* item : outfit->outfitItems) ResolveClothes(item, a_level, rng, drawn, 0);
+    std::uint32_t taken = 0;
+    for (auto* armor : drawn) {
+        const std::uint32_t slots = armor->GetFilledSlots();
+        if (slots != static_cast<std::uint32_t>(-1) && (slots & taken) != 0) continue;
+        if (slots != static_cast<std::uint32_t>(-1)) taken |= slots;
+        out.push_back(armor);
+    }
+    return out;
+}
+
+// [pieces to take off, their ids..., pieces to put on...]; empty: he already wears his own.
+std::vector<std::int32_t> OutfitFixFor(RE::Actor* a_actor, std::uint32_t a_soldierId) {
+    std::vector<std::int32_t> out;
+    if (!a_actor || !a_actor->inventoryList) return out;
+    const auto clothes = SoldierClothes(a_soldierId, a_actor->GetLevel());
+    // nothing for his body (slot 33, or the under-armour torso 36) drawn: leave the game's roll
+    // rather than strip him (2026-12-11: KeepOutfit left men in their underwear)
+    constexpr std::uint32_t kBody = (1u << 3) | (1u << 6);
+    const bool dressed = std::any_of(clothes.begin(), clothes.end(), [](const RE::TESBoundObject* c) {
+        const std::uint32_t slots = c->GetFilledSlots();
+        return slots != static_cast<std::uint32_t>(-1) && (slots & kBody) != 0;
+    });
+    if (!dressed) return out;
+    std::vector<std::int32_t> drop;
+    std::vector<const RE::TESBoundObject*> worn;
+    {
+        auto* inv = a_actor->inventoryList;
+        RE::BSAutoReadLock lock{inv->rwLock};
+        for (const auto& elem : inv->data) {
+            const RE::TESBoundObject* obj = elem.object;
+            if (!obj || !obj->Is(RE::ENUM_FORM_ID::kARMO)) continue;
+            bool have = false, equipped = false;
+            for (const auto* stack = elem.stackData.get(); stack; stack = stack->nextStack.get()) {
+                have = have || stack->count > 0;
+                equipped = equipped || stack->IsEquipped();
+            }
+            if (!have) continue;
+            if (std::find(clothes.begin(), clothes.end(), obj) == clothes.end())
+                drop.push_back(static_cast<std::int32_t>(obj->GetFormID()));
+            else if (equipped)
+                worn.push_back(obj);
+        }
+    }
+    std::vector<std::int32_t> put;
+    for (const auto* c : clothes)
+        if (std::find(worn.begin(), worn.end(), c) == worn.end()) put.push_back(static_cast<std::int32_t>(c->GetFormID()));
+    if (drop.empty() && put.empty()) return out;
+    out.push_back(static_cast<std::int32_t>(drop.size()));
+    out.insert(out.end(), drop.begin(), drop.end());
+    out.insert(out.end(), put.begin(), put.end());
+    return out;
+}
+}  // namespace
+
+// Main thread: what a named body must take off and put on to wear his soldier's own clothes
+// ([n off, off ids..., on ids...]); empty when he does, or when he keeps the game's clothes.
+std::vector<std::int32_t> NamedOutfitFix(std::monostate, RE::Actor* a_actor) {
+    if (!a_actor || a_actor->IsDead(false)) return {};
+    std::uint32_t soldier = 0;
+    {
+        std::scoped_lock slock(g_namedSoldiersMutex);
+        const auto id = a_actor->GetFormID();
+        const auto it = g_namedSoldiers3D.find(id);
+        if (it == g_namedSoldiers3D.end() || !g_ownClothes3D.contains(id)) return {};
+        soldier = it->second;
+        if (!SameNamedBody(id, a_actor)) return {};
+        if (++g_dressTries3D[id] > 4) return {};  // never settles: leave him
+    }
+    return OutfitFixFor(a_actor, soldier);
+}
+
+// Main thread, once a tick: named bodies (3D loaded) whose clothes are not their own any more
+// (the game dressed them after we did), at most four.
+std::vector<std::int32_t> NamedOutfitsDue(std::monostate) {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> bodies;
+    {
+        std::scoped_lock slock(g_namedSoldiersMutex);
+        for (const auto id : g_ownClothes3D) {
+            const auto it = g_namedSoldiers3D.find(id);
+            if (it != g_namedSoldiers3D.end() && g_dressTries3D[id] < 4) bodies.emplace_back(id, it->second);
+        }
+    }
+    std::vector<std::int32_t> out;
+    for (const auto& [id, soldier] : bodies) {
+        if (out.size() >= 4) break;
+        auto* a = RE::TESForm::GetFormByID<RE::Actor>(id);
+        if (!a || a->IsDeleted() || a->IsDead(false) || !a->Get3D()) continue;
+        {
+            std::scoped_lock slock(g_namedSoldiersMutex);
+            if (!SameNamedBody(id, a)) continue;
+        }
+        if (!OutfitFixFor(a, soldier).empty()) out.push_back(static_cast<std::int32_t>(id));
+    }
+    return out;
 }
 
 // Main thread (bound non-threadsafe): registers an active disguised or revealed 3D agent
@@ -4643,6 +4819,8 @@ void ClearWarTransientCaches() {
     g_namedSoldiers3D.clear();
     g_soldierLabels3D.clear();
     g_namedBodies3D.clear();
+    g_ownClothes3D.clear();
+    g_dressTries3D.clear();
     g_agent3DFormId = 0u;
     g_agent3DName.clear();
     g_agent3DZone.clear();
@@ -4717,6 +4895,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(ApplySoldierIdentity);
     BIND_MAIN(ApplySoldierName);
     BIND_MAIN(UnregisterSoldier3D);
+    BIND_MAIN(NamedOutfitFix);
+    BIND_MAIN(NamedOutfitsDue);
     BIND_MAIN(RegisterAgent3D);
     BIND_MAIN(UnregisterAgent3D);
     BIND(PollInstantNightRaid);
