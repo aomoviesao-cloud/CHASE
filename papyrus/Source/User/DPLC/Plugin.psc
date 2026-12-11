@@ -109,8 +109,9 @@ float[] Function SitePieces(string asSite) global native
 int Function SiteLocationNear(float afX, float afY, float afRadius) global native  ; Fallout4.esm LCTN id of the nearest non-settlement site, 0 if none
 ; Captives (2026-11-12): enemies who gave up near (x, y) work at the held sector there
 ; (its index, -1 if none); CaptivesIn: how many work at a sector.
-int Function AddCaptives(float afX, float afY, float afCount) global native
+int Function AddCaptives(float afX, float afY, float afCount, string asFaction) global native  ; asFaction: who gave up
 float Function CaptivesIn(int aiZone) global native
+string Function CaptiveFaction(int aiZone) global native  ; whose people they are ("" none)
 Function SetAutoCheckpoints(bool abOn) global native
 bool Function AutoCheckpoints() global native
 int Function AutoCheckpointCount() global native

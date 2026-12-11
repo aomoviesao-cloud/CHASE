@@ -886,10 +886,16 @@ public:
     double siteStaff() const;
     double combatSiteStaff() const;
     // POWs / captives held safely after surrendering near p: adds intel & accelerates prisoner swaps.
-    int addCaptives(Vec2 p, double n);
+    // a_faction: who gave up (raiders, triggermen...): never one that fights to the death.
+    int addCaptives(Vec2 p, double n, const std::string& a_faction = "");
     // The sector an assault under way is taking at p (its circle + 3000), -1 none.
     int assaultTaking(Vec2 p) const;
     double captivesIn(int zone) const;
+    // Whose people most of a sector's captives are ("" none): their bodies are shown at work.
+    std::string captiveFactionIn(int zone) const;
+    // Whether a faction's people can ever be taken alive (super mutants, synths and creatures
+    // fight to the death; the Institute's scientists are people and give up).
+    bool canBeCaptive(const std::string& faction) const;
     // Nerve, mercy & fear reputation (v25).
     double fearOf(const std::string& faction) const;
     double mercy() const { return mercy_; }
@@ -1408,7 +1414,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 43;  // 43 named soldiers' outfits; 42 assault garrison grace period; 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 44;  // 44 captives remember who they were; 43 named soldiers' outfits; 42 assault garrison grace period; 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1671,7 +1677,12 @@ private:
     std::size_t baseNodes_ = 0, baseEdges_ = 0;  // the network from roads.json
     std::vector<Site> sites_;
     GameHours nextSiteStep_ = 0.0;               // not saved
-    std::vector<std::pair<std::string, double>> captives_;  // v21: zone id -> captives
+    struct CaptiveGroup {
+        std::string zone;     // the sector they are held in
+        std::string faction;  // v44: who they were ("" from older saves: the sector's old owners)
+        double count = 0.0;
+    };
+    std::vector<CaptiveGroup> captives_;  // v21
     int recruitSettlements_ = 0;
     double recruitBonus_ = 0.0;
     double synths_ = 0.0;
@@ -1750,6 +1761,8 @@ private:
     bool loadV41(ByteReader& r);
     void saveV43(ByteWriter& w) const;  // named soldiers' outfits (war6.cpp)
     bool loadV43(ByteReader& r);
+    void saveV44(ByteWriter& w) const;  // captives with who they were (war4.cpp)
+    bool loadV44(ByteReader& r);
     void syncRestoreItems();  // every place's, after a load
     void stepRestore(double dt);
     void deliverMaterials(Caravan& c, GameHours when);

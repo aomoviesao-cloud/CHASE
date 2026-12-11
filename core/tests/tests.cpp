@@ -4291,6 +4291,51 @@ TEST(captives_work_and_raids_are_for_armies) {
     CHECK(raid.captivesIn(0) > 1.5);
 }
 
+// Captives keep who they were, whatever sector they are held in: raiders who gave up near
+// a sector taken from super mutants work there as raiders, and super mutants are never
+// brought in (they fight to the death); the Institute's scientists can be. An older save's
+// captives of such a sector are let go.
+TEST(captives_remember_who_they_were) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    for (auto& d : b.doctrines) d.attackPerDay = 0.0;
+    LogisticsSim sim(g, b, 141);
+    InfluenceZone hall = raiderZone();
+    hall.faction = "supermutants";
+    hall.playerHeld = true;
+    hall.modifier = 0.0;
+    sim.threat().zones().push_back(hall);
+    sim.threat().rebuild();
+    CHECK(!sim.canBeCaptive("supermutants") && !sim.canBeCaptive("ghouls") && !sim.canBeCaptive("machines"));
+    CHECK(sim.canBeCaptive("raiders") && sim.canBeCaptive("triggermen"));
+    CHECK(sim.canBeCaptive("institute"));                                // its scientists
+    CHECK(!sim.takesCaptivesFrom("institute", BattlePlan::Encircle));  // its armies are synths
+    CHECK(sim.addCaptives({40000, 0}, 2.0, "supermutants") == -1);
+    CHECK(sim.captivesIn(0) == 0.0 && sim.captiveFactionIn(0).empty());
+    CHECK(sim.addCaptives({40000, 0}, 2.0, "raiders") == 0);
+    CHECK(sim.addCaptives({40000, 0}, 1.0, "triggermen") == 0);
+    CHECK_NEAR(sim.captivesIn(0), 3.0, 1e-9);
+    CHECK(sim.captiveFactionIn(0) == "raiders");
+    ByteWriter w;
+    sim.save(w);
+    RoadGraph g2 = makeGraph();
+    LogisticsSim back(g2, b, 142);
+    back.threat().zones() = sim.threat().zones();
+    ByteReader r(w.data());
+    CHECK(back.load(r) && r.atEnd());
+    CHECK(back.captiveFactionIn(0) == "raiders");
+    CHECK_NEAR(back.captivesIn(0), 3.0, 1e-9);
+
+    // a group with no faction (saved before v44) in the super mutants' old sector: let go
+    LogisticsSim old(g, b, 143);
+    old.threat().zones().push_back(hall);
+    old.threat().rebuild();
+    CHECK(old.addCaptives({40000, 0}, 2.0) == 0);
+    CHECK(old.captiveFactionIn(0).empty());
+    old.advance(1.0);
+    CHECK(old.captivesIn(0) == 0.0);
+}
+
 // Influence spreads along the roads; a sector whose every road to its own crosses our
 // ground is cut off (no help, starves, gives up); empty places go to whoever has
 // influence there.

@@ -3705,6 +3705,28 @@ std::unordered_map<std::uint32_t, std::uint32_t> g_namedSoldiers3D;
 // the name last put over each named soldier's head (actor form id -> "Cpl. Mei Novak"), so a
 // promotion shows at once (2026-12-06: "Pvt." over her head while the page said "Cpl.")
 std::unordered_map<std::uint32_t, std::string> g_soldierLabels3D;
+// The body each entry above was given to (the reference and its base). The game hands a deleted
+// actor's form id to the next one it places (2026-12-11: FF017D18 was Myrtle Patel, then Florence
+// Duarte), so an entry counts only while the same body still holds the id; otherwise a stranger
+// would wear the old name, and his death would kill the soldier on the roster.
+std::unordered_map<std::uint32_t, std::pair<const void*, std::uint32_t>> g_namedBodies3D;
+
+std::uint32_t BaseIdOf(const RE::TESObjectREFR* a_ref) {
+    const auto* base = a_ref ? a_ref->GetObjectReference() : nullptr;
+    return base ? base->GetFormID() : 0u;
+}
+
+// Under g_namedSoldiersMutex: the entry for this id belongs to a_ref; a stale one is dropped.
+bool SameNamedBody(std::uint32_t a_id, const RE::TESObjectREFR* a_ref) {
+    const auto it = g_namedBodies3D.find(a_id);
+    if (a_ref && it != g_namedBodies3D.end() && it->second.first == a_ref && it->second.second == BaseIdOf(a_ref))
+        return true;
+    g_namedSoldiers3D.erase(a_id);
+    g_soldierLabels3D.erase(a_id);
+    g_namedBodies3D.erase(a_id);
+    return false;
+}
+
 std::uint32_t g_agent3DFormId = 0u;
 std::string g_agent3DName;
 std::string g_agent3DZone;
@@ -3788,8 +3810,10 @@ public:
             std::scoped_lock slock(g_namedSoldiersMutex);
             if (dyingId != 0u) {
                 if (const auto it = g_namedSoldiers3D.find(dyingId); it != g_namedSoldiers3D.end()) {
-                    dyingSoldierId = it->second;
-                    g_namedSoldiers3D.erase(it);
+                    const std::uint32_t soldier = it->second;
+                    if (SameNamedBody(dyingId, dyingRef)) dyingSoldierId = soldier;
+                    g_namedSoldiers3D.erase(dyingId);
+                    g_namedBodies3D.erase(dyingId);
                 }
                 if (dyingId == g_agent3DFormId) {
                     agentDied = true;
@@ -3803,7 +3827,8 @@ public:
             }
             if (killerId != 0u) {
                 if (const auto it = g_namedSoldiers3D.find(killerId); it != g_namedSoldiers3D.end()) {
-                    killerSoldierId = it->second;
+                    const std::uint32_t soldier = it->second;
+                    if (SameNamedBody(killerId, killerRef)) killerSoldierId = soldier;
                 }
             }
         }
@@ -4077,8 +4102,12 @@ std::vector<std::uint32_t> SoldiersStandingNow() {
     for (auto it = g_namedSoldiers3D.begin(); it != g_namedSoldiers3D.end();) {
         auto* form = RE::TESForm::GetFormByID(it->first);
         auto* a = form ? form->As<RE::Actor>() : nullptr;
-        if (!a || a->IsDeleted()) {
+        const auto bodyIt = g_namedBodies3D.find(it->first);
+        const bool same = a && bodyIt != g_namedBodies3D.end() && bodyIt->second.first == a &&
+                          bodyIt->second.second == BaseIdOf(a);
+        if (!a || a->IsDeleted() || !same) {
             g_soldierLabels3D.erase(it->first);
+            g_namedBodies3D.erase(it->first);
             it = g_namedSoldiers3D.erase(it);
             continue;
         }
@@ -4137,14 +4166,15 @@ void RefreshSoldierNames(std::monostate) {
         }
     }
     for (auto& [actorId, label] : labels) {
+        auto* form = RE::TESForm::GetFormByID(actorId);
+        auto* a = form ? form->As<RE::Actor>() : nullptr;
         {
             std::scoped_lock slock(g_namedSoldiersMutex);
+            if (!SameNamedBody(actorId, a)) continue;  // the id is someone else's now
             auto it = g_soldierLabels3D.find(actorId);
             if (it != g_soldierLabels3D.end() && it->second == label) continue;
             g_soldierLabels3D[actorId] = label;
         }
-        auto* form = RE::TESForm::GetFormByID(actorId);
-        auto* a = form ? form->As<RE::Actor>() : nullptr;
         if (!a || a->IsDeleted() || a->IsDead(false)) continue;
         if (!a->extraList) a->extraList = RE::make_smart<RE::ExtraDataList>();
         if (a->extraList) a->extraList->SetOverrideName(label.c_str());
@@ -4257,16 +4287,18 @@ RE::BSFixedString DescribeBody(std::monostate, RE::Actor* a_actor) {
     char buf[256];
     const RE::TESNPC* base = a_actor->GetNPC();
     const RE::TESNPC* root = base ? base->GetRootFaceNPC() : nullptr;
-    std::snprintf(buf, sizeof(buf), "actor %08X, base %08X, face from %08X, %s%s", a_actor->GetFormID(),
-                  base ? base->GetFormID() : 0u, root ? root->GetFormID() : 0u,
+    std::snprintf(buf, sizeof(buf), "actor %08X, base %08X, face from %08X, level %d, %s%s", a_actor->GetFormID(),
+                  base ? base->GetFormID() : 0u, root ? root->GetFormID() : 0u, static_cast<int>(a_actor->GetLevel()),
                   a_actor->GetSex() == RE::SEX::kFemale ? "female" : "male",
                   a_actor->IsDead(false) ? ", dead" : "");
     std::string out = buf;
     std::uint32_t soldierId = 0;
     {
         std::scoped_lock slock(g_namedSoldiersMutex);
-        if (const auto it = g_namedSoldiers3D.find(a_actor->GetFormID()); it != g_namedSoldiers3D.end())
-            soldierId = it->second;
+        if (const auto it = g_namedSoldiers3D.find(a_actor->GetFormID()); it != g_namedSoldiers3D.end()) {
+            const std::uint32_t soldier = it->second;
+            if (SameNamedBody(a_actor->GetFormID(), a_actor)) soldierId = soldier;
+        }
     }
     if (soldierId != 0) {
         auto& rt = Runtime::Get();
@@ -4351,11 +4383,10 @@ bool ApplyIdentity(RE::Actor* a_actor, std::int32_t a_soldierId, bool a_keepGear
     bool alreadyApplied = false;
     {
         std::scoped_lock slock(g_namedSoldiersMutex);
-        const auto [it, inserted] = g_namedSoldiers3D.emplace(actorId, static_cast<std::uint32_t>(a_soldierId));
-        if (!inserted) {
-            it->second = static_cast<std::uint32_t>(a_soldierId);
-            alreadyApplied = true;
-        }
+        // an entry left by an earlier body under this id is not this man's: his scaling is still due
+        if (g_namedSoldiers3D.contains(actorId)) alreadyApplied = SameNamedBody(actorId, a_actor);
+        g_namedSoldiers3D[actorId] = static_cast<std::uint32_t>(a_soldierId);
+        g_namedBodies3D[actorId] = {a_actor, BaseIdOf(a_actor)};
         g_soldierLabels3D[actorId] = displayName;
     }
 
@@ -4486,6 +4517,7 @@ void UnregisterSoldier3D(std::monostate, RE::Actor* a_actor) {
     std::scoped_lock slock(g_namedSoldiersMutex);
     g_namedSoldiers3D.erase(a_actor->GetFormID());
     g_soldierLabels3D.erase(a_actor->GetFormID());
+    g_namedBodies3D.erase(a_actor->GetFormID());
 }
 
 // Main thread (bound non-threadsafe): registers an active disguised or revealed 3D agent
@@ -4609,6 +4641,8 @@ void ClearWarTransientCaches() {
     g_nightRaidTriggeredBattle.store(0, std::memory_order_relaxed);
     std::scoped_lock slock(g_namedSoldiersMutex);
     g_namedSoldiers3D.clear();
+    g_soldierLabels3D.clear();
+    g_namedBodies3D.clear();
     g_agent3DFormId = 0u;
     g_agent3DName.clear();
     g_agent3DZone.clear();

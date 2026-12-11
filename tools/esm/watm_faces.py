@@ -17,6 +17,7 @@ FACE_RECORDS = tuple((form, FIRST_LOCAL_FORM + i, form in FEMALE_FORMS) for i, f
 # WATM overrides EncMinutemen01Template and its outfit under their Fallout4.esm IDs.
 INVENTORY_TEMPLATE = 0x001BF0B7
 USE_TRAITS = 1 << 0
+USE_STATS = 1 << 1
 USE_INVENTORY = 1 << 8
 ESSENTIAL = 0x2
 PROTECTED = 0x800
@@ -71,7 +72,9 @@ def new_soldier(source, local_id, female):
             flags = struct.unpack_from("<I", data)[0]
             if bool(flags & 1) != female or struct.unpack_from("<H", data, 14)[0] != 0:
                 raise ValueError(f"Unexpected ACBS on vanilla face {fid:08X}")
-            struct.pack_into("<H", data, 14, USE_TRAITS | USE_INVENTORY)
+            # Stats (the level) from the same template as the gear: its leveled outfit picks
+            # armour by level, and the face NPCs stay at level 2 (only clothes, never armour).
+            struct.pack_into("<H", data, 14, USE_TRAITS | USE_STATS | USE_INVENTORY)
             # The game's face NPCs are protected; a soldier's body has to die when he is shot.
             struct.pack_into("<I", data, 0, flags & ~(ESSENTIAL | PROTECTED))
         elif tag == b"RNAM":
@@ -80,6 +83,7 @@ def new_soldier(source, local_id, female):
             chunks.append(subrecord(b"TPLT", struct.pack("<I", fid)))
             templates = [0] * 13
             templates[0] = fid
+            templates[1] = INVENTORY_TEMPLATE
             templates[8] = INVENTORY_TEMPLATE
             chunks.append(subrecord(b"TPTA", struct.pack("<13I", *templates)))
         chunks.append(subrecord(tag, data))

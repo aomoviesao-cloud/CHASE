@@ -685,12 +685,14 @@ std::int32_t SiteLocationNear(std::monostate, float a_x, float a_y, float a_radi
     return 0;
 }
 
-std::int32_t AddCaptives(std::monostate, float a_x, float a_y, float a_count) {
+std::int32_t AddCaptives(std::monostate, float a_x, float a_y, float a_count, RE::BSFixedString a_faction) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return -1;
-    const int zone = rt.Sim().addCaptives({a_x, a_y}, a_count);
-    Log("Captives: " + std::to_string(static_cast<int>(a_count)) + " to sector " + std::to_string(zone));
+    const std::string faction = a_faction.c_str() ? a_faction.c_str() : "";
+    const int zone = rt.Sim().addCaptives({a_x, a_y}, a_count, faction);
+    Log("Captives: " + std::to_string(static_cast<int>(a_count)) + " " + (faction.empty() ? "?" : faction) +
+        " to sector " + (zone >= 0 ? rt.Sim().threat().zones()[static_cast<std::size_t>(zone)].id : std::to_string(zone)));
     return zone;
 }
 
@@ -698,6 +700,14 @@ float CaptivesIn(std::monostate, std::int32_t a_zone) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     return rt.Loaded() ? static_cast<float>(rt.Sim().captivesIn(a_zone)) : 0.0f;
+}
+
+// Whose people a sector's captives are ("" none, or none who could have given up): their
+// bodies are the ones shown at work.
+RE::BSFixedString CaptiveFaction(std::monostate, std::int32_t a_zone) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    return rt.Loaded() ? rt.Sim().captiveFactionIn(a_zone).c_str() : "";
 }
 
 // The hand-made layout for a site: [form, x, y, rot] repeated; empty = automatic.
@@ -4401,7 +4411,10 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
     }
     for (std::size_t i = 0; i < count; ++i) {
         if (!locations[i]) continue;
-        auto* form = dh->LookupForm<RE::TESBoundObject>(static_cast<std::uint32_t>(a_forms[i]), "Fallout4.esm");
+        // Untyped lookup, then As<>: the typed LookupForm<T> compares T::FORM_ID, and TESBoundObject
+        // is a base class with none of its own, so it refused every piece.
+        auto* any = dh->LookupForm(static_cast<std::uint32_t>(a_forms[i]), "Fallout4.esm");
+        auto* form = any ? any->As<RE::TESBoundObject>() : nullptr;
         if (!form) {
             stage[i] = 6;
             continue;
@@ -4889,6 +4902,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(SiteLocationNear);
     BIND_TASK(AddCaptives);
     BIND_TASK(CaptivesIn);
+    BIND_TASK(CaptiveFaction);
     BIND_TASK(SitePieces);
     BIND_TASK(SitePieceForms);
     BIND_TASK(CheckpointBuildHours);

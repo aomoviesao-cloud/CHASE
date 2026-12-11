@@ -161,8 +161,35 @@ bool Function CanSurrender(DPLC:Controller ctl, Actor akWho, string asFaction) g
         return akWho.GetValuePercentage(Game.GetHealthAV()) < 0.4 && akWho.GetValue(Game.GetConfidenceAV()) <= 0.0
     elseif asFaction == "raiders" || asFaction == "triggermen"
         return true
+    elseif asFaction == "institute"
+        return IsInstituteScientist(akWho)
     endif
-    return false
+    return false  ; super mutants, synths, creatures, machines: to the death
+EndFunction
+
+; The Institute's scientists are people: human, not synths, not coursers (those are brave or
+; foolhardy; the game's scientists are average at most).
+bool Function IsInstituteScientist(Actor akWho) global
+    Race human = Game.GetFormFromFile(0x00013746, "Fallout4.esm") as Race  ; HumanRace
+    Faction synths = Game.GetFormFromFile(0x00083B31, "Fallout4.esm") as Faction  ; SynthFaction
+    if !human || akWho.GetRace() != human || (synths && akWho.IsInFaction(synths))
+        return false
+    endif
+    return akWho.GetValue(Game.GetConfidenceAV()) <= 2.0
+EndFunction
+
+; The body a sector's captives are shown with: their own people's ("" none).
+ActorBase Function CaptiveBase(DPLC:Controller ctl, string asFaction) global
+    if asFaction == ""
+        return None
+    elseif asFaction == "institute"
+        int scientist = 0x000C9AC3  ; InstituteScientistMale
+        if Utility.RandomInt(0, 1) == 1
+            scientist = 0x000C9AC5  ; InstituteScientistFemale
+        endif
+        return Game.GetFormFromFile(scientist, "Fallout4.esm") as ActorBase
+    endif
+    return EnemyBase(ctl, asFaction)
 EndFunction
 
 ; Men at a post, a held sector or a camp, ours or theirs, live there (2026-11-21): in the
@@ -423,7 +450,7 @@ int Function TakeCaptives(DPLC:Controller ctl, bool abAll, bool abVanilla) globa
             k += 1
         endwhile
         ctl.PCaptivesAt = ctl.PBattle3DMarker
-        int zone = DPLC:Plugin.AddCaptives(ctl.PBattle3DMarker.GetPositionX(), ctl.PBattle3DMarker.GetPositionY(), taken as float)
+        int zone = DPLC:Plugin.AddCaptives(ctl.PBattle3DMarker.GetPositionX(), ctl.PBattle3DMarker.GetPositionY(), taken as float, ctl.PBattle3DFaction)
         if zone >= 0
             Debug.Notification(taken + " of them give up. They will work at " + DPLC:Plugin.ZoneName(zone) + ".")
         else

@@ -551,7 +551,9 @@ Function ShowHeld(DPLC:Controller ctl, int aiZone) global
     if working > 4
         working = 4
     endif
-    ActorBase prisoner = DPLC:MoraleAndCrowd.EnemyBase(ctl, DPLC:Plugin.ZoneFaction(aiZone))
+    ; their own people's bodies: never the sector's old owners' (2026-12-11: a super mutant
+    ; "captive" at Faneuil Hall; raiders had given up nearby)
+    ActorBase prisoner = DPLC:MoraleAndCrowd.CaptiveBase(ctl, DPLC:Plugin.CaptiveFaction(aiZone))
     int[] tools = new int[4]
     tools[0] = 0x000D96C7  ; NPCStandHammerHorizontal
     tools[1] = 0x000366B6  ; NPCPushBroomSweep
@@ -647,10 +649,12 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
     DPLC:Plugin.PerfMark("HeldRoof")
     DPLC:Watch.Settle(ctl, anchor, heldMen, watchPosts)
     DPLC:Plugin.PerfMark("HeldSettle")
-    ; captives at work, one at each work spot the camp has
-    ActorBase prisoner = DPLC:MoraleAndCrowd.EnemyBase(ctl, DPLC:Plugin.ZoneFaction(aiZone))
+    ; captives at work, one at each work spot the camp has (as many as it holds), with their own
+    ; people's bodies
+    ActorBase prisoner = DPLC:MoraleAndCrowd.CaptiveBase(ctl, DPLC:Plugin.CaptiveFaction(aiZone))
+    int captives = DPLC:Plugin.CaptivesIn(aiZone) as int
     int k = 0
-    while prisoner && k < workSpots.Length
+    while prisoner && k < workSpots.Length && k < captives
         Actor worker = anchor.PlaceActorAtMe(prisoner)
         if worker
             worker.RemoveFromAllFactions()
@@ -663,7 +667,7 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
         endif
         k += 1
     endwhile
-    DPLC:Plugin.NoteDiagnostic("Held camp shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + camp.Length + " pieces, " + men + " men, " + workSpots.Length + " captives, " + watchPosts.Length + " watch posts")
+    DPLC:Plugin.NoteDiagnostic("Held camp shown: " + DPLC:Plugin.ZoneName(aiZone) + ", " + camp.Length + " pieces, " + men + " men, " + k + " captives (" + DPLC:Plugin.CaptiveFaction(aiZone) + "), " + watchPosts.Length + " watch posts")
     return true
 EndFunction
 

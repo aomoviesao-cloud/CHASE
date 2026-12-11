@@ -5046,6 +5046,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV40(w);
     saveV41(w);
     saveV43(w);
+    saveV44(w);
 }
 
 void LogisticsSim::saveV39(ByteWriter& w) const {
@@ -5540,6 +5541,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 40 && !loadV40(r)) return fail();
     if (version >= 41 && !loadV41(r)) return fail();
     if (version >= 43 && !loadV43(r)) return fail();
+    if (version >= 44 && !loadV44(r)) return fail();
     if (version < 38) {  // a save from before restoring by materials: nothing back yet
         for (auto& [id, p] : restorePlaces_) {
             p.done.fill(0);
@@ -5604,14 +5606,15 @@ void LogisticsSim::stepV25(double dt) {
             const Doctrine& d = balance_.doctrine(fac);
             if (d.noPrisoners || d.noSurrender || d.infestation > 0.0 || sameId(fac, "gunners")) continue;
             for (auto& cap : captives_) {
-                if (cap.second < 1.0 || pr.second < 0.5) break;
-                const int czi = findZone(cap.first);
+                if (cap.count < 1.0 || pr.second < 0.5) break;
+                const int czi = findZone(cap.zone);
                 if (czi < 0 || static_cast<std::size_t>(czi) >= zones.size()) continue;
-                if (!sameId(zones[static_cast<std::size_t>(czi)].faction, fac)) continue;
-                const double swapped = std::min({pr.second, cap.second, balance_.captiveSwapRate * days * mercyMult});
+                const std::string& who = cap.faction.empty() ? zones[static_cast<std::size_t>(czi)].faction : cap.faction;
+                if (!sameId(who, fac)) continue;
+                const double swapped = std::min({pr.second, cap.count, balance_.captiveSwapRate * days * mercyMult});
                 if (swapped <= kEps) continue;
                 pr.second -= swapped;
-                cap.second -= swapped;
+                cap.count -= swapped;
                 returnTroops(swapped);
             }
         }
@@ -5619,7 +5622,7 @@ void LogisticsSim::stepV25(double dt) {
                                         [](const auto& p) { return p.second < 0.5; }),
                          prisoners_.end());
         captives_.erase(std::remove_if(captives_.begin(), captives_.end(),
-                                       [](const auto& c) { return c.second < 0.5; }),
+                                       [](const auto& c) { return c.count < 0.5; }),
                         captives_.end());
     }
 

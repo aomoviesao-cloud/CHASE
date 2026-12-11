@@ -78,8 +78,20 @@ void LogisticsSim::resetV20() {
 
 // ---------------------------------------------------------------- captives & nerve
 
-int LogisticsSim::addCaptives(Vec2 p, double n) {
+bool LogisticsSim::canBeCaptive(const std::string& faction) const {
+    if (faction.empty()) return false;
+    // the Institute's synths fight to the death, its scientists are people and give up (3D:
+    // MoraleAndCrowd.CanSurrender); in the sim its armies are synths and give none
+    if (sameId(faction, "institute")) return true;
+    const Doctrine& d = balance_.doctrine(faction);
+    return !d.noSurrender && d.infestation <= 0.0;
+}
+
+int LogisticsSim::addCaptives(Vec2 p, double n, const std::string& a_faction) {
     if (n <= 0.0) return -1;
+    // those who fight to the death are never brought in (2026-12-11: a super mutant "captive"
+    // walked round the camp at Faneuil Hall; raiders had given up nearby)
+    if (!a_faction.empty() && !canBeCaptive(a_faction)) return -1;
     const auto& zones = threat_.zones();
     int best = -1;
     double bestDist = 0.0;
@@ -100,11 +112,11 @@ int LogisticsSim::addCaptives(Vec2 p, double n) {
     if (best < 0) return -1;
     const std::string& id = zones[static_cast<std::size_t>(best)].id;
     for (auto& c : captives_)
-        if (sameId(c.first, id)) {
-            c.second += n;
+        if (sameId(c.zone, id) && sameId(c.faction, a_faction)) {
+            c.count += n;
             return best;
         }
-    captives_.emplace_back(id, n);
+    captives_.push_back({id, a_faction, n});
     return best;
 }
 
@@ -123,9 +135,25 @@ int LogisticsSim::assaultTaking(Vec2 p) const {
 double LogisticsSim::captivesIn(int zone) const {
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return 0.0;
+    double n = 0.0;
     for (const auto& c : captives_)
-        if (sameId(c.first, zones[static_cast<std::size_t>(zone)].id)) return c.second;
-    return 0.0;
+        if (sameId(c.zone, zones[static_cast<std::size_t>(zone)].id)) n += c.count;
+    return n;
+}
+
+std::string LogisticsSim::captiveFactionIn(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return {};
+    const auto& z = zones[static_cast<std::size_t>(zone)];
+    const CaptiveGroup* most = nullptr;
+    for (const auto& c : captives_) {
+        if (!sameId(c.zone, z.id) || c.count < 0.5) continue;
+        if (!most || c.count > most->count) most = &c;
+    }
+    if (!most) return {};
+    // an older save's captives: the sector's old owners, if those could have given up at all
+    const std::string& who = most->faction.empty() ? z.faction : most->faction;
+    return canBeCaptive(who) ? who : std::string{};
 }
 
 double LogisticsSim::fearOf(const std::string& faction) const {
@@ -160,8 +188,8 @@ void LogisticsSim::recordNerveRoute(const std::string& faction) {
 void LogisticsSim::saveV21(ByteWriter& w) const {
     w.u32(static_cast<std::uint32_t>(captives_.size()));
     for (const auto& c : captives_) {
-        w.str(c.first);
-        w.f64(c.second);
+        w.str(c.zone);
+        w.f64(c.count);
     }
 }
 
@@ -172,8 +200,31 @@ bool LogisticsSim::loadV21(ByteReader& r) {
         std::string id;
         double count = 0.0;
         if (!r.str(id, 128) || !r.f64(count)) return false;
-        if (count > 0.0) captives_.emplace_back(id, count);
+        if (count > 0.0) captives_.push_back({id, {}, count});
     }
+    return true;
+}
+
+// The same groups again with who they were; replaces what loadV21 read.
+void LogisticsSim::saveV44(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(captives_.size()));
+    for (const auto& c : captives_) {
+        w.str(c.zone);
+        w.str(c.faction);
+        w.f64(c.count);
+    }
+}
+
+bool LogisticsSim::loadV44(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 1000)) return false;
+    std::vector<CaptiveGroup> groups;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        CaptiveGroup c;
+        if (!r.str(c.zone, 128) || !r.str(c.faction, 64) || !r.f64(c.count)) return false;
+        if (c.count > 0.0) groups.push_back(std::move(c));
+    }
+    captives_ = std::move(groups);
     return true;
 }
 
@@ -759,25 +810,32 @@ void LogisticsSim::stepSites(double dt) {
     const double days = dt / 24.0;
     // Humane Minutemen internment: POWs are paroled smoothly; non-fanatic/non-Gunner volunteers may join.
     for (auto& c : captives_) {
-        const int zi = findZone(c.first);
+        const int zi = findZone(c.zone);
         if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].playerHeld) {
             // still being taken: they wait for it; lost (or gone): they are let go
             const bool taking = zi >= 0 && std::any_of(battles_.begin(), battles_.end(), [&](const Battle& b) {
                 return b.outcome == BattleOutcome::Ongoing && b.kind == BattleKind::Assault && b.zone == zi;
             });
-            if (!taking) c.second = 0.0;
+            if (!taking) c.count = 0.0;
             continue;
         }
-        const double paroled = std::min(c.second, std::max(0.0, c.second * balance_.captiveLossPerDay * days));
-        c.second = std::max(0.0, c.second - paroled);
-        const std::string& fac = threat_.zones()[static_cast<std::size_t>(zi)].faction;
+        // an older save's group: the sector's old owners; none at all if those never give up
+        // (they were someone else's men, nobody knows whose now)
+        if (c.faction.empty()) c.faction = threat_.zones()[static_cast<std::size_t>(zi)].faction;
+        if (!canBeCaptive(c.faction)) {
+            c.count = 0.0;
+            continue;
+        }
+        const double paroled = std::min(c.count, std::max(0.0, c.count * balance_.captiveLossPerDay * days));
+        c.count = std::max(0.0, c.count - paroled);
+        const std::string& fac = c.faction;
         const Doctrine& d = balance_.doctrine(fac);
         const bool volunteerOk =
             !d.noSurrender && !d.noRout && !d.noPrisoners && d.infestation <= 0.0 && !sameId(fac, "gunners");
         if (volunteerOk && paroled > 0.0 && balance_.captiveJoinShare > 0.0)
             returnTroops(paroled * balance_.captiveJoinShare);
     }
-    captives_.erase(std::remove_if(captives_.begin(), captives_.end(), [](const auto& c) { return c.second < 0.5; }),
+    captives_.erase(std::remove_if(captives_.begin(), captives_.end(), [](const auto& c) { return c.count < 0.5; }),
                     captives_.end());
     if (sites_.empty() || provinceSide_ <= 0) return;
     const double top = balance_.siteMaxStage;
