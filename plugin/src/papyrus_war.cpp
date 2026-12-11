@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -4564,8 +4565,11 @@ void ResolveClothes(RE::TESForm* a_form, int a_level, std::uint64_t& a_rng, std:
     const int chance = list->chanceGlobal ? static_cast<int>(list->chanceGlobal->GetValue()) : list->chanceNone;
     if (chance > 0 && roll(100) < chance) return;
     const int count = static_cast<std::uint8_t>(list->baseListCount);
-    const bool fromAll = (list->llFlags & 0x01) != 0;
-    const bool useAll = (list->llFlags & 0x04) != 0;
+    // the raw byte: a plain int8 in one CommonLibF4, a flag set in the other (same bits)
+    std::uint8_t flags = 0;
+    std::memcpy(&flags, &list->llFlags, 1);
+    const bool fromAll = (flags & 0x01) != 0;  // calculate from all levels <= his
+    const bool useAll = (flags & 0x04) != 0;
     std::vector<const RE::LEVELED_OBJECT*> eligible;
     int top = -1;
     for (int i = 0; i < count; ++i) {
