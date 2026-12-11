@@ -189,13 +189,6 @@ public:
     }
 
     CampPlan runCamp() {
-        if (o_.heroLayout != nullptr && !o_.heroLayout->pieces.empty()) {
-            CampPlan heroPlan = runHeroCamp(*o_.heroLayout);
-            if (heroPlan.ok) return heroPlan;
-            plan_ = CampPlan{};
-            planned_.clear();
-            plannedGroup_.clear();
-        }
         if (!pickCore()) return plan_;
         thinkOut();
         int beds = o_.beds, tents = o_.tents, workers = o_.workers, lights = o_.lights, dressing = o_.dressing;
@@ -261,48 +254,6 @@ public:
         const double half = road.halfWidth;
         const double openR = openSide(gate, dir, half, 1.0), openL = openSide(gate, dir, half, -1.0);
         const double wR = half + std::min(openR, 60.0), wL = half + std::min(openL, 60.0);
-
-        // Tier 3: hybrid handcrafted hero site override for this checkpoint.
-        if (po.heroLayout != nullptr && !po.heroLayout->pieces.empty()) {
-            const HeroLayout& hero = *po.heroLayout;
-            const std::string mode = toLowerAscii(hero.anchorMode);
-            Vec2 origin = gate;
-            double baseHeading = dir;
-            double baseZ = gateZ_;
-            if (mode == "door" && o_.entrance) {
-                origin = o_.entrance->pos;
-                baseHeading = o_.entrance->facing;
-                baseZ = o_.entrance->z;
-            } else if (mode == "world") {
-                origin = o_.center;
-                baseHeading = dir;
-                baseZ = gateZ_;
-            }
-            applyHeroLayout(hero, origin, baseHeading, baseZ);
-            out.pieces.clear();
-            out.pieceForms.clear();
-            out.pieces.reserve(plan_.pieces.size());
-            out.pieceForms.reserve(plan_.pieces.size());
-            out.core = offset(gate, dir, wR + 250.0, -350.0);
-            for (const auto& p : plan_.pieces) {
-                out.pieces.push_back(p.at);
-                out.pieceForms.push_back(p.form);
-                if (p.role == CampRole::Fire && p.at.placed) out.core = p.at.pos;
-            }
-            out.watches = plan_.watches;
-            for (const auto& w : out.watches) out.guards.push_back(w.pos);
-            for (const auto& gs : hero.guards) {
-                const Vec2 wp = (mode == "world") ? gs : offset(origin, baseHeading, gs.x, gs.y);
-                out.guards.push_back(wp);
-            }
-            out.guards.push_back(offset(gate, dir, wR + 90.0, -60.0));
-            out.guards.push_back(offset(gate, dir, -(wL + 90.0), -60.0));
-            if (hero.guards.empty()) out.guards.push_back(along(out.core, wrap(dir + 90.0), 220.0));
-            out.guards.push_back(along(out.core, wrap(dir + 180.0), 420.0));
-            out.missing = plan_.missing;
-            out.ok = true;
-            return out;
-        }
 
         // 3. the block across the road
         const double gateGap = o_.safeRear ? std::max(po.gate, 360.0) : po.gate;
@@ -722,124 +673,6 @@ private:
             if (overlaps(f, o, margin)) return true;
         }
         return false;
-    }
-
-    CampPlan runHeroCamp(const HeroLayout& hero) {
-        if (o_.enemyHeading) {
-            plan_.facing = *o_.enemyHeading;
-        } else if (o_.entrance) {
-            plan_.facing = o_.entrance->facing;
-        } else {
-            plan_.facing = wrap(hash01(o_.seed, 1, 2) * 360.0);
-        }
-        const std::string mode = toLowerAscii(hero.anchorMode);
-        Vec2 origin = o_.center;
-        double baseHeading = plan_.facing;
-        double baseZ = o_.z;
-        if (mode == "door" && o_.entrance) {
-            origin = o_.entrance->pos;
-            baseHeading = o_.entrance->facing;
-            baseZ = o_.entrance->z;
-        } else {
-            if (const auto gz = g_.at(origin, zRefAt(origin, baseZ + 100.0))) baseZ = *gz;
-        }
-        plan_.core = origin;
-        plan_.coreZ = baseZ;
-        applyHeroLayout(hero, origin, baseHeading, baseZ);
-        for (const auto& p : plan_.pieces) {
-            if (p.role == CampRole::Fire && p.at.placed) {
-                plan_.core = p.at.pos;
-                plan_.coreZ = p.at.z;
-                break;
-            }
-        }
-        plan_.ok = !plan_.pieces.empty();
-        if (!plan_.ok) plan_.why = "hero layout had no clear ground";
-        return plan_;
-    }
-
-    void applyHeroLayout(const HeroLayout& hero, Vec2 origin, double baseHeading, double baseZ) {
-        struct StagedPiece {
-            bool ok = false;
-            CampPiece piece;
-            PieceShape shape;
-        };
-        std::vector<StagedPiece> staged(hero.pieces.size());
-        const int heroGroup = ++nextGroup_;
-        for (std::size_t i = 0; i < hero.pieces.size(); ++i) {
-            const HeroPiece& hp = hero.pieces[i];
-            if (hp.form == 0) continue;
-            ++plan_.wanted;
-            if (hp.onParent >= 0) {
-                if (hp.onParent >= static_cast<int>(i) || !staged[static_cast<std::size_t>(hp.onParent)].ok) {
-                    ++plan_.missing;
-                    continue;
-                }
-                const auto& par = staged[static_cast<std::size_t>(hp.onParent)];
-                constexpr double kSurfaceRecess = 2.0;
-                constexpr double kDegToRad = kPi / 180.0;
-                const double baseMinZ = std::max(0.0, hp.shape.minZ);
-                const double dzTilt = (par.shape.offX + hp.dx) * std::tan(par.piece.at.roll * kDegToRad) +
-                                      (par.shape.offY + hp.dy) * std::tan(par.piece.at.pitch * kDegToRad);
-                const double z = par.piece.at.z + par.shape.maxZ - kSurfaceRecess + dzTilt - baseMinZ + hp.dz;
-                const Vec2 pos =
-                    offset(par.piece.at.pos, par.piece.at.heading, par.shape.offX + hp.dx, par.shape.offY + hp.dy);
-                const double heading = wrap(par.piece.at.heading + hp.yaw);
-                Footprint f;
-                const Vec2 r = headingRight(heading), u = headingForward(heading);
-                f.center = {pos.x + r.x * hp.shape.offX + u.x * hp.shape.offY,
-                            pos.y + r.y * hp.shape.offX + u.y * hp.shape.offY};
-                f.halfX = hp.shape.halfX;
-                f.halfY = hp.shape.halfY;
-                f.heading = heading;
-                f.zMin = z + baseMinZ + 1.0;
-                f.zMax = z + baseMinZ + std::max(8.0, hp.shape.height);
-                if (blockedByTallObstacle(f, hp.role == CampRole::WallFlag)) {
-                    ++plan_.missing;
-                    continue;
-                }
-                CampPiece piece{hp.role, hp.form, {true, pos, heading, z, par.piece.at.pitch, par.piece.at.roll}, -1};
-                staged[i] = {true, piece, hp.shape};
-                plan_.pieces.push_back(piece);
-                planned_.push_back(f);
-                plannedGroup_.push_back(heroGroup);
-                if (hp.role == CampRole::Watch) plan_.watches.push_back({pos, z, heading});
-                continue;
-            }
-            const Vec2 pos = hp.worldCoords ? Vec2{hp.dx, hp.dy} : offset(origin, baseHeading, hp.dx, hp.dy);
-            const double heading = hp.worldCoords ? wrap(hp.yaw) : wrap(baseHeading + hp.yaw);
-            double z = hp.worldCoords ? hp.dz : (baseZ + hp.dz);
-            double pitch = 0.0, roll = 0.0;
-            if (hp.fitGround) {
-                const double zRef = hp.worldCoords ? zRefAt(pos, hp.dz + 100.0) : zRefAt(pos, baseZ + 100.0);
-                const double bump = std::max(kMaxBump, 0.04 * std::max(hp.shape.halfX, hp.shape.halfY) * 2.0);
-                const double tilt = roleTilt(hp.role);
-                GroundFit fit = fitToGround(g_, pos, heading, zRef, hp.shape, tilt, bump, levelTolerance(hp.shape));
-                if (!fit.ok && post_ && gateZ_ > -1e8 && !fit.wet) {
-                    fit = GroundFit{};
-                    fit.ok = true;
-                    fit.z = gateZ_;
-                }
-                if (!fit.ok) {
-                    ++plan_.missing;
-                    continue;
-                }
-                z = fit.z - roleSink(hp.role) + hp.dz;
-                pitch = fit.pitch;
-                roll = fit.roll;
-            }
-            const Footprint f = footAt(pos, heading, z, hp.shape);
-            if (blockedByTallObstacle(f, hp.role == CampRole::WallFlag)) {
-                ++plan_.missing;
-                continue;
-            }
-            CampPiece piece{hp.role, hp.form, {true, pos, heading, z, pitch, roll}, -1};
-            staged[i] = {true, piece, hp.shape};
-            plan_.pieces.push_back(piece);
-            planned_.push_back(f);
-            plannedGroup_.push_back(heroGroup);
-            if (hp.role == CampRole::Watch) plan_.watches.push_back({pos, z, heading});
-        }
     }
 
     std::vector<const VignetteDef*> candidateVignettes(std::string_view slot,
@@ -2550,7 +2383,6 @@ PostPlan planPost(const GroundMap& ground, const std::vector<Footprint>& obstacl
     camp.safeRear = order.safeRear;
     camp.entrance = order.entrance;
     camp.vignettes = order.vignettes;
-    camp.heroLayout = order.heroLayout;
     camp.walls = order.walls;
     camp.streets = order.streets;
     return Planner(ground, obstacles, roads, order.pieces, camp, yards, true).runPost(order);

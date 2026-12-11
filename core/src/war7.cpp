@@ -35,12 +35,12 @@ std::vector<Vec2> groundRoadPath(const LogisticsSim& sim, const RoadGraph& graph
     if (a == b) return {graph.node(a).pos};
     const auto route = sim.planRoute(graph.node(a).id, graph.node(b).id, CarrierKind::Brahmin);
     if (!route) return {};
+    // the roads as one line, corners cut where a road doubles back from its node (joinRoadLegs)
+    std::vector<std::vector<RoadPoint>> legs;
+    for (const auto& step : route->steps) legs.push_back(graph.remainingPath(step.edge, step.from, 0.0));
     std::vector<Vec2> path;
-    for (const auto& step : route->steps) {
-        for (const auto& p : graph.remainingPath(step.edge, step.from, 0.0)) {
-            if (path.empty() || distance(path.back(), p.pos) > 0.001) path.push_back(p.pos);
-        }
-    }
+    for (const auto& p : joinRoadLegs(legs))
+        if (path.empty() || distance(path.back(), p.pos) > 0.001) path.push_back(p.pos);
     return path;
 }
 
@@ -397,6 +397,15 @@ bool LogisticsSim::loadV33(ByteReader& r) {
 
 // ---------------------------------------------------------------- regrouping (v35)
 
+std::vector<int> LogisticsSim::zonesEmptied(const std::vector<int>& zones) {
+    clearingNow_ = zones;
+    std::vector<int> emptied;
+    for (const int z : zones)
+        if (zoneEmptied(z)) emptied.push_back(z);
+    clearingNow_.clear();
+    return emptied;
+}
+
 void LogisticsSim::regroupFrom(int lostZone, double moved) {
     auto& zones = threat_.zones();
     if (lostZone < 0 || static_cast<std::size_t>(lostZone) >= zones.size() || moved <= 0.0) return;
@@ -406,7 +415,8 @@ void LogisticsSim::regroupFrom(int lostZone, double moved) {
     for (std::size_t i = 0; i < zones.size(); ++i) {
         const auto& o = zones[i];
         if (static_cast<int>(i) == lostZone || o.playerHeld || o.vacant || o.skipped || o.activity <= 0.0 ||
-            !sameId(o.faction, z.faction) || cutOff(static_cast<int>(i)))
+            !sameId(o.faction, z.faction) || cutOff(static_cast<int>(i)) ||
+            std::find(clearingNow_.begin(), clearingNow_.end(), static_cast<int>(i)) != clearingNow_.end())
             continue;
         const double d = distance(o.center, z.center);
         if (best < 0 || d < bestDist) {

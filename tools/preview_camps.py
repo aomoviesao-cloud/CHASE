@@ -40,7 +40,7 @@ def main():
 <pre>{html.escape(chr(10).join(brief))}</pre>
 <div class=pair><figure>{cells[0][0]}<figcaption>Before: {html.escape(cells[0][1].splitlines()[-1] if cells[0][1] else '')}</figcaption></figure>
 <figure>{cells[1][0]}<figcaption>After: {html.escape(cells[1][1].splitlines()[-1] if cells[1][1] else '')}</figcaption></figure></div></section>""")
-        print(zone, (brief[0] if brief else '(no brief: a hero layout)'), file=sys.stderr)
+        print(zone, (brief[0] if brief else '(no brief)'), file=sys.stderr)
     with open(out, 'w', encoding='utf-8') as f:
         f.write(f"""<!doctype html><meta charset=utf-8><title>Camps: before vs the camp's brief</title>
 <style>body{{font:14px system-ui,sans-serif;background:#f4f2ec;color:#222;margin:24px;max-width:1160px}}

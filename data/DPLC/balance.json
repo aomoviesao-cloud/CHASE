@@ -320,7 +320,7 @@
     "triggermen": {"soldier": "0x00083AD6", "swap": {"0x0016BD74": "0", "0x0016BD71": "0"}}
   },
   // 3D posts laid by the search on the navmesh's cuts (chokes.json, style.json); false: the
-  // classic planner with the hero layouts. Line pieces: base + per tier x tier. Dynamic
+  // classic planner. Line pieces: base + per tier x tier. Dynamic
   // navmesh: the game cuts its navmesh round our barriers (as for workshop items).
   "checkpointSearch": true,
   "checkpointLineBudget": 16,

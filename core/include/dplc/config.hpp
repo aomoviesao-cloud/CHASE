@@ -54,8 +54,6 @@ bool loadInteriors(const std::string& jsonText, std::unordered_map<std::string, 
 bool loadSiteScene(const std::string& jsonText, SiteScene& out, ConfigReport& report);
 bool loadSiteAnchors(const std::string& jsonText, std::unordered_map<std::string, DoorAnchor>& out,
                      ConfigReport& report);
-// hero_layouts.json: curated site-specific handcrafted layout overrides.
-bool loadHeroLayouts(const std::string& jsonText, HeroLayoutLibrary& out, ConfigReport& report);
 // flags.json: vanilla flag swaps and clean flagpole hoist positions.
 bool loadFlags(const std::string& jsonText, std::vector<FlagSwapEntry>& out, ConfigReport& report);
 // restore.json's material remaps (the game's material -> our cleaned one), for the scripts to

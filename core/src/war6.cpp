@@ -343,6 +343,52 @@ std::uint32_t LogisticsSim::soldierFace(std::uint32_t id) {
     return s->face;
 }
 
+std::vector<std::uint32_t> LogisticsSim::soldierOutfit(std::uint32_t id) const {
+    const Soldier* s = soldier(id);
+    return s ? s->outfit : std::vector<std::uint32_t>{};
+}
+
+bool LogisticsSim::setSoldierOutfit(std::uint32_t id, const std::vector<std::uint32_t>& forms) {
+    Soldier* s = soldierMut(id);
+    if (!s) return false;
+    std::vector<std::uint32_t> kept;
+    for (const std::uint32_t f : forms) {
+        if (f == 0 || std::find(kept.begin(), kept.end(), f) != kept.end()) continue;
+        kept.push_back(f);
+        if (kept.size() >= 32) break;
+    }
+    s->outfit = std::move(kept);
+    return true;
+}
+
+// ---------------------------------------------------------------- save v43
+
+void LogisticsSim::saveV43(ByteWriter& w) const {
+    std::uint32_t n = 0;
+    for (const auto& s : roster_) n += s.outfit.empty() ? 0u : 1u;
+    w.u32(n);
+    for (const auto& s : roster_) {
+        if (s.outfit.empty()) continue;
+        w.u32(s.id);
+        w.u32(static_cast<std::uint32_t>(s.outfit.size()));
+        for (const std::uint32_t f : s.outfit) w.u32(f);
+    }
+}
+
+bool LogisticsSim::loadV43(ByteReader& r) {
+    std::uint32_t n = 0;
+    if (!r.count(n, 100000)) return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::uint32_t id = 0, count = 0;
+        if (!r.u32(id) || !r.count(count, 32)) return false;
+        std::vector<std::uint32_t> forms(count, 0);
+        for (auto& f : forms)
+            if (!r.u32(f)) return false;
+        if (Soldier* s = soldierMut(id)) s->outfit = std::move(forms);
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- save v41
 
 void LogisticsSim::saveV41(ByteWriter& w) const {

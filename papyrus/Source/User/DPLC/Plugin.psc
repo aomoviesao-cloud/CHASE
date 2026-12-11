@@ -526,6 +526,7 @@ float[] Function PostClaim(string asNode) global native
 string Function PostLostTo(string asNode) global native
 float Function SendMenToPost(string asNode) global native  ; hours; -1 not empty / sent, -2 no men
 float[] Function PlanHeldCamp(int aiZone, float afX, float afY, float afZ, int aiMaxMen) global native
+float[] Function PlanCampPreview(int aiZone, float afX, float afY, float afZ, int aiMen) global native  ; as PlanHeldCamp, a camp of aiMen whoever holds it
 float[] Function PlanRearCamp(string asNode, bool abEnemy) global native  ; as PlanHeldCamp
 float[] Function HeldCampPiece(int aiIndex) global native
 int[] Function HeldCampForms() global native
@@ -554,7 +555,6 @@ Function RecordNerveRoute(string asFaction) global native
 float Function Mercy() global native
 float Function FearOf(string asFaction) global native
 string[] Function SpyTargets() global native
-int Function ExportLayout(string asId, float afRadius = 1500.0) global native
 
 ; ---------------------------------------------------------------- AE 1.11.240 3D / tactical / environment systems
 float[] Function BattleSpotsEx() global native  ; [x, y, kind, factionCode] (1 gunners, 2 raiders/forged, 3 bos, 4 institute, 5 supermutants, 6 other)
@@ -566,6 +566,8 @@ int Function SoldierFace(int aiSoldierId) global native  ; Fallout4.esm local id
 Function RefreshSoldierNames() global native  ; the names over placed soldiers' heads follow their rank (one call a tick)
 bool Function NameCrewMan(Actor akActor, int aiJob) global native  ; a crewman's own name: 0 carpenter, 1 labourer, 2 foreman
 int[] Function SoldierAppearanceRows(int[] aiSoldiers, bool abKeepClothes) global native  ; [sex, face FormID] per name
+int[] Function SoldierOutfit(int aiSoldier) global native  ; what he wears (armour form ids), empty when not known yet
+bool Function SetSoldierOutfit(int aiSoldier, int[] aiForms) global native  ; empty: forgotten
 bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native
 bool Function ApplySoldierName(Actor akActor, int aiSoldierId) global native  ; as ApplySoldierIdentity, but he keeps what he wears (the work crew)
 Function UnregisterSoldier3D(Actor akActor) global native

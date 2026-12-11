@@ -68,6 +68,14 @@ struct RoadPath {
     bool verified = false;
 };
 
+// Roads walked one after the other, as one line. Where a road ends at its node and the next
+// one doubles back from it (a node is a map marker, often off the road: in front of a building,
+// at a bridge's end), the corner is cut: the walk turns from the first road straight onto the
+// next where the two come within maxShortcut of each other, within lookAround of the node,
+// when that saves more than minSaving of walking.
+std::vector<RoadPoint> joinRoadLegs(const std::vector<std::vector<RoadPoint>>& legs, double maxShortcut = 450.0,
+                                    double lookAround = 1500.0, double minSaving = 150.0);
+
 struct Route {
     std::vector<RouteStep> steps;
     double totalLength = 0.0;

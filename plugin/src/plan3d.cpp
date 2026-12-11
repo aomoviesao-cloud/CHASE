@@ -927,7 +927,7 @@ std::string OpenFromPage(int a_door) {
     const float x1 = static_cast<float>(Var(movie, "root1.insideX1", 0.0)), y1 = static_cast<float>(Var(movie, "root1.insideY1", 0.0));
     const std::string why = Open(movie, a_door, 0u, x0, y0, x1, y1);
     if (!why.empty()) {
-        Log("Plan3D: not opened: " + why);
+        Log("Plan3D: not opened (" + (g_planSite.empty() ? std::string("no place") : g_planSite) + "): " + why);
         return why;
     }
     movie->SetVariable("root1.insideClose", Scaleform::GFx::Value(false));
@@ -968,7 +968,7 @@ public:
                 const std::string why = Open(a_p.movie, static_cast<int>(Arg(a_p, 0, -1.0)), 0u, static_cast<float>(Arg(a_p, 1)),
                                              static_cast<float>(Arg(a_p, 2)), static_cast<float>(Arg(a_p, 3)), static_cast<float>(Arg(a_p, 4)));
                 if (a_p.retVal) *a_p.retVal = Scaleform::GFx::Value(why.c_str());
-                if (!why.empty()) Log("Plan3D: not opened: " + why);
+                if (!why.empty()) Log("Plan3D: not opened (" + (g_planSite.empty() ? std::string("no place") : g_planSite) + "): " + why);
                 break;
             }
             case Which::Close:

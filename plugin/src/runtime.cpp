@@ -269,15 +269,6 @@ bool Runtime::LoadData() {
             LogReport("anchors.json", ancRep);
         }
 
-        HeroLayoutLibrary heroLayouts;
-        if (ReadFile(DataDir() / "hero_layouts.json", text)) {
-            ConfigReport heroRep;
-            if (loadHeroLayouts(text, heroLayouts, heroRep)) {
-                Log("Hero layouts: " + std::to_string(heroLayouts.layouts.size()) + " loaded");
-            }
-            LogReport("hero_layouts.json", heroRep);
-        }
-
         // placing data like the ground: read only by the placing code, not part of the sim
         {
             ChokeLibrary chokes;
@@ -382,7 +373,6 @@ bool Runtime::LoadData() {
         auto oldSiteRefs = std::move(siteRefs_);
         auto oldVignettes = std::move(vignettes_);
         auto oldAnchors = std::move(anchors_);
-        auto oldHeroLayouts = std::move(heroLayouts_);
         auto oldFlags = std::move(flags_);
         auto oldRestoreRemaps = std::move(restoreRemaps_);
         auto oldInteriorAnchors = std::move(interiorAnchors_);
@@ -400,7 +390,6 @@ bool Runtime::LoadData() {
             siteRefs_ = std::move(siteRefs);
             vignettes_ = std::move(vignettes);
             anchors_ = std::move(anchors);
-            heroLayouts_ = std::move(heroLayouts);
             flags_ = std::move(flags);
             restoreRemaps_ = std::move(restoreRemaps);
             interiorAnchors_ = std::move(interiorAnchors);
@@ -446,7 +435,6 @@ bool Runtime::LoadData() {
             siteRefs_ = std::move(oldSiteRefs);
             vignettes_ = std::move(oldVignettes);
             anchors_ = std::move(oldAnchors);
-            heroLayouts_ = std::move(oldHeroLayouts);
             flags_ = std::move(oldFlags);
             restoreRemaps_ = std::move(oldRestoreRemaps);
             interiorAnchors_ = std::move(oldInteriorAnchors);

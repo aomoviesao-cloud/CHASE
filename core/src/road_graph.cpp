@@ -119,6 +119,82 @@ std::vector<RoadPoint> RoadGraph::remainingPath(EdgeIndex i, NodeIndex from, dou
     return points;
 }
 
+namespace {
+// A point on a line, how far it is walked to the joining node, and the segment it lies on.
+struct LinePoint {
+    RoadPoint at;
+    double walk = 0.0;
+    std::size_t segment = 0;
+};
+
+RoadPoint lerpPoint(const RoadPoint& a, const RoadPoint& b, double t) {
+    return {lerp(a.pos, b.pos, t), a.z + (b.z - a.z) * t};
+}
+
+// Points every `step` along the line, within `reach` of its end (fromEnd) or its start.
+std::vector<LinePoint> samplesNear(const std::vector<RoadPoint>& line, bool fromEnd, double reach, double step) {
+    std::vector<LinePoint> out;
+    if (line.size() < 2) return out;
+    double walked = 0.0;
+    const std::size_t segs = line.size() - 1;
+    for (std::size_t n = 0; n < segs && walked <= reach; ++n) {
+        const std::size_t k = fromEnd ? segs - 1 - n : n;
+        // walked from the node's end of this segment
+        const RoadPoint& near = fromEnd ? line[k + 1] : line[k];
+        const RoadPoint& far = fromEnd ? line[k] : line[k + 1];
+        const double len = distance(near.pos, far.pos);
+        for (double d = 0.0; d < len && walked + d <= reach; d += step) {
+            const double t = len > 0.0 ? d / len : 0.0;
+            out.push_back({lerpPoint(near, far, t), walked + d, k});
+        }
+        walked += len;
+    }
+    return out;
+}
+
+std::vector<RoadPoint> joinTwo(std::vector<RoadPoint> a, const std::vector<RoadPoint>& b, double maxShortcut,
+                               double lookAround, double minSaving) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    const auto tail = samplesNear(a, true, lookAround, 50.0);
+    const auto head = samplesNear(b, false, lookAround, 50.0);
+    double bestSaving = minSaving;
+    const LinePoint* cutA = nullptr;
+    const LinePoint* cutB = nullptr;
+    for (const auto& p : tail)
+        for (const auto& q : head) {
+            const double straight = distance(p.at.pos, q.at.pos);
+            if (straight > maxShortcut) continue;
+            const double saving = p.walk + q.walk - straight;
+            if (saving > bestSaving) {
+                bestSaving = saving;
+                cutA = &p;
+                cutB = &q;
+            }
+        }
+    std::vector<RoadPoint> out;
+    if (cutA && cutB) {
+        out.assign(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(cutA->segment + 1));
+        if (distance(out.back().pos, cutA->at.pos) > 0.001) out.push_back(cutA->at);
+        if (distance(out.back().pos, cutB->at.pos) > 0.001) out.push_back(cutB->at);
+        for (std::size_t k = cutB->segment + 1; k < b.size(); ++k)
+            if (distance(out.back().pos, b[k].pos) > 0.001) out.push_back(b[k]);
+        return out;
+    }
+    out = std::move(a);
+    for (const auto& p : b)
+        if (distance(out.back().pos, p.pos) > 0.001) out.push_back(p);
+    return out;
+}
+}  // namespace
+
+std::vector<RoadPoint> joinRoadLegs(const std::vector<std::vector<RoadPoint>>& legs, double maxShortcut,
+                                    double lookAround, double minSaving) {
+    std::vector<RoadPoint> out;
+    for (const auto& leg : legs) out = joinTwo(std::move(out), leg, maxShortcut, lookAround, minSaving);
+    return out;
+}
+
 std::optional<Route> RoadGraph::findRoute(NodeIndex start, NodeIndex goal,
                                           const SpeedFn& speedForRoad,
                                           const EdgeCostFn& edgeCost, bool allowBlocked) const {

@@ -331,7 +331,16 @@ std::vector<float> ConvoyWaypoints(std::monostate, std::int32_t a_id, float x, f
     const auto& step = c->route.steps[c->stepIndex];
     const auto& edge = rt.Graph().edge(step.edge);
     if (edge.blocked) return {};
-    const auto path = rt.Graph().remainingPath(step.edge, step.from, 0.0);
+    // This road and the next as one line, the corner cut where a road doubles back from its
+    // node (a map marker off the road): the column turns onto the next road without walking to
+    // the marker first.
+    std::vector<std::vector<RoadPoint>> legs{rt.Graph().remainingPath(step.edge, step.from, 0.0)};
+    for (std::size_t s = c->stepIndex + 1; s < c->route.steps.size() && s <= c->stepIndex + 1; ++s) {
+        const auto& next = c->route.steps[s];
+        if (rt.Graph().edge(next.edge).blocked) break;
+        legs.push_back(rt.Graph().remainingPath(next.edge, next.from, 0.0));
+    }
+    const auto path = joinRoadLegs(legs);
     if (path.size() < 2) return {};
     std::size_t next = 1;
     double best = std::numeric_limits<double>::infinity();
@@ -1123,15 +1132,19 @@ std::vector<RE::BSFixedString> ClearedScan(std::monostate) {
             changed = true;
         }
     }
+    // all the sectors the game calls cleared at once: their survivors never regroup at another
+    // of them (2026-12-11: HalluciGen's went to Greenetech, cleared in the same look)
     const auto zoneCount = static_cast<int>(sim.threat().zones().size());
+    std::vector<int> clearedZones;
     for (int z = 0; z < zoneCount; ++z) {
         const auto& zone = sim.threat().zones()[static_cast<std::size_t>(z)];
         if (sim.zoneClearMethod(z) != 1 || zone.vacant) continue;
-        if (cleared(zone.location) == 1 && sim.zoneEmptied(z)) {
-            Log("Sector cleared by the player, no man's land: " + sim.zoneName(z));
-            notes.emplace_back((sim.zoneName(z) + " was cleared: no man's land. Send men to hold it.").c_str());
-            changed = true;
-        }
+        if (cleared(zone.location) == 1) clearedZones.push_back(z);
+    }
+    for (const int z : sim.zonesEmptied(clearedZones)) {
+        Log("Sector cleared by the player, no man's land: " + sim.zoneName(z));
+        notes.emplace_back((sim.zoneName(z) + " was cleared: no man's land. Send men to hold it.").c_str());
+        changed = true;
     }
     for (const auto& id : sim.vacantLairs()) {
         const NodeIndex n = g.find(id);
@@ -4235,6 +4248,28 @@ std::vector<std::int32_t> SoldierAppearanceRows(std::monostate, std::vector<std:
     return out;
 }
 
+// What a named soldier wears (armour and clothes, full form ids), empty when not known yet.
+std::vector<std::int32_t> SoldierOutfit(std::monostate, std::int32_t a_id) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    std::vector<std::int32_t> out;
+    if (!rt.Loaded() || a_id <= 0) return out;
+    for (const std::uint32_t f : rt.Sim().soldierOutfit(static_cast<std::uint32_t>(a_id)))
+        out.push_back(static_cast<std::int32_t>(f));
+    return out;
+}
+
+// Keeps what a named soldier wears, to put on him again when he is placed next time; an empty
+// list forgets it.
+bool SetSoldierOutfit(std::monostate, std::int32_t a_id, std::vector<std::int32_t> a_forms) {
+    auto& rt = Runtime::Get();
+    std::scoped_lock lock(rt.Mutex());
+    if (!rt.Loaded() || a_id <= 0) return false;
+    std::vector<std::uint32_t> forms;
+    for (const auto f : a_forms) forms.push_back(static_cast<std::uint32_t>(f));
+    return rt.Sim().setSoldierOutfit(static_cast<std::uint32_t>(a_id), forms);
+}
+
 // Main thread (bound non-threadsafe): overrides crosshair/HUD name, applies rank/XP
 // health, stat, and perk scaling, equips vanilla rank kit ONLY when WATM is not active
 // (so WATM custom uniforms/weapons stay intact), and registers TESDeathEvent tracking.
@@ -4609,6 +4644,8 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(RefreshSoldierNames);
     BIND_MAIN(NameCrewMan);
     BIND_MAIN(SoldierAppearanceRows);
+    BIND_MAIN(SoldierOutfit);
+    BIND_MAIN(SetSoldierOutfit);
     BIND_MAIN(ApplySoldierIdentity);
     BIND_MAIN(ApplySoldierName);
     BIND_MAIN(UnregisterSoldier3D);

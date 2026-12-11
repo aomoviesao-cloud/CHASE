@@ -1178,6 +1178,30 @@ ObjectReference Property PDebugPrefab
         DebugPrefab = v
     EndFunction
 EndProperty
+ObjectReference[] DebugCamp  ; DPLC:Debug.Camp's pieces
+ObjectReference[] Property PDebugCamp
+    ObjectReference[] Function Get()
+        if !DebugCamp
+            DebugCamp = new ObjectReference[0]
+        endif
+        return DebugCamp
+    EndFunction
+    Function Set(ObjectReference[] v)
+        DebugCamp = v
+    EndFunction
+EndProperty
+Actor[] DebugCampMen  ; DPLC:Debug.Camp's men
+Actor[] Property PDebugCampMen
+    Actor[] Function Get()
+        if !DebugCampMen
+            DebugCampMen = new Actor[0]
+        endif
+        return DebugCampMen
+    EndFunction
+    Function Set(Actor[] v)
+        DebugCampMen = v
+    EndFunction
+EndProperty
 float Property POST_GROUND = 1200.0 AutoReadOnly  ; a post's ground: others hostile in it are found dead as it comes up
 int Property PSetKilledByUs
     int Function Get()

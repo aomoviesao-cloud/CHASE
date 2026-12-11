@@ -211,14 +211,15 @@ bool LogisticsSim::restoreHeld(const std::string& site) const {
     // back together, however deep in our ground it stands (2026-12-04: East Boston Prep and
     // Commonwealth Bank were being restored round their raiders).
     if (!s->native.empty() && !s->cleared()) return false;
-    const Vec2 p = s->pos;
-    for (const auto& z : threat_.zones())
-        if (!z.skipped && z.playerHeld && distance(z.center, p) <= z.radius) return true;
-    if (footholdNear(p, balance_.footholdReach)) return true;
+    // Ours only where our men are: the own place of a sector we hold, or the place a manned post
+    // of ours stands at. Standing near our ground is not enough (2026-12-11: Cabot House by a
+    // You and What Army 2 camp, Commonwealth Bank inside Faneuil Hall's sector, neither taken).
+    const int index = static_cast<int>(s - sites_.data());
+    const auto& zones = threat_.zones();
+    for (std::size_t z = 0; z < zones.size(); ++z)
+        if (!zones[z].skipped && zones[z].playerHeld && ownPlaceOfZone(static_cast<int>(z)) == index) return true;
     for (const auto& cp : threat_.checkpoints())
-        if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, p) <= balance_.postReach) return true;
-    for (const NodeIndex n : ownedSettlements_)
-        if (n < graph_.nodeCount() && !isOccupied(n) && distance(graph_.node(n).pos, p) <= kOwnReach) return true;
+        if (cp.manned() && placeOfNode(cp.node) == index) return true;
     return false;
 }
 

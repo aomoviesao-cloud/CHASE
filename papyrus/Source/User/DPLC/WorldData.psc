@@ -173,6 +173,7 @@ Function ClearSpawned(DPLC:Controller ctl) global
     endif
     DPLC:Battle3D.ClearFallBackGoals(ctl)
     DPLC:AmbientWorld3D.HideHeld(ctl)
+    DPLC:Debug.ClearCampPreview(ctl)
     DPLC:AmbientWorld3D.RestoreAllFlags(ctl)
     DPLC:AmbientWorld3D.HideInteriorPost(ctl)
     DPLC:Battle3D.HideLyingLow(ctl)

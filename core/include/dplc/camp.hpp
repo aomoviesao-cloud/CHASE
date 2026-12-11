@@ -204,46 +204,6 @@ void populateVignetteShapes(VignetteLibrary& lib, ShapeOf&& shapeOf) {
     }
 }
 
-// One piece in a curated site-specific layout override (hero_layouts.json).
-struct HeroPiece {
-    CampRole role = CampRole::Decor;
-    std::uint32_t form = 0;
-    double dx = 0.0, dy = 0.0, dz = 0.0;
-    double yaw = 0.0;
-    bool worldCoords = false;  // true: (dx, dy, dz, yaw) are world coordinates
-    bool fitGround = true;     // true: snap to real ground via fitToGround
-    int onParent = -1;         // >= 0: stack onto pieces[onParent]
-    PieceShape shape;
-};
-
-struct HeroLayout {
-    std::string id;
-    std::string anchorMode = "gate";  // "gate", "door", or "world"
-    std::vector<HeroPiece> pieces;
-    std::vector<Vec2> guards;
-};
-
-struct HeroLayoutLibrary {
-    std::unordered_map<std::string, HeroLayout> layouts;
-    bool empty() const { return layouts.empty(); }
-    const HeroLayout* find(std::string_view id) const {
-        std::string low;
-        low.reserve(id.size());
-        for (char c : id) low.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
-        const auto it = layouts.find(low);
-        return it == layouts.end() ? nullptr : &it->second;
-    }
-};
-
-template <class ShapeOf>
-void populateHeroShapes(HeroLayoutLibrary& lib, ShapeOf&& shapeOf) {
-    for (auto& [k, lay] : lib.layouts) {
-        for (auto& p : lay.pieces) {
-            if (p.form) p.shape = shapeOf(p.form);
-        }
-    }
-}
-
 // What this camp has (from the sim: men, days held, supplies) and where.
 struct CampOrder {
     Vec2 center;                         // the sector's point
@@ -261,7 +221,6 @@ struct CampOrder {
     bool safeRear = false;               // true: demilitarized civilian-forward rear composition
     std::optional<DoorAnchor> entrance;  // primary exterior load door if known (anchors.json)
     const VignetteLibrary* vignettes = nullptr;
-    const HeroLayout* heroLayout = nullptr;
     // Real walls (features.json, not world.bin's rough boxes): the camp sits with its back to
     // one (a corner better), not in the open middle of a street, and banners hang only on
     // them. Streets (features.json): the camp's middle keeps off them. None: as before.
@@ -392,7 +351,6 @@ struct PostOrder {
     bool safeRear = false;
     std::optional<DoorAnchor> entrance;
     const VignetteLibrary* vignettes = nullptr;
-    const HeroLayout* heroLayout = nullptr;
     const std::vector<Footprint>* walls = nullptr;    // as CampOrder
     const std::vector<Footprint>* streets = nullptr;
 };

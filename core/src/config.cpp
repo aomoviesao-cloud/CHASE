@@ -1424,51 +1424,6 @@ bool loadSiteScene(const std::string& jsonText, SiteScene& out, ConfigReport& re
     return true;
 }
 
-bool loadHeroLayouts(const std::string& jsonText, HeroLayoutLibrary& out, ConfigReport& report) {
-    json j;
-    if (!parse(jsonText, j, report, "hero_layouts.json")) return false;
-    if (!j.is_object() || !j.contains("layouts") || !j["layouts"].is_object()) {
-        report.errors.push_back("hero_layouts.json: missing 'layouts' object");
-        return false;
-    }
-    HeroLayoutLibrary lib;
-    for (const auto& [rawId, lj] : j["layouts"].items()) {
-        if (!lj.is_object()) continue;
-        HeroLayout lay;
-        lay.id = rawId;
-        lay.anchorMode = readString(lj, "anchor", "gate");
-        for (char& c : lay.anchorMode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        readVec2Array(lj, "guards", lay.guards);
-        if (lj.contains("pieces") && lj["pieces"].is_array()) {
-            for (const auto& pj : lj["pieces"]) {
-                if (!pj.is_object()) continue;
-                const std::uint32_t form = pj.contains("form") ? readFormId(pj["form"]) : 0;
-                if (!form) continue;
-                HeroPiece hp;
-                if (const auto r = parseCampRole(readString(pj, "role", "decor"))) hp.role = *r;
-                hp.form = form;
-                hp.dx = readDouble(pj, "dx", 0.0);
-                hp.dy = readDouble(pj, "dy", 0.0);
-                hp.dz = readDouble(pj, "dz", 0.0);
-                hp.yaw = readDouble(pj, "yaw", 0.0);
-                hp.worldCoords = readBool(pj, "world", lay.anchorMode == "world");
-                hp.fitGround = readBool(pj, "fitGround", true);
-                hp.onParent = readInt(pj, "onParent", -1);
-                lay.pieces.push_back(hp);
-            }
-        }
-        if (lay.pieces.empty()) {
-            report.warnings.push_back("hero_layouts.json: layout '" + rawId + "' has no pieces; skipped");
-            continue;
-        }
-        std::string key = rawId;
-        for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        lib.layouts[std::move(key)] = std::move(lay);
-    }
-    out = std::move(lib);
-    return true;
-}
-
 bool loadRestoreRemaps(const std::string& jsonText, std::vector<std::pair<std::string, std::string>>& out,
                        ConfigReport& report) {
     json j;

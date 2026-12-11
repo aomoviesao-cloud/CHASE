@@ -214,7 +214,42 @@ std::vector<Footprint> LogisticsSim::yardsNear(Vec2 p, double r) const {
     return out;
 }
 
-CampOrder LogisticsSim::campOrderFor(int zone, int maxMen) const {
+int LogisticsSim::ownPlaceOfZone(int zone) const {
+    const auto& zones = threat_.zones();
+    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return -1;
+    const Vec2 c = zones[static_cast<std::size_t>(zone)].center;
+    int own = -1;
+    double best = 2500.0;
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (sites_[s].skipped) continue;
+        if (sitePlaceOfZone(s, zone)) return static_cast<int>(s);
+        const double d = distance(sites_[s].pos, c);
+        if (d < best) {
+            best = d;
+            own = static_cast<int>(s);
+        }
+    }
+    return own;
+}
+
+int LogisticsSim::placeOfNode(NodeIndex n) const {
+    if (n >= graph_.nodeCount()) return -1;
+    const RoadNode& node = graph_.node(n);
+    int own = -1;
+    double best = 1500.0;
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (sites_[s].skipped) continue;
+        if (!node.location.empty() && sameId(sites_[s].location, node.location)) return static_cast<int>(s);
+        const double d = distance(sites_[s].pos, node.pos);
+        if (d < best) {
+            best = d;
+            own = static_cast<int>(s);
+        }
+    }
+    return own;
+}
+
+CampOrder LogisticsSim::campOrderFor(int zone, int maxMen, int menShown) const {
     CampOrder o;
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return o;
@@ -223,7 +258,8 @@ CampOrder LogisticsSim::campOrderFor(int zone, int maxMen) const {
     o.center = z.center;
     o.reach = b.campReach;
     o.enemyHeading = frontHeadingOf(z.center);
-    const int men = std::clamp(static_cast<int>(std::ceil(z.garrison)), 0, std::max(0, maxMen));
+    const double garrison = menShown >= 0 ? static_cast<double>(menShown) : z.garrison;
+    const int men = std::clamp(static_cast<int>(std::ceil(garrison)), 0, std::max(0, maxMen));
     o.watches = men <= 0 ? 0 : std::clamp(static_cast<int>(std::ceil(men / std::max(1.0, b.campMenPerWatch))), 1, b.campMaxWatches);
     // a bedroll for each man off watch, a tent over every campMenPerTent of them (beds go
     // under the tents first: no tent stands empty)
@@ -251,22 +287,9 @@ CampOrder LogisticsSim::campOrderFor(int zone, int maxMen) const {
     std::uint64_t seed = 1469598103934665603ull;  // FNV-1a of the sector's id
     for (char c : z.id) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
     o.seed = seed;
-    // the sector's own place (its Location), else the place nearest its point: its name and
-    // role are the camp's lore (camp_mind.hpp)
-    const Site* own = nullptr;
-    double best = 2500.0;
-    for (std::size_t s = 0; s < sites_.size(); ++s) {
-        if (sites_[s].skipped) continue;
-        if (sitePlaceOfZone(s, zone)) {
-            own = &sites_[s];
-            break;
-        }
-        const double d = distance(sites_[s].pos, z.center);
-        if (d < best) {
-            best = d;
-            own = &sites_[s];
-        }
-    }
+    // the sector's own place: its name and role are the camp's lore (camp_mind.hpp)
+    const int ownIndex = ownPlaceOfZone(zone);
+    const Site* own = ownIndex >= 0 ? &sites_[static_cast<std::size_t>(ownIndex)] : nullptr;
     if (own) {
         o.placeName = own->name;
         if (own->role != SiteRole::None) o.siteRole = siteRoleName(own->role);

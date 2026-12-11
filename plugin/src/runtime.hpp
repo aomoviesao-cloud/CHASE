@@ -96,11 +96,6 @@ public:
         const auto it = anchors_.find(low);
         return it == anchors_.end() ? nullptr : &it->second;
     }
-    HeroLayoutLibrary& HeroLayouts() { return heroLayouts_; }
-    const HeroLayoutLibrary& HeroLayouts() const { return heroLayouts_; }
-    const HeroLayout* HeroLayoutOf(std::string_view id) const {
-        return id.empty() ? nullptr : heroLayouts_.find(id);
-    }
     // The navmesh's cuts round each node (chokes.json) and the game's barrier style
     // (style.json), for the checkpoint search; read only by the placing code.
     const ChokeLibrary& Chokes() const { return chokes_; }
@@ -155,7 +150,6 @@ private:
     GroundMap ground_;
     VignetteLibrary vignettes_;
     std::unordered_map<std::string, DoorAnchor> anchors_;
-    HeroLayoutLibrary heroLayouts_;
     ChokeLibrary chokes_;
     StyleLibrary style_;
     SiteFeatures features_;

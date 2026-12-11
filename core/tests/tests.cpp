@@ -6293,6 +6293,33 @@ TEST(doctrine_on_defense_both_sides) {
     }
 }
 
+// Two sectors of an army cleared in the same look (2026-12-11: HalluciGen's survivors went to
+// Greenetech, cleared at the same moment, then on to Mass Bay): they go straight to a sector
+// the army still holds.
+TEST(survivors_never_regroup_at_a_sector_cleared_with_theirs) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 72);
+    InfluenceZone hallu = gunnerZone("hallu", {40000, 0});
+    InfluenceZone green = gunnerZone("green", {40000, 20000});
+    InfluenceZone massbay = gunnerZone("massbay", {40000, 70000});
+    hallu.location = "Fallout4.esm|0x00000A01";
+    green.location = "Fallout4.esm|0x00000A02";
+    massbay.location = "Fallout4.esm|0x00000A03";
+    sim.threat().zones() = {hallu, green, massbay};
+    sim.threat().rebuild();
+    sim.updateZoneActivity();
+    for (const auto& z : sim.threat().zones()) CHECK(z.activity > 0.0);
+    sim.drainEvents();
+    const auto emptied = sim.zonesEmptied({0, 1});
+    CHECK(emptied.size() == 2);
+    CHECK(sim.threat().zones()[0].vacant && sim.threat().zones()[1].vacant);
+    CHECK(sim.regroups().size() == 2);
+    for (const auto& rg : sim.regroups()) CHECK(rg.at == 2);  // both to Mass Bay, none to the other
+    for (const auto& e : sim.drainEvents())
+        if (e.type == EventType::EnemyRegroup) CHECK(e.zone == 2);
+}
+
 // Survivors of a sector an army lost gather in its nearest sector to plan (2026-11-22:
 // Gunners Plaza falls, its men go to Quincy for a while): that sector is stronger, they
 // walk there on the War Map, the lost sector (ours now) is counterattacked more often and
@@ -7718,78 +7745,39 @@ TEST(post_chicane_and_safe_rear_widening) {
     CHECK(rearBlocks <= frontBlocks / 2 + 1);
 }
 
-TEST(hero_layout_override_and_config_loaders) {
+// Roads walked one after the other (2026-12-11: a column walked up to each map marker off the
+// road, then turned back onto the next road): where the next road doubles back from the node,
+// the walk turns straight onto it; a straight run through a node is left as it is.
+TEST(joined_roads_cut_the_corner_at_a_marker_off_the_road) {
+    // east along y=0 to x=2000, then up to the marker 600 north of the road; the next road
+    // comes back down from the marker and goes on east
+    const std::vector<RoadPoint> in{{{0, 0}, 0}, {{2000, 0}, 0}, {{2000, 600}, 0}};
+    const std::vector<RoadPoint> out{{{2000, 600}, 0}, {{2100, 0}, 0}, {{4000, 0}, 0}};
+    const auto line = joinRoadLegs({in, out});
+    double maxY = 0.0, length = 0.0;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        maxY = std::max(maxY, line[i].pos.y);
+        if (i > 0) length += distance(line[i - 1].pos, line[i].pos);
+    }
+    CHECK(maxY < 300.0);               // not up to the marker
+    CHECK(length < 4000.0 + 450.0);    // about the straight road, not 4000 + 2 x 600
+    CHECK(distance(line.front().pos, {0, 0}) < 1e-6);
+    CHECK(distance(line.back().pos, {4000, 0}) < 1e-6);
+    // straight through a node: nothing to cut
+    const auto straight = joinRoadLegs({{{{0, 0}, 0}, {{2000, 0}, 0}}, {{{2000, 0}, 0}, {{4000, 0}, 0}}});
+    double run = 0.0;
+    for (std::size_t i = 1; i < straight.size(); ++i) run += distance(straight[i - 1].pos, straight[i].pos);
+    CHECK_NEAR(run, 4000.0, 1e-6);
+    CHECK(joinRoadLegs({}).empty());
+}
+
+TEST(site_anchor_loader) {
     const std::string aJson = R"({"anchors":{"faneuil_hall":{"x":6144,"y":6144,"z":1000,"facing":180,"kind":"door"}}})";
     std::unordered_map<std::string, DoorAnchor> anchors;
     ConfigReport ar;
     CHECK(loadSiteAnchors(aJson, anchors, ar));
     CHECK(ar.ok() && anchors.contains("faneuil_hall"));
-
-    const std::string hJson = R"({
-      "layouts": {
-        "faneuil_hall": {
-          "anchor": "door",
-          "pieces": [
-            {"role": "table", "form": "0x0001820C", "dx": 0, "dy": 260, "dz": 0, "yaw": 0, "onParent": -1},
-            {"role": "light", "form": "0x0008E7C5", "dx": 18, "dy": 0, "dz": 0, "yaw": 0, "onParent": 0},
-            {"role": "watch", "form": "0x0005DD9B", "dx": -180, "dy": 320, "dz": 0, "yaw": 0, "onParent": -1},
-            {"role": "crate", "form": "0x000211F5", "dx": 400, "dy": 260, "dz": 0, "yaw": 0, "onParent": -1}
-          ]
-        }
-      }
-    })";
-    HeroLayoutLibrary heroes;
-    ConfigReport hr;
-    CHECK(loadHeroLayouts(hJson, heroes, hr));
-    CHECK(hr.ok());
-    const auto* hl = heroes.find("Faneuil_Hall");  // case-insensitive lookup
-    CHECK(hl != nullptr);
-    populateHeroShapes(heroes, [](std::uint32_t f) -> PieceShape {
-        if (f == 0x1820C) return {52, 24, 0, 0, 56, 0, 56};
-        if (f == 0x8E7C5) return {14, 9, 0, 1, 50, -13, 37};
-        if (f == 0x5DD9B) return {24, 24, 0, 0, 72, 0, 72};
-        return {25, 27, 0, 0, 51, 0, 51};
-    });
-
-    auto world = std::make_shared<WorldMap>();
-    std::array<float, 33 * 33> flat{};
-    flat.fill(1000.0f);
-    for (int cx = 0; cx < 3; ++cx)
-        for (int cy = 0; cy < 3; ++cy) world->addCell(cx, cy, 0.0, flat);
-    GroundMap g;
-    g.world = world;
-
-    // Place a tall mod-added building right on top of the 4th hero piece (dx=400, dy=260 facing 180 -> x=5744, y=5884).
-    const Vec2 dr = headingRight(anchors["faneuil_hall"].facing), df = headingForward(anchors["faneuil_hall"].facing);
-    Footprint blocker;
-    blocker.center = {anchors["faneuil_hall"].pos.x + dr.x * 400.0 + df.x * 260.0,
-                      anchors["faneuil_hall"].pos.y + dr.y * 400.0 + df.y * 260.0};
-    blocker.halfX = 120;
-    blocker.halfY = 120;
-    blocker.zMin = 990;
-    blocker.zMax = 1300;
-
-    CampOrder order;
-    order.center = {6144, 6144};
-    order.z = 1000;
-    order.entrance = anchors["faneuil_hall"];
-    order.heroLayout = hl;
-    const CampPlan plan = planCamp(g, {blocker}, {}, {}, order);
-    CHECK(plan.ok);
-    CHECK(plan.watches.size() == 1);
-    const CampPiece* table = nullptr;
-    const CampPiece* lamp = nullptr;
-    bool cratePlaced = false;
-    for (const auto& p : plan.pieces) {
-        if (p.form == 0x1820C) table = &p;
-        if (p.form == 0x8E7C5) lamp = &p;
-        if (p.form == 0x211F5) cratePlaced = true;
-    }
-    CHECK(table != nullptr && lamp != nullptr);
-    CHECK(!cratePlaced);  // tall obstacle safely blocks the overlapping hero piece
-    if (table && lamp) {
-        CHECK_NEAR(lamp->at.z, table->at.z + 56.0 - 2.0, 0.5);
-    }
+    CHECK_NEAR(anchors["faneuil_hall"].facing, 180.0, 1e-9);
 }
 
 TEST(weather_visibility_and_aerial_recon) {
@@ -8168,6 +8156,34 @@ TEST(named_soldier_3d_kills_deaths_and_context) {
     }
     // Cap is respected.
     CHECK(csim.soldiersForContext(0, "bridge", *bid, 2).size() == 2);
+}
+
+// A named soldier keeps the clothes he was first placed in (2026-12-11: they were rolled
+// again from the outfit's levelled lists every time he was placed); kept in the save.
+TEST(named_soldier_keeps_his_clothes) {
+    RoadGraph g = makeGraph();
+    Balance b;
+    LogisticsSim sim(g, b, 78);
+    const std::uint32_t id = sim.enlist(Rank::Private);
+    const std::uint32_t other = sim.enlist(Rank::Private);
+    CHECK(sim.soldierOutfit(id).empty());
+    CHECK(sim.setSoldierOutfit(id, {0x0012A220u, 0u, 0x0100090Eu, 0x0012A220u}));  // no zeros, no repeats
+    CHECK((sim.soldierOutfit(id) == std::vector<std::uint32_t>{0x0012A220u, 0x0100090Eu}));
+    CHECK(sim.soldierOutfit(other).empty());
+    CHECK(!sim.setSoldierOutfit(999999, {1u}));
+    std::vector<std::uint32_t> many;
+    for (std::uint32_t f = 1; f <= 40; ++f) many.push_back(f);
+    CHECK(sim.setSoldierOutfit(other, many));
+    CHECK(sim.soldierOutfit(other).size() == 32);
+    ByteWriter w;
+    sim.save(w);
+    LogisticsSim back(g, b, 1);
+    ByteReader r(w.data());
+    CHECK(back.load(r));
+    CHECK(back.soldierOutfit(id) == sim.soldierOutfit(id));
+    CHECK(back.soldierOutfit(other) == sim.soldierOutfit(other));
+    CHECK(back.setSoldierOutfit(id, {}));  // forgotten: dressed again next time
+    CHECK(back.soldierOutfit(id).empty());
 }
 
 TEST(named_soldier_keeps_one_face) {
@@ -9242,6 +9258,45 @@ TEST(restoring_only_where_the_place_itself_is_ours) {
     sim.sites()[0].peopleGone = true;
     CHECK(sim.restoreHeld("school"));
     CHECK(!sim.restoreHeld("home"));  // a settlement: never, whoever holds it
+}
+
+// Restoring only where our men are (2026-12-11): the own place of a sector we hold, or the
+// place a manned post of ours stands at; another place inside the sector, or one beside a camp
+// of another mod's Minutemen, is not ours to put back together.
+TEST(restoring_only_at_the_place_our_men_hold) {
+    RoadGraph g = makeGraph();
+    Balance b = quietBalance();
+    LogisticsSim sim(g, b, 190);
+    InfluenceZone ours = raiderZone();  // its point (40000, 0), radius 15000
+    ours.playerHeld = true;
+    sim.threat().zones() = {ours};
+    sim.threat().rebuild();
+    Site hall;
+    hall.id = "hall";
+    hall.name = "Hall";
+    hall.pos = {40500, 500};  // the sector's own place: the nearest to its point
+    Site bank;
+    bank.id = "bank";
+    bank.name = "Bank";
+    bank.pos = {43500, 0};  // inside the sector, but not its place
+    Site house;
+    house.id = "house";
+    house.name = "House";
+    house.pos = {20300, 200};  // by Junction A
+    sim.sites() = {hall, bank, house};
+    for (const char* id : {"hall", "bank", "house"}) sim.setRestoreTotals(id, RestoreLamp, 2);
+    CHECK(sim.ownPlaceOfZone(0) == 0);
+    CHECK(sim.restoreHeld("hall"));
+    CHECK(!sim.restoreHeld("bank"));
+    CHECK(!sim.restoreHeld("house"));
+    // a post of ours manned at Junction A: the house it stands at is ours, the bank still not
+    CHECK(sim.addCheckpoint("a", 1.0).has_value());
+    CHECK(sim.placeOfNode(g.find("a")) == 2);
+    CHECK(sim.restoreHeld("house"));
+    CHECK(!sim.restoreHeld("bank"));
+    // the sector lost: its place is not ours any more
+    sim.threat().zones()[0].playerHeld = false;
+    CHECK(!sim.restoreHeld("hall"));
 }
 
 // Posts by faction lore (2026-12-04): a post only where its faction can stand; the Gunners take

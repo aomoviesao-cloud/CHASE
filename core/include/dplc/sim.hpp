@@ -299,6 +299,10 @@ struct Soldier {
     // v41: the game's own face NPC he is placed as (Fallout4.esm local id; 0 none chosen yet):
     // the same face every time he is seen (2026-12-06: his face changed at every placing).
     std::uint32_t face = 0;
+    // v43: what he wears (the armour and clothes he was given the first time he was placed, full
+    // form ids), put on him again every time he is placed (2026-12-11: his clothes changed at
+    // every placing, rolled again from the outfit's levelled lists). Empty: not seen yet.
+    std::vector<std::uint32_t> outfit;
 };
 // Alive, not captured, not in a battle or on a mission, holding no post.
 inline bool soldierFree(const Soldier& s) { return s.status == 0 && s.posting == 0 && s.duty == Duty::None; }
@@ -587,6 +591,9 @@ public:
     // cleared, or "clear": "area"). zoneClearMethod: 0 never (roaming, "none", no way to
     // tell), 1 by its Location, 2 by area, 3 by its lair node.
     bool zoneEmptied(int zone);
+    // Several sectors emptied in one pass (the game's cleared flags read together): their
+    // survivors never regroup at another of them. Returns those emptied.
+    std::vector<int> zonesEmptied(const std::vector<int>& zones);
     bool zoneRetaken(int zone);
     std::vector<int> vacantZones() const;
     int zoneClearMethod(int zone) const;
@@ -667,6 +674,10 @@ public:
     // The face a named soldier is placed as, chosen once (by the sex of his name, the face fewest
     // of the living wear) and kept for good; 0 for no soldier or no faces in balance.
     std::uint32_t soldierFace(std::uint32_t id);
+    // What a named soldier wears (Soldier::outfit); empty for none known. Set keeps at most 32
+    // forms, without zeros or repeats; an empty list forgets it (he is dressed again).
+    std::vector<std::uint32_t> soldierOutfit(std::uint32_t id) const;
+    bool setSoldierOutfit(std::uint32_t id, const std::vector<std::uint32_t>& forms);
 
     // ----- spies (war2.cpp) -----
     // Sends a free agent on a mission (zone: an enemy sector; node: an occupied
@@ -1032,7 +1043,14 @@ public:
     // A held sector's camp in 3D (camp.hpp): its men (the garrison, at most maxMen) in
     // tents, on bedrolls and at watch posts, sandbags by the watch posts, crates, captives at
     // work, facing the front; the same sector gives the same seed.
-    CampOrder campOrderFor(int zone, int maxMen) const;
+    // men >= 0: the camp of that many men instead of the sector's garrison (a preview).
+    CampOrder campOrderFor(int zone, int maxMen, int men = -1) const;
+    // The sector's own place (index into sites()): the place in its Location or its lair's,
+    // else the place nearest its point within 2500; -1 none.
+    int ownPlaceOfZone(int zone) const;
+    // The place a road node stands at: the place in the node's Location, else the nearest
+    // within 1500; -1 none.
+    int placeOfNode(NodeIndex n) const;
     // Toward the nearest sector of a side at war with us (game degrees); none when there is none.
     std::optional<double> frontHeadingOf(Vec2 from) const;
     // A post we took empty (postClearedByPlayer): send men from the reserve (its tier's
@@ -1390,7 +1408,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 42;  // 42 assault garrison grace period; 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 43;  // 43 named soldiers' outfits; 42 assault garrison grace period; 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1574,6 +1592,7 @@ private:
     std::vector<Retreat> retreats_;               // v32
     std::vector<std::pair<std::uint32_t, Vec2>> bossAt_;  // v33
     std::vector<Regroup> regroups_;                        // v35
+    std::vector<int> clearingNow_;                         // zonesEmptied's pass (not saved)
     int historyLength_ = 0;                       // v31
     std::vector<std::uint32_t> orderPicks_;       // v31
     std::vector<std::uint32_t> pendingOfficers_;  // the order being sent now (not saved)
@@ -1722,6 +1741,8 @@ private:
     bool loadV40(ByteReader& r);
     void saveV41(ByteWriter& w) const;  // named soldiers' faces (war6.cpp)
     bool loadV41(ByteReader& r);
+    void saveV43(ByteWriter& w) const;  // named soldiers' outfits (war6.cpp)
+    bool loadV43(ByteReader& r);
     void syncRestoreItems();  // every place's, after a load
     void stepRestore(double dt);
     void deliverMaterials(Caravan& c, GameHours when);

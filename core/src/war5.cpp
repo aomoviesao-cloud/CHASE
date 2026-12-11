@@ -165,13 +165,15 @@ void LogisticsSim::setNativeGone(const std::string& native, bool gone) {
 void LogisticsSim::syncClearedSectors() {
     mapProvinceSites();
     const auto& zones = threat_.zones();
+    std::vector<int> emptied;
     for (std::size_t s = 0; s < sites_.size() && s < siteZone_.size(); ++s) {
         const int zi = siteZone_[s];
         if (!sites_[s].cleared() || zi < 0 || static_cast<std::size_t>(zi) >= zones.size()) continue;
         const auto& z = zones[static_cast<std::size_t>(zi)];
         if (z.vacant || z.playerHeld || z.activity <= 0.0 || !sitePlaceOfZone(s, zi)) continue;
-        zoneEmptied(zi);
+        if (std::find(emptied.begin(), emptied.end(), zi) == emptied.end()) emptied.push_back(zi);
     }
+    if (!emptied.empty()) zonesEmptied(emptied);
 }
 
 // Site s is sector zi's own place: the same Location as the sector, or as its lair.

@@ -163,11 +163,10 @@ PieceShape ShapeOfForm(std::uint32_t a_form) {
     return shape;
 }
 
-// Lazily fills OBND shapes for vignettes and hero layouts once game data is loaded (main thread).
+// Lazily fills OBND shapes for vignettes once game data is loaded (main thread).
 void EnsurePlacementShapes(Runtime& a_rt) {
     if (a_rt.PlacementShapesReady() || !RE::TESDataHandler::GetSingleton()) return;
     populateVignetteShapes(a_rt.Vignettes(), ShapeOfForm);
-    populateHeroShapes(a_rt.HeroLayouts(), ShapeOfForm);
     a_rt.PlacementShapesReady() = true;
 }
 
@@ -366,9 +365,6 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
                       a_rt.Sim().threat().samplePoint(node.pos).value < 0.15;
         if (const auto* anc = a_rt.AnchorOf(node.id)) po.entrance = *anc;
         if (!a_rt.Vignettes().empty()) po.vignettes = &a_rt.Vignettes();
-        if (!isEnemy && !a_building) {
-            if (const auto* hl = a_rt.HeroLayoutOf(node.id)) po.heroLayout = hl;
-        }
         const auto friendly = a_rt.Sim().yardsNear(spot.pos, 3000.0);
         yards.insert(yards.end(), friendly.begin(), friendly.end());
         PostPlan pp;
@@ -384,7 +380,6 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
             for (std::size_t i = std::min(fromEsm, obstacles.size()); i < obstacles.size(); ++i) solid.push_back(obstacles[i]);
             SearchOrder so;
             so.post = po;
-            so.post.heroLayout = nullptr;
             so.chokes = a_rt.Chokes().find(node.id);
             so.style = &a_rt.Style();
             so.features = a_rt.Features().empty() ? nullptr : &a_rt.Features();
@@ -1212,8 +1207,26 @@ std::optional<CampPlan> g_camp;
 std::vector<float> PlanCampFor(Runtime& rt, CampOrder order, const Balance::CampKit* kit, const std::string& label,
                                bool a_skipClutter = false);
 
+namespace {
+std::vector<float> PlanZoneCamp(std::int32_t a_zone, float a_x, float a_y, float a_z, std::int32_t a_maxMen,
+                                std::int32_t a_men);
+}
+
 std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, float a_y, float a_z,
                                 std::int32_t a_maxMen) {
+    return PlanZoneCamp(a_zone, a_x, a_y, a_z, a_maxMen, -1);
+}
+
+// As PlanHeldCamp, for a camp of a_men whoever holds the sector (a console preview of how
+// the camp would be laid out there).
+std::vector<float> PlanCampPreview(std::monostate, std::int32_t a_zone, float a_x, float a_y, float a_z,
+                                   std::int32_t a_men) {
+    return PlanZoneCamp(a_zone, a_x, a_y, a_z, std::max(0, a_men), std::max(0, a_men));
+}
+
+namespace {
+std::vector<float> PlanZoneCamp(std::int32_t a_zone, float a_x, float a_y, float a_z, std::int32_t a_maxMen,
+                                std::int32_t a_men) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     g_camp.reset();
@@ -1221,7 +1234,7 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
     const auto& zones = rt.Sim().threat().zones();
     if (a_zone < 0 || static_cast<std::size_t>(a_zone) >= zones.size()) return {};
     const auto& z = zones[static_cast<std::size_t>(a_zone)];
-    CampOrder order = rt.Sim().campOrderFor(a_zone, a_maxMen);
+    CampOrder order = rt.Sim().campOrderFor(a_zone, a_maxMen, a_men);
     order.center = {static_cast<double>(a_x), static_cast<double>(a_y)};
     order.z = a_z;
     const Site* site = SiteForLocationOrPos(rt, z.id, z.location, order.center, 2500.0);
@@ -1244,13 +1257,9 @@ std::vector<float> PlanHeldCamp(std::monostate, std::int32_t a_zone, float a_x, 
         if (const auto* siteAnc = rt.AnchorOf(site->id)) order.entrance = *siteAnc;
     }
     if (!rt.Vignettes().empty()) order.vignettes = &rt.Vignettes();
-    if (const auto* hl = rt.HeroLayoutOf(z.id)) {
-        order.heroLayout = hl;
-    } else if (site) {
-        if (const auto* siteHl = rt.HeroLayoutOf(site->id)) order.heroLayout = siteHl;
-    }
     return PlanCampFor(rt, order, rt.BalanceData().campKit("minutemen"), z.id, true);
 }
+}  // namespace
 
 // A rear camp behind a front (ours or theirs) at a crossroads: two men, one on watch, the
 // other's bedroll under a tent, sandbags, a crate, the fire; our flag only on ours. The
@@ -1306,13 +1315,6 @@ std::vector<float> PlanRearCamp(std::monostate, RE::BSFixedString a_node, bool a
         if (const auto* siteAnc = rt.AnchorOf(site->id)) order.entrance = *siteAnc;
     }
     if (!rt.Vignettes().empty()) order.vignettes = &rt.Vignettes();
-    if (!a_enemy) {
-        if (const auto* hl = rt.HeroLayoutOf(node.id)) {
-            order.heroLayout = hl;
-        } else if (site) {
-            if (const auto* siteHl = rt.HeroLayoutOf(site->id)) order.heroLayout = siteHl;
-        }
-    }
     std::uint64_t seed = 1469598103934665603ull;
     for (char c : node.id) seed = (seed ^ static_cast<unsigned char>(c)) * 1099511628211ull;
     order.seed = seed ^ (a_enemy ? 7ull : 3ull);
@@ -2204,146 +2206,6 @@ std::int32_t InteriorSectorState(std::monostate) {
 
 void NoteDiagnostic(std::monostate, RE::BSFixedString a_line) {
     Log(std::string("Diag: ") + a_line.c_str());
-}
-
-// Main thread (bound non-threadsafe): scans dynamically created references near the player
-// (read-only) and logs a hero_layouts.json entry (world coordinates + local offsets) to DPLC.log.
-std::int32_t ExportLayout(std::monostate, RE::BSFixedString a_id, float a_radius) {
-    auto* player = RE::PlayerCharacter::GetSingleton();
-    auto* tes = RE::TES::GetSingleton();
-    if (!player || !tes) return 0;
-    const auto* cell = player->GetParentCell();
-    if (!cell || !cell->IsExterior()) return 0;
-
-    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
-    const double px = static_cast<double>(player->data.location.x);
-    const double py = static_cast<double>(player->data.location.y);
-    const double pz = static_cast<double>(player->data.location.z);
-    double ph = std::fmod(static_cast<double>(player->data.angle.z) * kRadToDeg, 360.0);
-    if (ph < 0.0) ph += 360.0;
-    const float radius = a_radius > 0.0f ? a_radius : 1500.0f;
-
-    struct ExportPiece {
-        std::uint32_t form = 0;
-        std::string role;
-        double x = 0.0;
-        double y = 0.0;
-        double z = 0.0;
-        double yaw = 0.0;
-    };
-
-    std::vector<ExportPiece> pieces;
-    const RE::NiPoint3 origin{static_cast<float>(px), static_cast<float>(py), static_cast<float>(pz)};
-    tes->ForEachReferenceInRange(origin, radius, [&](RE::TESObjectREFR* a_ref) {
-        if (!a_ref || a_ref->IsDeleted() || a_ref->IsDisabled() || a_ref->predestroyed ||
-            a_ref->Is(RE::ENUM_FORM_ID::kACHR)) {
-            return RE::BSContainer::ForEachResult::kContinue;
-        }
-        if ((a_ref->GetFormID() >> 24) != 0xFF) {
-            return RE::BSContainer::ForEachResult::kContinue;
-        }
-        auto* base = a_ref->GetObjectReference();
-        constexpr RE::ENUM_FORM_ID kExportTypes[] = {
-            RE::ENUM_FORM_ID::kSTAT, RE::ENUM_FORM_ID::kMSTT, RE::ENUM_FORM_ID::kFURN,
-            RE::ENUM_FORM_ID::kCONT, RE::ENUM_FORM_ID::kSCOL, RE::ENUM_FORM_ID::kACTI};
-        if (!base || base->GetFormID() < 0x800 || base->IsMarker() || base->IsOcclusionMarker() ||
-            base->IsHeadingMarker() || base->IsHeadtrackMarker() ||
-            std::ranges::none_of(kExportTypes, [&](RE::ENUM_FORM_ID t) { return base->Is(t); })) {
-            return RE::BSContainer::ForEachResult::kContinue;
-        }
-        const auto& bd = base->boundData;
-        if (bd.boundMax.x <= bd.boundMin.x || bd.boundMax.y <= bd.boundMin.y || bd.boundMax.z <= bd.boundMin.z) {
-            return RE::BSContainer::ForEachResult::kContinue;
-        }
-        double yaw = std::fmod(static_cast<double>(a_ref->data.angle.z) * kRadToDeg, 360.0);
-        if (yaw < 0.0) yaw += 360.0;
-        pieces.push_back({base->GetFormID(), {}, static_cast<double>(a_ref->data.location.x),
-                          static_cast<double>(a_ref->data.location.y),
-                          static_cast<double>(a_ref->data.location.z), yaw});
-        return RE::BSContainer::ForEachResult::kContinue;
-    });
-
-    auto& rt = Runtime::Get();
-    std::scoped_lock lock(rt.Mutex());
-    const auto& bal = rt.BalanceData();
-    for (auto& pc : pieces) {
-        pc.role = campRoleName(postRoleOf(bal, pc.form, ShapeOfForm(pc.form)));
-    }
-    std::sort(pieces.begin(), pieces.end(), [](const ExportPiece& lhs, const ExportPiece& rhs) {
-        if (lhs.form != rhs.form) return lhs.form < rhs.form;
-        if (lhs.x != rhs.x) return lhs.x < rhs.x;
-        return lhs.y < rhs.y;
-    });
-
-    std::string rawId = a_id.c_str();
-    if (rawId.empty()) rawId = "exported_layout";
-    std::string idEsc;
-    idEsc.reserve(rawId.size());
-    for (char c : rawId) {
-        if (c == '"' || c == '\\') idEsc.push_back('\\');
-        if (static_cast<unsigned char>(c) >= 0x20 && static_cast<unsigned char>(c) < 0x7F) {
-            idEsc.push_back(c);
-        }
-    }
-    if (idEsc.empty()) idEsc = "exported_layout";
-
-    Vec2 refPos{px, py};
-    double refZ = pz;
-    double refHeading = ph;
-    std::string refLabel = "player";
-    if (rt.Loaded()) {
-        const NodeIndex near = rt.Graph().nearestNode({px, py});
-        if (near != kInvalidNode) {
-            const auto& rn = rt.Graph().node(near);
-            if (distance(rn.pos, {px, py}) <= static_cast<double>(radius) * 2.0) {
-                refPos = rn.pos;
-                refZ = rn.z;
-                refHeading = rt.Sim().siteHeading(near);
-                refLabel = "node " + rn.id;
-            }
-        }
-    }
-
-    char hdr[320];
-    std::snprintf(hdr, sizeof hdr,
-                  "ExportLayout '%s': %zu pieces within %.0f of player (%.1f, %.1f, %.1f, heading %.1f); local ref %s (%.1f, %.1f, %.1f, heading %.1f)",
-                  idEsc.c_str(), pieces.size(), static_cast<double>(radius), px, py, pz, ph, refLabel.c_str(),
-                  refPos.x, refPos.y, refZ, refHeading);
-    Log(hdr);
-
-    if (!pieces.empty()) {
-        std::string worldJson = "\"" + idEsc + "\": {\n  \"anchor\": \"world\",\n  \"pieces\": [\n";
-        std::string localJson = "\"" + idEsc + "\": {\n  \"anchor\": \"gate\",\n  \"pieces\": [\n";
-        const Vec2 right = headingRight(refHeading);
-        const Vec2 forward = headingForward(refHeading);
-        for (std::size_t i = 0; i < pieces.size(); ++i) {
-            const auto& pc = pieces[i];
-            const char* comma = (i + 1 < pieces.size()) ? "," : "";
-            char line[256];
-            std::snprintf(line, sizeof line,
-                          "    {\"role\": \"%s\", \"form\": \"0x%08X\", \"dx\": %.1f, \"dy\": %.1f, \"dz\": %.1f, \"yaw\": %.1f, \"fitGround\": false}%s\n",
-                          pc.role.c_str(), pc.form, pc.x, pc.y, pc.z, pc.yaw, comma);
-            worldJson += line;
-
-            const double wx = pc.x - refPos.x;
-            const double wy = pc.y - refPos.y;
-            const double lx = wx * right.x + wy * right.y;
-            const double ly = wx * forward.x + wy * forward.y;
-            const double lz = pc.z - refZ;
-            double lyaw = std::fmod(pc.yaw - refHeading, 360.0);
-            if (lyaw < 0.0) lyaw += 360.0;
-            std::snprintf(line, sizeof line,
-                          "    {\"role\": \"%s\", \"form\": \"0x%08X\", \"dx\": %.1f, \"dy\": %.1f, \"dz\": %.1f, \"yaw\": %.1f, \"fitGround\": true}%s\n",
-                          pc.role.c_str(), pc.form, lx, ly, lz, lyaw, comma);
-            localJson += line;
-        }
-        worldJson += "  ]\n}";
-        localJson += "  ]\n}";
-        Log("HeroLayout JSON (world):\n" + worldJson);
-        Log("HeroLayout JSON (local to " + refLabel + "):\n" + localJson);
-    }
-
-    return static_cast<std::int32_t>(pieces.size());
 }
 
 // ------------------------------------------------------------- ballistic FX, environment, flags, navmesh, interior anchors
@@ -4404,6 +4266,33 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
         {{0, 0}}, {{-120, 0}}, {{120, 0}}, {{0, -120}}, {{0, 120}},
         {{-160, -160}}, {{160, -160}}, {{-160, 160}}, {{160, 160}}
     }};
+    // The spots come from the things to put back, at their own height: a street light's lamp,
+    // a board high on a wall. The crew works from the floor under them (2026-12-11: every
+    // piece of the crew refused at Faneuil Hall and Cabot House, the floor 500 below the lamps).
+    {
+        std::vector<float> lowered;
+        std::vector<std::size_t> missed;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto row = i * 4u;
+            const float floor = RaycastGround({}, a_xyzh[row], a_xyzh[row + 1], a_xyzh[row + 2], 48.0f, 1200.0f);
+            if (floor > kNoFloor) {
+                if (floor < a_xyzh[row + 2] - 56.0f) a_xyzh[row + 2] = floor;
+            } else {
+                missed.push_back(i);
+                lowered.insert(lowered.end(), {a_xyzh[row], a_xyzh[row + 1], a_xyzh[row + 2] - 300.0f, 0.0f});
+            }
+        }
+        // no answer from the ray (some interiors): the walkable floor up to 600 below
+        if (!missed.empty()) {
+            const auto floors = NavmeshSpots({}, lowered);
+            for (std::size_t m = 0; m < missed.size() && m * 4u + 3u < floors.size(); ++m) {
+                const auto row = missed[m] * 4u;
+                if (floors[m * 4u + 3u] != 0.0f && floors[m * 4u + 2u] < a_xyzh[row + 2] - 56.0f &&
+                    std::hypot(floors[m * 4u] - a_xyzh[row], floors[m * 4u + 1u] - a_xyzh[row + 1]) <= 64.0f)
+                    a_xyzh[row + 2] = floors[m * 4u + 2u];
+            }
+        }
+    }
     std::vector<float> candidates;
     std::vector<std::pair<std::size_t, std::size_t>> ranges(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -4975,6 +4864,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(CheckpointSetPiece);
     BIND_MAIN(PlanCheckpointSetForms);
     BIND_MAIN(PlanHeldCamp);
+    BIND_MAIN(PlanCampPreview);
     BIND_MAIN(PlanRearCamp);
     BIND_TASK(HeldCampPiece);
     BIND_TASK(HeldCampForms);
@@ -5044,7 +4934,6 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(LastSupplyCounts);
     BIND_MAIN(PlaceRefTransform);
     BIND_TASK(NoteDiagnostic);
-    BIND_MAIN(ExportLayout);
     BIND_TASK(BattleVolleyVector);
     BIND_TASK(FlareAimVector);
     BIND_TASK(ArtillerySkyArc);

@@ -505,10 +505,101 @@ Function Plan3D(string asSite, float afYaw = 30.0, bool abShow = true) global
     Debug.Notification(DPLC:Plugin.Plan3DTest(asSite, afYaw, abShow))
 EndFunction
 
-; Exports dynamically placed references near the player as a hero_layouts.json entry
-; written to DPLC.log.
-;     cgf "DPLC:Debug.ExportLayout" "drumlin_diner" 1500
-Function ExportLayout(string asId, float afRadius = 1500.0) global
-    int n = DPLC:Plugin.ExportLayout(asId, afRadius)
-    Debug.Notification("DPLC: exported " + n + " layout pieces for " + asId + " to DPLC.log")
+; Lays out the camp aiMen of ours would make at a sector, whoever holds it, to judge the
+; placing without winning the place first. abGo: the player is taken there to look. The same
+; command at another sector takes the last one away; CampClear takes it away; so does a load.
+; The camp's reasons are in DPLC.log ("Camp plan ...", "Camp brief ...").
+;     cgf "DPLC:Debug.Camp" "faneuil_hall" 10
+;     cgf "DPLC:Debug.CampClear"
+Function Camp(string asZone, int aiMen = 10, bool abGo = true) global
+    DPLC:Controller ctl = Game.GetFormFromFile(0x00000F99, "DPLC.esp") as DPLC:Controller
+    if !ctl
+        Debug.Notification("DPLC: the Controller quest is not running.")
+        return
+    endif
+    ClearCampPreview(ctl)
+    int zone = DPLC:Plugin.FindZone(asZone)
+    if zone < 0
+        Debug.Notification("DPLC: no sector called " + asZone)
+        return
+    endif
+    float[] at = DPLC:HolotapeUI.ZoneTargetPoint(ctl, zone)
+    if at.Length < 3
+        Debug.Notification("DPLC: no point known for " + asZone)
+        return
+    endif
+    float[] plan = DPLC:Plugin.PlanCampPreview(zone, at[0], at[1], at[2], aiMen)
+    if plan.Length < 7 || plan[0] < 0.5
+        Debug.Notification("DPLC: no camp fits at " + asZone + " (see DPLC.log)")
+        return
+    endif
+    ObjectReference anchor = DPLC:WorldData.SetMarker(ctl, None)
+    if !anchor
+        return
+    endif
+    anchor.SetPosition(plan[1], plan[2], plan[3])
+    anchor.SetAngle(0.0, 0.0, plan[4])
+    if abGo
+        Actor player = Game.GetPlayer()
+        float back = plan[4] + 180.0
+        player.MoveTo(anchor, 900.0 * Math.Sin(back), 900.0 * Math.Cos(back), 0.0)
+        player.SetAngle(0.0, 0.0, plan[4])
+        Utility.Wait(1.0)  ; the cells round the camp load before its pieces are set down
+    endif
+    ObjectReference[] camp = new ObjectReference[0]
+    camp.Add(anchor)
+    ctl.PDebugCamp = camp  ; the same array: added to below
+    ObjectReference[] watchPosts = new ObjectReference[0]
+    ObjectReference[] workSpots = new ObjectReference[0]
+    DPLC:AmbientWorld3D.PlacePlanned(anchor, DPLC:Plugin.HeldCampForms(), plan[5] as int, camp, watchPosts, workSpots, ctl.PCampLightsOn)
+    ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
+    Actor[] men = new Actor[0]
+    if soldier && aiMen > 0
+        float[] spots = new float[0]
+        int m = 0
+        while m < aiMen && m < 20
+            DPLC:Ground.AddSpot(spots, plan[1] + Utility.RandomFloat(-300.0, 300.0), plan[2] + Utility.RandomFloat(-300.0, 300.0), plan[3], Utility.RandomFloat(0.0, 360.0))
+            m += 1
+        endwhile
+        men = DPLC:Ground.SpawnMen(soldier, spots, anchor)
+    endif
+    ctl.PDebugCampMen = men
+    DPLC:Watch.Settle(ctl, anchor, men, watchPosts)
+    DPLC:Plugin.NoteDiagnostic("Camp preview: " + DPLC:Plugin.ZoneName(zone) + ", " + camp.Length + " pieces, " + men.Length + " men, " + watchPosts.Length + " watch posts, " + workSpots.Length + " work spots")
+    Debug.Notification("Camp preview at " + DPLC:Plugin.ZoneName(zone) + ": " + camp.Length + " pieces, " + men.Length + " men.")
+EndFunction
+
+Function CampClear() global
+    DPLC:Controller ctl = Game.GetFormFromFile(0x00000F99, "DPLC.esp") as DPLC:Controller
+    if ctl
+        ClearCampPreview(ctl)
+        Debug.Notification("Camp preview taken away.")
+    endif
+EndFunction
+
+; Everything Camp placed, deleted (also on every load, with the rest of what the mod placed).
+Function ClearCampPreview(DPLC:Controller ctl) global
+    Actor[] men = ctl.PDebugCampMen
+    int k = 0
+    while k < men.Length
+        if men[k]
+            DPLC:Watch.Forget(ctl, men[k])
+            DPLC:MoraleAndCrowd.Sandbox(ctl, men[k], false)  ; out of the collection, or it stays in the save
+            men[k].DisableNoWait()
+            men[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ObjectReference[] camp = ctl.PDebugCamp
+    k = 0
+    while k < camp.Length
+        if camp[k]
+            camp[k].DisableNoWait()
+            camp[k].Delete()
+        endif
+        k += 1
+    endwhile
+    ctl.PDebugCampMen = new Actor[0]
+    ctl.PDebugCamp = new ObjectReference[0]
+    DPLC:Watch.Prune(ctl)
 EndFunction

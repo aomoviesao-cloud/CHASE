@@ -184,7 +184,6 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
     double facing = spot.heading;
     VignetteLibrary vignettes;
     std::unordered_map<std::string, DoorAnchor> anchors;
-    HeroLayoutLibrary heroes;
     ChokeLibrary chokes;
     StyleLibrary style;
     SiteFeatures feat;
@@ -203,10 +202,6 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         ConfigReport ar;
         loadSiteAnchors(text, anchors, ar);
     }
-    if (readFile(dir + "/hero_layouts.json", text)) {
-        ConfigReport hr;
-        if (loadHeroLayouts(text, heroes, hr)) populateHeroShapes(heroes, lookupShape);
-    }
     if (!ground.empty() && ground.world && !std::getenv("DPLC_OLD")) {
         for (const auto* o : ground.world->obstaclesNear(node.pos, 3000.0))
             if (o->kind == ObstacleKind::Furniture || o->kind == ObstacleKind::Container) yards.push_back(o->shape);
@@ -222,7 +217,6 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
         po.stage = static_cast<double>(tier);
         if (const auto it = anchors.find(nodeId); it != anchors.end()) po.entrance = it->second;
         if (!vignettes.empty()) po.vignettes = &vignettes;
-        if (!building) po.heroLayout = heroes.find(nodeId);
         for (std::size_t i = 0; i < roles.size(); ++i) roles[i] = po.pieces[i].role;
         PostPlan pp;
         if (search) {
@@ -241,7 +235,6 @@ static int drawSet(const std::string& dir, RoadGraph& graph, const Balance& bala
             }
             SearchOrder so;
             so.post = po;
-            so.post.heroLayout = nullptr;
             so.features = feat.empty() ? nullptr : &feat;
             so.shapeOf = [&](std::uint32_t f) {
                 if (const auto it = bounds.find(f); it != bounds.end()) return it->second;
@@ -462,11 +455,6 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
         ConfigReport ar;
         loadSiteAnchors(text, anchors, ar);
     }
-    HeroLayoutLibrary heroes;
-    if (readFile(dir + "/hero_layouts.json", text)) {
-        ConfigReport hr;
-        if (loadHeroLayouts(text, heroes, hr)) populateHeroShapes(heroes, lookupShape);
-    }
     if (const auto it = anchors.find(zoneId); it != anchors.end()) order.entrance = it->second;
     // how Bethesda pitched its own camps (camp_style.json, tools/esm/camp_style.py); the
     // camp's brief is thought out from it (DPLC_NOMIND=1: no brief, as before, to compare)
@@ -482,7 +470,6 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
         order.insideShare = placeLore.insideShare(*pl);
     }
     if (!vignettes.empty()) order.vignettes = &vignettes;
-    order.heroLayout = heroes.find(zoneId);
     const auto* kit = balance.campKit("minutemen");
     const auto items = kit ? campItemsForPlace(*kit, order.lore, lookupShape) : std::vector<CampItem>{};
     // what stands there read the way a soldier would (features.json): the camp's back to a
@@ -660,12 +647,6 @@ int main(int argc, char** argv) {
         ConfigReport ar;
         loadSiteAnchors(text, al, ar);
         errors += printReport("anchors.json", ar);
-    }
-    if (readFile(dir + "/hero_layouts.json", text)) {
-        HeroLayoutLibrary hl;
-        ConfigReport hr;
-        loadHeroLayouts(text, hl, hr);
-        errors += printReport("hero_layouts.json", hr);
     }
     if (readFile(dir + "/flags.json", text)) {
         std::vector<FlagSwapEntry> fl;

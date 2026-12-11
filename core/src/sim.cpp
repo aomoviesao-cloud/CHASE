@@ -5045,6 +5045,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV39(w);
     saveV40(w);
     saveV41(w);
+    saveV43(w);
 }
 
 void LogisticsSim::saveV39(ByteWriter& w) const {
@@ -5538,6 +5539,7 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 39 && !loadV39(r)) return fail();
     if (version >= 40 && !loadV40(r)) return fail();
     if (version >= 41 && !loadV41(r)) return fail();
+    if (version >= 43 && !loadV43(r)) return fail();
     if (version < 38) {  // a save from before restoring by materials: nothing back yet
         for (auto& [id, p] : restorePlaces_) {
             p.done.fill(0);

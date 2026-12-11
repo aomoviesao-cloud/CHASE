@@ -20,8 +20,10 @@ Function CheckMarchers(DPLC:Controller ctl) global
         elseif ctl.PMarchGoal
             ; the next leg while the lead man is still on this one: the column never halts at a
             ; leg's end to wait for the next tick
-            if lead.GetDistance(ctl.PMarchGoal) <= 80.0
-                if WaypointReached(ctl, lead, 85.0)
+            ; the next leg a few steps before this one's end: the column turns as it comes to a
+            ; corner, not after standing on it (2026-12-11: it walked up to each point, then turned)
+            if lead.GetDistance(ctl.PMarchGoal) <= 220.0
+                if WaypointReached(ctl, lead, 230.0)
                     ctl.PMarchWaypointIndex += 1  ; else the leg was cut short: the rest of it now
                 endif
                 ctl.PMarchStalls = 0
@@ -1586,16 +1588,103 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
                         endif
                     endif
                 endif
+                if face == None && faceId == 0 && !abKeepClothes
+                    DPLC:Plugin.NoteDiagnostic("Roster face: roster " + ids[k] + " has no face of his own here, a generic body keeps his name")
+                endif
                 if abKeepClothes
                     DPLC:Plugin.ApplySoldierName(man, ids[k])
                 else
                     DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
+                    KeepOutfit(man, ids[k])
                 endif
             endif
         endif
         k += 1
     endwhile
     return gone
+EndFunction
+
+; The clothes a named soldier was first placed in, put on him again each time he is placed:
+; a new body rolls its outfit's levelled lists again (WATM's hat, mask, bag, gloves and coat),
+; so without this he was dressed differently in every scene. Only what the outfit itself gave
+; him (no kit of ours), so We Are The Minutemen's look is kept.
+Function KeepOutfit(Actor akMan, int aiSoldier) global
+    if !akMan || aiSoldier <= 0
+        return
+    endif
+    ; what he wears is read from his 3D: a body just placed gets it a few frames later
+    int tries = 0
+    while !akMan.Is3DLoaded() && tries < 5
+        Utility.Wait(0.1)
+        tries += 1
+    endwhile
+    if !akMan.Is3DLoaded()
+        return  ; far from the player: dressed when he is placed near him
+    endif
+    int[] worn = WornArmor(akMan)
+    int[] want = DPLC:Plugin.SoldierOutfit(aiSoldier)
+    if want.Length == 0
+        if worn.Length > 0
+            DPLC:Plugin.SetSoldierOutfit(aiSoldier, worn)
+        endif
+        return
+    endif
+    Armor[] items = new Armor[0]
+    int i = 0
+    while i < want.Length
+        Armor piece = Game.GetForm(want[i]) as Armor
+        if !piece
+            ; a form gone (a mod taken out, the load order changed): he keeps this body's clothes
+            if worn.Length > 0
+                DPLC:Plugin.SetSoldierOutfit(aiSoldier, worn)
+            endif
+            DPLC:Plugin.NoteDiagnostic("Outfit: soldier " + aiSoldier + " wore a form not in this game, dressed again")
+            return
+        endif
+        items.Add(piece)
+        i += 1
+    endwhile
+    i = 0
+    while i < worn.Length
+        if want.Find(worn[i]) < 0
+            Form off = Game.GetForm(worn[i])
+            if off
+                akMan.UnequipItem(off, false, true)
+                akMan.RemoveItem(off, 1, true)
+            endif
+        endif
+        i += 1
+    endwhile
+    i = 0
+    while i < items.Length
+        if worn.Find(want[i]) < 0
+            if akMan.GetItemCount(items[i]) == 0
+                akMan.AddItem(items[i], 1, true)
+            endif
+            akMan.EquipItem(items[i], false, true)
+        endif
+        i += 1
+    endwhile
+EndFunction
+
+; The armour and clothes an actor wears (each once), from the F4SE worn slots.
+int[] Function WornArmor(Actor akMan) global
+    int[] out = new int[0]
+    int slot = 0
+    while slot < 44
+        Actor:WornItem w = akMan.GetWornItem(slot)
+        if w
+            Armor a = w.item as Armor
+            if a
+                int id = a.GetFormID()
+                if out.Find(id) < 0
+                    out.Add(id)
+                endif
+            endif
+        endif
+        slot += 1
+    endwhile
+    return out
 EndFunction
 
 ; ---------------------------------------------------------------- live environment sync & smart camp lights
