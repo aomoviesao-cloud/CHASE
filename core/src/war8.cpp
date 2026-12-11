@@ -214,26 +214,67 @@ std::vector<Footprint> LogisticsSim::yardsNear(Vec2 p, double r) const {
     return out;
 }
 
-int LogisticsSim::ownPlaceOfZone(int zone) const {
+// The places are worked out once for every sector and kept while the sectors, places and roads
+// stay as they are (restoreHeld asks it for every thing within reach on every pass; worked out
+// each time it walked every place, road node and sector for each sector we hold).
+void LogisticsSim::refreshPlaceCache() const {
     const auto& zones = threat_.zones();
-    if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return -1;
-    const Vec2 c = zones[static_cast<std::size_t>(zone)].center;
-    int own = -1;
-    double best = 2500.0;
-    for (std::size_t s = 0; s < sites_.size(); ++s) {
-        if (sites_[s].skipped) continue;
-        if (sitePlaceOfZone(s, zone)) return static_cast<int>(s);
-        const double d = distance(sites_[s].pos, c);
-        if (d < best) {
-            best = d;
-            own = static_cast<int>(s);
-        }
+    double key = static_cast<double>(zones.size()) * 1e9 + static_cast<double>(sites_.size()) * 1e6 +
+                 static_cast<double>(graph_.nodeCount()) * 1e3;
+    for (const auto& s : sites_) key += s.pos.x * 1e-3 + s.pos.y * 1e-4 + (s.skipped ? 7.0 : 0.0);
+    for (const auto& z : zones) key += z.center.x * 1e-5 + z.center.y * 1e-6 + z.radius * 1e-7;
+    if (placeCacheReady_ && key == placeCacheKey_) return;
+    placeCacheKey_ = key;
+    placeCacheReady_ = true;
+    // each sector's lairs' Locations (sitePlaceOfZone, one walk of the road nodes)
+    std::vector<std::vector<const std::string*>> lairLocations(zones.size());
+    for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
+        if (graph_.node(n).location.empty()) continue;
+        const int zi = zoneOfLair(n);
+        if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size())
+            lairLocations[static_cast<std::size_t>(zi)].push_back(&graph_.node(n).location);
     }
-    return own;
+    ownPlaceCache_.assign(zones.size(), -1);
+    for (std::size_t zi = 0; zi < zones.size(); ++zi) {
+        const auto& z = zones[zi];
+        int own = -1, byLocation = -1;
+        double best = 2500.0;
+        for (std::size_t s = 0; s < sites_.size() && byLocation < 0; ++s) {
+            const Site& site = sites_[s];
+            if (site.skipped) continue;
+            if (!site.location.empty()) {
+                bool same = sameId(site.location, z.location);
+                for (const std::string* loc : lairLocations[zi]) same = same || sameId(*loc, site.location);
+                if (same) {
+                    byLocation = static_cast<int>(s);
+                    break;
+                }
+            }
+            const double d = distance(site.pos, z.center);
+            if (d < best) {
+                best = d;
+                own = static_cast<int>(s);
+            }
+        }
+        ownPlaceCache_[zi] = byLocation >= 0 ? byLocation : own;
+    }
+    nodePlaceCache_.assign(graph_.nodeCount(), -2);  // -2: not worked out yet
+}
+
+int LogisticsSim::ownPlaceOfZone(int zone) const {
+    if (zone < 0 || static_cast<std::size_t>(zone) >= threat_.zones().size()) return -1;
+    refreshPlaceCache();
+    return ownPlaceCache_[static_cast<std::size_t>(zone)];
 }
 
 int LogisticsSim::placeOfNode(NodeIndex n) const {
     if (n >= graph_.nodeCount()) return -1;
+    refreshPlaceCache();
+    if (nodePlaceCache_[n] == -2) nodePlaceCache_[n] = findPlaceOfNode(n);
+    return nodePlaceCache_[n];
+}
+
+int LogisticsSim::findPlaceOfNode(NodeIndex n) const {
     const RoadNode& node = graph_.node(n);
     int own = -1;
     double best = 1500.0;

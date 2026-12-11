@@ -1190,6 +1190,18 @@ ObjectReference[] Property PDebugCamp
         DebugCamp = v
     EndFunction
 EndProperty
+float[] DebugCampAt  ; DPLC:Debug.Camp's sector and point [zone, x, y] while its clutter is taken away
+float[] Property PDebugCampAt
+    float[] Function Get()
+        if !DebugCampAt
+            DebugCampAt = new float[0]
+        endif
+        return DebugCampAt
+    EndFunction
+    Function Set(float[] v)
+        DebugCampAt = v
+    EndFunction
+EndProperty
 Actor[] DebugCampMen  ; DPLC:Debug.Camp's men
 Actor[] Property PDebugCampMen
     Actor[] Function Get()

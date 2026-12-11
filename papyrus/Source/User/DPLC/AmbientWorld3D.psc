@@ -1552,6 +1552,8 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
     endif
     int[] appearance = DPLC:Plugin.SoldierAppearanceRows(ids, abKeepClothes)
     int[] sexes = DPLC:Plugin.GroupSexes(akMen)
+    Actor[] dressMen = new Actor[0]
+    int[] dressIds = new int[0]
     int k = 0
     while k < ids.Length && k * 2 + 1 < appearance.Length
         int want = appearance[k * 2]
@@ -1595,12 +1597,28 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
                     DPLC:Plugin.ApplySoldierName(man, ids[k])
                 else
                     DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
-                    KeepOutfit(man, ids[k])
+                    if faceId < 0  ; his own body in WATM's outfit: its levelled clothes rolled again
+                        dressMen.Add(man)
+                        dressIds.Add(ids[k])
+                    endif
                 endif
             endif
         endif
         k += 1
     endwhile
+    if dressMen.Length > 0
+        ; what they wear is read from their 3D: bodies just placed get it a few frames later
+        int tries = 0
+        while tries < 5 && !dressMen[dressMen.Length - 1].Is3DLoaded()
+            Utility.Wait(0.1)
+            tries += 1
+        endwhile
+        int d = 0
+        while d < dressMen.Length
+            KeepOutfit(dressMen[d], dressIds[d])
+            d += 1
+        endwhile
+    endif
     return gone
 EndFunction
 
@@ -1612,12 +1630,6 @@ Function KeepOutfit(Actor akMan, int aiSoldier) global
     if !akMan || aiSoldier <= 0
         return
     endif
-    ; what he wears is read from his 3D: a body just placed gets it a few frames later
-    int tries = 0
-    while !akMan.Is3DLoaded() && tries < 5
-        Utility.Wait(0.1)
-        tries += 1
-    endwhile
     if !akMan.Is3DLoaded()
         return  ; far from the player: dressed when he is placed near him
     endif

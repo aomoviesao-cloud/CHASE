@@ -1593,6 +1593,13 @@ private:
     std::vector<std::pair<std::uint32_t, Vec2>> bossAt_;  // v33
     std::vector<Regroup> regroups_;                        // v35
     std::vector<int> clearingNow_;                         // zonesEmptied's pass (not saved)
+    // ownPlaceOfZone / placeOfNode worked out once (refreshPlaceCache; not saved)
+    void refreshPlaceCache() const;
+    int findPlaceOfNode(NodeIndex n) const;
+    mutable std::vector<int> ownPlaceCache_;
+    mutable std::vector<int> nodePlaceCache_;
+    mutable double placeCacheKey_ = 0.0;
+    mutable bool placeCacheReady_ = false;
     int historyLength_ = 0;                       // v31
     std::vector<std::uint32_t> orderPicks_;       // v31
     std::vector<std::uint32_t> pendingOfficers_;  // the order being sent now (not saved)

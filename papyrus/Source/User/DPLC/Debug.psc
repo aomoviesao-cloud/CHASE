@@ -506,12 +506,14 @@ Function Plan3D(string asSite, float afYaw = 30.0, bool abShow = true) global
 EndFunction
 
 ; Lays out the camp aiMen of ours would make at a sector, whoever holds it, to judge the
-; placing without winning the place first. abGo: the player is taken there to look. The same
-; command at another sector takes the last one away; CampClear takes it away; so does a load.
-; The camp's reasons are in DPLC.log ("Camp plan ...", "Camp brief ...").
+; placing without winning the place first: the player is taken there first, and the camp is
+; planned from what is loaded round him, the place's clutter taken away, as a real camp is.
+; At a sector the enemy holds, our men stand among them. The same command again takes the last
+; one away; CampClear takes it away; so does a load. Its reasons are in DPLC.log ("Camp plan
+; ...", "Camp brief ...").
 ;     cgf "DPLC:Debug.Camp" "faneuil_hall" 10
 ;     cgf "DPLC:Debug.CampClear"
-Function Camp(string asZone, int aiMen = 10, bool abGo = true) global
+Function Camp(string asZone, int aiMen = 10) global
     DPLC:Controller ctl = Game.GetFormFromFile(0x00000F99, "DPLC.esp") as DPLC:Controller
     if !ctl
         Debug.Notification("DPLC: the Controller quest is not running.")
@@ -528,24 +530,36 @@ Function Camp(string asZone, int aiMen = 10, bool abGo = true) global
         Debug.Notification("DPLC: no point known for " + asZone)
         return
     endif
-    float[] plan = DPLC:Plugin.PlanCampPreview(zone, at[0], at[1], at[2], aiMen)
-    if plan.Length < 7 || plan[0] < 0.5
-        Debug.Notification("DPLC: no camp fits at " + asZone + " (see DPLC.log)")
-        return
-    endif
     ObjectReference anchor = DPLC:WorldData.SetMarker(ctl, None)
     if !anchor
         return
     endif
+    anchor.SetPosition(at[0], at[1], at[2])
+    ; there first: the camp is planned from the references loaded round him
+    Actor player = Game.GetPlayer()
+    player.MoveTo(anchor, 0.0, -900.0, 0.0)
+    int waited = 0
+    while waited < 20 && !anchor.Is3DLoaded()
+        Utility.Wait(0.25)
+        waited += 1
+    endwhile
+    Utility.Wait(1.0)
+    DPLC:Ground.Settle(anchor)
+    float[] here = new float[3]
+    here[0] = zone as float
+    here[1] = at[0]
+    here[2] = at[1]
+    ctl.PDebugCampAt = here
+    DPLC:AmbientWorld3D.CleanOrRestoreClutter(ctl, at[0], at[1], 3200.0, true, false)
+    float[] plan = DPLC:Plugin.PlanCampPreview(zone, at[0], at[1], anchor.GetPositionZ(), aiMen)
+    if plan.Length < 7 || plan[0] < 0.5
+        ClearCampPreview(ctl)
+        anchor.Delete()
+        Debug.Notification("DPLC: no camp fits at " + asZone + " (see DPLC.log)")
+        return
+    endif
     anchor.SetPosition(plan[1], plan[2], plan[3])
     anchor.SetAngle(0.0, 0.0, plan[4])
-    if abGo
-        Actor player = Game.GetPlayer()
-        float back = plan[4] + 180.0
-        player.MoveTo(anchor, 900.0 * Math.Sin(back), 900.0 * Math.Cos(back), 0.0)
-        player.SetAngle(0.0, 0.0, plan[4])
-        Utility.Wait(1.0)  ; the cells round the camp load before its pieces are set down
-    endif
     ObjectReference[] camp = new ObjectReference[0]
     camp.Add(anchor)
     ctl.PDebugCamp = camp  ; the same array: added to below
@@ -602,4 +616,12 @@ Function ClearCampPreview(DPLC:Controller ctl) global
     ctl.PDebugCampMen = new Actor[0]
     ctl.PDebugCamp = new ObjectReference[0]
     DPLC:Watch.Prune(ctl)
+    ; the clutter it took away put back, unless the place is ours (its own camp keeps it away)
+    float[] at = ctl.PDebugCampAt
+    if at.Length >= 3
+        if DPLC:Plugin.ZoneGarrison(at[0] as int) < 1.0
+            DPLC:AmbientWorld3D.CleanOrRestoreClutter(ctl, at[1], at[2], 3200.0, false, false)
+        endif
+        ctl.PDebugCampAt = new float[0]
+    endif
 EndFunction
