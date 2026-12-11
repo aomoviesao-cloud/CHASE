@@ -9294,6 +9294,9 @@ TEST(restoring_only_at_the_place_our_men_hold) {
     CHECK(sim.placeOfNode(g.find("a")) == 2);
     CHECK(sim.restoreHeld("house"));
     CHECK(!sim.restoreHeld("bank"));
+    // our colour on the map round it is not ours either (Commonwealth Bank, 2026-12-11)
+    sim.sites()[1].owner = "us";
+    CHECK(!sim.restoreHeld("bank"));
     // the sector lost: its place is not ours any more
     sim.threat().zones()[0].playerHeld = false;
     CHECK(!sim.restoreHeld("hall"));

@@ -18,6 +18,8 @@ FACE_RECORDS = tuple((form, FIRST_LOCAL_FORM + i, form in FEMALE_FORMS) for i, f
 INVENTORY_TEMPLATE = 0x001BF0B7
 USE_TRAITS = 1 << 0
 USE_INVENTORY = 1 << 8
+ESSENTIAL = 0x2
+PROTECTED = 0x800
 
 
 def read_records(path, signatures):
@@ -70,6 +72,8 @@ def new_soldier(source, local_id, female):
             if bool(flags & 1) != female or struct.unpack_from("<H", data, 14)[0] != 0:
                 raise ValueError(f"Unexpected ACBS on vanilla face {fid:08X}")
             struct.pack_into("<H", data, 14, USE_TRAITS | USE_INVENTORY)
+            # The game's face NPCs are protected; a soldier's body has to die when he is shot.
+            struct.pack_into("<I", data, 0, flags & ~(ESSENTIAL | PROTECTED))
         elif tag == b"RNAM":
             # The exact face template carries the original NPC's face geometry;
             # the independent inventory slot resolves the loaded outfit and gear.

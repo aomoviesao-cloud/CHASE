@@ -1552,8 +1552,6 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
     endif
     int[] appearance = DPLC:Plugin.SoldierAppearanceRows(ids, abKeepClothes)
     int[] sexes = DPLC:Plugin.GroupSexes(akMen)
-    Actor[] dressMen = new Actor[0]
-    int[] dressIds = new int[0]
     int k = 0
     while k < ids.Length && k * 2 + 1 < appearance.Length
         int want = appearance[k * 2]
@@ -1592,10 +1590,6 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
                     named = DPLC:Plugin.ApplySoldierName(man, ids[k])
                 else
                     named = DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
-                    if faceId < 0  ; his own body in WATM's outfit: its levelled clothes rolled again
-                        dressMen.Add(man)
-                        dressIds.Add(ids[k])
-                    endif
                 endif
                 ; every named body with where its face comes from: the same soldier must show the
                 ; same face source in every scene (a different one: the face changed here)
@@ -1610,77 +1604,7 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
         endif
         k += 1
     endwhile
-    if dressMen.Length > 0
-        ; what they wear is read from their 3D: bodies just placed get it a few frames later
-        int tries = 0
-        while tries < 5 && !dressMen[dressMen.Length - 1].Is3DLoaded()
-            Utility.Wait(0.1)
-            tries += 1
-        endwhile
-        int d = 0
-        while d < dressMen.Length
-            KeepOutfit(dressMen[d], dressIds[d])
-            d += 1
-        endwhile
-    endif
     return gone
-EndFunction
-
-; The clothes a named soldier was first placed in, put on him again each time he is placed:
-; a new body rolls its outfit's levelled lists again (WATM's hat, mask, bag, gloves and coat),
-; so without this he was dressed differently in every scene. Only what the outfit itself gave
-; him (no kit of ours), so We Are The Minutemen's look is kept.
-Function KeepOutfit(Actor akMan, int aiSoldier) global
-    if !akMan || aiSoldier <= 0
-        return
-    endif
-    if !akMan.Is3DLoaded()
-        return  ; far from the player: dressed when he is placed near him
-    endif
-    int[] worn = WornArmor(akMan)
-    int[] want = DPLC:Plugin.SoldierOutfit(aiSoldier)
-    if want.Length == 0
-        if worn.Length > 0
-            DPLC:Plugin.SetSoldierOutfit(aiSoldier, worn)
-        endif
-        return
-    endif
-    Armor[] items = new Armor[0]
-    int i = 0
-    while i < want.Length
-        Armor piece = Game.GetForm(want[i]) as Armor
-        if !piece
-            ; a form gone (a mod taken out, the load order changed): he keeps this body's clothes
-            if worn.Length > 0
-                DPLC:Plugin.SetSoldierOutfit(aiSoldier, worn)
-            endif
-            DPLC:Plugin.NoteDiagnostic("Outfit: soldier " + aiSoldier + " wore a form not in this game, dressed again")
-            return
-        endif
-        items.Add(piece)
-        i += 1
-    endwhile
-    i = 0
-    while i < worn.Length
-        if want.Find(worn[i]) < 0
-            Form off = Game.GetForm(worn[i])
-            if off
-                akMan.UnequipItem(off, false, true)
-                akMan.RemoveItem(off, 1, true)
-            endif
-        endif
-        i += 1
-    endwhile
-    i = 0
-    while i < items.Length
-        if worn.Find(want[i]) < 0
-            if akMan.GetItemCount(items[i]) == 0
-                akMan.AddItem(items[i], 1, true)
-            endif
-            akMan.EquipItem(items[i], false, true)
-        endif
-        i += 1
-    endwhile
 EndFunction
 
 ; The armour and clothes an actor wears (each once), from the F4SE worn slots.

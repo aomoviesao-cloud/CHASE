@@ -1743,7 +1743,11 @@ void SetSitesSeen(std::monostate, std::int32_t a_start, std::vector<std::int32_t
     if (g_siteSeen.size() != n) g_siteSeen.assign(n, -1);
     for (std::size_t k = 0; k < a_seen.size() && static_cast<std::size_t>(a_start) + k < n; ++k) {
         const std::size_t si = static_cast<std::size_t>(a_start) + k;
-        g_siteSeen[si] = a_seen[k] != 0 ? 1 : 0;
+        const std::int8_t now = a_seen[k] != 0 ? 1 : 0;
+        // a place found since the last look goes on the War Map from now on: say so, so a place
+        // the Pip-Boy shows and the map does not can be told apart from one found after it opened
+        if (g_siteSeen[si] == 0 && now == 1) Log("Map: found " + sites[si].name + ", on the War Map from now");
+        g_siteSeen[si] = now;
         if (a_seen[k] != 0) rt.Sim().revealSite(sites[si].id);
     }
     InvalidateMapCaches();
@@ -4307,6 +4311,10 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
     }
     const auto snapped = NavmeshSpots({}, candidates);
     std::vector<std::optional<RE::NiPoint3>> locations(count);
+    // How far a refused piece got, for the log: -1 no floor / no navmesh near, 1 navmesh too high,
+    // too low or too far, 2 a floor ray at another height, 3 not enough floor round it,
+    // 4 another man's spot; 5 on water, 6 no such form, 7 the game would not place it.
+    std::vector<int> stage(count, -1);
     for (std::size_t i = 0; i < count; ++i) {
         const auto row = i * 4u;
         const float x = a_xyzh[row], y = a_xyzh[row + 1], z = a_xyzh[row + 2];
@@ -4324,10 +4332,16 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
         }
         for (std::size_t k = first; k < last; k += 4) {
             const float px = snapped[k], py = snapped[k + 1], pz = snapped[k + 2];
-            if (snapped[k + 3] == 0.0f || pz < z - 144.0f || pz > z + 56.0f ||
-                std::hypot(px - candidates[k], py - candidates[k + 1]) > 90.0f) continue;
+            if (snapped[k + 3] == 0.0f) continue;
+            if (pz < z - 144.0f || pz > z + 56.0f || std::hypot(px - candidates[k], py - candidates[k + 1]) > 90.0f) {
+                stage[i] = std::max(stage[i], 1);
+                continue;
+            }
             const float hit = RaycastGround({}, px, py, pz, 48.0f, 54.0f);
-            if (hit > kNoFloor && std::fabs(hit - pz) > 24.0f) continue;
+            if (hit > kNoFloor && std::fabs(hit - pz) > 24.0f) {
+                stage[i] = std::max(stage[i], 2);
+                continue;
+            }
             const float ground = hit > kNoFloor ? hit : pz;
             const float radius = a_forms[i] == 0x00183AD4 ? 68.0f : 48.0f;
             // Some loaded interiors don't answer projectile floor raycasts. The
@@ -4344,20 +4358,29 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
                     clear = false;
                 }
             }
-            if (!clear) continue;
+            if (!clear) {
+                stage[i] = std::max(stage[i], 3);
+                continue;
+            }
             const auto footing = NavmeshSpots({}, missing);
             for (std::size_t j = 0; j < footing.size() && clear; j += 4) {
                 clear = footing[j + 3] != 0.0f && std::fabs(footing[j + 2] - pz) <= 28.0f &&
                         std::hypot(footing[j] - missing[j], footing[j + 1] - missing[j + 1]) <= 12.0f;
             }
-            if (!clear) continue;
+            if (!clear) {
+                stage[i] = std::max(stage[i], 3);
+                continue;
+            }
             bool occupied = false;
             for (std::size_t j = 0; j < i && !occupied; ++j) {
                 if (!a_workSpots[j] || !locations[j]) continue;
                 const auto& other = *locations[j];
                 occupied = std::fabs(ground - other.z) <= 32.0f && std::hypot(px - other.x, py - other.y) < 84.0f;
             }
-            if (occupied) continue;
+            if (occupied) {
+                stage[i] = std::max(stage[i], 4);
+                continue;
+            }
             locations[i] = RE::NiPoint3{px, py, ground};
             break;
         }
@@ -4370,15 +4393,52 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
         for (auto& location : locations) {
             if (!location) continue;
             const auto water = rt.Ground().waterAt({location->x, location->y});
-            if (water && location->z < *water + 10.0f) location.reset();
+            if (water && location->z < *water + 10.0f) {
+                location.reset();
+                stage[static_cast<std::size_t>(&location - locations.data())] = 5;
+            }
         }
     }
     for (std::size_t i = 0; i < count; ++i) {
         if (!locations[i]) continue;
         auto* form = dh->LookupForm<RE::TESBoundObject>(static_cast<std::uint32_t>(a_forms[i]), "Fallout4.esm");
-        if (!form) continue;
+        if (!form) {
+            stage[i] = 6;
+            continue;
+        }
         const auto& pos = *locations[i];
         out[i] = static_cast<std::int32_t>(SpawnRefNative(form, pos.x, pos.y, pos.z, 0.0f, 0.0f, a_xyzh[i * 4u + 3u], false));
+        if (out[i] == 0) stage[i] = 7;
+    }
+    // Every refused piece once in the log, with why (2026-12-11: "0 men, 0 pieces" at Faneuil
+    // Hall and Garden Terrace after the floor fix, cause unknown).
+    std::string refused;
+    int placed = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (out[i] != 0) {
+            ++placed;
+            continue;
+        }
+        static constexpr const char* kWhy[] = {"navmesh too high, low or far", "floor ray at another height",
+                                               "not enough floor round it", "another man's spot", "on water",
+                                               "no such form", "not placed by the game"};
+        const char* why = stage[i] >= 1 && stage[i] <= 7 ? kWhy[stage[i] - 1]
+                          : a_workSpots[i]                ? "no navmesh near"
+                                                          : "no floor under it";
+        char row[160];
+        std::snprintf(row, sizeof(row), "; %08X at (%.0f, %.0f, %.0f): %s", static_cast<std::uint32_t>(a_forms[i]),
+                      a_xyzh[i * 4u], a_xyzh[i * 4u + 1u], a_xyzh[i * 4u + 2u], why);
+        refused += row;
+    }
+    if (!refused.empty()) {
+        std::string where;
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            char at[96];
+            std::snprintf(at, sizeof(at), " (player at %.0f, %.0f, %.0f, %s)", player->data.location.x, player->data.location.y,
+                          player->data.location.z, tes && tes->interiorCell ? "inside" : "outdoors");
+            where = at;
+        }
+        Log("Crew pieces: " + std::to_string(placed) + " of " + std::to_string(count) + " placed" + where + refused);
     }
     return out;
 }

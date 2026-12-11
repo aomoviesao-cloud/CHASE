@@ -392,6 +392,9 @@ Function UpdateStatus(DPLC:Controller ctl, string asSite, float[] st) global
         return
     endif
     if ctl.PStatusPath == "" || !(UI.Get("HUDMenu", ctl.PStatusPath + ".alive") as bool)
+        if ctl.PStatusPath != ""
+            DPLC:Plugin.NoteDiagnostic("Status bar gone from the HUD (" + ctl.PStatusPath + "), loaded again")
+        endif
         ctl.PStatusPath = ""
         if title == ""
             ctl.PStatusText = text  ; nothing to show and nothing up
@@ -415,6 +418,10 @@ Function UpdateStatus(DPLC:Controller ctl, string asSite, float[] st) global
     Var[] m = new Var[1]
     m[0] = mats
     UI.Invoke("HUDMenu", ctl.PStatusPath + ".SetMaterials", m)
+    ; what the bar itself says after the change (2026-12-11: loaded four times in a run, never
+    ; seen on screen): shown, rows, the compass it follows found, alpha and visible
+    string p = ctl.PStatusPath
+    DPLC:Plugin.NoteDiagnostic("Status bar " + title + ": shown " + (UI.Get("HUDMenu", p + ".shown") as bool) + ", rows " + (UI.Get("HUDMenu", p + ".rowsShown") as int) + ", compass found " + (UI.Get("HUDMenu", p + ".hudFound") as bool) + ", alpha " + (UI.Get("HUDMenu", p + ".alpha") as float) + ", visible " + (UI.Get("HUDMenu", p + ".visible") as bool))
 EndFunction
 
 Function HideCrew(DPLC:Controller ctl) global

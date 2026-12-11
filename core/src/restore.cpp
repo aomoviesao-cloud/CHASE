@@ -206,8 +206,9 @@ bool LogisticsSim::restoreHeld(const std::string& site) const {
         if (node.kind != NodeKind::Settlement) continue;
         if (distance(node.pos, s->pos) <= kOwnReach || (!s->location.empty() && sameId(s->location, node.location))) return false;
     }
-    if (s->owner == "us") return true;
-    // Its own people still there (raiders in East Boston Prep, a town's folk): not ours to put
+    // Not the map's colour round it (Site::owner): that is whose ground it stands on, and
+    // Commonwealth Bank, Garden Terrace and Weatherby stood on ours with their raiders still
+    // outside (2026-12-11). Its own people still there (raiders in East Boston Prep, a town's folk): not ours to put
     // back together, however deep in our ground it stands (2026-12-04: East Boston Prep and
     // Commonwealth Bank were being restored round their raiders).
     if (!s->native.empty() && !s->cleared()) return false;
