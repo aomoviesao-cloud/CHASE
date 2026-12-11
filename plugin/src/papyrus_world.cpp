@@ -3471,7 +3471,53 @@ struct BatchSpawnPiece {
     float rxDeg = 0.0f;
     float ryDeg = 0.0f;
     float rzDeg = 0.0f;
+    float wallBack = -1.0f;  // a wall banner: how far its back is from its origin; -1 not one
 };
+
+RE::BGSProjectile* LookupRaycastProjectile();
+
+// A physics ray from a to b: the distance to the first hit along it; -1 nothing hit; -2 the
+// physics cannot answer here (nothing loaded round the player).
+float RayHitDistance(const RE::NiPoint3& a_from, const RE::NiPoint3& a_to) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* proj = LookupRaycastProjectile();
+    if (!player || player->IsDeleted() || !player->GetParentCell() || !player->Get3D() || !proj) return -2.0f;
+    RE::bhkPickData pick;
+    pick.SetStartEnd(a_from, a_to);
+    RE::CombatUtilities::CalculateProjectileLOS(player, proj, pick);
+    if (pick.pickFailed) return -2.0f;
+    if (!pick.HasHit()) return -1.0f;
+    const float frac = pick.GetHitFraction();
+    if (!std::isfinite(frac) || frac < 0.0f || frac > 1.0f) return -1.0f;
+    const float dx = a_to.x - a_from.x, dy = a_to.y - a_from.y, dz = a_to.z - a_from.z;
+    return frac * std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// A wall banner flat against what is really behind it, for every camp: two rays into the wall
+// (a man's height and higher) from just in front of it. The wall found a little off: moved
+// onto it; nothing behind it (a doorway, an alcove, a box from world.bin bigger than the
+// building): left out. 2026-12-11: two banners stood free in front of Faneuil Hall's boarded door.
+bool FitWallBanner(BatchSpawnPiece& a_pc) {
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float h = a_pc.rzDeg * kDegToRad;
+    const float dx = std::sin(h), dy = std::cos(h);  // its +Y: into the wall
+    constexpr float kFront = 40.0f, kReach = 160.0f;
+    float nearest = 1e9f;
+    for (const float up : {90.0f, 160.0f}) {
+        const RE::NiPoint3 from{a_pc.x - dx * kFront, a_pc.y - dy * kFront, a_pc.z + up};
+        const RE::NiPoint3 to{a_pc.x + dx * kReach, a_pc.y + dy * kReach, a_pc.z + up};
+        const float d = RayHitDistance(from, to);
+        if (d == -2.0f) return true;  // cannot tell here: as planned
+        if (d < 0.0f) return false;   // open behind it at this height
+        nearest = std::min(nearest, d - kFront);
+    }
+    const float shift = nearest - a_pc.wallBack;  // + the wall is further, - it is in the banner
+    if (std::fabs(shift) > 2.0f) {
+        a_pc.x += dx * shift;
+        a_pc.y += dy * shift;
+    }
+    return true;
+}
 
 // Main thread (bound non-threadsafe): spawns all pieces from the last PlanHeldCamp / PlanRearCamp
 // in one native call. Returns spawned reference FormIDs in piece order (0 on failure).
@@ -3494,6 +3540,10 @@ std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
                             static_cast<float>(b.pieceTiltSignX * p.at.pitch),
                             static_cast<float>(b.pieceTiltSignY * p.at.roll),
                             static_cast<float>(p.at.heading)});
+            if (p.role == CampRole::WallFlag) {
+                const PieceShape s = ShapeOfForm(p.form);
+                work.back().wallBack = static_cast<float>(std::max(0.0, s.offY + s.halfY) + 1.5);
+            }
         }
     }
 
@@ -3501,10 +3551,21 @@ std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
     if (!dh) return {};
     std::vector<std::int32_t> out;
     out.reserve(work.size());
-    for (const auto& pc : work) {
+    int banners = 0, moved = 0, dropped = 0;
+    for (auto& pc : work) {
         if (pc.formId == 0u) {
             out.push_back(0);
             continue;
+        }
+        if (pc.wallBack >= 0.0f) {
+            ++banners;
+            const float x0 = pc.x, y0 = pc.y;
+            if (!FitWallBanner(pc)) {
+                ++dropped;
+                out.push_back(0);
+                continue;
+            }
+            if (std::hypot(pc.x - x0, pc.y - y0) > 2.0f) ++moved;
         }
         auto* form = dh->LookupForm(pc.formId, "Fallout4.esm");
         auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
@@ -3513,6 +3574,9 @@ std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
             SpawnRefNative(obj, pc.x, pc.y, pc.z, pc.rxDeg, pc.ryDeg, pc.rzDeg, disabled);
         out.push_back(static_cast<std::int32_t>(refId));
     }
+    if (banners > 0)
+        Log("Camp banners: " + std::to_string(banners) + " planned, " + std::to_string(moved) + " moved onto the wall, " +
+            std::to_string(dropped) + " left out (nothing behind them)");
     return out;
 }
 

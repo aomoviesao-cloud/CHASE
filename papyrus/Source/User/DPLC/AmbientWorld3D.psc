@@ -348,10 +348,13 @@ EndFunction
 Function CheckHeldSectors(DPLC:Controller ctl) global
     Actor player = DPLC:WorldData.Me(ctl)
     bool outdoors = ctl.PTickOutdoors
+    ; the camp stays while the player goes inside the place and out again: the same men, the same
+    ; pieces (2026-12-11: rebuilt on every way in and out of Faneuil Hall, 3.3-3.8 s, 10 men
+    ; placed again); it goes when the sector is lost or the player is outdoors and far away
     if ctl.PHeldShown >= 0
-        if !outdoors || DPLC:Plugin.ZoneGarrison(ctl.PHeldShown) < 1.0 || !ctl.PHeldAnchor || DPLC:WorldData.PlayerDist(ctl, ctl.PHeldX, ctl.PHeldY) > ctl.HELD_HIDE
+        if DPLC:Plugin.ZoneGarrison(ctl.PHeldShown) < 1.0 || !ctl.PHeldAnchor || (outdoors && DPLC:WorldData.PlayerDist(ctl, ctl.PHeldX, ctl.PHeldY) > ctl.HELD_HIDE)
             HideHeld(ctl)
-        else
+        elseif outdoors
             return
         endif
     endif
@@ -2021,8 +2024,16 @@ EndFunction
 ; ---------------------------------------------------------------- compact interior held lobby post
 
 Function CheckInteriorPost(DPLC:Controller ctl) global
-    if ctl.PTickOutdoors || ctl.PInsideBattle != 0
+    if ctl.PInsideBattle != 0
         if ctl.PIntPostCell != None
+            HideInteriorPost(ctl)
+        endif
+        return
+    endif
+    if ctl.PTickOutdoors
+        ; kept while the player is out in the place's yard (its camp shown), as the camp is kept
+        ; while he is inside: the same guards when he goes back in
+        if ctl.PIntPostCell != None && ctl.PHeldShown < 0
             HideInteriorPost(ctl)
         endif
         return

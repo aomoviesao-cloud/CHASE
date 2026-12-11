@@ -4590,6 +4590,12 @@ void ResolveClothes(RE::TESForm* a_form, int a_level, std::uint64_t& a_rng, std:
     ResolveClothes(pick->form, a_level, a_rng, a_out, a_depth + 1);
 }
 
+// The body slots an armour covers (bit n = slot 30 + n), from its own biped data.
+std::uint32_t ArmorSlots(const RE::TESBoundObject* a_obj) {
+    const auto* armor = a_obj ? a_obj->As<RE::TESObjectARMO>() : nullptr;
+    return armor ? armor->bipedModelData.bipedObjectSlots : 0u;
+}
+
 // The clothes a named soldier wears at this level: WATM's Minutemen outfit (the template the
 // roster bodies take their gear from), drawn with his own seed; one piece a body slot.
 std::vector<RE::TESBoundObject*> SoldierClothes(std::uint32_t a_soldierId, int a_level) {
@@ -4600,12 +4606,17 @@ std::vector<RE::TESBoundObject*> SoldierClothes(std::uint32_t a_soldierId, int a
     std::uint64_t rng = MixSeed(0xD91Cull * 0x100000001ull + a_soldierId);
     std::vector<RE::TESBoundObject*> drawn;
     for (auto* item : outfit->outfitItems) ResolveClothes(item, a_level, rng, drawn, 0);
+    // clothes for the body first (slot 33 / under-armour 36), then what fits beside them: a
+    // full-body coat that also covers the armour slots wins over armour pieces drawn before it
+    constexpr std::uint32_t kBody = (1u << 3) | (1u << 6);
     std::uint32_t taken = 0;
-    for (auto* armor : drawn) {
-        const std::uint32_t slots = armor->GetFilledSlots();
-        if (slots != static_cast<std::uint32_t>(-1) && (slots & taken) != 0) continue;
-        if (slots != static_cast<std::uint32_t>(-1)) taken |= slots;
-        out.push_back(armor);
+    for (const bool body : {true, false}) {
+        for (auto* armor : drawn) {
+            const std::uint32_t slots = ArmorSlots(armor);
+            if (((slots & kBody) != 0) != body || (slots & taken) != 0) continue;
+            taken |= slots;
+            out.push_back(armor);
+        }
     }
     return out;
 }
@@ -4619,8 +4630,7 @@ std::vector<std::int32_t> OutfitFixFor(RE::Actor* a_actor, std::uint32_t a_soldi
     // rather than strip him (2026-12-11: KeepOutfit left men in their underwear)
     constexpr std::uint32_t kBody = (1u << 3) | (1u << 6);
     const bool dressed = std::any_of(clothes.begin(), clothes.end(), [](const RE::TESBoundObject* c) {
-        const std::uint32_t slots = c->GetFilledSlots();
-        return slots != static_cast<std::uint32_t>(-1) && (slots & kBody) != 0;
+        return (ArmorSlots(c) & kBody) != 0;
     });
     if (!dressed) return out;
     std::vector<std::int32_t> drop;
