@@ -4895,13 +4895,10 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(BattleSpots);
     BIND(BattleSpotsEx);
     BIND_MAIN(SoldiersForContext);
-    BIND(SoldierFace);
     BIND_MAIN(RefreshSoldierNames);
     BIND_MAIN(NameCrewMan);
     BIND_MAIN(SoldierAppearanceRows);
-    BIND_MAIN(SoldierOutfit);
     BIND_MAIN(DescribeBody);
-    BIND_MAIN(SetSoldierOutfit);
     BIND_MAIN(ApplySoldierIdentity);
     BIND_MAIN(ApplySoldierName);
     BIND_MAIN(UnregisterSoldier3D);
@@ -4984,7 +4981,6 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EnemySpyLevel);
     BIND(SpyAgentNameIn);
     BIND(NameIsFemale);
-    BIND(SoldierIsFemale);
     BIND(IsLegendaryName);
     BIND(FormatAgentName);
     BIND(AgentFaceForm);

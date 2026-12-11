@@ -1,5 +1,7 @@
 Scriptname DPLC:Plugin Native Hidden
-{Native functions provided by DPLC.dll (F4SE). Global only; never attach this script.}
+{Native functions provided by DPLC.dll (F4SE). Global only; never attach this script. At most 511
+ functions: one more and the game marks the class invalid ("overflowed the static count field")
+ and every DPLC script stops; new natives go in a second native script then.}
 
 ; ---------------------------------------------------------------- lifecycle
 bool Function Initialize() global native
@@ -196,7 +198,6 @@ string Function ReliefWhere(int aiKind, string asTarget, int aiPart) global nati
 int[] Function SoldierIds() global native  ; active by rank, captured, the last fallen
 string[] Function SoldierRows() global native  ; as SoldierIds; "+ " picked for the next order
 string Function SoldierName(int aiId) global native  ; "Sgt. Walter Nash"
-bool Function SoldierIsFemale(int aiId) global native  ; a woman's first name (names.json)
 bool Function SoldierFree(int aiId) global native
 int[] Function FreeSoldierIds() global native
 string Function SoldierProfile(int aiId, int aiSkip, int aiLines) global native
@@ -563,13 +564,10 @@ float[] Function BattleVolleyVector(float afBx, float afBy, float afBz, float af
 float[] Function FlareAimVector(float afX, float afY, float afZ) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg]
 float[] Function ArtillerySkyArc(int aiBattle, float afTx, float afTy, float afTz) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg, batDist]
 int[] Function SoldiersForContext(int aiZone, string asNode, int aiBattle, int aiMax) global native  ; never one already standing somewhere
-int Function SoldierFace(int aiSoldierId) global native  ; Fallout4.esm local id of the face NPC he is always placed as, 0 none
 Function RefreshSoldierNames() global native  ; the names over placed soldiers' heads follow their rank (one call a tick)
 bool Function NameCrewMan(Actor akActor, int aiJob) global native  ; a crewman's own name: 0 carpenter, 1 labourer, 2 foreman
 int[] Function SoldierAppearanceRows(int[] aiSoldiers, bool abKeepClothes) global native  ; [sex, face FormID] per name
 string Function DescribeBody(Actor akActor) global native  ; who he is and the NPC his face is drawn from
-int[] Function SoldierOutfit(int aiSoldier) global native  ; what he wears (armour form ids), empty when not known yet
-bool Function SetSoldierOutfit(int aiSoldier, int[] aiForms) global native  ; empty: forgotten
 bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native
 bool Function ApplySoldierName(Actor akActor, int aiSoldierId) global native  ; as ApplySoldierIdentity, but he keeps what he wears (the work crew)
 Function UnregisterSoldier3D(Actor akActor) global native
