@@ -4248,6 +4248,39 @@ std::vector<std::int32_t> SoldierAppearanceRows(std::monostate, std::vector<std:
     return out;
 }
 
+// Main thread: who a placed man is and where his face comes from, for the log and the console
+// ("actor FF001234, base 0700E00D, face from 001BF0AC, female; soldier 12 Pvt. ..."): the face
+// is the root of his base's face template chain (TESNPC::GetRootFaceNPC), the NPC whose face
+// the game draws.
+RE::BSFixedString DescribeBody(std::monostate, RE::Actor* a_actor) {
+    if (!a_actor) return "no actor";
+    char buf[256];
+    const RE::TESNPC* base = a_actor->GetNPC();
+    const RE::TESNPC* root = base ? base->GetRootFaceNPC() : nullptr;
+    std::snprintf(buf, sizeof(buf), "actor %08X, base %08X, face from %08X, %s%s", a_actor->GetFormID(),
+                  base ? base->GetFormID() : 0u, root ? root->GetFormID() : 0u,
+                  a_actor->GetSex() == RE::SEX::kFemale ? "female" : "male",
+                  a_actor->IsDead(false) ? ", dead" : "");
+    std::string out = buf;
+    std::uint32_t soldierId = 0;
+    {
+        std::scoped_lock slock(g_namedSoldiersMutex);
+        if (const auto it = g_namedSoldiers3D.find(a_actor->GetFormID()); it != g_namedSoldiers3D.end())
+            soldierId = it->second;
+    }
+    if (soldierId != 0) {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        const Soldier* s = rt.Loaded() ? rt.Sim().soldier(soldierId) : nullptr;
+        std::snprintf(buf, sizeof(buf), "; soldier %u %s, his face %06X", soldierId, s ? soldierLabel(*s).c_str() : "?",
+                      s ? s->face : 0u);
+        out += buf;
+    } else {
+        out += "; no named soldier";
+    }
+    return out.c_str();
+}
+
 // What a named soldier wears (armour and clothes, full form ids), empty when not known yet.
 std::vector<std::int32_t> SoldierOutfit(std::monostate, std::int32_t a_id) {
     auto& rt = Runtime::Get();
@@ -4645,6 +4678,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(NameCrewMan);
     BIND_MAIN(SoldierAppearanceRows);
     BIND_MAIN(SoldierOutfit);
+    BIND_MAIN(DescribeBody);
     BIND_MAIN(SetSoldierOutfit);
     BIND_MAIN(ApplySoldierIdentity);
     BIND_MAIN(ApplySoldierName);

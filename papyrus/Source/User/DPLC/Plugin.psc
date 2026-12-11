@@ -566,6 +566,7 @@ int Function SoldierFace(int aiSoldierId) global native  ; Fallout4.esm local id
 Function RefreshSoldierNames() global native  ; the names over placed soldiers' heads follow their rank (one call a tick)
 bool Function NameCrewMan(Actor akActor, int aiJob) global native  ; a crewman's own name: 0 carpenter, 1 labourer, 2 foreman
 int[] Function SoldierAppearanceRows(int[] aiSoldiers, bool abKeepClothes) global native  ; [sex, face FormID] per name
+string Function DescribeBody(Actor akActor) global native  ; who he is and the NPC his face is drawn from
 int[] Function SoldierOutfit(int aiSoldier) global native  ; what he wears (armour form ids), empty when not known yet
 bool Function SetSoldierOutfit(int aiSoldier, int[] aiForms) global native  ; empty: forgotten
 bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native

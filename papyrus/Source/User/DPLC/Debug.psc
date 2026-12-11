@@ -583,6 +583,20 @@ Function Camp(string asZone, int aiMen = 10) global
     Debug.Notification("Camp preview at " + DPLC:Plugin.ZoneName(zone) + ": " + camp.Length + " pieces, " + men.Length + " men.")
 EndFunction
 
+; Who the man picked in the console is and which NPC his face is drawn from (also in DPLC.log).
+; Click him with the console open, then:
+;     cgf "DPLC:Debug.WhoIs"
+Function WhoIs() global
+    Actor who = Game.GetCurrentConsoleRef() as Actor
+    if !who
+        Debug.MessageBox("Click a man with the console open first.")
+        return
+    endif
+    string line = DPLC:Plugin.DescribeBody(who)
+    DPLC:Plugin.NoteDiagnostic("WhoIs: " + line)
+    Debug.MessageBox(line)
+EndFunction
+
 Function CampClear() global
     DPLC:Controller ctl = Game.GetFormFromFile(0x00000F99, "DPLC.esp") as DPLC:Controller
     if ctl

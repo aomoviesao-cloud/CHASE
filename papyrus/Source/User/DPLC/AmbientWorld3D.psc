@@ -1585,23 +1585,27 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
                         gone.Add(man)
                         akMen[m] = body
                         man = body
-                        if faceId < 0
-                            DPLC:Plugin.NoteDiagnostic("DPLC roster face: roster " + ids[k] + ", base " + (0 - faceId))
-                        endif
                     endif
                 endif
-                if face == None && faceId == 0 && !abKeepClothes
-                    DPLC:Plugin.NoteDiagnostic("Roster face: roster " + ids[k] + " has no face of his own here, a generic body keeps his name")
-                endif
+                bool named = false
                 if abKeepClothes
-                    DPLC:Plugin.ApplySoldierName(man, ids[k])
+                    named = DPLC:Plugin.ApplySoldierName(man, ids[k])
                 else
-                    DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
+                    named = DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
                     if faceId < 0  ; his own body in WATM's outfit: its levelled clothes rolled again
                         dressMen.Add(man)
                         dressIds.Add(ids[k])
                     endif
                 endif
+                ; every named body with where its face comes from: the same soldier must show the
+                ; same face source in every scene (a different one: the face changed here)
+                string own = ""
+                if !face
+                    own = " (no face of his own here: a generic body)"
+                elseif man.GetActorBase() != face && man.GetLeveledActorBase() != face
+                    own = " (his own body could not be placed)"
+                endif
+                DPLC:Plugin.NoteDiagnostic("Named body: roster " + ids[k] + ", named " + named + own + ": " + DPLC:Plugin.DescribeBody(man))
             endif
         endif
         k += 1
