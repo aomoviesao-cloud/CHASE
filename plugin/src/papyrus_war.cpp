@@ -4195,13 +4195,13 @@ bool IsWATMInstalled(RE::TESDataHandler* a_dh) {
 }
 
 // [sex, face] per roster entry. Positive forms are local to Fallout4.esm.
-// Negative forms are local to the WATM roster add-on. Zero keeps the existing actor.
+// Negative forms are local to DPLC.esp. Zero keeps the existing actor.
 std::vector<std::int32_t> SoldierAppearanceRows(std::monostate, std::vector<std::int32_t> a_ids, bool a_keepClothes) {
     auto* dh = RE::TESDataHandler::GetSingleton();
     const bool watm = dh && IsWATMInstalled(dh);
-    const bool watmFaces = watm && IsModLoaded(dh, "DPLC-WATM-Faces.esp");
-    // Local form IDs start at 0x800 in the same order as tools/esm/watm_faces.py.
-    static constexpr std::uint32_t kWatmRosterFaces[] = {
+    // DPLC NPCs start at 0xE000 in the same order as tools/esm/watm_faces.py.
+    static constexpr std::uint32_t kRosterFaceBase = 0xE000;
+    static constexpr std::uint32_t kRosterFaces[] = {
         0x1BF0AE, 0x1BF0AB, 0x1BF0AF, 0x1BF0B0, 0x1BF0B1, 0x1BF0B2, 0x1BF0B3,
         0x24A032, 0x24A033, 0x24A034, 0x24A035, 0x24A036, 0x24A037,
         0x1BF0AC, 0x1BF0AD, 0x24A02F, 0x24A030, 0x24A031,
@@ -4218,15 +4218,15 @@ std::vector<std::int32_t> SoldierAppearanceRows(std::monostate, std::vector<std:
         const Soldier* soldier = a_ids[i] > 0 ? sim.soldier(id) : nullptr;
         out.push_back(soldier ? static_cast<int>(sim.balance().nameIsFemale(soldier->name)) : -1);
         std::int32_t form = 0;
-        if (soldier && !a_keepClothes && dh && (!watm || watmFaces)) {
+        if (soldier && !a_keepClothes && dh) {
             const auto face = sim.soldierFace(id);
             if (!watm) {
                 form = static_cast<std::int32_t>(face);
             } else {
-                const auto entry = std::find(std::begin(kWatmRosterFaces), std::end(kWatmRosterFaces), face);
-                if (entry != std::end(kWatmRosterFaces)) {
-                    const auto local = 0x800 + static_cast<std::uint32_t>(entry - std::begin(kWatmRosterFaces));
-                    if (dh->LookupForm<RE::TESNPC>(local, "DPLC-WATM-Faces.esp")) form = -static_cast<std::int32_t>(local);
+                const auto entry = std::find(std::begin(kRosterFaces), std::end(kRosterFaces), face);
+                if (entry != std::end(kRosterFaces)) {
+                    const auto local = kRosterFaceBase + static_cast<std::uint32_t>(entry - std::begin(kRosterFaces));
+                    if (dh->LookupForm<RE::TESNPC>(local, "DPLC.esp")) form = -static_cast<std::int32_t>(local);
                 }
             }
         }

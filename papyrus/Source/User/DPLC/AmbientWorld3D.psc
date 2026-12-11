@@ -1536,8 +1536,8 @@ EndFunction
 
 ; ---------------------------------------------------------------- named soldiers in 3D
 
-; Named soldiers use their roster face. The WATM add-on supplies fixed faces with WATM gear. The DLL leaves out
-; soldiers already standing elsewhere. Returns any bodies replaced in the caller's array.
+; Named soldiers use their roster face. DPLC.esp supplies fixed faces with compatible Minutemen inventory.
+; The DLL leaves out soldiers already standing elsewhere. Returns any bodies replaced in the caller's array.
 ; abKeepClothes: names only, no rank kit and no face of his own (not used by the crew any more)
 Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, int aiBattle, int aiMax, bool abKeepClothes = false) global
     Actor[] gone = new Actor[0]
@@ -1557,7 +1557,7 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
             ActorBase face = None
             int faceId = appearance[k * 2 + 1]
             if faceId < 0
-                face = Game.GetFormFromFile(0 - faceId, "DPLC-WATM-Faces.esp") as ActorBase
+                face = Game.GetFormFromFile(0 - faceId, "DPLC.esp") as ActorBase
             elseif faceId > 0
                 face = Game.GetFormFromFile(faceId, "Fallout4.esm") as ActorBase
             endif
@@ -1582,7 +1582,7 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
                         akMen[m] = body
                         man = body
                         if faceId < 0
-                            DPLC:Plugin.NoteDiagnostic("WATM roster face: roster " + ids[k] + ", base " + (0 - faceId))
+                            DPLC:Plugin.NoteDiagnostic("DPLC roster face: roster " + ids[k] + ", base " + (0 - faceId))
                         endif
                     endif
                 endif
