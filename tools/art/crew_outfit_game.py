@@ -32,7 +32,13 @@ PIECES = {
     "scarf": ("armor\\metal\\mscarf.nif", "armor\\metal\\mscarf.nif"),                               # AA_Metal_Helmet_Scarf (one size)
     "clipboard": ("props\\clipboard.nif", "props\\clipboard.nif"),                                   # Clipboard01
     "pencil": ("animobjects\\animobjectpencil.nif", "animobjects\\animobjectpencil.nif"),            # Pencil
+    "hammer": ("animobjects\\animobjecthammer.nif", "animobjects\\animobjecthammer.nif"),            # the carpenter's, in its loop
 }
+# textures no mesh above names: the Minutemen emblem as the game paints it on walls (its alpha is
+# the emblem's shape: printed on the vest, the apron and the armband)
+EXTRA_TEXTURES = {"textures\\decals\\logominutemen01_d.dds",
+                  # the hammer's own (its mesh names them itself, with no material file): for the previews
+                  "textures\\props\\garage\\garagetoolhammer01_d.dds", "textures\\props\\garage\\garagetoolhammer01_n.dds"}
 
 MAT_RE = re.compile(rb"[A-Za-z0-9_\\/ .:-]{4,}\.bgsm", re.I)
 TEX_RE = re.compile(rb"[A-Za-z0-9_\\/ .-]{4,}\.dds", re.I)
@@ -68,6 +74,7 @@ def main():
             f.write(blob)
         for t in TEX_RE.findall(blob):
             texs.add("textures\\" + norm(t.decode("latin1"), "textures"))
+    texs |= EXTRA_TEXTURES
     found = {}
     for a in cf.TEXTURE_ARCHIVES:
         p = os.path.join(data, a)

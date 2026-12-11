@@ -2,29 +2,32 @@
 concept: base outfit + carpenter / labourer / foreman variants) and written out as a Fallout 4
 outfit mesh with PyNifly.
 
-  base       the settlers' work shirt and trousers (ClothesWastelandCommon: a collared shirt with
-             rolled sleeves, work trousers, boots: the concept's shape; the militia outfit's open
-             jacket was not it, 2026-12-06); recoloured by crew_outfit_textures.py (colonial
-             blue shirt, workwear brown trousers)
-  suspenders new: leather braces over the shoulders, crossed on the back (carpenter, foreman)
-  tool belt  Sturges's (Clothes\\Sturgess), its pouches and tools, without what hangs above the
-             waist (his welding mask, the bib straps)
-  knee pads  the leather leg pieces, light (Armor\\Leather\\*_Leg_Lite_*): carpenter and foreman
+  shirt, jeans  the settlers' work shirt and trousers (ClothesWastelandCommon: a collared shirt
+             with rolled sleeves, work trousers, boots); crew_outfit_textures.py makes the shirt
+             tan canvas with two chest pockets and the trousers blue denim with leather knee
+             patches (painted where this script says they go: marks_<m|f>.json)
+  vest       new: a denim work vest (base, labourer): the shirt's own body faces without the
+             sleeves and the collar, a V at the neck, a little off the shirt, ending at the belt;
+             same UVs as the shirt, its own texture (Vest: pockets, the button line, the emblem)
+  belt       new: a leather belt round the trousers' top with a metal buckle and leather pouches
+             (every variant), the carpenter's hammer hung at his right hip
+  suspenders new: leather straps over the shoulders, crossed on the back (carpenter: his apron's)
   bandana    the game's bandana (Armor\\DogGear), brought down from the mouth and tied round the
-             neck, in a dusty tan: labourer
+             neck, colonial blue: labourer
   apron      new: a leather work apron (carpenter), laid on the outfit's front, skinned with the
-             outfit's own weights
-  armband    new: a band round the left upper arm (foreman), with the sleeve's weights
+             outfit's own weights; the emblem on the bib
+  armband    new: a band round the left upper arm (foreman), the emblem on its outer side
   clipboard  the game's clipboard (Props\\Clipboard), stood up and tucked in at the left hip
-             (foreman), on the pelvis
+             (foreman), on the pelvis; a pencil in his left shirt pocket
 
 Gloves and hats are not built here: the outfit's records use the game's own meshes for them
 (Sturges's gloves, the hard hat, the Minutemen hat).
 
-Writes <assets>\\Meshes\\DPLC\\Crew\\<Variant><M|F>.nif and <art>\\uv_lower_<m|f>.json (the
-trousers' UV triangles, for the recolour).
+Writes <assets>\\Meshes\\DPLC\\Crew\\<Variant><M|F>.nif (variant "base": <art>\\preview\\Base<M|F>.nif,
+for the previews only), <art>\\uv_shirt_/uv_trousers_<m|f>.json (the cloth's UV triangles) and
+<art>\\marks_<m|f>.json (where the pockets, the emblem, the buttons and the knee patches go in UV).
 
-usage: blender -b --factory-startup -P tools/art/crew_outfit_blender.py -- <art> <assets> <m|f> <carpenter|labourer|foreman>
+usage: blender -b --factory-startup -P tools/art/crew_outfit_blender.py -- <art> <assets> <m|f> <base|carpenter|labourer|foreman>
 """
 import json
 import math
@@ -40,22 +43,27 @@ args = sys.argv[sys.argv.index("--") + 1:]
 ART, ASSETS = (os.path.abspath(a) for a in args[:2])
 SEX, VARIANT = args[2], args[3]
 F = SEX == "f"
-NAME = {"carpenter": "Carpenter", "labourer": "Labourer", "foreman": "Foreman"}[VARIANT] + ("F" if F else "M")
-OUT = os.path.join(ASSETS, "Meshes", "DPLC", "Crew", NAME + ".nif")
+NAME = {"base": "Base", "carpenter": "Carpenter", "labourer": "Labourer", "foreman": "Foreman"}[VARIANT] + ("F" if F else "M")
+OUT = (os.path.join(ART, "preview", NAME + ".nif") if VARIANT == "base"
+       else os.path.join(ASSETS, "Meshes", "DPLC", "Crew", NAME + ".nif"))
 
 BASE = "meshes\\clothes\\wastelandcommon\\" + ("outfitf.nif" if F else "outfitm.nif")
-STURGES = "meshes\\clothes\\sturgess\\" + ("sturgesftorso.nif" if F else "sturgesstorso.nif")
-KNEES = ["meshes\\armor\\leather\\" + ("f" if F else "m") + "_leg_lite_" + s + ".nif" for s in ("l", "r")]
 BANDANA = "meshes\\armor\\doggear\\" + ("bandanaf.nif" if F else "bandanam.nif")  # AA_Bandana
 CLIPBOARD = "meshes\\props\\clipboard.nif"          # Clipboard01
-WAIST_TOP = 92.0      # of Sturges's belt mesh only what is below this (his mask and straps are above)
-LOWER_Z = 87.0        # outfit faces below this are the trousers (recoloured brown)
+PENCIL = "meshes\\animobjects\\animobjectpencil.nif"  # Pencil
+HAMMER = "meshes\\animobjects\\animobjecthammer.nif"  # the hammer the kneeling hammer furniture gives
 
 # our materials (crew_outfit_textures.py writes them and their textures)
 MAT_SHIRT = ("Materials\\DPLC\\Crew\\MinutemanWork.BGSM", "textures\\DPLC\\Crew\\MinutemanWork")
+MAT_VEST = ("Materials\\DPLC\\Crew\\Vest.BGSM", "textures\\DPLC\\Crew\\Vest")
 MAT_BANDANA = ("Materials\\DPLC\\Crew\\Bandana.BGSM", "textures\\DPLC\\Crew\\Bandana")
 MAT_APRON = ("Materials\\DPLC\\Crew\\Apron.BGSM", "textures\\DPLC\\Crew\\Apron")
+MAT_LEATHER = ("Materials\\DPLC\\Crew\\Leather.BGSM", "textures\\DPLC\\Crew\\Leather")
+MAT_METAL = ("Materials\\DPLC\\Crew\\Metal.BGSM", "textures\\DPLC\\Crew\\Metal")
+MAT_BELT = ("Materials\\DPLC\\Crew\\Belt.BGSM", "textures\\DPLC\\Crew\\Belt")
+MAT_POUCH = ("Materials\\DPLC\\Crew\\Pouch.BGSM", "textures\\DPLC\\Crew\\Pouch")
 MAT_ARMBAND = ("Materials\\DPLC\\Crew\\Armband.BGSM", "textures\\DPLC\\Crew\\Armband")
+VEST = VARIANT in ("base", "labourer")
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.preferences.addon_enable(module="io_scene_nifly")
@@ -179,7 +187,7 @@ for p in polys:
 islands = {}
 for p in polys:
     islands.setdefault(find(p.index), []).append(p)
-shirt, trousers = [], []
+shirt, trousers, boots = [], [], []
 shirt_verts = set()  # the shirt's points, for tucking it in under the belt
 trousers_verts = set()  # the trousers' points: where the waist is
 shirt_faces = set()  # the shirt's faces: its tails below the belt go
@@ -201,8 +209,12 @@ for faces in islands.values():
     elif zmax > 30.0:
         for f in faces:
             trousers_verts.update(f.vertices)
-        trousers += fan     # (the boots, all below 30, keep their own; the waistband, once
-                            # hidden under the shirt, shows now that it is tucked in)
+        trousers += fan     # (the waistband, once hidden under the shirt, shows now that it is
+                            # tucked in)
+    else:
+        boots += fan        # all below 30: the boots (made brown leather, as the concept's)
+with open(os.path.join(ART, f"uv_boots_{SEX}.json"), "w", encoding="utf-8") as fh:
+    json.dump(boots, fh)
 with open(os.path.join(ART, f"uv_shirt_{SEX}.json"), "w", encoding="utf-8") as fh:
     json.dump(shirt, fh)
 with open(os.path.join(ART, f"uv_trousers_{SEX}.json"), "w", encoding="utf-8") as fh:
@@ -219,6 +231,144 @@ mw, inv = outfit.matrix_world, outfit.matrix_world.inverted()
 tpts = [mw @ outfit.data.vertices[i].co for i in trousers_verts]
 front = [p for p in tpts if abs(p.x) < 10.0 and p.y > 0.0]
 BELT_Z = (max(p.z for p in front) - 3.2) if front else 0.0
+# the jeans' top dips at the fly: the belt goes low enough to cover it (2026-12-11: the shirt and
+# the fly's edges showed under the belt), the vest coming down over the waistband at the sides
+fly = [p for p in tpts if abs(p.x) < 2.0 and p.y > 0.0]
+if fly and BELT_Z > 0.0:
+    fly_top = max(p.z for p in fly)
+    print(f"jeans: top {BELT_Z + 3.2:.1f}, at the fly {fly_top:.1f}")
+    BELT_Z = min(BELT_Z, fly_top + 0.6)
+TOP = max((mw @ v.co).z for v in outfit.data.vertices)  # the collar's top
+
+# ---- where the texture's painted marks go: each a point on the front of the clothes and the UVs a
+# unit to its side and a unit up from it (crew_outfit_textures.py fits each mark through those
+# three, so a pocket is the same size on the man and the woman whatever their UVs)
+from mathutils.geometry import barycentric_transform  # noqa: E402
+
+_mb = bmesh.new()
+_mb.from_mesh(outfit.data)
+_mb.transform(mw)
+bmesh.ops.triangulate(_mb, faces=_mb.faces[:])
+_mb.faces.ensure_lookup_table()
+_uvl = _mb.loops.layers.uv.active
+_mtree = BVHTree.FromBMesh(_mb)
+
+
+def uv_front(x, z):
+    hit = _mtree.ray_cast(Vector((x, 60.0, z)), Vector((0, -1, 0)), 200.0)
+    if hit[0] is None:
+        return None
+    f = _mb.faces[hit[2]]
+    a, b, c = (lp.vert.co for lp in f.loops)
+    ua, ub, uc = (lp[_uvl].uv.to_3d() for lp in f.loops)
+    p = barycentric_transform(hit[0], a, b, c, ua, ub, uc)
+    return [round(p.x, 5), round(p.y, 5)]
+
+
+def mark(x, z, w, h):
+    """A mark of w x h units centred at (x, z) on the front: its UV centre and the UVs one unit
+    across (+X, the man's left is -X) and one up."""
+    c, ax, az = uv_front(x, z), uv_front(x + 1.0, z), uv_front(x, z + 1.0)
+    if None in (c, ax, az):
+        print("mark missed at", x, z)
+        return None
+    return {"c": c, "x": ax, "z": az, "w": w, "h": h}
+
+
+calf = [arma.matrix_world @ arma.data.bones[n].head_local for n in ("Leg_Calf.L", "Leg_Calf.R") if n in arma.data.bones]
+z_pocket = TOP * 0.835
+marks = {
+    # two chest pockets with flaps (the shirt, and the vest over it)
+    "pockets": [mark(s * 6.3, z_pocket, 5.2, 5.6) for s in (-1, 1)],
+    # the emblem on the vest's left breast, above the pocket
+    "emblem": mark(-6.3, z_pocket + 5.6, 4.6, 4.6),
+    # the vest's buttons down its front, from the V to the belt
+    "buttons": [mark(0.0, z, 0.9, 0.9) for z in [BELT_Z + 3.0 + k * 3.6 for k in range(8)] if z < TOP - 19.0],
+    # leather patches on the knees
+    "knees": [mark(p.x, p.z + 1.5, 9.5, 12.0) for p in calf],
+}
+marks = {k: ([m for m in v if m] if isinstance(v, list) else v) for k, v in marks.items()}
+with open(os.path.join(ART, f"marks_{SEX}.json"), "w", encoding="utf-8") as fh:
+    json.dump(marks, fh)  # (_mb stays: uv_front is used again for the waistband)
+print("marks:", {k: (len(v) if isinstance(v, list) else bool(v)) for k, v in marks.items()})
+
+# ---- the vest (base, labourer): the shirt's own body faces (no sleeves, no collar), a V at the
+# neck in front, ending at the belt, a little off the shirt with its weights and UVs
+if VEST and BELT_Z > 0.0:
+    armish = {g.index for g in outfit.vertex_groups
+              if any(k in g.name for k in ("UpperArm", "ForeArm", "Arm_Hand", "UpperFat", "UpperTwist"))}
+
+    def arm_weight(vi):
+        return sum(g.weight for g in outfit.data.vertices[vi].groups if g.group in armish)
+
+    # the shirt's body roughly (its sleeves by their weights), then cut clean with planes: the hem at
+    # the belt, the neck under the collar, the armholes beside the chest, a V in front (faces cut
+    # one by one left a saw-toothed edge, 2026-12-11)
+    torso = [mw @ outfit.data.vertices[i].co for i in shirt_verts if arm_weight(i) < 0.05]
+    chest = [p for p in torso if TOP * 0.76 < p.z < TOP * 0.86]
+    X_CUT = (max(abs(p.x) for p in chest) + 0.8) if chest else 15.0
+    keep_faces = {f.index for f in outfit.data.polygons
+                  if f.index in shirt_faces and (mw @ f.center).z > BELT_Z - 3.0
+                  and sum(arm_weight(i) for i in f.vertices) / len(f.vertices) <= 0.6}
+    vest = outfit.copy()
+    vest.data = outfit.data.copy()
+    vest.name = "CrewVest"
+    bpy.context.scene.collection.objects.link(vest)
+    vb = bmesh.new()
+    vb.from_mesh(vest.data)
+    vb.faces.ensure_lookup_table()
+    bmesh.ops.delete(vb, geom=[fc for fc in vb.faces if fc.index not in keep_faces], context="FACES")
+    vb.transform(mw)
+
+    def cut(co, no, clear):
+        bmesh.ops.bisect_plane(vb, geom=vb.verts[:] + vb.edges[:] + vb.faces[:], dist=0.0001,
+                               plane_co=Vector(co), plane_no=Vector(no).normalized(), clear_outer=clear)
+
+    cut((0, 0, BELT_Z + 0.5), (0, 0, -1), True)
+    cut((0, 0, TOP - 6.0), (0, 0, 1), True)
+    cut((X_CUT, 0, 0), (1, 0, 0), True)
+    cut((-X_CUT, 0, 0), (-1, 0, 0), True)
+    v_top = TOP - 19.0  # the V's point
+    for s in (1.0, -1.0):  # its two sides: s x = (z - v_top) / 2
+        cut((0, 0, v_top), (s, 0, -0.5), False)
+    vb.faces.ensure_lookup_table()
+    inside = []
+    for fc in vb.faces:
+        c = fc.calc_center_median()
+        if c.y > 0.0 and c.z > v_top and abs(c.x) < (c.z - v_top) * 0.5:
+            inside.append(fc)
+    bmesh.ops.delete(vb, geom=inside, context="FACES")
+    vb.transform(mw.inverted())
+    print(f"vest: armholes at x {X_CUT:.1f}, V from {v_top:.1f}")
+    vb.normal_update()
+    for v in vb.verts:
+        v.co += v.normal * 0.55
+    vb.to_mesh(vest.data)
+    vb.free()
+    vest.data.update()
+    # a cloth thickness, so its inside shows through the armholes (the skinning taken off while
+    # the thickness is made, then put back: the new points keep the weights)
+    for m in list(vest.modifiers):
+        vest.modifiers.remove(m)
+    sol = vest.modifiers.new("thick", "SOLIDIFY")
+    sol.thickness = 0.3
+    sol.offset = -1.0
+    bpy.context.view_layer.objects.active = vest
+    bpy.ops.object.modifier_apply(modifier="thick")
+    vest.parent = arma
+    am = vest.modifiers.new("Armature", "ARMATURE")
+    am.object = arma
+    vest.data.materials.clear()
+    vmat = outfit.data.materials[0].copy()
+    for node in (vmat.node_tree.nodes if vmat.node_tree else []):
+        if node.type == "TEX_IMAGE" and node.image:
+            node.image = node.image.copy()  # its own images: the shirt keeps its own
+    vest.data.materials.append(vmat)
+    set_material(vest, *MAT_VEST)
+    print(f"vest: {len(keep_faces)} of the shirt's faces, {len(vest.data.vertices)} verts")
+else:
+    vest = None
+
 if BELT_Z > 0.0:
     tb = bmesh.new()
     tb.from_mesh(outfit.data)
@@ -254,21 +404,70 @@ if BELT_Z > 0.0:
     ob = bmesh.new()
     ob.from_mesh(outfit.data)
     ob.faces.ensure_lookup_table()
-    tails = [fc for fc in ob.faces if fc.index in shirt_faces and max((mw @ v.co).z for v in fc.verts) < BELT_Z - 1.0]
-    bmesh.ops.delete(ob, geom=tails, context="FACES_ONLY")
+    # (any face of it reaching under the belt's bottom edge: its front hung to the jeans' pockets and
+    # stood out over them there, 2026-12-11)
+    belt_low = BELT_Z - 1.6
+
+    def zmin(fc):
+        return min((mw @ v.co).z for v in fc.verts)
+
+    tails = [fc for fc in ob.faces if fc.index in shirt_faces and zmin(fc) < belt_low]
+    # the jeans' waistband trim, a loose piece of its own laid over the jeans' top (the legs' cloth
+    # goes up under it): it stood out under the belt; below the belt it goes, the legs' cloth shows
+    seen, trim = set(), []
+    for f0 in ob.faces:
+        if f0.index in seen or f0.index in shirt_faces:
+            continue
+        stack, part = [f0], []
+        seen.add(f0.index)
+        while stack:
+            fc = stack.pop()
+            part.append(fc)
+            for e in fc.edges:
+                for g in e.link_faces:
+                    if g.index not in seen and g.index not in shirt_faces:
+                        seen.add(g.index)
+                        stack.append(g)
+        zs = [(mw @ v.co).z for fc in part for v in fc.verts]
+        if min(zs) > 55.0 and max(zs) < BELT_Z + 6.0 and len(part) < 400:
+            trim += [fc for fc in part if zmin(fc) < belt_low]
+    bmesh.ops.delete(ob, geom=tails + trim, context="FACES_ONLY")
+    # the jeans' pocket mouths under the belt: a pale ledge standing out in front where the shirt hid
+    # it (2026-12-11; cutting it off opened the pocket's inside, darkening it in the texture darkened
+    # other places sharing its UVs): its points moved back behind the jeans' front there
+    ob.faces.index_update()
+    ob.faces.ensure_lookup_table()
+    lips, rest = [], []
+    for fc in ob.faces:  # (the shirt has nothing left under the belt: only the jeans there)
+        c = mw @ fc.calc_center_median()
+        nrm = (mw.to_3x3() @ fc.normal).normalized()
+        if 3.0 < abs(c.x) < 13.0 and BELT_Z - 10.0 < c.z < belt_low and c.y > 4.0 and nrm.y > 0.6 and nrm.z > -0.3:
+            lips.append(fc)
+        else:
+            rest.append(fc)
+    if lips:
+        lip_ids = {fc.index for fc in lips}
+        ob2 = ob.copy()
+        bmesh.ops.delete(ob2, geom=[fc for fc in ob2.faces if fc.index in lip_ids], context="FACES_ONLY")
+        ob2.transform(mw)
+        behind = BVHTree.FromBMesh(ob2)
+        ob2.free()
+        moved = 0
+        for v in {v for fc in lips for v in fc.verts}:
+            p = mw @ v.co
+            hit = behind.ray_cast(Vector((p.x, p.y + 30.0, p.z)), Vector((0, -1, 0)), 60.0)
+            if hit[0] is not None and p.y > hit[0].y - 0.3:
+                v.co = mw.inverted() @ Vector((p.x, hit[0].y - 0.3, p.z))
+                moved += 1
+        print(f"pocket mouths: {len(lips)} faces, {moved} points moved behind the jeans' front")
     ob.to_mesh(outfit.data)
     ob.free()
     outfit.data.update()
-    print(f"waist at {BELT_Z:.1f}: shirt tucked in, {tucked} points, {len(tails)} tail faces off")
+    print(f"waist at {BELT_Z:.1f}: shirt tucked in, {tucked} points, {len(tails)} shirt faces and {len(trim)} trim faces off under the belt")
 
-# ---- knee pads, bandana
-extra = []
-if VARIANT in ("carpenter", "foreman"):
-    for k in KNEES:
-        got = load(k)
-        drop([o for o in got if physics(o) or (o.type == "MESH" and "Body" in o.name)])
-        extra += [o for o in got if o.type == "MESH" and o.name in bpy.data.objects]
-onto(arma, extra)
+# ---- the pieces laid over the clothes (the knee pads of round 2 are now leather patches painted
+# on the jeans, as in the concept)
+extra = [vest] if vest else []
 
 
 def surface_tree(objs):
@@ -364,6 +563,14 @@ if VARIANT == "labourer":
         inv = o.matrix_world.inverted()
         for v, p in zip(o.data.vertices, pts):
             q = Vector((neck.x + (p.x - c.x) * k, neck.y + (p.y - c.y) * k, neck.z + 2.5 + (p.z - c.z)))
+            # its knot's tails hang down the back, not straight out behind the neck (2026-12-11: they
+            # stood out level behind the head): what is past a hand round the neck falls that far
+            dxy = Vector((q.x - neck.x, q.y - neck.y, 0.0))
+            reach = neck_r + 3.0
+            if dxy.length > reach:
+                over = dxy.length - reach
+                dxy = dxy.normalized() * (reach + over * 0.15)
+                q = Vector((neck.x + dxy.x, neck.y + dxy.y, q.z - over))
             v.co = inv @ q
         o.data.update()
         for vg in list(o.vertex_groups):
@@ -427,16 +634,19 @@ if VARIANT == "foreman":
         radial = sorted(d for d in ((p - mid - axis * (p - mid).dot(axis)).length
                                     for p in pts if abs((p - mid).dot(axis)) < 2.0) if d < 9.0)
         r = (radial[int(len(radial) * 0.6)] if radial else 5.0) + 0.35
-        side = axis.orthogonal().normalized()
+        # the middle of the band's texture (its emblem) on the arm's outer side, a little to the
+        # front: up in the bind pose (the arms out to the sides), out once the arm hangs down
+        want = Vector((0.0, 0.5, 0.87))
+        side = (want - axis * want.dot(axis)).normalized()
         up = axis.cross(side).normalized()
         bm = bmesh.new()
         uvl = bm.loops.layers.uv.new("UVMap")
-        seg, height = 24, 3.6
+        seg, height = 24, 4.6
         rings = []
         for k in (-0.5, 0.5):
             ring = []
             for i in range(seg):
-                a = 2 * math.pi * i / seg
+                a = 2 * math.pi * i / seg - math.pi  # u 0.5 at the outer side
                 ring.append(bm.verts.new(mid + axis * (k * height) + (side * math.cos(a) + up * math.sin(a)) * r))
             rings.append(ring)
         for i in range(seg):
@@ -468,6 +678,8 @@ if VARIANT == "foreman":
         m = band.modifiers.new("Armature", "ARMATURE")
         m.object = arma
         extra.append(band)
+        with open(os.path.join(ART, f"armband_{SEX}.json"), "w", encoding="utf-8") as fh:
+            json.dump({"around": 2 * math.pi * r, "height": height}, fh)  # its size, for the emblem's shape
         print(f"armband: radius {r:.1f} round {bone.name}")
     got = load(CLIPBOARD)
     clip = [o for o in got if o.type == "MESH"]
@@ -531,7 +743,7 @@ if VARIANT == "carpenter":
         # on the body; between them, one into the other
         flat_w = min(1.0, max(0.0, (z_flat + 6.0 - z) / 6.0))
         for p in row:
-            hug = (p[1] if p[1] is not None else front) + 0.6
+            hug = (p[1] if p[1] is not None else front) + 1.0
             hang = front + 0.9 + max(0.0, z_flat - z) * 0.05
             p[1] = hug * (1.0 - flat_w) + max(hug, hang) * flat_w
         rows.append(row)
@@ -587,6 +799,9 @@ if VARIANT == "carpenter":
     arm = apron.modifiers.new("Armature", "ARMATURE")
     arm.object = arma
     extra.append(apron)
+    with open(os.path.join(ART, f"apron_{SEX}.json"), "w", encoding="utf-8") as fh:
+        # its UVs: u = (x + 20) / 40, v = (z - hem) / (bib - hem): where its emblem and pocket go
+        json.dump({"bib": z_bib, "waist": z_waist, "hem": z_hem, "across": 40.0, "belt": BELT_Z}, fh)
     print(f"apron: {len(mesh.vertices)} verts, bib {z_bib:.1f}, waist {z_waist:.1f}, hem {z_hem:.1f}")
 
 # ---- suspenders (carpenter, foreman): leather braces from the belt up the chest, over the
@@ -640,7 +855,7 @@ def strap(name, path, width, lift):
     return o
 
 
-if VARIANT in ("carpenter", "foreman"):
+if VARIANT == "carpenter":  # the apron's straps (the foreman wears no braces in the concept)
     tree, _ = outfit_tree()
     zs = [(outfit.matrix_world @ v.co).z for v in outfit.data.vertices]
     top = max(zs)
@@ -661,7 +876,7 @@ if VARIANT in ("carpenter", "foreman"):
     leather = bpy.data.materials.new("CrewBrace")
     for o in braces:
         o.data.materials.append(leather)
-        set_material(o, *MAT_APRON)
+        set_material(o, *MAT_LEATHER)
         for vg in outfit.vertex_groups:
             o.vertex_groups.new(name=vg.name)
         dt = o.modifiers.new("weights", "DATA_TRANSFER")
@@ -701,29 +916,61 @@ def weights_from_outfit(o):
 
 
 if BELT_Z > 0.0:
-    under_belt = surface_tree([outfit] + [o for o in extra if o.name.startswith("CrewApron")])
+    # a piece of the thigh's denim for the belt loops (0.0098 UV a unit)
+    denim_uv = None
+    for zz in (BELT_Z - 12.0, BELT_Z - 9.0, BELT_Z - 15.0):
+        denim_uv = uv_front(8.0, zz)
+        if denim_uv:
+            break
+    under_belt = surface_tree([outfit] + [o for o in extra if o.name.startswith(("CrewApron", "CrewVest"))])
     ring_pts = [p for p in tpts if abs(p.z - BELT_Z) < 3.0]
     cx = sum(p.x for p in ring_pts) / max(1, len(ring_pts))
     cy = sum(p.y for p in ring_pts) / max(1, len(ring_pts))
-    seg, half = 96, 2.4
+    # (2026-12-11, the owner: "the belt looks bad": it was a wide flat band standing off the clothes,
+    # a plain plate for a buckle and square boxes for pouches) a narrower thick belt close round the
+    # waist, its edges rounded, stitched along both edges (its own strip texture, once round), a
+    # steel frame buckle with its prong and the strap's end through it, belt loops of the jeans' own
+    # denim over it, and rounder pouches with a snap on the flap
+    seg, half, off, thick = 120, 1.8, 0.35, 0.5
+
+    def band_radius(d):
+        """How far out from the waist's middle the belt stands in direction d: past everything under
+        it over its whole height (it is a stiff band: resting its top on the vest and its bottom on
+        the jeans tilted it, and the buckle sank into it, 2026-12-11)."""
+        r = 0.0
+        for dz in (-half, -half / 2, 0.0, half / 2, half):
+            hit = under_belt.ray_cast(Vector((cx, cy, BELT_Z + dz)) + d * 60.0, -d, 120.0)
+            if hit[0] is not None:
+                r = max(r, (hit[0] - Vector((cx, cy, BELT_Z + dz))).dot(d))
+        return r if r > 0.0 else 14.0
+
     bm = bmesh.new()
     uvl = bm.loops.layers.uv.new("UVMap")
-    rings = []
-    for dz in (-half, half):
+    rows = []
+    radii = []
+    for k in range(seg):
+        a = 2 * math.pi * k / seg
+        radii.append(band_radius(Vector((math.cos(a), math.sin(a), 0.0))))
+    # smoothed round the waist (no dents between neighbours)
+    radii = [max(radii[k], (radii[k - 1] + radii[(k + 1) % seg]) / 2) for k in range(seg)]
+    profile = ((-half, -0.18), (-half + 0.35, 0.0), (half - 0.35, 0.0), (half, -0.18))  # rounded edges
+    for dz, inset in profile:
         ring = []
         for k in range(seg):
             a = 2 * math.pi * k / seg
             d = Vector((math.cos(a), math.sin(a), 0.0))
-            o_ = Vector((cx, cy, BELT_Z + dz)) + d * 60.0
-            hit = under_belt.ray_cast(o_, -d, 120.0)
-            p = hit[0] + hit[1].normalized() * 0.7 if hit[0] is not None else Vector((cx, cy, BELT_Z + dz)) + d * 14.0
-            ring.append(bm.verts.new(Vector((p.x, p.y, BELT_Z + dz))))
-        rings.append(ring)
-    for k in range(seg):
-        j = (k + 1) % seg
-        f = bm.faces.new((rings[0][k], rings[0][j], rings[1][j], rings[1][k]))
-        for loop, (u, w) in zip(f.loops, ((k / seg, 0.0), ((k + 1) / seg, 0.0), ((k + 1) / seg, 0.12), (k / seg, 0.12))):
-            loop[uvl].uv = (u, w)
+            p = Vector((cx, cy, BELT_Z + dz)) + d * (radii[k] + off + inset)
+            ring.append(bm.verts.new(p))
+        rows.append((ring, (dz + half) / (2 * half)))
+    for r in range(len(rows) - 1):
+        (ra, va), (rb, vb_) = rows[r], rows[r + 1]
+        for k in range(seg):
+            j = (k + 1) % seg
+            f = bm.faces.new((ra[k], ra[j], rb[j], rb[k]))
+            u0, u1 = k / seg, (k + 1) / seg  # once round: the strip's stitches, holes and end are its own
+            for loop, (u, w) in zip(f.loops, ((u0, va), (u1, va), (u1, vb_), (u0, vb_))):
+                loop[uvl].uv = (u, w)
+    around = sum((rows[1][0][k].co - rows[1][0][(k + 1) % seg].co).length for k in range(seg))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     mesh = bpy.data.meshes.new("CrewBelt")
     bm.to_mesh(mesh)
@@ -734,15 +981,206 @@ if BELT_Z > 0.0:
         if fc.normal.dot(Vector((fc.center.x - cx, fc.center.y - cy, 0.0))) < 0:
             fc.flip()
     sol = belt.modifiers.new("thick", "SOLIDIFY")
-    sol.thickness = 0.35
+    sol.thickness = thick
     sol.offset = 1.0
     bpy.context.view_layer.objects.active = belt
     bpy.ops.object.modifier_apply(modifier="thick")
     mesh.materials.append(bpy.data.materials.new("CrewBelt"))
-    set_material(belt, *MAT_APRON)
+    set_material(belt, *MAT_BELT)
     weights_from_outfit(belt)
     extra.append(belt)
+    with open(os.path.join(ART, f"belt_{SEX}.json"), "w", encoding="utf-8") as fh:
+        # u 0 at +X, growing toward the front (+Y, u 0.25) and the man's left (-X, u 0.5)
+        json.dump({"around": around, "height": 2 * half}, fh)
     print(f"belt: round the waist at {BELT_Z:.1f}")
+
+    def belt_point(theta, z=None):
+        """The belt's outside at theta (degrees round from the front, + to the man's right, +X),
+        and the way out there (level)."""
+        zz = BELT_Z if z is None else z
+        d = Vector((math.sin(math.radians(theta)), math.cos(math.radians(theta)), 0.0))
+        return Vector((cx, cy, zz)) + d * (band_radius(d) + off + thick), d  # on the belt's outside
+
+    def make_box(name, centre, out, w, h, d, mat, taper=1.0, round_=0.22, segs=2, uv_base=None, panel=False):
+        """A box w across, h high, d deep, its back to the body (out: level, away from it); taper
+        narrows its bottom (a pouch is not a brick). UVs: the leather at its own size (a texture
+        is 30 units) or, with uv_base, the jeans' cloth round that UV (0.0098 a unit)."""
+        across = Vector((0, 0, 1)).cross(out).normalized()
+        bm = bmesh.new()
+        uvl = bm.loops.layers.uv.new("UVMap")
+        res = bmesh.ops.create_cube(bm, size=1.0)
+        for v in res["verts"]:
+            q = v.co.copy()
+            k = taper if q.z < 0 else 1.0
+            v.co = centre + across * (q.x * w * k) + out * (q.y * d) + Vector((0, 0, q.z * h))
+        for f in bm.faces:
+            n = f.normal
+            for lp in f.loops:
+                co = lp.vert.co - centre
+                a = co.dot(across) if abs(n.dot(out)) > 0.5 else co.dot(out)
+                b = co.z if abs(n.z) < 0.5 else co.dot(out)
+                if uv_base:
+                    lp[uvl].uv = (uv_base[0] + a * 0.0098, uv_base[1] + b * 0.0098)
+                elif panel:
+                    # its front the stitched panel (the texture's left half), the rest plain (right)
+                    if n.dot(out) > 0.5:
+                        lp[uvl].uv = (0.02 + 0.46 * (co.dot(across) / (w * (taper if co.z < 0 else 1.0)) + 0.5),
+                                      0.02 + 0.96 * (co.z / h + 0.5))
+                    else:
+                        lp[uvl].uv = (0.55 + 0.4 * (a / max(w, d) + 0.5), 0.05 + 0.9 * (b / max(h, d) + 0.5))
+                else:
+                    lp[uvl].uv = (a / 30.0 + 0.5, b / 30.0 + 0.5)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        mesh_ = bpy.data.meshes.new(name)
+        bm.to_mesh(mesh_)
+        bm.free()
+        ob = bpy.data.objects.new(name, mesh_)
+        bpy.context.scene.collection.objects.link(ob)
+        if round_ > 0:  # its edges rounded, as stitched leather and cast steel are
+            bev = ob.modifiers.new("round", "BEVEL")
+            bev.width = min(w, h, d) * round_
+            bev.segments = segs
+            bpy.context.view_layer.objects.active = ob
+            bpy.ops.object.modifier_apply(modifier="round")
+        mesh_.materials.append(bpy.data.materials.new(name))
+        set_material(ob, *mat)
+        skin_to_bone(ob, "Pelvis")
+        return ob
+
+    def joined(objs):
+        bpy.ops.object.select_all(action="DESELECT")
+        for o_ in objs:
+            o_.select_set(True)
+        bpy.context.view_layer.objects.active = objs[0]
+        bpy.ops.object.join()
+        return objs[0]
+
+    # the buckle: a steel frame round the belt's front, a bar down its middle and the prong across
+    # to the man's left, where the strap's end comes through it and lies on the belt
+    p, d = belt_point(0.0)
+    across = Vector((0, 0, 1)).cross(d).normalized()  # toward the man's left (-X) at the front
+    bw, bh, bar, bd = 4.0, 4.4, 0.55, 0.45
+    c0 = p + d * (bd / 2 + 0.05)
+    parts = [make_box("CrewBuckle", c0 + Vector((0, 0, (bh - bar) / 2)), d, bw, bar, bd, MAT_METAL, round_=0.3),
+             make_box("CrewBuckleB", c0 - Vector((0, 0, (bh - bar) / 2)), d, bw, bar, bd, MAT_METAL, round_=0.3),
+             make_box("CrewBuckleL", c0 + across * ((bw - bar) / 2), d, bar, bh, bd, MAT_METAL, round_=0.3),
+             make_box("CrewBuckleR", c0 - across * ((bw - bar) / 2), d, bar, bh, bd, MAT_METAL, round_=0.3),
+             make_box("CrewBuckleM", c0 - across * 0.35, d, bar * 0.8, bh - bar, bd * 0.8, MAT_METAL, round_=0.3),
+             make_box("CrewBuckleP", c0 + across * 0.75 + d * 0.15, d, 1.9, 0.32, 0.3, MAT_METAL, round_=0.3)]
+    extra.append(joined(parts))
+    # the strap's end: one piece from the buckle round toward the man's left, lying on the belt, a
+    # little narrower than it, its tip rounded; the strip texture's holes on it (u past the buckle)
+    sb = bmesh.new()
+    suv = sb.loops.layers.uv.new("UVMap")
+    th_end, n_th = -40.0, 24
+    s_rows = []
+    for i_ in range(n_th + 1):
+        th = -2.5 + (th_end + 2.5) * i_ / n_th
+        tip_k = max(0.0, (i_ - (n_th - 3)) / 3.0)  # the last columns narrow to a round tip
+        hw = (half - 0.3) * (1.0 - 0.55 * tip_k * tip_k)
+        col = []
+        for dz in (-hw, 0.0, hw):
+            q, dq = belt_point(th, BELT_Z + dz)
+            col.append(sb.verts.new(q + dq * 0.12))
+        s_rows.append((col, th))
+    for i_ in range(n_th):
+        (ca, ta), (cb, tb_) = s_rows[i_], s_rows[i_ + 1]
+        ua = 0.25 + math.radians(-ta) * 14.0 / around  # (a degree is about 14/57 units round the waist)
+        ub = 0.25 + math.radians(-tb_) * 14.0 / around
+        for r_ in range(2):
+            f = sb.faces.new((ca[r_], cb[r_], cb[r_ + 1], ca[r_ + 1]))
+            for lp, (u, w) in zip(f.loops, ((ua, r_ / 2), (ub, r_ / 2), (ub, (r_ + 1) / 2), (ua, (r_ + 1) / 2))):
+                lp[suv].uv = (u, 0.1 + w * 0.8)
+    bmesh.ops.recalc_face_normals(sb, faces=sb.faces[:])
+    smesh = bpy.data.meshes.new("CrewStrap")
+    sb.to_mesh(smesh)
+    sb.free()
+    strap_end = bpy.data.objects.new("CrewStrap", smesh)
+    bpy.context.scene.collection.objects.link(strap_end)
+    for fc in smesh.polygons:
+        if fc.normal.dot(Vector((fc.center.x - cx, fc.center.y - cy, 0.0))) < 0:
+            fc.flip()
+    sol = strap_end.modifiers.new("thick", "SOLIDIFY")
+    sol.thickness = 0.4
+    sol.offset = 1.0
+    bpy.context.view_layer.objects.active = strap_end
+    bpy.ops.object.modifier_apply(modifier="thick")
+    smesh.materials.append(bpy.data.materials.new("CrewStrap"))
+    set_material(strap_end, *MAT_BELT)
+    skin_to_bone(strap_end, "Pelvis")
+    extra.append(strap_end)
+    # (no belt loops over it: in the jeans' blue they cut the belt into pieces, front and back,
+    # 2026-12-11, the owner)
+    # leather pouches hung from the belt (the concept's: two at the front hips, two bigger at the
+    # sides), rounded, a little narrower at the bottom, a brass snap on each flap; the carpenter's
+    # apron covers the front, the foreman's clipboard his left hip
+    pouches = {"base": (-108, -60, 58, 108), "labourer": (-108, -60, 58, 108),
+               "carpenter": (-105, 122), "foreman": (55, 105)}[VARIANT]
+    pouch_objs = []
+    for k, theta in enumerate(pouches):
+        big = abs(theta) > 80
+        w, h, dd = (5.0, 6.4, 2.6) if big else (4.2, 5.2, 2.2)
+        p, d = belt_point(theta)
+        centre = p + d * (dd / 2 + 0.05) + Vector((0, 0, half - 0.2 - h / 2))
+        box = make_box(f"CrewPouch{k}", centre, d, w, h, dd, MAT_POUCH, taper=0.88, round_=0.32, segs=3, panel=True)
+        fc_ = centre + d * (dd / 2 + 0.12) + Vector((0, 0, h * 0.27))
+        flap = make_box(f"CrewFlap{k}", fc_, d, w + 0.25, h * 0.48, 0.28, MAT_POUCH, round_=0.3, segs=2, panel=True)
+        snap = make_box(f"CrewSnap{k}", fc_ + d * 0.2 + Vector((0, 0, -h * 0.17)), d, 0.7, 0.7, 0.25, MAT_METAL,
+                        round_=0.45, segs=2)
+        pouch_objs.append(joined([box, flap, snap]))
+    extra += pouch_objs
+    print(f"buckle, strap end, loops and {len(pouches)} pouches on the belt")
+
+# ---- the carpenter's hammer, head up in a loop at his right hip, beside the apron
+if VARIANT == "carpenter" and BELT_Z > 0.0:
+    got = load(HAMMER)
+    ham = [o for o in got if o.type == "MESH" and not physics(o)]
+    drop([o for o in got if o not in ham and o.type != "ARMATURE"])
+    if ham:
+        from mathutils import Matrix
+        h = ham[0]
+        pts = [h.matrix_world @ v.co for v in h.data.vertices]
+        y0, y1 = min(p.y for p in pts), max(p.y for p in pts)
+        def width_near(y):
+            xs = [p.x for p in pts if abs(p.y - y) < 4.0]
+            return (max(xs) - min(xs)) if xs else 0.0
+        head_up = 1.0 if width_near(y1) > width_near(y0) else -1.0  # the head is the wide end
+        rot = Matrix.Rotation(math.radians(90 * head_up), 4, "X")  # its length (Y) upright, head on top
+        p, d = belt_point(92.0)  # beside the apron, not under it
+        at = p + d * 1.4 + Vector((0, 0, -3.5))
+        h.matrix_world = Matrix.Translation(at) @ Matrix.Rotation(math.atan2(d.x, d.y), 4, "Z") @ rot @ Matrix.Scale(0.6, 4) @ h.matrix_world
+        bpy.context.view_layer.objects.active = h
+        h.select_set(True)
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        h.select_set(False)
+        skin_to_bone(h, "Pelvis")
+        extra.append(h)
+        print("hammer at the right hip")
+
+# ---- the foreman's pencils, in his right breast pocket
+if VARIANT == "foreman":
+    from mathutils import Matrix
+    tree, _ = outfit_tree()
+    for k, (x, tilt) in enumerate(((5.4, 6.0), (7.0, -4.0))):
+        got = load(PENCIL)
+        pen = [o for o in got if o.type == "MESH" and not physics(o)]
+        drop([o for o in got if o not in pen and o.type != "ARMATURE"])
+        if not pen:
+            continue
+        o = pen[0]
+        z = z_pocket + 1.2
+        hit = tree.ray_cast(Vector((x, 60.0, z)), Vector((0, -1, 0)), 200.0)
+        y = (hit[0].y if hit[0] else 9.0) + 0.6
+        o.matrix_world = (Matrix.Translation(Vector((x, y, z))) @ Matrix.Rotation(math.radians(tilt), 4, "Y")
+                          @ Matrix.Rotation(math.radians(90), 4, "X") @ Matrix.Scale(0.62, 4) @ o.matrix_world)
+        bpy.context.view_layer.objects.active = o
+        o.select_set(True)
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        o.select_set(False)
+        o.name = f"CrewPencil{k}"
+        skin_to_bone(o, "Chest")
+        extra.append(o)
+    print("pencils in the pocket")
 
 # ---- nothing sunk into the clothes: the game's pieces made for other outfits (the belt, the
 # knee pads, the bandana) moved out over the shirt, the trousers (and the apron, which the belt
@@ -751,9 +1189,8 @@ apron_objs = [o for o in extra if o.name.startswith("CrewApron")]
 over_shirt = surface_tree([outfit] + apron_objs)
 for b in belts:
     print(f"push out: {b.name}: {push_out(b, over_shirt, 0.6)} points")
-for o in extra:
-    if "leg_lite" in o.name.lower():
-        print(f"push out: {o.name}: {push_out(o, over_shirt, 0.4)} points")
+# (the pouches are hung on the belt's outside, clear of the clothes: pushing their pieces out one by
+# one split them from their flaps, 2026-12-11)
 if VARIANT == "labourer":
     over_neck = surface_tree([outfit] + body)
     for o in extra:
