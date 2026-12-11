@@ -2,6 +2,7 @@
 
 #include "papyrus.hpp"
 #include "papyrus_internal.hpp"
+#include "gamecode.hpp"
 #include "plan3d.hpp"
 
 #include "dplc/world.hpp"
@@ -4911,7 +4912,9 @@ void ResetCheckpointPayment() {
 void RegisterWorldEventSinks() {
     static bool s_workshopRegistered = false;
     static WorkshopItemSink s_workshopSink;
-    if (!s_workshopRegistered) {
+    if (!s_workshopRegistered && IdIsGameCode(RE::ID::Workshop::RegisterForItemPlaced, "Workshop item sinks") &&
+        IdIsGameCode(RE::ID::Workshop::RegisterForItemDestroyed, "Workshop item sinks") &&
+        IdIsGameCode(RE::ID::Workshop::RegisterForItemMoved, "Workshop item sinks")) {
         RE::Workshop::RegisterForItemPlaced(&s_workshopSink);
         RE::Workshop::RegisterForItemDestroyed(&s_workshopSink);
         RE::Workshop::RegisterForItemMoved(&s_workshopSink);
@@ -4922,7 +4925,7 @@ void RegisterWorldEventSinks() {
     static bool s_arsenalRegistered = false;
     static ArsenalContainerSink s_arsenalSink;
     if (!s_arsenalRegistered) {
-        if (auto* src = RE::TESContainerChangedEvent::GetEventSource()) {
+        if (auto* src = IdIsGameCode(RE::ID::TESContainerChangedEvent::GetEventSource, "TESContainerChangedEvent sink (Castle arsenal)") ? RE::TESContainerChangedEvent::GetEventSource() : nullptr) {
             src->RegisterSink(&s_arsenalSink);
             s_arsenalRegistered = true;
             Log("Registered TESContainerChangedEvent sink for Castle arsenal deposits");

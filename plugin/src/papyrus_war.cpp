@@ -1,5 +1,6 @@
 #include "papyrus.hpp"
 #include "papyrus_internal.hpp"
+#include "gamecode.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -4795,7 +4796,7 @@ void RegisterDeathEventSink() {
     static bool s_deathRegistered = false;
     static NamedSoldierDeathSink s_deathSink;
     if (!s_deathRegistered) {
-        if (auto* src = RE::TESDeathEvent::GetEventSource()) {
+        if (auto* src = IdIsGameCode(RE::ID::TESDeathEvent::GetEventSource, "TESDeathEvent sink") ? RE::TESDeathEvent::GetEventSource() : nullptr) {
             src->RegisterSink(&s_deathSink);
             s_deathRegistered = true;
             Log("Registered TESDeathEvent sink for named soldiers and agents");
@@ -4805,7 +4806,7 @@ void RegisterDeathEventSink() {
     static bool s_locClearedRegistered = false;
     static LocationClearedSink s_locClearedSink;
     if (!s_locClearedRegistered) {
-        if (auto* src = RE::TESLocationClearedEvent::GetEventSource()) {
+        if (auto* src = IdIsGameCode(RE::ID::TESLocationClearedEvent::GetEventSource, "TESLocationClearedEvent sink (cleared places are still read every tick)") ? RE::TESLocationClearedEvent::GetEventSource() : nullptr) {
             src->RegisterSink(&s_locClearedSink);
             s_locClearedRegistered = true;
             Log("Registered TESLocationClearedEvent sink");
@@ -4815,7 +4816,7 @@ void RegisterDeathEventSink() {
     static bool s_hitRegistered = false;
     static CombatHitSink s_hitSink;
     if (!s_hitRegistered) {
-        if (auto* src = RE::TESHitEvent::GetEventSource()) {
+        if (auto* src = IdIsGameCode(RE::ID::TESHitEvent::GetEventSource, "TESHitEvent sink (agent friendly fire, night raids)") ? RE::TESHitEvent::GetEventSource() : nullptr) {
             src->RegisterSink(&s_hitSink);
             s_hitRegistered = true;
             Log("Registered TESHitEvent sink for agent protection and night raids");
