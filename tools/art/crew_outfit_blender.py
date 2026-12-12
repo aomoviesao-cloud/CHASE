@@ -16,9 +16,10 @@ outfit mesh with PyNifly.
              neck, colonial blue: labourer
   apron      new: a leather work apron (carpenter), laid on the outfit's front, skinned with the
              outfit's own weights; the emblem on the bib
-  armband    new: a band round the left upper arm (foreman), the emblem on its outer side
-  clipboard  the game's clipboard (Props\\Clipboard), stood up and tucked in at the left hip
-             (foreman), on the pelvis; a pencil in his left shirt pocket
+  armband    new: a band round the left upper arm (foreman), cut out of the sleeve itself with its
+             weights, the emblem on its outer side
+  clipboard  the game's clipboard (Props\\Clipboard), flat against the left hip behind the belt
+             (foreman), on the pelvis; pencils in his right breast pocket
 
 Gloves and hats are not built here: the outfit's records use the game's own meshes for them
 (Sturges's gloves, the hard hat, the Minutemen hat).
@@ -155,6 +156,42 @@ outfit = max((o for o in bpy.data.objects if o.type == "MESH" and "Body" not in 
              key=lambda o: len(o.data.vertices))
 body = [o for o in bpy.data.objects if o.type == "MESH" and "Body" in o.name]
 set_material(outfit, *MAT_SHIRT)
+
+
+def drop_scraps(o):
+    """The settlers' shirt has torn threads standing on its shoulder seams: loose scraps of a few
+    faces each. The crew's shirt is whole: they go (in the game they looked like ragged seams)."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    welded = {}  # points at one place are one point (the cloth is split along its UV seams)
+    for v in bm.verts:
+        welded.setdefault(tuple(round(x, 2) for x in v.co), []).append(v)
+    seen, gone = set(), []
+    for f0 in bm.faces:
+        if f0 in seen:
+            continue
+        stack, part = [f0], []
+        seen.add(f0)
+        while stack:
+            fc = stack.pop()
+            part.append(fc)
+            for v in fc.verts:
+                for w in welded[tuple(round(x, 2) for x in v.co)]:
+                    for g in w.link_faces:
+                        if g not in seen:
+                            seen.add(g)
+                            stack.append(g)
+        if len(part) < 20 and min((o.matrix_world @ v.co).z for fc in part for v in fc.verts) > 100.0:
+            gone += part
+    count = len(gone)
+    bmesh.ops.delete(bm, geom=gone, context="FACES")
+    bm.to_mesh(o.data)
+    bm.free()
+    o.data.update()
+    return count
+
+
+print("shoulder seams:", drop_scraps(outfit), "faces of torn threads off")
 print("base:", outfit.name, [b.name for b in body], "bones", len(arma.data.bones))
 
 # the trousers' UV triangles (faces below LOWER_Z), for the recolour
@@ -676,41 +713,134 @@ if VARIANT == "foreman":
         tail = arma.matrix_world @ elbow.head_local
         axis = (tail - head).normalized()
         mid = head + (tail - head) * 0.45
-        # the sleeve's points round the arm there (the slab across the arm also cuts the chest:
-        # only those near the arm's line)
-        radial = sorted(d for d in ((p - mid - axis * (p - mid).dot(axis)).length
-                                    for p in pts if abs((p - mid).dot(axis)) < 2.0) if d < 9.0)
-        r = (radial[int(len(radial) * 0.5)] if radial else 5.0) + 0.15  # close on the sleeve
-        # the middle of the band's texture (its emblem) on the arm's outer side, a little to the
-        # front: up in the bind pose (the arms out to the sides), out once the arm hangs down
-        want = Vector((0.0, 0.5, 0.87))
+        # cut out of the sleeve itself: its own faces between two planes across the arm, a little off
+        # it, with its own weights, so the band bends, twists and creases with the sleeve and never
+        # stands off it (a stiff ring on the upper arm's bone stood clear of the sleeve in the game: the
+        # sleeve also follows the arm's twist and shoulder bones)
+        height = 4.6
+        sleeve = outfit.copy()
+        sleeve.data = outfit.data.copy()
+        bm = bmesh.new()
+        bm.from_mesh(sleeve.data)
+        bm.transform(mw)
+
+        def off_axis(p):
+            q = p - mid
+            return (q - axis * q.dot(axis)).length
+
+        # the sleeve is one piece of cloth of its own: the piece with the most faces close round the
+        # arm's line there (by distance alone bits of the shirt's side came along)
+        seen, best = set(), []
+        for f0 in bm.faces:
+            if f0 in seen:
+                continue
+            stack, part = [f0], []
+            seen.add(f0)
+            while stack:
+                fc = stack.pop()
+                part.append(fc)
+                for e in fc.edges:
+                    for g in e.link_faces:
+                        if g not in seen:
+                            seen.add(g)
+                            stack.append(g)
+            # (how far along the arm it goes: the shirt's body, though big, stops at the shoulder)
+            far = max((v.co - head).dot(axis) for fc in part for v in fc.verts)
+            if far < (tail - head).length * 0.7 or min(v.co.z for fc in part for v in fc.verts) < 80.0:
+                continue
+            near = [fc for fc in part if off_axis(fc.calc_center_median()) < 10.0
+                    and abs((fc.calc_center_median() - mid).dot(axis)) < height]
+            if len(near) > len(best):
+                best, sleeve_part = near, part
+        keep_ = set(sleeve_part)
+        bmesh.ops.delete(bm, geom=[fc for fc in bm.faces if fc not in keep_], context="FACES")
+        for s in (1.0, -1.0):
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=0.0001,
+                                   plane_co=mid + axis * (s * height / 2), plane_no=axis * s, clear_outer=True)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=0.02)  # one ring (the sleeve is split at its seam)
+        sleeve_tree = BVHTree.FromBMesh(bm)
+        bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1, use_grid_fill=True)
+        bm.normal_update()
+        for v in bm.verts:  # (facing away from the arm, whichever way the sleeve's faces wound)
+            out = (v.co - mid - axis * (v.co - mid).dot(axis)).normalized()
+            v.co += out * 0.45
+        ends = {v for v in bm.verts if v.is_boundary}
+        for _ in range(2):  # the cloth of the band lies over the sleeve's finest creases
+            bmesh.ops.smooth_vert(bm, verts=[v for v in bm.verts if v not in ends], factor=0.5,
+                                  use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        for v in bm.verts:  # never in the sleeve, nowhere far off it
+            out = (v.co - mid - axis * (v.co - mid).dot(axis)).normalized()
+            near = sleeve_tree.find_nearest(v.co)[0]
+            gap = (v.co - near).dot(out)
+            if gap < 0.28:
+                v.co += out * (0.28 - gap)
+        # the middle of the band's texture (its emblem) on the arm's outer side: up in the bind pose
+        # (the arms out to the sides), out once the arm hangs down, and turned to the front from
+        # there as the arm rolls inward round a rifle or a tool
+        want = Vector((0.0, 0.15, 0.99))
         side = (want - axis * want.dot(axis)).normalized()
         up = axis.cross(side).normalized()
-        bm = bmesh.new()
-        uvl = bm.loops.layers.uv.new("UVMap")
-        seg, height = 24, 4.6
-        rings = []
-        for k in (-0.5, 0.5):
-            ring = []
-            for i in range(seg):
-                a = 2 * math.pi * i / seg - math.pi  # u 0.5 at the outer side
-                ring.append(bm.verts.new(mid + axis * (k * height) + (side * math.cos(a) + up * math.sin(a)) * r))
-            rings.append(ring)
-        for i in range(seg):
-            j = (i + 1) % seg
-            f = bm.faces.new((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
-            for loop, (u, v) in zip(f.loops, ((i / seg, 0), ((i + 1) / seg, 0), ((i + 1) / seg, 1), (i / seg, 1))):
-                loop[uvl].uv = (u, v)
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-        mesh = bpy.data.meshes.new("CrewArmband")
+
+        def turn(p):
+            q = p - mid
+            return math.atan2(q.dot(up), q.dot(side))
+
+        # u by the way round the cloth itself (the arm is not round: by the angle alone the emblem
+        # came out stretched), 0.5 at the outer side
+        bins = 72
+        reach = [0.0] * bins
+        for k in range(bins):
+            ang = 2 * math.pi * (k + 0.5) / bins - math.pi
+            ray = side * math.cos(ang) + up * math.sin(ang)
+            hit = sleeve_tree.ray_cast(mid + ray * 15.0, -ray, 30.0)
+            reach[k] = (hit[0] - mid).dot(ray) if hit[0] is not None else 0.0
+        known = [x for x in reach if x > 0.5]
+        r = sum(known) / len(known) + 0.4
+        reach = [(x if x > 0.5 else r - 0.4) + 0.4 for x in reach]
+        path = [0.0]
+        for k in range(bins):
+            path.append(path[-1] + reach[k] * 2 * math.pi / bins)
+        around = path[-1]
+        half_way = path[bins // 2]
+
+        def round_at(ang):
+            x = (ang + math.pi) / (2 * math.pi) * bins
+            k = min(bins - 1, max(0, int(x)))
+            s = path[k] + (path[k + 1] - path[k]) * (x - k) - half_way
+            return 0.5 + s / around
+
+        uvl = bm.loops.layers.uv.active
+        for fc in bm.faces:
+            mid_a = turn(fc.calc_center_median())
+            for lp in fc.loops:
+                ang = turn(lp.vert.co)
+                wrap = 0.0
+                if ang - mid_a > math.pi:  # across the seam, on the arm's inner side
+                    ang, wrap = ang - 2 * math.pi, -1.0
+                elif mid_a - ang > math.pi:
+                    ang, wrap = ang + 2 * math.pi, 1.0
+                u = round_at(ang - wrap * 2 * math.pi) + wrap
+                lp[uvl].uv = (u, (lp.vert.co - mid).dot(axis) / height + 0.5)
+        bm.normal_update()
+        outward = sum(1 if fc.normal.dot(fc.calc_center_median() - mid) > 0 else -1 for fc in bm.faces)
+        if outward < 0:
+            bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+        bm.transform(inv)
+        mesh = sleeve.data
+        mesh.name = "CrewArmband"
         bm.to_mesh(mesh)
         bm.free()
-        band = bpy.data.objects.new("CrewArmband", mesh)
+        band = sleeve
+        band.name = "CrewArmband"
         bpy.context.scene.collection.objects.link(band)
+        for m in list(band.modifiers):  # (put back below: the thickness is made on the resting mesh)
+            band.modifiers.remove(m)
         sol = band.modifiers.new("thick", "SOLIDIFY")
-        sol.thickness = 0.3
+        sol.thickness = 0.22
+        sol.offset = 1.0
         bpy.context.view_layer.objects.active = band
         bpy.ops.object.modifier_apply(modifier="thick")
+        mesh.materials.clear()
         mat = bpy.data.materials.new("CrewArmband")
         mat.use_nodes = True
         tex_node = mat.node_tree.nodes.new("ShaderNodeTexImage")
@@ -720,35 +850,61 @@ if VARIANT == "foreman":
             mat.node_tree.links.new(tex_node.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
         mesh.materials.append(mat)
         set_material(band, *MAT_ARMBAND)
-        # held by the upper arm alone, a stiff band round it (2026-12-11: with the sleeve's mixed
-        # weights from its nearest points it was pulled flat beside the arm once the arm hung down)
-        skin_to_bone(band, bone.name)
+        band.parent = arma
+        am = band.modifiers.new("Armature", "ARMATURE")
+        am.object = arma
         extra.append(band)
         with open(os.path.join(ART, f"armband_{SEX}.json"), "w", encoding="utf-8") as fh:
-            json.dump({"around": 2 * math.pi * r, "height": height}, fh)  # its size, for the emblem's shape
-        print(f"armband: radius {r:.1f} round {bone.name}")
+            json.dump({"around": around, "height": height}, fh)  # its size, for the emblem's shape
+        print(f"armband: {around:.1f} round the sleeve, {len(band.data.vertices)} verts, the sleeve's weights")
     got = load(CLIPBOARD)
-    clip = [o for o in got if o.type == "MESH"]
-    drop([o for o in got if o.type != "MESH" and o.type != "ARMATURE"])
+    clip = [o for o in got if o.type == "MESH" and not physics(o)]
+    drop([o for o in got if o not in clip and o.type != "ARMATURE"])
     if clip:
-        # it lies flat on the floor in the game: stood up, facing out (+Y), its clip on top,
-        # tucked into the belt at the left hip (the character's left is -X)
+        # it lies flat on the floor in the game: stood up, its clip on top, flat against his left
+        # hip (the character's left is -X) with its face out, tucked in behind the belt, which is
+        # laid over it below (facing the front it stood out from the hip like a fin: from the side
+        # only its edge showed, two thin sticks at the belt)
         from mathutils import Matrix
-        rot = Matrix.Rotation(math.radians(180), 4, "Z") @ Matrix.Rotation(math.radians(90), 4, "X") @ Matrix.Rotation(math.radians(-8), 4, "Y")
-        zs = [(outfit.matrix_world @ v.co).z for v in outfit.data.vertices]
-        top = max(zs)
-        cx, cz = -10.5, top * 0.62
-        hit = tree.ray_cast(Vector((cx, 60.0, cz)), Vector((0, -1, 0)), 200.0)
-        cy = (hit[0].y if hit[0] else 9.0) + 1.6
+        S = 0.62
+        theta = math.radians(-68.0)  # round from the front, - to the man's left
+        d = Vector((math.sin(theta), math.cos(theta), 0.0))
+        across = Vector((0, 0, 1)).cross(d).normalized()
+        pts_ = [S * (o.matrix_world @ v.co) for o in clip for v in o.data.vertices]
+        lo = [min(p[i] for p in pts_) for i in range(3)]
+        hi = [max(p[i] for p in pts_) for i in range(3)]
+        w, h = hi[0] - lo[0], hi[1] - lo[1]
+        z_low, z_high = BELT_Z - h * 0.42, BELT_Z + h * 0.58
+
+        def reach_at(z):
+            """How far out the clothes stand at that height over the board's width."""
+            got_ = []
+            for k in range(7):
+                o_ = Vector((mx, my, z)) + across * ((k / 6.0 - 0.5) * w)
+                hit = tree.ray_cast(o_ + d * 60.0, -d, 60.0)
+                if hit[0] is not None:
+                    got_.append((hit[0] - o_).dot(d))
+            return max(got_) if got_ else 12.0
+
+        zs = [z_low + (z_high - z_low) * k / 8.0 for k in range(9)]
+        rs = [reach_at(z) for z in zs]
+        # leaning as the hip does (it is wider than the waist), clear of the cloth over its height
+        lean = max(-0.25, min(0.25, (rs[0] - rs[4]) / (zs[4] - zs[0])))
+        base_r = max(r_ + lean * (z - BELT_Z) for r_, z in zip(rs, zs)) + 0.25
+        turn_ = (Matrix.Rotation(math.atan2(-d.x, d.y), 4, "Z") @ Matrix.Rotation(math.atan(lean), 4, "X")
+                 @ Matrix.Rotation(math.radians(180), 4, "Z") @ Matrix.Rotation(math.radians(90), 4, "X"))
+        centre = Vector(((lo[0] + hi[0]) / 2, lo[1] + h * 0.42, lo[2]))  # its back, at the belt's height
+        at = Vector((mx, my, BELT_Z)) + d * base_r
         for o in clip:
-            o.matrix_world = Matrix.Translation(Vector((cx, cy, cz))) @ rot @ Matrix.Scale(0.62, 4) @ o.matrix_world
+            o.matrix_world = Matrix.Translation(at) @ turn_ @ Matrix.Translation(-centre) @ Matrix.Scale(S, 4) @ o.matrix_world
             bpy.context.view_layer.objects.active = o
             o.select_set(True)
             bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
             o.select_set(False)
             skin_to_bone(o, "Pelvis")
+            o.name = "CrewClipboard"
         extra += clip
-        print("clipboard at the left hip")
+        print(f"clipboard flat on the left hip, {w:.1f} x {h:.1f}, leaning {math.degrees(math.atan(lean)):.0f} degrees")
 
 # ---- the apron (carpenter): a leather apron laid on the outfit's front (+Y), under the belt
 if VARIANT == "carpenter":
@@ -974,7 +1130,7 @@ if BELT_Z > 0.0:
         denim_uv = uv_front(8.0, zz)
         if denim_uv:
             break
-    under_belt = surface_tree([outfit] + [o for o in extra if o.name.startswith(("CrewApron", "CrewVest"))])
+    under_belt = surface_tree([outfit] + [o for o in extra if o.name.startswith(("CrewApron", "CrewVest", "CrewClipboard"))])
     ring_pts = [p for p in tpts if abs(p.z - BELT_Z) < 3.0]
     cx = sum(p.x for p in ring_pts) / max(1, len(ring_pts))
     cy = sum(p.y for p in ring_pts) / max(1, len(ring_pts))
@@ -1224,9 +1380,15 @@ if VARIANT == "foreman":
         # pocket like a chopstick, 2026-12-11)
         pocket_top = z_pocket + 1.2  # the painted flap's lower edge (the pocket's mouth as seen)
         z = pocket_top + 3.2 - 7.9 * 0.55  # its top a little over the pocket
-        hit = tree.ray_cast(Vector((x, 60.0, pocket_top)), Vector((0, -1, 0)), 200.0)
-        y = (hit[0].y if hit[0] else 9.0) + 0.5
-        o.matrix_world = (Matrix.Translation(Vector((x, y, z))) @ Matrix.Rotation(math.radians(tilt), 4, "Y")
+        # lying back along the chest as the cloth above the pocket does (upright, they stood off it)
+        def chest_y(z_):
+            hit = tree.ray_cast(Vector((x, 60.0, z_)), Vector((0, -1, 0)), 200.0)
+            return hit[0].y if hit[0] else 9.0
+        y, y_up = chest_y(pocket_top), chest_y(pocket_top + 3.2)
+        mouth = Vector((x, y + 0.22, pocket_top))
+        back = Matrix.Rotation(math.atan2(y - y_up, 3.2), 4, "X")
+        o.matrix_world = (Matrix.Translation(mouth) @ back @ Matrix.Translation(Vector((0.0, 0.0, z - pocket_top)))
+                          @ Matrix.Rotation(math.radians(tilt), 4, "Y")
                           @ Matrix.Rotation(math.radians(90), 4, "X") @ Matrix.Scale(0.55, 4) @ o.matrix_world)
         bpy.context.view_layer.objects.active = o
         o.select_set(True)
@@ -1241,6 +1403,14 @@ if VARIANT == "foreman":
         o.data.update()
         o.name = f"CrewPencil{k}"
         skin_to_bone(o, "Chest")
+        # stiff, but moving as the pocket's cloth does: every point the weights the shirt has there
+        nearest = min((v for v in outfit.data.vertices if v.groups), key=lambda v: (mw @ v.co - mouth).length)
+        for vg in list(o.vertex_groups):
+            o.vertex_groups.remove(vg)
+        for g in nearest.groups:
+            if g.weight > 0.0001:
+                o.vertex_groups.new(name=outfit.vertex_groups[g.group].name).add(
+                    [v.index for v in o.data.vertices], g.weight, "REPLACE")
         extra.append(o)
     print("pencils in the pocket")
 

@@ -77,6 +77,34 @@ def arms_down(arma):
         rot = Matrix.Translation(head) @ Matrix.Rotation(math.radians(angle), 4, "Y") @ Matrix.Translation(-head)
         pb.matrix = rot @ pb.matrix
         bpy.context.view_layer.update()
+    # the forearms brought forward (as when a man holds his rifle) with the twist the game gives the
+    # upper arm's helper bones: what is bound to the upper arm alone parts from the sleeve here
+    for name, angle in (("Arm_UpperArm.L", 30.0), ("Arm_UpperArm.R", 30.0)):
+        pb = arma.pose.bones.get(name)
+        if not pb:
+            continue
+        head = pb.head.copy()
+        pb.matrix = (Matrix.Translation(head) @ Matrix.Rotation(math.radians(angle), 4, "X") @ Matrix.Translation(-head)
+                     @ pb.matrix)
+        bpy.context.view_layer.update()
+    # the upper arm rolled inward, its twist bones taking part of the roll back (most at the shoulder)
+    ROLL = 40.0
+    for s, sign in (("L", 1.0), ("R", -1.0)):
+        joint, elbow = arma.pose.bones.get(f"Arm_UpperArm.{s}"), arma.pose.bones.get(f"Arm_ForeArm1.{s}")
+        if not joint or not elbow:
+            continue
+        line = (elbow.head - joint.head).normalized()
+        at = joint.head.copy()
+
+        def turned(degrees):
+            return Matrix.Translation(at) @ Matrix.Rotation(math.radians(degrees * sign), 4, line) @ Matrix.Translation(-at)
+        twists = [pb for pb in arma.pose.bones if pb.name.endswith("." + s) and "UpperTwist" in pb.name]
+        before = {pb.name: pb.matrix.copy() for pb in twists}
+        joint.matrix = turned(ROLL) @ joint.matrix
+        bpy.context.view_layer.update()
+        for pb in sorted(twists, key=lambda p: len(p.parent_recursive)):
+            pb.matrix = turned(ROLL * (0.35 if "UpperTwist1" in pb.name else 0.7)) @ before[pb.name]
+            bpy.context.view_layer.update()
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
@@ -159,7 +187,11 @@ for nif in NIFS:
                                           ("back", (0, -400, 62), 62, 140.0, (700, 1150)),
                                           ("waist", (-150, 370, waist_z + 6), waist_z, 44.0, (1100, 620)),
                                           ("waistback", (150, -370, waist_z + 6), waist_z, 44.0, (1100, 620)),
-                                          ("chest", (-110, 380, 112), 104, 40.0, (1000, 760))):
+                                          ("chest", (-110, 380, 112), 104, 40.0, (1000, 760)),
+                                          ("arm", (-390, 60, 110), 96, 46.0, (900, 900)),
+                                          ("armback", (-330, -230, 120), 94, 46.0, (900, 900)),
+                                          ("collar", (-60, 380, 190), 110, 40.0, (900, 760)),
+                                          ("collarback", (120, -370, 170), 108, 40.0, (900, 760))):
         scene.render.resolution_x, scene.render.resolution_y = res
         cam.data.ortho_scale = scale
         cam.location = loc
