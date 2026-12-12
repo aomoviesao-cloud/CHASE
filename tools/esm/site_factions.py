@@ -53,7 +53,7 @@ OVERRIDES = {
     'diamond_city': 'diamondcity',            # their people stand in worldspaces of their own
     'goodneighbor': 'goodneighbor',
     # checked against game guides 2026-11-15 where the head count looked wrong
-    'liberitalia': 'raiders',                 # a raider shanty town on the boats
+    'libertalia': 'raiders',                  # a raider shanty town on the boats
     'back_alley_camp': 'raiders',             # the Fens raider camp
     'charles_view_amphitheater': '',          # the Pillars of the Community, a neutral cult
     'cabot_house': '',                        # the Cabots and their guards (a few roaches outside)

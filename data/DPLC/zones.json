@@ -102,6 +102,19 @@
     {"id": "cambridge_pd", "faction": "brotherhood", "center": [-28908, 10172], "radius": 4000, "strength": 4, "name": "Cambridge PD", "location": "Fallout4.esm|0x0001FA4A"},
     {"id": "old_north", "faction": "railroad", "center": [29037, 1093], "radius": 3000, "strength": 3, "name": "Old North", "location": "Fallout4.esm|0x00066EFD", "home": true},
     {"id": "cit_rotunda", "faction": "institute", "center": [-16794, -2777], "radius": 4000, "strength": 4, "name": "CIT Ruins", "location": "Fallout4.esm|0x002263B9", "home": true},
-    {"id": "reeb_marina", "faction": "machines", "center": [58176, 37760], "radius": 4000, "strength": 3, "name": "Reeb Marina", "location": "Fallout4.esm|0x000527C2"}
+    {"id": "reeb_marina", "faction": "machines", "center": [58176, 37760], "radius": 4000, "strength": 3, "name": "Reeb Marina", "location": "Fallout4.esm|0x000527C2"},
+    {"id": "bedford_station", "name": "Bedford Station", "faction": "ghouls", "center": [-29602, 69761], "radius": 5000, "strength": 2.5, "location": "Fallout4.esm|0x00024F8D"},
+    {"id": "cambridge_construction_site", "name": "Cambridge Construction Site", "faction": "supermutants", "center": [9394, 12229], "radius": 3000, "strength": 2.5, "location": "Fallout4.esm|0x00249D52", "clear": "area"},
+    {"id": "cutler_bend", "name": "Cutler Bend", "faction": "mirelurks", "center": [-27474, -74349], "radius": 8500, "strength": 3.0, "location": "Fallout4.esm|0x00021A81"},
+    {"id": "fairline_hill_estates", "name": "Fairline Hill Estates", "faction": "ghouls", "center": [-13878, -51513], "radius": 7500, "strength": 3.0, "location": "Fallout4.esm|0x0008BDB0", "clear": "area"},
+    {"id": "forest_grove_marsh", "name": "Forest Grove Marsh", "faction": "ghouls", "center": [-60895, -18510], "radius": 7500, "strength": 3.5, "location": "Fallout4.esm|0x00021A82", "clear": "area"},
+    {"id": "four_leaf_fishpacking_plant", "name": "Four Leaf Fishpacking Plant", "faction": "ghouls", "center": [33400, -32500], "radius": 4500, "strength": 3.5, "location": "Fallout4.esm|0x00042811"},
+    {"id": "gibson_point_pier", "name": "Gibson Point Pier", "faction": "mirelurks", "center": [65373, 41444], "radius": 8000, "strength": 2.5, "location": "Fallout4.esm|0x000D948F"},
+    {"id": "lake_quannapowitt", "name": "Lake Quannapowitt", "faction": "mirelurks", "center": [4448, 93224], "radius": 6500, "strength": 2.5, "location": "Fallout4.esm|0x0004D47D"},
+    {"id": "libertalia", "name": "Libertalia", "faction": "raiders", "center": [79545, 17805], "radius": 6000, "strength": 3.0, "location": "Fallout4.esm|0x000E3746", "clear": "area"},
+    {"id": "mass_pike_interchange", "name": "Mass Pike Interchange", "faction": "gunners", "center": [-69225, -34811], "radius": 5500, "strength": 3.5, "location": "Fallout4.esm|0x0004788D"},
+    {"id": "old_corner_bookstore", "name": "Old Corner Bookstore", "faction": "ghouls", "center": [20928, -6144], "radius": 7500, "strength": 3.0, "location": "Fallout4.esm|0x001B166D", "clear": "area"},
+    {"id": "poseidon_reservoir", "name": "Poseidon Reservoir", "faction": "ghouls", "center": [-87711, -34165], "radius": 3000, "strength": 3.0, "location": "Fallout4.esm|0x00053D99"},
+    {"id": "salem", "name": "Salem", "faction": "mirelurks", "center": [93444, 80552], "radius": 6500, "strength": 2.5, "location": "Fallout4.esm|0x0002C13F", "clear": "area"}
   ]
 }

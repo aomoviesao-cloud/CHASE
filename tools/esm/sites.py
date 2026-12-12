@@ -4,6 +4,7 @@ table below. Workshop settlements, faction homes and quest places get no role: t
 stay as the game made them. Interiors are never touched (markers stand outside).
 usage: sites.py <Fallout4.esm> <Fallout4_en.STRINGS> > data/DPLC/sites.json"""
 import json, re, struct, sys, zlib
+from site_ids import canonical_site_id
 
 esm, strings = sys.argv[1:]
 data = open(esm, 'rb').read()
@@ -118,7 +119,7 @@ NO_ROLE = {
     'Railroad HQ', 'Mercer Safehouse', 'The Institute', 'The Prydwen', 'Old North Church',
     'USS Constitution', 'Mass Fusion Building', 'Mass Fusion Executive Suite', 'Fort Hagen',
     'Parsons State Insane Asylum', 'Cabot House', 'Sentinel Site', 'Crater of Atom', 'Crater House',
-    'Liberitalia', 'Yangtze', 'Swan\'s Pond', 'Museum of Witchcraft', 'Pickman Gallery',
+    'Libertalia', 'Yangtze', 'Swan\'s Pond', 'Museum of Witchcraft', 'Pickman Gallery',
     'ArcJet Systems', 'Cambridge Police Station', 'Boston Public Library', 'Museum of Freedom',
     'Massachusetts State House', 'Faneuil Hall', 'Boston Common', 'Edge of the Glowing Sea',
     'Combat Zone', 'Diamond City', 'Goodneighbor', 'Hubris Comics',
@@ -132,14 +133,16 @@ REACH = {'USS Constitution': 1200}
 
 def slug(name, fid):
     s = re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')
-    return s or f'marker_{fid:x}'
+    return canonical_site_id(s) or f'marker_{fid:x}'
 
 sites, seen = [], set()
 for name, fid, (x, y, z), kind in sorted(markers, key=lambda m: (m[0], m[1])):
     if not name:
         continue
-    role = 'none' if name in NO_ROLE else BY_NAME.get(name, BY_KIND.get(kind, 'none'))
     sid = slug(name, fid)
+    if sid == 'libertalia':
+        name = 'Libertalia'
+    role = 'none' if name in NO_ROLE else BY_NAME.get(name, BY_KIND.get(kind, 'none'))
     while sid in seen:
         sid += '_2'
     seen.add(sid)

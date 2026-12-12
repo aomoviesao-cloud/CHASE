@@ -200,6 +200,7 @@
     {"a": "abernathy", "b": "sunshine_tidings_co_op", "road": "dirt"},
     {"a": "croup_manor", "b": "nordhagen_beach", "road": "rubble"},
     {"a": "graygarden", "b": "approach_weston_water", "road": "dirt"},
-    {"a": "oberland_station", "b": "approach_weston_water", "road": "dirt", "length": 25613.93}
+    {"a": "oberland_station", "b": "approach_weston_water", "road": "dirt", "length": 25613.93},
+    {"a": "sanctuary", "b": "abernathy", "road": "dirt"}
   ]
 }
