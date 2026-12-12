@@ -88,7 +88,7 @@ bool LogisticsSim::canBeCaptive(const std::string& faction) const {
 }
 
 int LogisticsSim::addCaptives(Vec2 p, double n, const std::string& a_faction) {
-    if (n >= 1.0 && !a_faction.empty()) {
+    if (n >= 1.0 && canBeCaptive(a_faction)) {  // only those who give up can talk
         for (const auto& b : battles_) {
             if ((b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::CheckpointDefense) &&
                 b.zone >= 0 && sameId(b.faction, a_faction) && distance(p, b.pos) <= balance_.knowledgeFollowReach)
@@ -350,7 +350,7 @@ bool LogisticsSim::occupyVacant(int zone, double minutemen) {
     auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return false;
     auto& z = zones[static_cast<std::size_t>(zone)];
-    if (!z.vacant || z.playerHeld) return false;
+    if (!z.vacant || z.playerHeld || z.guests) return false;
     const double men = std::clamp(minutemen, 0.0, manpower_);
     manpower_ -= men;
     z.vacant = false;
@@ -521,7 +521,9 @@ std::string LogisticsSim::roadsideSite(Vec2 p) {
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
         if (graph_.node(n).roadside) continue;
         const double d = distance(graph_.node(n).pos, p);
-        if (named == kInvalidNode || d < best) {
+        // named after the nearest place the player has heard of
+        if ((named == kInvalidNode || d < best) &&
+            placeKnowledge(PlaceKind::Node, n).level >= KnowledgeLevel::Heard) {
             named = n;
             best = d;
         }
@@ -824,6 +826,14 @@ void LogisticsSim::stepSites(double dt) {
         auto& s = sites_[si];
         if (s.skipped || s.role == SiteRole::None) continue;
         const std::string owner = siteOwnerAt(s.pos);
+        if ((owner == kUs || s.owner == kUs) && siteLeftToOtherWar(s)) {
+            // the player builds there himself: our men go home, no word of a loss
+            if (s.owner == kUs && isCombatSiteRole(s.role)) returnTroops(std::floor(s.stage));
+            s.owner.clear();
+            s.stage = 0.0;
+            s.since = now_;
+            continue;
+        }
         if (owner != s.owner) {
             if (s.owner.empty() || s.stage <= 0.0) {
                 s.owner = owner;
@@ -839,14 +849,14 @@ void LogisticsSim::stepSites(double dt) {
                 const double lost = std::floor(before) - std::floor(s.stage);
                 returnTroops(owner.empty() ? lost : lost * balance_.siteStaffBack);
             }
-            if (before >= 1.0 && s.stage < 1.0) {
+            if (before >= 1.0 && s.stage < 1.0 && (s.owner == kUs || isSiteKnown(si))) {  // (no name he has not heard)
                 SimEvent e;
                 e.type = EventType::SiteLost;
                 e.time = now_;
                 e.pos = s.pos;
                 e.flag = s.owner == kUs;
                 e.faction = s.owner == kUs ? owner : s.owner;
-                e.note = s.owner == kUs ? s.name + " is lost." : s.name + ": " + niceFaction(s.owner) + " lose it.";
+                e.note = s.owner == kUs ? s.name + " is lost." : siteDisplayName(si) + ": " + niceFaction(s.owner) + " lose it.";
                 emit(std::move(e));
             }
             if (s.stage <= 0.0) {

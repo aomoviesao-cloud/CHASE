@@ -89,7 +89,7 @@ std::vector<LogisticsSim::EnemyReliefView> LogisticsSim::activeEnemyReliefs() co
         else if (r.fromZone == -2) v.fromName = "The Prydwen";
         else if (r.fromZone == -3) v.fromName = "The Institute";
         else if (r.fromPost != kInvalidNode && r.fromPost < graph_.nodeCount())
-            v.fromName = graph_.node(r.fromPost).name;
+            v.fromName = nodeDisplayName(r.fromPost);
         else v.fromName = "nearby forces";
         v.troops = r.troops;
         v.fromPos = r.fromPos;
@@ -223,7 +223,7 @@ void LogisticsSim::dispatchRelief(ReliefArmy r, const Doctrine& d) {
         if (r.fromZone == -2) return "The Prydwen";
         if (r.fromZone == -3) return "The Institute";
         if (r.fromPost != kInvalidNode && r.fromPost < graph_.nodeCount())
-            return graph_.node(r.fromPost).name;
+            return nodeDisplayName(r.fromPost);
         return "nearby forces";
     };
 
@@ -406,7 +406,7 @@ void LogisticsSim::stepRelief(double dt) {
         if (r.fromZone == -2) return "The Prydwen";
         if (r.fromZone == -3) return "The Institute";
         if (r.fromPost != kInvalidNode && r.fromPost < graph_.nodeCount())
-            return graph_.node(r.fromPost).name;
+            return nodeDisplayName(r.fromPost);
         return "nearby forces";
     };
 
@@ -446,7 +446,7 @@ void LogisticsSim::stepRelief(double dt) {
             if (r.targetZone >= 0 && static_cast<std::size_t>(r.targetZone) < zones.size()) {
                 auto& z = zones[static_cast<std::size_t>(r.targetZone)];
                 const std::string fac = r.faction.empty() ? z.faction : r.faction;
-                if (z.playerHeld && !z.underAttack && !zoneInBattle(r.targetZone)) {
+                if (z.playerHeld && !z.underAttack && !zoneInBattle(r.targetZone) && !leftToOtherWar(r.targetZone)) {
                     if (r.troops >= std::max(2.0, z.garrison * 0.85)) {
                         Battle cb;
                         cb.kind = BattleKind::ZoneDefense;
@@ -633,7 +633,7 @@ void LogisticsSim::stepFeints() {
         if (realKey < kSettlementKey) {
             if (static_cast<std::size_t>(realKey) >= zones.size()) continue;
             auto& z = zones[static_cast<std::size_t>(realKey)];
-            if (!z.playerHeld || z.skipped || z.underAttack || zoneInBattle(realKey)) continue;
+            if (!z.playerHeld || z.skipped || z.underAttack || zoneInBattle(realKey) || leftToOtherWar(realKey)) continue;
             e.zone = realKey;
             e.pos = z.center;
             e.note = "It was a feint! The " + f.faction + " strike " + zoneName(realKey) + ".";
@@ -646,7 +646,7 @@ void LogisticsSim::stepFeints() {
             SettlementState* s = nullptr;
             for (auto& st : settlements_)
                 if (st.node == node) s = &st;
-            if (!s || s->occupied || s->underAttack || settlementInBattle(node)) continue;
+            if (!s || s->occupied || s->underAttack || settlementInBattle(node) || settlementLeftToOtherWar(node)) continue;
             e.node = node;
             e.zone = f.fromZone;
             e.pos = graph_.node(node).pos;

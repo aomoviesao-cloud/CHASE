@@ -3539,6 +3539,8 @@ TEST(reports_fit_the_terminal) {
         }
     }
     CHECK(threatReport(sim, g).find("Raiders") != std::string::npos);
+    CHECK(chokepointReport(sim, g).find("Old Bridge") == std::string::npos);  // not heard of yet
+    sim.discoverGround(g.node(g.find("bridge")).pos);
     CHECK(chokepointReport(sim, g).find("[BRIDGE] Old Bridge") != std::string::npos);
     CHECK(chokepointReport(sim, g).find("None established.") != std::string::npos);
     // A checkpoint there: listed as held with its men, no longer one to hold.
@@ -9723,8 +9725,8 @@ TEST(v44_held_and_contested_sectors_migrate_without_revealing_appended_zones) {
     ByteWriter writer;
     before.save(writer);
     auto old = writer.data();
-    // The v45 suffix has the briefing flag and two zero record counts here.
-    old.resize(old.size() - 9);
+    // The v45 suffix has the briefing flag and two zero record counts here, v46 two more.
+    old.resize(old.size() - 17);
     old[4] = 44;
 
     LogisticsSim after(graph, balance);
@@ -9771,7 +9773,7 @@ TEST(libertalia_keeps_site_state_from_a_save_with_the_old_id) {
     ByteWriter writer;
     before.save(writer);
     auto old = writer.data();
-    old.resize(old.size() - 9);
+    old.resize(old.size() - 17);
     old[4] = 44;
 
     LogisticsSim after(graph, balance);
@@ -9785,6 +9787,188 @@ TEST(libertalia_keeps_site_state_from_a_save_with_the_old_id) {
     CHECK_NEAR(after.sites()[0].stage, 2.0, 1e-9);
     CHECK(after.isSiteKnown("libertalia"));
     CHECK(after.isSiteKnown("liberitalia"));
+}
+
+TEST(a_settlement_tells_its_neighbours_once_not_on_every_load) {
+    auto graph = makeGraph();
+    auto balance = quietBalance();
+    const auto addSites = [&](LogisticsSim& sim) {
+        for (int i = 0; i < 8; ++i) {
+            Site site;
+            site.id = "near_" + std::to_string(i);
+            site.name = site.id;
+            site.pos = {graph.node(graph.find("sanctuary")).pos.x + 1000.0 * (i + 1), 300.0};
+            sim.sites().push_back(site);
+        }
+    };
+    const auto heardOf = [](const LogisticsSim& sim) {
+        int n = 0;
+        for (std::size_t i = 0; i < sim.sites().size(); ++i) n += sim.isSiteKnown(i) ? 1 : 0;
+        return n;
+    };
+    LogisticsSim sim(graph, balance);
+    addSites(sim);
+    sim.setOwnedSettlements({"sanctuary"});
+    const int first = heardOf(sim);
+    CHECK(first == balance.knowledgeReportCount);
+    sim.setOwnedSettlements({});
+    sim.setOwnedSettlements({"sanctuary"});
+    CHECK(heardOf(sim) == first);
+
+    ByteWriter writer;
+    sim.save(writer);
+    LogisticsSim loaded(graph, balance);
+    addSites(loaded);
+    ByteReader reader(writer.data());
+    CHECK(loaded.load(reader) && reader.atEnd());
+    loaded.setOwnedSettlements({"sanctuary"});
+    CHECK(heardOf(loaded) == first);
+
+    // a v45 save did not keep who had told: those owned then are taken as having told
+    auto old = writer.data();
+    old.resize(old.size() - (4 + 4 + std::string("sanctuary").size() + 4));
+    old[4] = 45;
+    LogisticsSim before(graph, balance);
+    addSites(before);
+    ByteReader oldReader(old);
+    CHECK(before.load(oldReader) && oldReader.atEnd());
+    before.setOwnedSettlements({"sanctuary"});
+    CHECK(heardOf(before) == first);
+}
+
+TEST(those_who_fight_to_the_death_tell_nothing) {
+    auto graph = makeGraph();
+    const auto balance = quietBalance();
+    LogisticsSim sim(graph, balance);
+    for (const char* side : {"supermutants", "raiders"}) {
+        Site site;
+        site.id = std::string(side) + "_camp";
+        site.name = site.id;
+        site.native = side;
+        site.pos = {41000, -1000};
+        sim.sites().push_back(site);
+    }
+    CHECK(!sim.canBeCaptive("supermutants") && sim.canBeCaptive("raiders"));
+    sim.addCaptives({40000, 0}, 1.0, "supermutants");
+    CHECK(!sim.isSiteKnown("supermutants_camp"));
+    sim.addCaptives({40000, 0}, 1.0, "raiders");
+    CHECK(sim.isSiteKnown("raiders_camp"));
+}
+
+TEST(guests_of_another_mod_make_a_place_friendly_and_no_target) {
+    auto graph = makeGraph();
+    const auto balance = quietBalance();
+    LogisticsSim sim(graph, balance);
+    auto zone = raiderZone();
+    zone.location = "Fallout4.esm|0x000317EA";
+    sim.threat().zones().push_back(zone);
+    Site site;
+    site.id = "office";
+    site.name = "Office";
+    site.pos = zone.center;
+    site.location = zone.location;
+    site.native = "raiders";
+    site.clearedInGame = true;  // the player cleared it before they came
+    sim.sites().push_back(site);
+    sim.guestBases().push_back({"office", "cpd", "Other.esm", {0x10}, false});
+    sim.updateZoneActivity();
+    sim.learnSector(0, KnowledgeLevel::Found, "Scouted");
+    using K = LogisticsSim::OrderKind;
+    CHECK(sim.orderTargets(K::Assault, {}).size() == 1);
+
+    sim.setGuestActive(0, true);
+    CHECK(sim.guestBases()[0].active && sim.sites()[0].native == "cpd" && !sim.sites()[0].cleared());
+    CHECK(sim.isFriendlyNative(sim.sites()[0].native));
+    CHECK(sim.threat().zones()[0].activity == 0.0);
+    CHECK(sim.orderTargets(K::Assault, {}).empty());
+    sim.setGuestActive(0, false);
+    CHECK(sim.sites()[0].native == "raiders" && sim.sites()[0].cleared());
+    CHECK(sim.orderTargets(K::Assault, {}).size() == 1);
+
+    // no man's land they moved into is not walked into either
+    sim.threat().zones()[0].vacant = true;
+    sim.setGuestActive(0, true);
+    sim.returnTroops(20.0);
+    CHECK(sim.orderTargets(K::Assault, {}).empty() && !sim.occupyVacant(0, 5.0));
+    sim.setGuestActive(7, true);  // out of range: nothing
+
+    // another save loaded while they live there: the place is its old people's until the game says
+    LogisticsSim fresh(graph, balance);
+    fresh.threat().zones().push_back(zone);
+    ByteWriter writer;
+    fresh.save(writer);
+    ByteReader reader(writer.data());
+    CHECK(sim.load(reader));
+    CHECK(!sim.guestBases()[0].active && !sim.threat().zones()[0].guests && sim.sites()[0].native == "raiders");
+    sim.setGuestActive(0, true);
+    CHECK(sim.threat().zones()[0].guests && sim.sites()[0].native == "cpd");
+}
+
+TEST(land_held_in_another_war_is_ours_and_left_to_it) {
+    auto graph = makeGraph();
+    auto balance = quietBalance();
+    for (auto& d : balance.doctrines) d.attackPerDay = 200.0;  // attacks at once where allowed
+    LogisticsSim sim(graph, balance);
+    auto zone = raiderZone();
+    zone.location = "Fallout4.esm|0x000317EA";
+    sim.threat().zones().push_back(zone);
+    auto next = raiderZone();
+    next.id = "next_raiders";
+    next.center = {zone.center.x + 12000.0, zone.center.y};
+    next.location = "Fallout4.esm|0x00000777";
+    sim.threat().zones().push_back(next);
+    sim.threat().rebuild();
+
+    sim.setOtherWarLand({"Fallout4.esm|0x000317ea"});
+    auto& z = sim.threat().zones()[0];
+    CHECK(z.playerHeld && z.heldElsewhere && z.garrison == 0.0);
+    CHECK(!sim.threat().zones()[1].playerHeld);
+    CHECK(sim.leftToOtherWar(0) && !sim.leftToOtherWar(1));
+    // people of the old owners seen there again start no fight and no sweep of ours
+    CHECK(sim.peopleBackInHeldZone(0) == 0 && !z.sweepPending && !z.underAttack);
+    Site near;
+    near.id = "shed";
+    near.pos = {zone.center.x + 100.0, zone.center.y};
+    near.role = SiteRole::Base;
+    sim.sites().push_back(near);
+    CHECK(sim.siteLeftToOtherWar(sim.sites()[0]));
+    const double men = sim.manpower();
+    sim.advance(48.0);
+    CHECK(z.playerHeld && !z.underAttack);
+    CHECK(sim.sites()[0].owner.empty() && sim.sites()[0].stage == 0.0 && sim.manpower() >= men);
+    for (const auto& e : sim.drainEvents()) CHECK(e.type != EventType::Encirclement || e.zone != 0);
+
+    ByteWriter writer;
+    sim.save(writer);
+    LogisticsSim loaded(graph, balance);
+    loaded.threat().zones() = {zone, next};
+    ByteReader reader(writer.data());
+    CHECK(loaded.load(reader) && reader.atEnd());
+    CHECK(loaded.threat().zones()[0].playerHeld && loaded.threat().zones()[0].heldElsewhere);
+
+    // lost there: lost here, its men come home
+    loaded.setOtherWarLand({});
+    CHECK(!loaded.threat().zones()[0].playerHeld && !loaded.threat().zones()[0].heldElsewhere);
+
+    // a sector we took ourselves is attacked as before, but not while that war fights there
+    LogisticsSim own(graph, balance);
+    own.threat().zones() = {zone, next};
+    own.threat().zones()[0].playerHeld = true;
+    own.threat().rebuild();
+    own.setOtherWarFights({"Fallout4.esm|0x000317EA"});
+    own.advance(24.0);
+    CHECK(own.threat().zones()[0].playerHeld && !own.threat().zones()[0].underAttack);
+    own.setOtherWarFights({});
+    bool attacked = false;
+    for (int h = 0; h < 48 && !attacked; ++h) {
+        own.advance(1.0);
+        attacked = own.threat().zones()[0].underAttack || !own.threat().zones()[0].playerHeld;
+    }
+    CHECK(attacked);
+    own.setOtherWarRaids(true);
+    CHECK(own.settlementLeftToOtherWar(graph.find("sanctuary")));
+    own.setOtherWarRaids(false);
+    CHECK(!own.settlementLeftToOtherWar(graph.find("sanctuary")));
 }
 
 int main() {

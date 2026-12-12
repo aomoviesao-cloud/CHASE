@@ -738,7 +738,7 @@ void LogisticsSim::checkEncirclement() {
         const int zi = static_cast<int>(i);
         bool cut = false;
         const bool enemy = !z.playerHeld && !z.vacant && z.activity > 0.0;
-        if (!z.skipped && (z.playerHeld || enemy) && balance_.doctrine(z.faction).roaming <= 0.0) {
+        if (!z.skipped && !z.heldElsewhere && (z.playerHeld || enemy) && balance_.doctrine(z.faction).roaming <= 0.0) {
             const NodeIndex start = startOf[i];
             if (start < nodes) {
                 std::vector<char> target(nodes, 0);

@@ -360,4 +360,32 @@ bool LogisticsSim::loadV45(ByteReader& r) {
     return true;
 }
 
+void LogisticsSim::saveV46(ByteWriter& w) const {
+    w.u32(static_cast<std::uint32_t>(toldSettlements_.size()));
+    for (const auto& id : toldSettlements_) w.str(id);
+    const auto& zones = threat_.zones();
+    w.u32(static_cast<std::uint32_t>(
+        std::count_if(zones.begin(), zones.end(), [](const InfluenceZone& z) { return z.heldElsewhere; })));
+    for (const auto& z : zones)
+        if (z.heldElsewhere) w.str(z.id);
+}
+
+bool LogisticsSim::loadV46(ByteReader& r) {
+    std::uint32_t count = 0;
+    if (!r.count(count, 10000)) return false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::string id;
+        if (!r.str(id, 256)) return false;
+        toldSettlements_.insert(idKey(id));
+    }
+    if (!r.count(count, 10000)) return false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::string id;
+        if (!r.str(id, 256)) return false;
+        const int zone = findZone(id);
+        if (zone >= 0) threat_.zones()[static_cast<std::size_t>(zone)].heldElsewhere = true;
+    }
+    return true;
+}
+
 }  // namespace dplc

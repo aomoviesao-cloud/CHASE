@@ -69,7 +69,11 @@ struct Site {
     // 2026-11-27: Gunners Plaza fallen in a quest, still holding its sector). Saved v37.
     bool peopleGone = false;
     int goneLooks = 0;              // runtime: looks in a row that found none of them
-    bool cleared() const { return (clearedInGame && !peopleBack) || peopleGone; }
+    // People another mod moved in (guest_bases.json): `native` is theirs while they are there,
+    // homeNative who lived there before. Runtime, from the game, not saved.
+    bool guests = false;
+    std::string homeNative;
+    bool cleared() const { return !guests && ((clearedInGame && !peopleBack) || peopleGone); }
     bool gone = false;             // runtime: its map marker is off in the game (the ship moved on), not saved
     bool away = false;             // runtime: its leader is at another place of his (LogisticsSim::siteAway)
     bool off() const { return gone || away; }  // holds nothing on the map
@@ -92,6 +96,16 @@ struct Site {
 struct WildPoint {
     Vec2 pos;
     std::string side;  // "mirelurks", "ghouls", "deathclaws"
+};
+
+// A place where another mod's people settle during its story (data/DPLC/guest_bases.json from
+// tools/esm/guest_bases.py): theirs while one of its enable markers is on.
+struct GuestBase {
+    std::string site;
+    std::string people;                 // "cpd"
+    std::string plugin;                 // the markers' plugin
+    std::vector<std::uint32_t> enable;  // enable markers (references in that plugin)
+    bool active = false;                // runtime, from the game (not saved)
 };
 
 // A camp another mod gives the Minutemen (You and What Army 2's waystations,

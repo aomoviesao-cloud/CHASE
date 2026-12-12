@@ -630,6 +630,18 @@ int main(int argc, char** argv) {
         errors += printReport("sites.json", sr);
         if (argc < 3 || std::string(argv[2]).rfind("--", 0) != 0) std::printf("%zu sites\n", sites.size());
     }
+    if (readFile(dir + "/guest_bases.json", text)) {
+        ConfigReport gr;
+        std::vector<GuestBase> bases;
+        loadSites(text, sites, gr);
+        loadGuestBases(text, bases, gr);
+        std::set<std::string> ids;
+        for (const auto& site : sites)
+            if (!ids.insert(idKey(site.id)).second) gr.errors.push_back("guest_bases.json: site id used twice: " + site.id);
+        for (const auto& base : bases)
+            if (!ids.contains(idKey(base.site))) gr.errors.push_back("guest_bases.json: unknown site " + base.site);
+        errors += printReport("guest_bases.json", gr);
+    }
     if (readFile(dir + "/place_mentions.json", text)) {
         ConfigReport mr;
         PlaceMentions mentions;

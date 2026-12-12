@@ -53,6 +53,8 @@ bool loadRoadPaths(const std::string& jsonText, std::vector<RoadPath>& out, Conf
 // wild.json: creatures with no place of their kind near ([x, y, side]).
 bool loadWild(const std::string& jsonText, std::vector<WildPoint>& out, ConfigReport& report);
 // footholds.json: camps another mod gives the Minutemen (You and What Army 2).
+// guest_bases.json: "bases" here; its "sites" are read by loadSites.
+bool loadGuestBases(const std::string& jsonText, std::vector<GuestBase>& out, ConfigReport& report);
 bool loadFootholds(const std::string& jsonText, std::vector<Foothold>& out, ConfigReport& report);
 bool loadBalance(const std::string& jsonText, Balance& out, ConfigReport& report);
 // names.json: {"first": [...], "last": [...]} -> Balance::firstNames / lastNames.

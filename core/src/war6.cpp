@@ -65,7 +65,7 @@ void LogisticsSim::promote(Soldier& s, std::uint32_t battle) {
 }
 
 std::string LogisticsSim::battlePlace(const Battle& b) const {
-    if (b.node != kInvalidNode && b.node < graph_.nodeCount()) return graph_.node(b.node).name;
+    if (b.node != kInvalidNode && b.node < graph_.nodeCount()) return nodeDisplayName(b.node);
     if (b.zone >= 0 && static_cast<std::size_t>(b.zone) < threat_.zones().size()) return zoneName(b.zone);
     return "the field";
 }

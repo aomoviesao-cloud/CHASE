@@ -517,6 +517,35 @@ bool loadWild(const std::string& text, std::vector<WildPoint>& out, ConfigReport
     return true;
 }
 
+bool loadGuestBases(const std::string& text, std::vector<GuestBase>& out, ConfigReport& report) {
+    json j;
+    if (!parse(text, j, report, "guest_bases.json")) return false;
+    if (!j.is_object() || !j.contains("bases") || !j["bases"].is_array()) {
+        report.errors.push_back("guest_bases.json: expected an object with a 'bases' array");
+        return false;
+    }
+    for (const auto& b : j["bases"]) {
+        GuestBase base;
+        const auto field = [&](const char* key) {
+            return b.is_object() && b.contains(key) && b[key].is_string() ? b[key].get<std::string>() : std::string();
+        };
+        base.site = field("site");
+        base.people = field("people");
+        base.plugin = field("plugin");
+        if (b.is_object() && b.contains("enable") && b["enable"].is_array())
+            for (const auto& id : b["enable"]) {
+                std::uint32_t form = 0;
+                if (id.is_string() && parseHexForm(id.get<std::string>(), form) && form) base.enable.push_back(form);
+            }
+        if (base.site.empty() || base.people.empty() || base.plugin.empty() || base.enable.empty()) {
+            report.errors.push_back("guest_bases.json: a base needs 'site', 'people', 'plugin' and 'enable' markers");
+            continue;
+        }
+        out.push_back(std::move(base));
+    }
+    return true;
+}
+
 bool loadFootholds(const std::string& text, std::vector<Foothold>& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "footholds.json")) return false;

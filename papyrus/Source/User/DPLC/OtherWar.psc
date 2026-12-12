@@ -1,0 +1,9 @@
+Scriptname DPLC:OtherWar Native Hidden
+{Native functions about another mod's war beside ours (DPLC.dll, other_war.cpp). Global only.}
+
+int Function GuestCount() global native                 ; places another mod's people may settle in
+int[] Function GuestMarkers(int aiBase) global native   ; their enable markers (IDs in GuestPlugin)
+string Function GuestPlugin(int aiBase) global native
+Function SetGuest(int aiBase, bool abThere) global native
+Function SetLand(int[] aiLocations) global native       ; Locations the player holds in that war
+Function SetFights(int[] aiLocations, bool abRaids) global native  ; where it fights now; its raids run

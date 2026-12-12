@@ -17,7 +17,12 @@ std::string idKey(std::string_view id) {
 bool sameId(std::string_view a, std::string_view b) {
     // Older co-saves spell the Libertalia site ID with an extra i.
     const bool oldSpellingSize = (a.size() == 11 && b.size() == 10) || (a.size() == 10 && b.size() == 11);
-    return (a.size() == b.size() || oldSpellingSize) && idKey(a) == idKey(b);
+    if (oldSpellingSize) return idKey(a) == idKey(b);
+    if (a.size() != b.size()) return false;
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (lower(a[i]) != lower(b[i])) return false;
+    return true;
 }
 
 NodeIndex RoadGraph::addNode(RoadNode node) {

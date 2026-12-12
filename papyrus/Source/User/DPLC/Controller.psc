@@ -1490,6 +1490,8 @@ bool Property PScanningMarkers
     EndFunction
 EndProperty
 int Property PPlaceMentionNext Auto Hidden
+int Property PSS2Ticks Auto Hidden  ; DPLC:SS2Link: ticks to the next look
+int Property PSS2Look Auto Hidden
 ObjectReference[] Property PPlaceReadables Auto Hidden
 float Property PLastMarkerScan
     float Function Get()
@@ -3929,6 +3931,8 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.PerfMark("DistantBattle")
     DPLC:WorldData.CatchUpMentions(self)
     DPLC:Plugin.PerfMark("Place knowledge")
+    DPLC:SS2Link.Check(self)
+    DPLC:Plugin.PerfMark("SS2")
     DPLC:Plugin.PerfEnd()
     StartTimer(TickSeconds, TickTimer)
 EndEvent

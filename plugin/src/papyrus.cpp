@@ -3,6 +3,7 @@
 
 #include "papyrus.hpp"
 #include "place_knowledge.hpp"
+#include "other_war.hpp"
 #include "papyrus_internal.hpp"
 
 #include <algorithm>
@@ -968,6 +969,7 @@ void PerfReset() {
 bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     if (!a_vm) return false;
     BindPlaceKnowledge(*a_vm);
+    BindOtherWar(*a_vm);
     Runtime::Get().SetCacheClearCallback(&ClearPapyrusCaches);
 
 #define BIND(name) a_vm->BindNativeMethod(kScript, #name, name, true)

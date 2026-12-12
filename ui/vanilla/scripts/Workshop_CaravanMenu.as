@@ -1384,7 +1384,7 @@ package
          "forged": 0xFF6A1A, "cultists": 0x7FF0FF, "synths": 0xF0F0F5, "institute": 0xF0F0F5, "triggermen": 0xB89458,
          // the Commonwealth's own people (2026-11-15): friends and neutrals hold their places too
          "brotherhood": 0x7C8AA0, "railroad": 0xB23A86, "diamondcity": 0x4FD08A, "goodneighbor": 0xC0708F,
-         "settlers": 0xBFA77A, "vault81": 0xF2E35C, "covenant": 0x9AC4D8, "atomcats": 0xA0522D, "craterofatom": 0x8FBF6A, "virgil": 0x7FA3C8,
+         "settlers": 0xBFA77A, "vault81": 0xF2E35C, "cpd": 0x5B8DB8, "nightingales": 0xE6E0D0, "nltc": 0x6FBF8F, "covenant": 0x9AC4D8, "atomcats": 0xA0522D, "craterofatom": 0x8FBF6A, "virgil": 0x7FA3C8,
          "bunkerhill": 0x8FA05A, "ironsides": 0xF0A07A, "robots": 0xA77BDB, "machines": 0x5FA3B8,
          "critters": 0x8A795D, "wild": 0x6E7F62,  // creatures: ghouls, mirelurks, deathclaws (no side, just dangerous ground)
          // what is left of a quest faction destroyed: its colour, dimmed
@@ -1395,7 +1395,7 @@ package
       private static const NAMES:Object = {"unknown": "Unknown ground", "minutemen": "Minutemen (us)", "supermutants": "Super mutants",
          "cultists": "Children of Atom", "forged": "The Forged", "mirelurks": "Mirelurks", "deathclaws": "Deathclaws",
          "institute": "Institute", "triggermen": "Triggermen", "brotherhood": "Brotherhood of Steel", "railroad": "Railroad", "diamondcity": "Diamond City",
-         "goodneighbor": "Goodneighbor", "settlers": "Settlers", "vault81": "Vault 81", "covenant": "Covenant",
+         "goodneighbor": "Goodneighbor", "settlers": "Settlers", "vault81": "Vault 81", "cpd": "C.P.D.", "nightingales": "Nightingales", "nltc": "New Liberty Trading Co.", "covenant": "Covenant",
          "atomcats": "Atom Cats", "craterofatom": "Children of Atom", "virgil": "Virgil", "bunkerhill": "Bunker Hill", "ironsides": "Ironsides' crew", "robots": "Robots",
          "machines": "Hostile robots", "critters": "Critters", "wild": "Wild (creatures)",
          "institute_remnant": "Institute remnant", "brotherhood_remnant": "Brotherhood remnant", "railroad_remnant": "Railroad remnant"};

@@ -2902,7 +2902,8 @@ bool FlagEntryHeld(const LogisticsSim& a_sim, const FlagSwapEntry& e) {
     if (!e.zoneId.empty()) {
         const auto& zones = a_sim.threat().zones();
         const int zi = a_sim.findZone(e.zoneId);
-        if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() && zones[static_cast<std::size_t>(zi)].playerHeld)
+        if (zi >= 0 && static_cast<std::size_t>(zi) < zones.size() && zones[static_cast<std::size_t>(zi)].playerHeld &&
+            !zones[static_cast<std::size_t>(zi)].heldElsewhere)
             return true;
         if (a_sim.ourPostAt(e.zoneId) != nullptr) return true;
     }
@@ -3450,7 +3451,7 @@ std::vector<float> InteriorCampAnchorHere(std::monostate) {
         if (a_zoneId.empty()) return true;
         const int zi = rt.Sim().findZone(a_zoneId);
         return zi >= 0 && static_cast<std::size_t>(zi) < zones.size() &&
-               zones[static_cast<std::size_t>(zi)].playerHeld;
+               zones[static_cast<std::size_t>(zi)].playerHeld && !zones[static_cast<std::size_t>(zi)].heldElsewhere;
     };
 
     const InteriorCampAnchor* match = nullptr;

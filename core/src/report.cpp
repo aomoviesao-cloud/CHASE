@@ -621,6 +621,7 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
         int level;
     };
     std::vector<Row> open;
+    bool unknown = false;
     for (NodeIndex n : graph.articulationPoints()) {
         const RoadNode& node = graph.node(n);
         if (node.kind == NodeKind::Settlement || node.kind == NodeKind::Lair || sim.isOccupied(n)) continue;
@@ -630,14 +631,16 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
         if (taken) continue;
         int level = 0;
         for (EdgeIndex e : graph.edgesAt(n)) level = std::max(level, sim.threat().edgeIndex(e));
-        if (level > 0) open.push_back({n, level});
+        if (level <= 0) continue;
+        if (sim.placeKnowledge(PlaceKind::Node, n).level >= KnowledgeLevel::Heard) open.push_back({n, level});
+        else unknown = true;
     }
     std::stable_sort(open.begin(), open.end(), [&](const Row& a, const Row& b) {
         if (a.level != b.level) return a.level > b.level;
         return (graph.node(a.node).kind == NodeKind::Bridge) > (graph.node(b.node).kind == NodeKind::Bridge);
     });
     out += "\nCHOKEPOINTS TO HOLD\n";
-    if (open.empty()) out += "None. Every chokepoint is held.\n";
+    if (open.empty()) out += unknown ? "None known yet.\n" : "None. Every chokepoint is held.\n";
     for (const auto& r : open) {
         if (lines++ >= maxLines) break;
         const RoadNode& node = graph.node(r.node);

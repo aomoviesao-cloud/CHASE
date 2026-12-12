@@ -423,7 +423,7 @@ RE::BSFixedString MarchLine(std::monostate, std::int32_t a_convoy) {
     std::snprintf(hours, sizeof hours, "%.0f", std::ceil(left));
     const std::string state = c->state == CaravanState::EnRoute ? "marching" : "UNDER ATTACK";
     // The order's target (a sector's name), not the crossroads the army walks to.
-    std::string where = rt.Graph().node(c->destination).name;
+    std::string where = rt.Sim().nodeDisplayName(c->destination);
     const int zone = rt.Sim().findZone(c->marchTarget);
     if (zone >= 0) where = rt.Sim().zoneName(zone);
     return ("Army #" + std::to_string(c->id) + " to " + where + ": " +
@@ -1854,7 +1854,7 @@ std::vector<RE::BSFixedString> ReliefTargetNames(std::monostate, std::int32_t a_
             name = "Convoy #" + id;
         } else if (a_kind == 1) {
             const NodeIndex n = sim.graph().find(id);
-            if (n != kInvalidNode) name = sim.graph().node(n).name;
+            if (n != kInvalidNode) name = sim.nodeDisplayName(n);
         } else {
             const int z = sim.findZone(id);
             if (z >= 0) name = sim.zoneName(z);
@@ -2146,7 +2146,7 @@ std::vector<RE::BSFixedString> GarrisonPlaces(std::monostate) {
     std::vector<RE::BSFixedString> out;
     if (!rt.Loaded()) return out;
     for (const auto& z : rt.Sim().threat().zones())
-        if (z.playerHeld && !z.skipped) out.emplace_back(z.id.c_str());
+        if (z.playerHeld && !z.skipped && !z.heldElsewhere) out.emplace_back(z.id.c_str());
     for (const NodeIndex n : rt.Sim().ownedSettlements()) {
         if (n >= rt.Graph().nodeCount()) continue;
         const std::string& id = rt.Graph().node(n).id;
@@ -2161,7 +2161,7 @@ std::int32_t GarrisonSectorCount(std::monostate) {
     std::scoped_lock lock(rt.Mutex());
     std::int32_t n = 0;
     if (rt.Loaded())
-        for (const auto& z : rt.Sim().threat().zones()) n += z.playerHeld && !z.skipped ? 1 : 0;
+        for (const auto& z : rt.Sim().threat().zones()) n += z.playerHeld && !z.skipped && !z.heldElsewhere ? 1 : 0;
     return n;
 }
 
@@ -3932,7 +3932,7 @@ public:
             if (locName.empty()) {
                 const NodeIndex n = rt.Graph().nearestNode(refPos);
                 if (n != kInvalidNode && distance(rt.Graph().node(n).pos, refPos) <= 4000.0) {
-                    locName = rt.Graph().node(n).name;
+                    locName = rt.Sim().nodeDisplayName(n);
                 }
             }
         }

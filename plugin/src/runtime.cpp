@@ -157,6 +157,13 @@ bool Runtime::LoadData() {
         } else {
             Log("sites.json missing: places do not develop");
         }
+        std::vector<GuestBase> guests;  // people another mod moves into places, and its own places
+        if (ReadFile(DataDir() / "guest_bases.json", text)) {
+            ConfigReport guestRep;
+            loadSites(text, sites, guestRep);
+            loadGuestBases(text, guests, guestRep);
+            LogReport("guest_bases.json", guestRep);
+        }
         LoadPlaceMentions(ReadFile(DataDir() / "place_mentions.json", text) ? text : std::string{});
         if (ReadFile(DataDir() / "road_paths.json", text)) {
             ConfigReport pathsRep;
@@ -402,6 +409,7 @@ bool Runtime::LoadData() {
             sim_->threat().zones() = zones_;
             sim_->sites() = std::move(sites);
             sim_->footholds() = std::move(footholds);  // on as the game says (Papyrus ScanFootholds)
+            sim_->guestBases() = std::move(guests);
             sim_->wild() = std::move(wild);
             sim_->updateZoneActivity();  // quest-faction zones start inactive
             sim_->threat().rebuild();

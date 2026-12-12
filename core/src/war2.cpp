@@ -1060,7 +1060,7 @@ void LogisticsSim::stepFronts(double dt) {
                     break;
                 }
             }
-            if (!z.playerHeld || z.skipped || z.underAttack || cutOff(zi) || feintBaitPending) continue;
+            if (!z.playerHeld || z.skipped || z.underAttack || cutOff(zi) || feintBaitPending || leftToOtherWar(zi)) continue;
             const bool front = isFrontline(zi);
             const double target = front ? balance_.garrisonFront : 2.0;
             double moved = 0.0;
@@ -1253,7 +1253,7 @@ std::string LogisticsSim::provinceOwnerName(int owner) const {
 bool LogisticsSim::friendlyNative(const std::string& faction) {
     static const char* const kFriendly[] = {"brotherhood", "railroad", "diamondcity", "goodneighbor", "settlers",
                                             "vault81",     "covenant", "atomcats",    "bunkerhill",   "minutemen",
-                                            "ironsides", "robots", "craterofatom", "virgil"};
+                                            "ironsides", "robots", "craterofatom", "virgil", "cpd", "nightingales", "nltc"};
     for (const char* f : kFriendly)
         if (sameId(faction, f)) return true;
     return false;
@@ -1299,7 +1299,7 @@ void LogisticsSim::mapProvinceSites() {
     const std::size_t cells = static_cast<std::size_t>(provinceSide_ * provinceSide_);
     const auto& zones = threat_.zones();
     std::size_t key = sites_.size() * 131 + cells + zones.size() * 7919 + wild_.size() * 104729;
-    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.off() ? 2 : 0) + s.people.size() * 4 + s.grounds.size() * 1024;
+    for (const auto& s : sites_) key = key * 31 + (s.skipped ? 1 : 0) + (s.off() ? 2 : 0) + (s.guests ? 7 : 0) + s.people.size() * 4 + s.grounds.size() * 1024;
     if (key == provinceSitesKey_ && provinceSites_.size() == cells) return;
     provinceSitesKey_ = key;
     provinceSites_.assign(cells, -1);

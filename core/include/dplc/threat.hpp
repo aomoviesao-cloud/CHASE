@@ -51,6 +51,8 @@ struct InfluenceZone {
     // No man's land (v22): the player cleared its lair himself; nobody holds it until
     // our men walk in (no fight) or the game respawns the old owner there.
     bool vacant = false;
+    bool guests = false;         // another mod's friendly people live there now (runtime)
+    bool heldElsewhere = false;  // ours because the player holds it in another mod's war (v46)
     GameHours roamAt = 0.0;         // roaming factions (deathclaws): next move (v15, with the centre)
 };
 

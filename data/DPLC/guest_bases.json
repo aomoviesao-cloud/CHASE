@@ -1,0 +1,12 @@
+{
+  "sites": [
+    {"id": "nightingale_camp", "name": "Nightingale Camp", "pos": [-16189, -32246], "z": 1338, "role": "none", "biome": "urban", "marker": "SS2_XPAC_Chapter2.esm|0x103290", "kind": 31, "native": "nightingales", "needs": "SS2_XPAC_Chapter2.esm"},
+    {"id": "nltc_safehouse", "name": "Supplier Safehouse", "pos": [17408, 18936], "z": 792, "role": "none", "biome": "urban", "marker": "SS2_XPAC_Chapter3.esm|0x017F63", "kind": 11, "native": "nltc", "needs": "SS2_XPAC_Chapter3.esm"}
+  ],
+  "bases": [
+    {"site": "badtfl_regional_office", "people": "cpd", "plugin": "SS2_XPAC_Chapter2.esm", "enable": ["0x0047F8", "0x0047FB", "0x005F88", "0x005F96"]},
+    {"site": "east_boston_police_station", "people": "cpd", "plugin": "SS2_XPAC_Chapter2.esm", "enable": ["0x004779", "0x00477A", "0x00477B"]},
+    {"site": "police_precinct_8", "people": "cpd", "plugin": "SS2_XPAC_Chapter2.esm", "enable": ["0x004899", "0x00489A"]},
+    {"site": "south_boston_police_department", "people": "cpd", "plugin": "SS2_XPAC_Chapter2.esm", "enable": ["0x004824", "0x004825", "0x004826"]}
+  ]
+}

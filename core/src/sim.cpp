@@ -71,7 +71,7 @@ std::optional<Route> LogisticsSim::planRoute(const std::string& originId, const 
         for (const auto& step : direct->steps) {
             const auto& edge = graph_.edge(step.edge);
             if (!edge.blocked) continue;
-            detour = "Avoids " + graph_.node(step.from).name + " to " + graph_.node(step.to).name +
+            detour = "Avoids " + nodeDisplayName(step.from) + " to " + nodeDisplayName(step.to) +
                      ": " + edge.walkReason;
             break;
         }
@@ -235,7 +235,7 @@ void LogisticsSim::updateZoneActivity() {
             !z.location.empty() && std::any_of(ownedSettlements_.begin(), ownedSettlements_.end(), [&](NodeIndex n) {
                 return n < graph_.nodeCount() && sameId(graph_.node(n).location, z.location);
             });
-        if (skip || z.vacant || peaceful || ourSettlement) {
+        if (skip || z.vacant || peaceful || ourSettlement || (z.guests && !z.playerHeld)) {
             a = 0.0;
         } else if (sameId(z.faction, "synths")) {
             // The Institute's synths in the field: hostile until the player sides with
@@ -1152,6 +1152,7 @@ void LogisticsSim::stepCreatures(double dt) {
             changed = true;
             continue;
         }
+        if (z.heldElsewhere) continue;  // the player keeps it clear there (other_wars.cpp)
         if (z.playerHeld && d.infestation > 0.0 && d.driftPerDay > 0.0) {
             bool guarded = footholdNear(z.center, z.radius + balance_.footholdReach);
             for (const auto& cp : threat_.checkpoints())
@@ -1614,7 +1615,7 @@ bool LogisticsSim::lairRespawned(const std::string& lairId) {
     if (zi < 0) return false;
     const auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
     // Taken by an assault the player has not seen yet: the game never cleared it.
-    if (!z.playerHeld || z.underAttack || z.sweepPending) return false;
+    if (!z.playerHeld || z.underAttack || z.sweepPending || leftToOtherWar(zi)) return false;
     startZoneAttack(zi, 1.0);
     return true;
 }
@@ -1630,7 +1631,7 @@ int LogisticsSim::lairFoundRespawned(const std::string& lairId) {
 int LogisticsSim::peopleBackInHeldZone(int zi) {
     if (zi < 0 || static_cast<std::size_t>(zi) >= threat_.zones().size()) return 0;
     auto& z = threat_.zones()[static_cast<std::size_t>(zi)];
-    if (!z.playerHeld || z.underAttack || z.sweepPending) return 0;
+    if (!z.playerHeld || z.underAttack || z.sweepPending || leftToOtherWar(zi)) return 0;
     if (z.garrison >= 1.0) {
         z.sweepPending = true;
         return 1;
@@ -1692,12 +1693,13 @@ void LogisticsSim::emitZone(EventType type, int zone, bool flag) {
             }
         }
         if (source < 0 || placeKnowledge(PlaceKind::Sector, source).level == KnowledgeLevel::Unknown)
-            e.note = "Attack " + attackOrigin(source, z.center) + ".";
+            e.note = "Attack " + attackOrigin(source, z.center) + "." + (e.note.empty() ? "" : " " + e.note);
     }
     emit(std::move(e));
 }
 
 void LogisticsSim::startZoneAttack(int zone, double rateFactor) {
+    if (leftToOtherWar(zone)) return;  // that war fights there (other_wars.cpp)
     auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
     const Doctrine& d = balance_.doctrine(z.faction);
     z.underAttack = true;
@@ -1752,6 +1754,7 @@ void LogisticsSim::loseZone(int zone, bool withdrawn) {
     }
     z.garrison = 0.0;
     z.playerHeld = false;
+    z.heldElsewhere = false;
     z.assaultGarrisonUntil = 0.0;
     z.underAttack = false;
     z.playerDefending = false;
@@ -2010,7 +2013,7 @@ void LogisticsSim::stepWar(double dt) {
             startBattle(b);
             continue;
         }
-        if (z.activity <= 0.0) continue;
+        if (z.activity <= 0.0 || leftToOtherWar(zi)) continue;  // (that war defends it: other_wars.cpp)
         // Destroyed Institute remnants strictly guard their existing sites on last standing orders.
         if ((sameId(z.faction, "institute") || sameId(z.faction, "synths")) && factionDestroyed("institute")) continue;
         const bool factionAlive = std::any_of(zones.begin(), zones.end(), [&](const InfluenceZone& o) {
@@ -2185,7 +2188,7 @@ void LogisticsSim::emitSettlement(EventType type, const SettlementState& s, bool
             e.note = "Scouts: only a few of them. It may be a feint.";
         if (flag) e.note = "Nobody saw them coming: they are almost here.";  // late word (flag)
         if (s.attackerZone < 0 || placeKnowledge(PlaceKind::Sector, s.attackerZone).level == KnowledgeLevel::Unknown)
-            e.note = "Attack " + attackOrigin(s.attackerZone, e.pos) + ".";
+            e.note = "Attack " + attackOrigin(s.attackerZone, e.pos) + "." + (e.note.empty() ? "" : " " + e.note);
     }
     emit(std::move(e));
 }
@@ -2472,6 +2475,7 @@ void LogisticsSim::stepSettlements(double dt) {
         // Only settlements the player owns, and only on the frontline.
         if (std::find(ownedSettlements_.begin(), ownedSettlements_.end(), s.node) == ownedSettlements_.end())
             continue;
+        if (settlementLeftToOtherWar(s.node)) continue;  // its raids come there (other_wars.cpp)
         const int zone = settlementFront(s.node);
         if (zone < 0) continue;
         const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
@@ -2489,7 +2493,7 @@ bool LogisticsSim::lairNeedsSweep(const std::string& lairId) const {
 
 bool LogisticsSim::requestSweep(const std::string& lairId) {
     const int zi = zoneOfLair(graph_.find(lairId));
-    if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].playerHeld) return false;
+    if (zi < 0 || !threat_.zones()[static_cast<std::size_t>(zi)].playerHeld || leftToOtherWar(zi)) return false;
     threat_.zones()[static_cast<std::size_t>(zi)].sweepPending = true;
     return true;
 }
@@ -3107,7 +3111,6 @@ double LogisticsSim::artilleryAt(Vec2 p) const {
 }
 
 void LogisticsSim::setOwnedSettlements(const std::vector<std::string>& nodeIds) {
-    const auto previous = std::move(ownedSettlements_);
     ownedSettlements_.clear();
     for (const auto& id : nodeIds) {
         const NodeIndex n = graph_.find(id);
@@ -3121,9 +3124,12 @@ void LogisticsSim::setOwnedSettlements(const std::vector<std::string>& nodeIds) 
                      }),
                      batteries_.end());
     updateZoneActivity();  // sectors on our settlements' ground
+    // A settlement tells what it knows once, when it joins (the list is set again on every load).
     for (const auto node : ownedSettlements_) {
-        if (std::find(previous.begin(), previous.end(), node) == previous.end()) settlementKnowledge(node);
+        if (isOccupied(node) || !toldSettlements_.insert(idKey(graph_.node(node).id)).second) continue;
+        if (!settlementsToldBefore_) settlementKnowledge(node);
     }
+    if (!ownedSettlements_.empty()) settlementsToldBefore_ = false;
 }
 
 double LogisticsSim::supplyAt(Vec2 p) const {
@@ -4076,7 +4082,7 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
                 found.emplace_back(distance(graph_.node(p.node).pos, from), nodeId(graph_, p.node));
     } else {
         for (const auto& z : threat_.zones()) {  // roamers have no ground to take
-            const bool vacantToTake = z.vacant && kind == OrderKind::Assault;  // no man's land: walk in
+            const bool vacantToTake = z.vacant && !z.guests && kind == OrderKind::Assault;  // no man's land: walk in
             if (z.playerHeld || z.skipped || (z.activity <= 0.0 && !vacantToTake) || balance_.doctrine(z.faction).roaming > 0.0) continue;
             // Seen in play 2026-11-12 (hit and run at Wildwood): creatures have no supply
             // train to raid and no army to draw away. Raids and feints are for armies.
@@ -5097,6 +5103,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV43(w);
     saveV44(w);
     saveV45(w);
+    saveV46(w);
 }
 
 void LogisticsSim::saveV39(ByteWriter& w) const {
@@ -5594,6 +5601,8 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 44 && !loadV44(r)) return fail();
     if (version >= 45 && !loadV45(r)) return fail();
     if (version < 45) migratePlaceKnowledge();
+    if (version >= 46 && !loadV46(r)) return fail();
+    settlementsToldBefore_ = version == 45;  // that version did not save who had told
     if (version < 38) {  // a save from before restoring by materials: nothing back yet
         for (auto& [id, p] : restorePlaces_) {
             p.done.fill(0);
@@ -5635,6 +5644,9 @@ void LogisticsSim::resetV25() {
     lastDiscoverySpot_.reset();
     nextLookoutReport_ = 0.0;
     briefedAtFirstSettlement_ = false;
+    toldSettlements_.clear();
+    settlementsToldBefore_ = false;
+    resetOtherWar();
     revealedDisguised_.clear();
 }
 

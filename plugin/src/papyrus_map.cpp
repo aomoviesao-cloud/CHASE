@@ -308,7 +308,9 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             it.line = z.id + "|" + name + "|" + Num(z.center.x) + "|" + Num(z.center.y) + "|" + Num(z.radius) + "|" +
                       side + "|" + std::to_string(flags) + "|" + Dec(z.garrison) + "|" + (exactIntel ? Dec(strength) : "-1");
             it.info = name + "\n" + source;
-            if (z.playerHeld) {
+            if (z.heldElsewhere) {
+                it.info += "Held by: your settlements\nDefended by them, not by our men.\n";
+            } else if (z.playerHeld) {
                 it.info += "Held by: Minutemen\nGarrison: " + Num(z.garrison) + " men\nWants it back: " +
                            Title(side) + "\n";
             } else if (z.vacant) {
@@ -474,7 +476,7 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             out.push_back(std::move(it));
         }
         for (const auto& r : sim.activeEnemyReliefs()) {
-            if (!r.seen || out.size() >= 60 || (r.fromZone >= 0 && !sim.intelOn(r.fromZone))) continue;
+            if (!r.seen || out.size() >= 60) continue;  // seen on the way; its origin is named only when known
             std::string targetName = "the field";
             if (r.targetZone >= 0) {
                 targetName = sim.zoneName(r.targetZone);
@@ -842,7 +844,9 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
     for (const auto& arrow : sim.mapArrows()) {
         const std::string who =
             arrow.owner == 0 ? std::string("minutemen") : MapSide(sim, sim.provinceOwnerName(arrow.owner));
-        if (who.empty() || (arrow.owner > 0 && !sim.intelOn(arrow.owner - 1))) continue;
+        // the arrow starts at their sector: drawn only when the player knows where that is
+        if (who.empty() || (arrow.owner > 0 && sim.placeKnowledge(PlaceKind::Sector, static_cast<std::size_t>(arrow.owner - 1)).level <
+                                                   KnowledgeLevel::Found)) continue;
         std::string pts;
         for (const auto& p : SimplifyRoadLine(arrow.path)) {
             pts += (pts.empty() ? "" : ",") + Num(p.x) + "," + Num(p.y);

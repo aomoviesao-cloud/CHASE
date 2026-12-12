@@ -198,7 +198,7 @@ int LogisticsSim::restoredCount(const std::string& site, int kind) const {
 
 bool LogisticsSim::restoreHeld(const std::string& site) const {
     const Site* s = this->site(site);
-    if (!s) return false;
+    if (!s || siteLeftToOtherWar(*s)) return false;
     // A settlement with a workbench is where the player (and Sim Settlements) build: our crews
     // stay out of it, whoever holds it (2026-12-04).
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n) {
@@ -218,7 +218,7 @@ bool LogisticsSim::restoreHeld(const std::string& site) const {
     const int index = static_cast<int>(s - sites_.data());
     const auto& zones = threat_.zones();
     for (std::size_t z = 0; z < zones.size(); ++z)
-        if (!zones[z].skipped && zones[z].playerHeld && ownPlaceOfZone(static_cast<int>(z)) == index) return true;
+        if (!zones[z].skipped && zones[z].playerHeld && !zones[z].heldElsewhere && ownPlaceOfZone(static_cast<int>(z)) == index) return true;
     for (const auto& cp : threat_.checkpoints())
         if (cp.manned() && placeOfNode(cp.node) == index) return true;
     return false;

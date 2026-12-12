@@ -83,7 +83,6 @@ bool ReadSubtitles(LogisticsSim& sim, const Balance& balance) {
             subtitleProbePassed = true;
         }
     }
-    if (!subtitleProbePassed) return false;
     static const bool canReadRadio = IdIsGameCode(RE::ID::RadioManager::QPlayerRadioEnabled, "place radio probe");
     const bool tuned = canReadRadio && RE::RadioManager::QPlayerRadioEnabled();
     for (std::size_t i = 0; i < count; ++i) {
@@ -130,7 +129,12 @@ void ProbeFrame() {
     }
     if (now >= next) {
         auto& rt = Runtime::Get();
-        std::scoped_lock lock(rt.Mutex());
+        // the frame never waits for a long native that holds the simulation: the next one looks
+        const std::unique_lock lock(rt.Mutex(), std::try_to_lock);
+        if (!lock) {
+            NextFrameMain(ProbeFrame);
+            return;
+        }
         const auto& balance = rt.BalanceData();
         next = now + std::chrono::milliseconds(static_cast<int>(balance.knowledgeProbeSeconds * 1000.0));
         if (rt.Loaded() && RE::PlayerCharacter::GetSingleton() && !topicIds.empty()) {
