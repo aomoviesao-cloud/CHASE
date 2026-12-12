@@ -15,6 +15,7 @@ add_library(dplc_core STATIC
     src/war2.cpp
     src/war3.cpp
     src/war4.cpp
+    src/knowledge.cpp
     src/war5.cpp
     src/war6.cpp
     src/war7.cpp

@@ -100,8 +100,8 @@ std::string threatReport(const LogisticsSim& sim, const RoadGraph& graph, std::s
             break;
         }
         const RoadEdge& edge = graph.edge(r.edge);
-        std::string line = "[" + std::to_string(r.level) + "] " + graph.node(edge.a).name + " - " +
-                           graph.node(edge.b).name;
+        std::string line = "[" + std::to_string(r.level) + "] " + sim.nodeDisplayName(edge.a) + " - " +
+                           sim.nodeDisplayName(edge.b);
         out += fit(line, kTerminalWidth) + "\n";
         const ThreatSample& sample = sim.threat().edgeSample(r.edge);
         std::string faction = sample.faction;
@@ -129,8 +129,8 @@ std::string convoyReport(const LogisticsSim& sim, const RoadGraph& graph, std::s
         done += c.progress;
         const double pct = c.route.totalLength > 0 ? 100.0 * done / c.route.totalLength : 100.0;
 
-        out += fit("#" + std::to_string(c.id) + " " + graph.node(c.origin).name + " > " +
-                       graph.node(c.destination).name,
+        out += fit("#" + std::to_string(c.id) + " " + sim.nodeDisplayName(c.origin) + " > " +
+                       sim.nodeDisplayName(c.destination),
                    kTerminalWidth) + "\n";
         std::string status = std::string("    ") + stateName(c.state) + " " + fmt("%.0f%%", pct);
         if (c.state == CaravanState::UnderAttack)
@@ -182,6 +182,14 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
         const auto& z = zones[i];
         const int zi = static_cast<int>(i);
         if ((z.activity <= 0.0 && !z.playerHeld && !z.vacant) || z.skipped) continue;  // not at war with us, or another mod's place
+        const auto known = sim.placeKnowledge(PlaceKind::Sector, i);
+        if (known.level == KnowledgeLevel::Unknown) continue;
+        if (known.level == KnowledgeLevel::Heard) {
+            const auto holder = known.reportedHolder.empty() ? "?" : niceFaction(known.reportedHolder);
+            out += fit(holder + ": " + sim.zoneName(zi), kTerminalWidth) + "\n";
+            ++lines;
+            continue;
+        }
         const std::string owner = z.playerHeld ? std::string("OURS: ") : z.vacant ? std::string("NO MAN'S LAND: ")
                                                                                   : niceFaction(z.faction) + ": ";
         out += fit(owner + sim.zoneName(zi), kTerminalWidth) + "\n";
@@ -221,7 +229,7 @@ std::string warReport(const LogisticsSim& sim, std::size_t maxLines) {
     }
     for (const auto& s : sim.settlements()) {
         if (lines >= maxLines) break;
-        const std::string name = sim.graph().node(s.node).name;
+        const std::string name = sim.nodeDisplayName(s.node);
         if (s.occupied) {
             out += fit("LOST: " + name + " (" + niceFaction(s.attacker) + ", ~" + fmt("%.0f", s.occupiers) + ")",
                        kTerminalWidth) + "\n";
@@ -449,7 +457,7 @@ std::string battleReport(const LogisticsSim& sim, std::size_t maxLines) {
         if (b.outcome != BattleOutcome::Ongoing || lines + 3 > maxLines) continue;
         const bool atSettlement = b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::Liberation ||
                                   b.kind == BattleKind::Uprising || b.kind == BattleKind::PostAssault;
-        const std::string where = atSettlement && b.node < sim.graph().nodeCount() ? sim.graph().node(b.node).name
+        const std::string where = atSettlement && b.node < sim.graph().nodeCount() ? sim.nodeDisplayName(b.node)
                                                                                    : sim.zoneName(b.zone);
         out += fit("#" + std::to_string(b.id) + " " + kinds[static_cast<int>(b.kind)] + " " + where,
                    kTerminalWidth) + "\n";
@@ -561,7 +569,8 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
         if (cp.node < graph.nodeCount()) heldRows.push_back(&cp);
     std::vector<const Checkpoint*> enemyRows;
     for (const auto& p : sim.threat().enemyPosts())
-        if (p.node < graph.nodeCount()) enemyRows.push_back(&p);
+        if (p.node < graph.nodeCount() && sim.placeKnowledge(PlaceKind::Node, p.node).level >= KnowledgeLevel::Found)
+            enemyRows.push_back(&p);
 
     const std::size_t topBudget =
         enemyRows.empty() ? std::max<std::size_t>(1, maxLines / 2)
@@ -640,10 +649,11 @@ std::string chokepointReport(const LogisticsSim& sim, const RoadGraph& graph, st
     return out;
 }
 
-std::string sosMessage(const SimEvent& e, const RoadGraph& graph) {
+std::string sosMessage(const SimEvent& e, const RoadGraph& graph, const LogisticsSim* sim) {
     std::string where = e.node != kInvalidNode && e.node < graph.nodeCount() ? graph.node(e.node).name
                                                                             : std::string("the road");
     std::string who = e.faction.empty() ? std::string("Hostiles") : niceFaction(e.faction);
+    if (sim && e.node != kInvalidNode) where = sim->nodeDisplayName(e.node);
     return "SOS: Convoy #" + std::to_string(e.caravan) + " ambushed near " + where + " by " + who +
            ". Can hold about " + fmt("%.1f", e.holdHours) + " hours.";
 }

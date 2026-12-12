@@ -4,6 +4,8 @@
 
 #include <string>
 #include <vector>
+#include <array>
+#include <map>
 
 #include <unordered_map>
 
@@ -22,6 +24,22 @@ struct ConfigReport {
     std::vector<std::string> warnings;
     bool ok() const { return errors.empty(); }
 };
+
+enum class MentionKind { Dialogue, Book, Holotape, Terminal };
+
+struct PlaceMention {
+    std::string site;
+    std::uint8_t level = 1;
+    std::string holder;
+    std::uint32_t speaker = 0;
+    bool radio = false;
+};
+
+using PlaceMentions = std::array<std::map<std::uint64_t, std::vector<PlaceMention>>, 4>;
+constexpr std::uint64_t placeMentionKey(std::uint32_t form, std::uint16_t item = 0) {
+    return (static_cast<std::uint64_t>(form) << 16) | item;
+}
+bool loadPlaceMentions(const std::string& text, PlaceMentions& out, ConfigReport& report);
 
 // Each function returns false only if the text is not valid JSON or has the wrong
 // top-level shape. Individual bad entries are skipped and reported.

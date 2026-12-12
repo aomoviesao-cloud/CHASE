@@ -11,11 +11,13 @@ std::string idKey(std::string_view id) {
     std::string key(id);
     for (char& ch : key)
         if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-    return key;
+    return key == "liberitalia" ? "libertalia" : key;
 }
 
 bool sameId(std::string_view a, std::string_view b) {
-    return a.size() == b.size() && idKey(a) == idKey(b);
+    // Older co-saves spell the Libertalia site ID with an extra i.
+    const bool oldSpellingSize = (a.size() == 11 && b.size() == 10) || (a.size() == 10 && b.size() == 11);
+    return (a.size() == b.size() || oldSpellingSize) && idKey(a) == idKey(b);
 }
 
 NodeIndex RoadGraph::addNode(RoadNode node) {

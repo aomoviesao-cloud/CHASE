@@ -335,6 +335,7 @@ struct SpyJob {
     // v33: he walks there from the Castle first (Balance::agentSpeed); until then he is on
     // the road: not in the sector, not seen there in 3D, no help in a fight there.
     GameHours arriveAt = 0.0;
+    std::string site;  // reconnaissance at a place without its own sector
 };
 
 // What a front commander does on his own.
@@ -431,6 +432,17 @@ struct SimStats {
     double weightDelivered = 0.0;
     double weightLostAttrition = 0.0;
     double weightLostRaids = 0.0;
+};
+
+enum class KnowledgeLevel : std::uint8_t { Unknown, Heard, Found, Scouted };
+enum class PlaceKind { Site, Sector, Node };
+
+struct PlaceKnowledge {
+    KnowledgeLevel level = KnowledgeLevel::Unknown;
+    std::string source;
+    std::string reportedHolder;
+    GameHours learnedAt = -1.0;  // no date available in a migrated save
+    GameHours scoutedUntil = 0.0;
 };
 
 class LogisticsSim {
@@ -562,6 +574,7 @@ public:
     int findZone(const std::string& zoneId) const;
     // Display name of a sector: its lair's name (the game's location name), else the id.
     std::string zoneName(int zone) const;
+    std::string rawZoneName(int zone) const;
 
     // ----- war layer -----
     // The player cleared a lair: its sector is the player's until retaken. Organized
@@ -685,6 +698,8 @@ public:
     // agent: the soldier to send (0: the best free one).
     std::uint32_t sendSpy(SpyMission mission, int zone, const std::string& nodeId = std::string(),
                           std::uint32_t agent = 0);
+    std::uint32_t sendSpyTo(SpyMission mission, const std::string& target, std::uint32_t agent = 0);
+    std::string spyTargetName(const std::string& target) const;
     // Chance (0..1) the mission succeeds with this agent (by rank; harder missions lower).
     double spyChance(SpyMission mission, std::uint32_t agent) const;
     const std::vector<SpyJob>& spyJobs() const { return spyJobs_; }
@@ -881,7 +896,7 @@ public:
     // x the enemy's attack strength from a faction's developed sites.
     double factionSiteBonus(const std::string& faction) const;
     // Valid enemy targets for covert spy operations (excludes vacant, infestations, machines).
-    std::vector<std::string> spyTargets() const;
+    std::vector<std::string> spyTargets(SpyMission mission = SpyMission::Recon) const;
     // Our soldiers working at our sites (they count in total siteStaff; combat roles count in armySize).
     double siteStaff() const;
     double combatSiteStaff() const;
@@ -950,6 +965,17 @@ public:
     static bool friendlyNative(const std::string& faction);
     bool isFriendlyNative(const std::string& faction) const;
     // Fog-of-war & disguised sites (v25).
+    PlaceKnowledge placeKnowledge(PlaceKind kind, std::size_t index) const;
+    void learnSite(std::string_view id, KnowledgeLevel level, std::string_view source,
+                   std::string_view holder = {});
+    void learnSector(int zone, KnowledgeLevel level, std::string_view source);
+    void scoutSector(int zone, std::string_view source);
+    void discoverGround(Vec2 position);
+    void discoverLocation(std::string_view location);
+    Vec2 reportedPosition(Vec2 exact, KnowledgeLevel level) const;
+    std::string nodeDisplayName(NodeIndex node) const;
+    std::string attackOrigin(int zone, Vec2 destination) const;
+    std::uint64_t knowledgeRevision() const { return knowledgeRevision_; }
     void revealSite(const std::string& siteId);
     bool isSiteKnown(std::size_t siteIndex) const;
     bool isSiteKnown(const std::string& siteId) const;
@@ -975,7 +1001,7 @@ public:
     // How dangerous a place's own people make the ground round p (0..3): hostile people
     // who stand outdoors (sites.json people, within Balance::peopleReach), 3 for strong
     // ones (super mutants), 1 just beyond. Indoor-only places make nothing outside dangerous.
-    int placeDangerAt(Vec2 p) const;
+    int placeDangerAt(Vec2 p, std::span<const std::uint8_t> visibleSites = {}) const;
     // A sector whose own place the game says is cleared is empty (also hourly).
     void syncClearedSectors();
     // The game layer looked where a cleared place's people stood outdoors (the player
@@ -1114,10 +1140,14 @@ public:
     void setPlayerSpot(Vec2 p, bool outdoors) {
         playerSpot_ = p;
         playerOutdoors_ = outdoors;
+        if (outdoors) discoverGround(p);
     }
     // The sector whose own Location the player is inside (an interior of its place), -1 none.
     // Not saved.
-    void setPlayerInsideZone(int zone) { playerInsideZone_ = zone; }
+    void setPlayerInsideZone(int zone) {
+        if (zone >= 0 && playerInsideZone_ != zone) learnSector(zone, KnowledgeLevel::Found, "Visited");
+        playerInsideZone_ = zone;
+    }
 
     // An attack that reaches the place where the player is waits for him (2026-11-29: Faneuil
     // Hall was lost while he slept inside it, fought in rounds within one jump of the clock).
@@ -1257,16 +1287,18 @@ public:
     // Holotape orders. Kinds of order: Post attacks
     // an enemy checkpoint (node id), Diversion feints at an enemy sector.
     enum class OrderKind : std::uint8_t { Assault, Raid, Liberation, Post, Diversion };
+    enum class OrderIssuer { Player, Simulation };
     // Any kind of order: the battle id, or nothing if refused.
     std::optional<std::uint32_t> sendOrder(OrderKind kind, const std::string& target, double minutemen,
-                                           double synths, BattlePlan plan);
+                                           double synths, BattlePlan plan, OrderIssuer issuer = OrderIssuer::Player);
     // The order as an army on the march: it leaves the
     // nearest owned settlement with a road to the target, walks there like a convoy
     // (it can be ambushed) and starts the battle on arrival. The march (caravan) id,
     // or nothing if refused; with no settlement to march from the battle starts at
     // once and its id is in *battle.
     std::optional<CaravanId> startMarch(OrderKind kind, const std::string& target, double minutemen, double synths,
-                                        BattlePlan plan, std::uint32_t* battle = nullptr);
+                                        BattlePlan plan, std::uint32_t* battle = nullptr,
+                                        OrderIssuer issuer = OrderIssuer::Player);
     // Where an order's army goes: the target's node (a sector: its lair, else the
     // crossroads nearest its centre).
     NodeIndex orderTargetNode(OrderKind kind, const std::string& target) const;
@@ -1292,6 +1324,7 @@ public:
     // an assault, raid or diversion, settlement node ids (occupied) for a liberation,
     // enemy post node ids for a post.
     std::vector<std::string> orderTargets(OrderKind kind, Vec2 from) const;
+    bool knowsOrderTarget(OrderKind kind, const std::string& target) const;
     // C.H.A.S.E.'s estimate (0..1) that the order would win: the battle is fought out
     // in advance against the enemy numbers spread over the fog of war (intel narrows
     // it). Nothing changes (no troops, no plan memory). -1 if the order is refused.
@@ -1414,7 +1447,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 44;  // 44 captives remember who they were; 43 named soldiers' outfits; 42 assault garrison grace period; 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 45;  // 44 captives remember who they were; 43 named soldiers' outfits; 42 assault garrison grace period; 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1610,7 +1643,7 @@ private:
     std::vector<std::uint32_t> orderPicks_;       // v31
     std::vector<std::uint32_t> pendingOfficers_;  // the order being sent now (not saved)
     std::vector<SpyJob> spyJobs_;
-    std::vector<GameHours> intelUntil_;       // by zone
+    std::vector<GameHours> legacyIntelUntil_; // v18-v44 sector recon, migrated on load
     std::vector<GameHours> disinfoUntil_;     // by zone: their reading of our plans is fooled
     double enemySpies_ = 0.2;                 // 0..1
     std::vector<std::pair<int, std::uint8_t>> pendingEnemyPlans_;  // key -> plan
@@ -1820,7 +1853,26 @@ private:
     double synthFear_ = 0.0;
     std::map<std::string, double> synthCounter_;
     std::map<std::string, GameHours> raidCooldownUntil_;
-    std::set<std::string> knownSites_;
+    std::map<std::string, PlaceKnowledge> knownPlaces_;
+    std::uint64_t knowledgeRevision_ = 0;
+    std::optional<Vec2> lastDiscoverySpot_;
+    bool briefedAtFirstSettlement_ = false;
+    GameHours nextLookoutReport_ = 0.0;
+    std::string_view placeLocation(PlaceKind kind, std::size_t index) const;
+    bool matchesPlace(PlaceKind kind, std::size_t index, std::size_t site, std::string_view location) const;
+    std::string placeKey(PlaceKind kind, std::size_t index) const;
+    std::size_t mainSite(PlaceKind kind, std::size_t index) const;
+    std::uint32_t startSpy(SpyMission mission, int zone, NodeIndex node, std::size_t site, std::uint32_t agent);
+    void rememberPlace(const std::string& key, KnowledgeLevel level, std::string_view source,
+                       std::string_view holder = {}, GameHours scoutedUntil = 0.0, bool legacy = false);
+    void learnNearby(Vec2 origin, double range, int count, KnowledgeLevel level,
+                     std::string_view source, std::string_view faction = {});
+    void settlementKnowledge(NodeIndex node);
+    void learnFromJourney(const Caravan& caravan);
+    void updateLookoutKnowledge();
+    void migratePlaceKnowledge();
+    void saveV45(ByteWriter& w) const;
+    bool loadV45(ByteReader& r);
     std::set<std::string> revealedDisguised_;
     WeatherKind weather_ = WeatherKind::Clear;  // runtime only, not saved
     bool radioFreedom_ = false;                 // runtime only, not saved

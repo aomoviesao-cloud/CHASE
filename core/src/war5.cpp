@@ -274,7 +274,7 @@ void LogisticsSim::rebuildThreat() {
         const double str = (balance_.doctrine(site.native).unitPower >= 2.0 ? 3.0 : 2.0) *
                            factionHazardScale(*this, site.native);
         if (str <= 0.0) continue;
-        for (const Vec2& q : site.people) hazards.push_back({q, str, balance_.peopleReach, site.native});
+        for (const Vec2& q : site.people) hazards.push_back({q, str, balance_.peopleReach, site.native, static_cast<int>(s)});
     }
     auto& covers = threat_.coverSources();
     covers.clear();
@@ -285,10 +285,11 @@ void LogisticsSim::rebuildThreat() {
     threat_.rebuild();
 }
 
-int LogisticsSim::placeDangerAt(Vec2 p) const {
+int LogisticsSim::placeDangerAt(Vec2 p, std::span<const std::uint8_t> visibleSites) const {
     int level = 0;
     const auto& zones = threat_.zones();
     for (std::size_t s = 0; s < sites_.size() && level < 3; ++s) {
+        if (!visibleSites.empty() && !visibleSites[s]) continue;
         const Site& site = sites_[s];
         if (site.skipped || site.off() || site.cleared() || site.people.empty() || sameId(site.native, "")) continue;
         // the cheap test first (the danger grid asks per cell): its people stand within 9000
@@ -846,7 +847,7 @@ void LogisticsSim::stepV23(double dt) {
                 if (!busy && men >= 4.0) {
                     const std::string& targetId = zones[static_cast<std::size_t>(ring)].id;
                     const double win = forecastOrder(OrderKind::Assault, targetId, men, 0.0, BattlePlan::Frontal);
-                    if (win >= 0.55 && startMarch(OrderKind::Assault, targetId, men, 0.0, BattlePlan::Frontal)) {
+                    if (win >= 0.55 && startMarch(OrderKind::Assault, targetId, men, 0.0, BattlePlan::Frontal, nullptr, OrderIssuer::Simulation)) {
                         nextRingOrder_ = now_ + balance_.frontOrderHours;
                         note(zi, true, "The front commander sends " + std::to_string(static_cast<int>(men)) +
                                            " men against " + zoneName(ring) + " to open the road to " + name + ".");

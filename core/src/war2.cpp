@@ -92,7 +92,7 @@ void LogisticsSim::resetV18() {
     orderPicks_.clear();
     pendingOfficers_.clear();
     spyJobs_.clear();
-    intelUntil_.clear();
+    legacyIntelUntil_.clear();
     disinfoUntil_.clear();
     enemySpies_ = 0.2;
     pendingEnemyPlans_.clear();
@@ -133,6 +133,11 @@ std::uint32_t LogisticsSim::enlist(Rank rank) {
     s.enlistedAt = now_;
     roster_.push_back(s);
     noteSoldier(roster_.back(), std::string("enlisted as ") + rankName(s.rank));  // "Pvt." has its own full stop
+    if (!ownedSettlements_.empty()) {
+        const auto home = ownedSettlements_[(s.id - 1) % ownedSettlements_.size()];
+        if (!isOccupied(home)) learnNearby(graph_.node(home).pos, balance_.homeRange, balance_.knowledgeReportCount,
+                                          KnowledgeLevel::Heard, "Heard from " + s.name);
+    }
     return s.id;
 }
 
@@ -429,12 +434,7 @@ std::uint8_t LogisticsSim::pendingEnemyPlan(int key) const {
 // ---------------------------------------------------------------- spies
 
 bool LogisticsSim::intelOn(int zone) const {
-    if (zone < 0) return false;
-    if (static_cast<std::size_t>(zone) < intelUntil_.size() && intelUntil_[zone] > now_) return true;
-    if (static_cast<std::size_t>(zone) >= threat_.zones().size()) return false;
-    const Vec2 center = threat_.zones()[static_cast<std::size_t>(zone)].center;
-    // One of our lookouts or active footholds sees it.
-    return watchCovers(center) || footholdNear(center, balance_.intelRange);
+    return zone >= 0 && placeKnowledge(PlaceKind::Sector, static_cast<std::size_t>(zone)).level == KnowledgeLevel::Scouted;
 }
 
 double LogisticsSim::spyChance(SpyMission mission, std::uint32_t agent) const {
@@ -445,12 +445,31 @@ double LogisticsSim::spyChance(SpyMission mission, std::uint32_t agent) const {
                       0.05, 0.95);
 }
 
-std::vector<std::string> LogisticsSim::spyTargets() const {
+std::vector<std::string> LogisticsSim::spyTargets(SpyMission mission) const {
     std::vector<std::string> out;
-    for (const auto& z : threat_.zones()) {
-        if (spyEligibleZone(z, balance_)) out.push_back(z.id);
+    const auto& zones = threat_.zones();
+    const auto minimum = mission == SpyMission::Recon ? KnowledgeLevel::Heard : KnowledgeLevel::Found;
+    for (std::size_t z = 0; z < zones.size(); ++z) {
+        if (spyMissionFits(mission, static_cast<int>(z)) && spyEligibleZone(zones[z], balance_) &&
+            placeKnowledge(PlaceKind::Sector, z).level >= minimum) out.push_back(zones[z].id);
+    }
+    if (mission == SpyMission::Recon) {
+        for (std::size_t s = 0; s < sites_.size(); ++s) {
+            if (sites_[s].off() || placeKnowledge(PlaceKind::Site, s).level != KnowledgeLevel::Heard) continue;
+            bool onSector = false;
+            for (std::size_t z = 0; z < zones.size() && !onSector; ++z)
+                onSector = spyEligibleZone(zones[z], balance_) && matchesPlace(PlaceKind::Sector, z, s, placeLocation(PlaceKind::Sector, z));
+            if (!onSector) out.push_back("site/" + sites_[s].id);
+        }
     }
     return out;
+}
+
+std::string LogisticsSim::spyTargetName(const std::string& target) const {
+    if (!target.starts_with("site/")) return zoneName(findZone(target));
+    for (std::size_t i = 0; i < sites_.size(); ++i)
+        if (sameId(sites_[i].id, std::string_view(target).substr(5))) return siteDisplayName(i);
+    return "an unknown place";
 }
 
 void LogisticsSim::freeCapturedSpiesIn(int zone) {
@@ -718,6 +737,29 @@ std::uint32_t LogisticsSim::sendSpy(SpyMission mission, int zone, const std::str
     } else if (mission != SpyMission::CounterIntel) {
         if (!spyMissionFits(mission, zone)) return 0;
     }
+    return startSpy(mission, zone, node, sites_.size(), chosen);
+}
+
+std::uint32_t LogisticsSim::sendSpyTo(SpyMission mission, const std::string& target, std::uint32_t chosen) {
+    if (mission == SpyMission::CounterIntel) return sendSpy(mission, -1, {}, chosen);
+    if (mission == SpyMission::Agitate) {
+        return knowsOrderTarget(OrderKind::Liberation, target) ? sendSpy(mission, -1, target, chosen) : 0;
+    }
+    if (target.starts_with("site/")) {
+        if (mission != SpyMission::Recon || !spiesAvailable()) return 0;
+        for (std::size_t i = 0; i < sites_.size(); ++i) {
+            if (sameId(sites_[i].id, std::string_view(target).substr(5)) && !sites_[i].off() &&
+                placeKnowledge(PlaceKind::Site, i).level >= KnowledgeLevel::Heard)
+                return startSpy(mission, -1, kInvalidNode, i, chosen);
+        }
+        return 0;
+    }
+    const int zone = findZone(target);
+    const auto minimum = mission == SpyMission::Recon ? KnowledgeLevel::Heard : KnowledgeLevel::Found;
+    return zone >= 0 && placeKnowledge(PlaceKind::Sector, zone).level >= minimum ? sendSpy(mission, zone, {}, chosen) : 0;
+}
+
+std::uint32_t LogisticsSim::startSpy(SpyMission mission, int zone, NodeIndex node, std::size_t site, std::uint32_t chosen) {
     // The one the player chose, else the free soldier of the highest rank (agents first).
     Soldier* best = nullptr;
     if (chosen != 0) {
@@ -739,7 +781,12 @@ std::uint32_t LogisticsSim::sendSpy(SpyMission mission, int zone, const std::str
     job.zone = mission == SpyMission::CounterIntel || mission == SpyMission::Agitate ? -1 : zone;
     job.node = node;
     // He walks there from the Castle first, then does the work.
-    const double travel = agentTravelHours(job.zone);
+    double travel = agentTravelHours(job.zone);
+    if (site < sites_.size()) {
+        job.site = sites_[site].id;
+        const auto home = graph_.find(balance_.spyHome);
+        if (home != kInvalidNode) travel = distance(graph_.node(home).pos, sites_[site].pos) / std::max(1.0, balance_.agentSpeed);
+    }
     job.arriveAt = now_ + travel;
     job.due = job.arriveAt + balance_.spyHours * (mission == SpyMission::FindLeader ? 1.5 : 1.0);
     spyJobs_.push_back(job);
@@ -748,7 +795,6 @@ std::uint32_t LogisticsSim::sendSpy(SpyMission mission, int zone, const std::str
 
 void LogisticsSim::stepSpies() {
     auto& zones = threat_.zones();
-    if (intelUntil_.size() < zones.size()) intelUntil_.resize(zones.size(), 0.0);
     if (disinfoUntil_.size() < zones.size()) disinfoUntil_.resize(zones.size(), 0.0);
     auto markPendingPlansKnown = [&](int reconZone) {
         const auto& sourceZ = zones[static_cast<std::size_t>(reconZone)];
@@ -816,8 +862,10 @@ void LogisticsSim::stepSpies() {
         if (!agent) continue;
         agent->posting = 0;
         const bool zoneOk = job.zone >= 0 && static_cast<std::size_t>(job.zone) < zones.size();
-        const std::string where = zoneOk ? zoneName(job.zone)
-                                  : job.node != kInvalidNode ? graph_.node(job.node).name
+        const auto site = std::find_if(sites_.begin(), sites_.end(), [&](const Site& s) { return !job.site.empty() && sameId(s.id, job.site); });
+        const bool siteOk = site != sites_.end() && !site->skipped && !site->off();
+        const std::string where = !job.site.empty() ? spyTargetName("site/" + job.site) : zoneOk ? zoneName(job.zone)
+                                  : job.node != kInvalidNode ? nodeDisplayName(job.node)
                                                              : std::string("our settlements");
         const std::string who = std::string(rankName(agent->rank)) + " " + agent->name;
         const bool targetValid =
@@ -825,7 +873,7 @@ void LogisticsSim::stepSpies() {
                 ? true
                 : job.mission == SpyMission::Agitate
                       ? (job.node != kInvalidNode && job.node < graph_.nodeCount() && isOccupied(job.node))
-                      : (zoneOk && spyEligibleZone(zones[static_cast<std::size_t>(job.zone)], balance_));
+                      : !job.site.empty() ? siteOk : (zoneOk && spyEligibleZone(zones[static_cast<std::size_t>(job.zone)], balance_));
         if (!targetValid) {
             SimEvent e;
             e.type = EventType::SpyReport;
@@ -850,8 +898,15 @@ void LogisticsSim::stepSpies() {
             agent->xp += 1.0;
             switch (job.mission) {
                 case SpyMission::Recon:
+                    if (siteOk) {
+                        learnSite(job.site, KnowledgeLevel::Scouted, "Scouted by " + who);
+                        learnNearby(site->pos, balance_.knowledgeReportRange, balance_.knowledgeReportCount,
+                                    KnowledgeLevel::Found, "Scouted by " + who);
+                    }
                     if (zoneOk) {
-                        intelUntil_[static_cast<std::size_t>(job.zone)] = now_ + balance_.intelDays * 24.0;
+                        scoutSector(job.zone, "Scouted by " + who);
+                        learnNearby(zones[job.zone].center, balance_.knowledgeReportRange,
+                                    balance_.knowledgeReportCount, KnowledgeLevel::Found, "Scouted by " + who);
                         markPendingPlansKnown(job.zone);
                     }
                     e.note = who + ": " + where + " scouted. Numbers and plans known.";
@@ -914,7 +969,7 @@ void LogisticsSim::stepSpies() {
             e.note = who + ": counter-intelligence sweep found nothing.";
         } else {
             const double captureChance = 0.4;
-            if (rng_.chance(captureChance)) {
+            if (job.site.empty() && rng_.chance(captureChance)) {
                 agent->status = 2;
                 int caughtZone = job.zone;
                 if (zoneOk) {
@@ -1131,7 +1186,7 @@ void LogisticsSim::stepFronts(double dt) {
         }
     }
     if (best < 0 || bestOdds < 0.55) return;
-    const auto march = startMarch(OrderKind::Assault, zones[static_cast<std::size_t>(best)].id, troops, 0.0, bestPlan);
+    const auto march = startMarch(OrderKind::Assault, zones[static_cast<std::size_t>(best)].id, troops, 0.0, bestPlan, nullptr, OrderIssuer::Simulation);
     if (!march) return;
     // A higher rank knows when to strike again: Sgt. x1.1 the wait, Lt. x0.95, Capt. x0.8.
     const Soldier* fc = frontCommander();
@@ -1890,10 +1945,9 @@ void LogisticsSim::saveV18(ByteWriter& w) const {
         w.u32(j.node == kInvalidNode ? 0u : static_cast<std::uint32_t>(j.node) + 1u);
         w.f64(j.due);
     }
-    for (const auto* list : {&intelUntil_, &disinfoUntil_}) {
-        w.u32(static_cast<std::uint32_t>(list->size()));
-        for (const double t : *list) w.f64(t);
-    }
+    w.u32(0);  // v18 sector recon, superseded by v45
+    w.u32(static_cast<std::uint32_t>(disinfoUntil_.size()));
+    for (const double t : disinfoUntil_) w.f64(t);
     w.f64(enemySpies_);
     w.u32(static_cast<std::uint32_t>(pendingEnemyPlans_.size()));
     for (const auto& p : pendingEnemyPlans_) {
@@ -1959,7 +2013,7 @@ bool LogisticsSim::loadV18(ByteReader& r) {
             if (!onJob) s.posting = 0;
         }
     }
-    for (auto* list : {&intelUntil_, &disinfoUntil_}) {
+    for (auto* list : {&legacyIntelUntil_, &disinfoUntil_}) {
         if (!r.count(n, 10000)) return false;
         list->assign(n, 0.0);
         for (auto& t : *list)

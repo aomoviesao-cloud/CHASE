@@ -297,6 +297,8 @@ void LogisticsSim::stepRetreats() {
         if (retreats_[i].owner == 0) {
             returnTroops(retreats_[i].men);
             returnSynths(retreats_[i].synths);
+        } else if (playerOutdoors_ && distance(playerSpot_, retreats_[i].to) <= balance_.knowledgeFollowReach) {
+            learnSector(retreats_[i].owner - 1, KnowledgeLevel::Found, "Followed retreating troops");
         }
         retreats_.erase(retreats_.begin() + static_cast<std::ptrdiff_t>(i));
     }

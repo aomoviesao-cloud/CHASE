@@ -521,6 +521,7 @@ bool LogisticsSim::loadV38(ByteReader& r) {
     for (std::uint32_t i = 0; i < n; ++i) {
         std::string id;
         if (!r.str(id, 256)) return false;
+        if (sameId(id, "libertalia")) id = "libertalia";
         auto& p = restorePlaces_[id];  // kept even before the data names its totals again
         p.site = id;
         if (const Site* s = site(id)) p.pos = s->pos;
@@ -539,6 +540,7 @@ bool LogisticsSim::loadV38(ByteReader& r) {
         std::string siteId;
         std::array<double, MaterialCount> mats{};
         if (!r.u32(cid) || !r.str(siteId, 256)) return false;
+        if (sameId(siteId, "libertalia")) siteId = "libertalia";
         for (auto& m : mats)
             if (!r.f64(m)) return false;
         for (auto& c : caravans_)
@@ -604,6 +606,7 @@ bool LogisticsSim::loadV40(ByteReader& r) {
         std::string id;
         std::uint32_t kinds = 0;
         if (!r.str(id, 256) || !r.count(kinds, 64)) return false;
+        if (sameId(id, "libertalia")) id = "libertalia";
         auto& p = restorePlaces_[id];
         p.site = id;
         if (const Site* s = site(id)) p.pos = s->pos;

@@ -2,6 +2,7 @@
 // Threat on each road segment: hostile influence zones minus checkpoint cover.
 
 #include <string>
+#include <span>
 #include <vector>
 
 #include "dplc/balance.hpp"
@@ -88,6 +89,7 @@ struct HazardPoint {
     double strength = 0.0;
     double radius = 1800.0;
     std::string faction;
+    int site = -1;
 };
 
 // Active external cover source (e.g. YAWA2 Foothold camps).
@@ -130,7 +132,9 @@ public:
     // Call after zones or checkpoints change. Cheap: O(edges * (zones + checkpoints)).
     void rebuild();
 
-    ThreatSample samplePoint(Vec2 p) const;
+    ThreatSample samplePoint(Vec2 p, std::span<const std::uint8_t> visibleSectors = {},
+                             std::span<const std::uint8_t> visibleSites = {},
+                             std::span<const std::uint8_t> visibleNodes = {}) const;
     double edgeThreat(EdgeIndex e) const { return edgeThreat_.at(e).value; }
     const ThreatSample& edgeSample(EdgeIndex e) const { return edgeThreat_.at(e); }
     // Integer C.H.A.S.E. Threat Index shown to the player.

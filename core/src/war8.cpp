@@ -176,7 +176,7 @@ bool LogisticsSim::loadV37(ByteReader& r) {
         std::string id;
         if (!r.str(id, 256)) return false;
         for (auto& s : sites_)
-            if (s.id == id) s.peopleGone = true;
+            if (sameId(s.id, id)) s.peopleGone = true;
     }
     return true;
 }

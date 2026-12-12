@@ -303,6 +303,67 @@ bool loadRoads(const std::string& text, RoadGraph& out, ConfigReport& report) {
     return true;
 }
 
+bool loadPlaceMentions(const std::string& text, PlaceMentions& out, ConfigReport& report) {
+    json root;
+    if (!parse(text, root, report, "place_mentions.json") || !root.is_object()) return false;
+    constexpr std::array kinds{"INFO", "BOOK", "NOTE", "TERM"};
+    PlaceMentions mentions;
+    for (std::size_t k = 0; k < kinds.size(); ++k) {
+        if (!root.contains(kinds[k]) || !root[kinds[k]].is_object()) {
+            report.errors.push_back(std::string("place_mentions.json: missing table ") + kinds[k]);
+            continue;
+        }
+        for (const auto& [id, entries] : root[kinds[k]].items()) {
+            const auto validHex = [](std::string_view s) {
+                return s.size() == 8 && s.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
+            };
+            const auto validItem = [](std::string_view s) {
+                return !s.empty() && s.size() <= 5 && s.find_first_not_of("0123456789") == std::string::npos;
+            };
+            const bool terminal = kinds[k] == std::string_view("TERM");
+            const std::string_view form(id.data(), std::min<std::size_t>(id.size(), 8));
+            const std::string_view item = id.size() > 9 ? std::string_view(id).substr(9) : std::string_view{};
+            if (!validHex(form) || !entries.is_array() ||
+                (terminal ? id.size() < 10 || id[8] != ':' || !validItem(item) : id.size() != 8)) {
+                report.errors.push_back("place_mentions.json: invalid key " + id);
+                continue;
+            }
+            const auto fid = static_cast<std::uint32_t>(std::stoul(std::string(form), nullptr, 16));
+            const auto page = terminal ? std::stoul(std::string(item)) : 0ul;
+            if (fid == 0 || fid > 0x00FFFFFF || page > 65535) {
+                report.errors.push_back("place_mentions.json: out-of-range FormID or terminal item " + id);
+                continue;
+            }
+            auto& row = mentions[k][placeMentionKey(fid, static_cast<std::uint16_t>(page))];
+            for (const auto& e : entries) {
+                if (!e.is_object() || !e.contains("site") || !e["site"].is_string() ||
+                    !e.contains("level") || !e["level"].is_number_integer()) {
+                    report.errors.push_back("place_mentions.json: invalid mention for " + id);
+                    continue;
+                }
+                PlaceMention mention;
+                mention.site = e["site"].get<std::string>();
+                const int level = e["level"].get<int>();
+                if (mention.site.empty() || level < 1 || level > 2) {
+                    report.errors.push_back("place_mentions.json: invalid site or level for " + id);
+                    continue;
+                }
+                mention.level = static_cast<std::uint8_t>(level);
+                if (e.contains("holder") && e["holder"].is_string()) mention.holder = e["holder"].get<std::string>();
+                if (e.contains("speaker") && e["speaker"].is_string()) {
+                    const auto& speaker = e["speaker"].get_ref<const std::string&>();
+                    if (validHex(speaker)) mention.speaker = static_cast<std::uint32_t>(std::stoul(speaker, nullptr, 16));
+                }
+                if (e.contains("radio") && e["radio"].is_boolean()) mention.radio = e["radio"].get<bool>();
+                row.push_back(std::move(mention));
+            }
+        }
+    }
+    if (!report.ok()) return false;
+    out = std::move(mentions);
+    return true;
+}
+
 bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& report) {
     json j;
     if (!parse(text, j, report, "sites.json")) return false;
@@ -735,6 +796,19 @@ bool loadBalance(const std::string& text, Balance& out, ConfigReport& report) {
     readNumber(j, "spyHours", out.spyHours, report, 1.0);
     readNumber(j, "spyPerRank", out.spyPerRank, report);
     readNumber(j, "intelDays", out.intelDays, report);
+    readNumber(j, "knowledgeReportRange", out.knowledgeReportRange, report);
+    for (auto [key, value] : {std::pair{"knowledgeReportCount", &out.knowledgeReportCount},
+                              std::pair{"knowledgeStarterCount", &out.knowledgeStarterCount},
+                              std::pair{"knowledgeCatchupPerTick", &out.knowledgeCatchupPerTick}}) {
+        if (j.contains(key) && j[key].is_number_integer()) *value = std::clamp(j[key].get<int>(), 0, 127);
+    }
+    readNumber(j, "knowledgeStarterRange", out.knowledgeStarterRange, report);
+    readNumber(j, "knowledgeGrid", out.knowledgeGrid, report);
+    readNumber(j, "knowledgeLookoutHours", out.knowledgeLookoutHours, report);
+    readNumber(j, "knowledgeWalkStep", out.knowledgeWalkStep, report);
+    readNumber(j, "knowledgeFollowReach", out.knowledgeFollowReach, report);
+    readNumber(j, "knowledgeHearingRange", out.knowledgeHearingRange, report);
+    readNumber(j, "knowledgeProbeSeconds", out.knowledgeProbeSeconds, report, 0.1);
     out.spyHome = readString(j, "spyHome", out.spyHome);
     readNumber(j, "aerialReconChance", out.aerialReconChance, report);
     out.aerialReconChance = std::min(out.aerialReconChance, 1.0);

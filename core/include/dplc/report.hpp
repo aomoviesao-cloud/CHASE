@@ -32,7 +32,7 @@ std::string soldierDoing(const LogisticsSim& sim, const Soldier& s);
 // One named soldier: rank, what he does, his record in numbers, then `lines` lines of his
 // record, newest first, from `skip` lines back.
 std::string soldierProfile(const LogisticsSim& sim, std::uint32_t id, std::size_t skip, std::size_t lines);
-std::string sosMessage(const SimEvent& e, const RoadGraph& graph);
+std::string sosMessage(const SimEvent& e, const RoadGraph& graph, const LogisticsSim* sim = nullptr);
 
 // Fits a string into `width` columns, cutting with "." if needed.
 std::string fit(const std::string& s, std::size_t width);

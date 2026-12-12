@@ -28,10 +28,13 @@ double ThreatMap::coverAt(Vec2 p) const {
     return cover;
 }
 
-ThreatSample ThreatMap::samplePoint(Vec2 p) const {
+ThreatSample ThreatMap::samplePoint(Vec2 p, std::span<const std::uint8_t> visibleSectors,
+                                    std::span<const std::uint8_t> visibleSites,
+                                    std::span<const std::uint8_t> visibleNodes) const {
     ThreatSample s;
     double raw = 0.0;
     for (std::size_t i = 0; i < zones_.size(); ++i) {
+        if (!visibleSectors.empty() && !visibleSectors[i]) continue;
         const auto& z = zones_[i];
         const double v = std::max(0.0, z.strength * z.modifier * z.activity * (1.0 - z.suppression)) *
                          falloff(distance(p, z.center), z.radius);
@@ -43,6 +46,7 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
     }
     // Dynamic outdoor native hazards take max against zones so overlapping spawns do not stack past cap.
     for (const auto& h : hazards_) {
+        if (!visibleSites.empty() && (h.site < 0 || !visibleSites[static_cast<std::size_t>(h.site)])) continue;
         if (h.strength <= 0.0 || h.radius <= 0.0) continue;
         const double v = h.strength * falloff(distance(p, h.pos), h.radius);
         if (v > raw) {
@@ -57,6 +61,7 @@ ThreatSample ThreatMap::samplePoint(Vec2 p) const {
     double posts = 0.0, strongest = 0.0;
     for (const auto& post : enemyPosts_) {
         if (post.node == kInvalidNode || post.node >= graph_.nodeCount() || post.tolling) continue;
+        if (!visibleNodes.empty() && !visibleNodes[post.node]) continue;
         const double v = balance_.enemyPostThreat * std::clamp(post.strength, 0.0, 2.0) *
                          falloff(distance(p, graph_.node(post.node).pos), balance_.checkpointRange * 0.5);
         posts += v;

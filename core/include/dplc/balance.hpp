@@ -587,6 +587,17 @@ struct Balance {
     std::array<double, 6> spyBase{0.75, 0.5, 0.6, 0.0, 0.5, 0.6};
     double spyPerRank = 0.08;
     double intelDays = 3.0;
+    double knowledgeReportRange = 26000.0;
+    int knowledgeReportCount = 2;
+    int knowledgeStarterCount = 2;
+    double knowledgeStarterRange = 65536.0;
+    double knowledgeGrid = 8192.0;
+    double knowledgeLookoutHours = 1.0;
+    double knowledgeWalkStep = 96.0;
+    double knowledgeFollowReach = 1800.0;
+    double knowledgeHearingRange = 2400.0;
+    int knowledgeCatchupPerTick = 8;
+    double knowledgeProbeSeconds = 0.25;
     std::string spyHome = "castle";
     // A faction that watches from the air (Doctrine::aerialRecon) sees our attack on it
     // coming this often, and finds our weakest place for a feint this often; hunting

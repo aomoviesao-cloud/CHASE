@@ -2198,6 +2198,8 @@ TEST(holotape_order_targets_and_forecast) {
     sim.threat().rebuild();
     using K = LogisticsSim::OrderKind;
 
+    sim.learnSector(0, KnowledgeLevel::Found, "Scouted");
+    sim.learnSector(1, KnowledgeLevel::Found, "Scouted");
     auto near = sim.orderTargets(K::Assault, {60000, 0});
     CHECK(near.size() == 2);
     CHECK(near[0] == "gz");
@@ -2928,6 +2930,8 @@ TEST(gunner_checkpoints_detours_capture_scuttle_and_feints) {
     CHECK(!sim.addEnemyPost("bridge", "gunners", 0) && !sim.addCheckpoint("bridge"));  // one post per node
     CHECK(sim.threat().edgeThreat(abEdge) > 1.0);
     CHECK(sim.postAt("bridge") && sim.postAt("bridge")->faction == "gunners");
+    CHECK(chokepointReport(sim, g).find("[ENEMY] Old Bridge") == std::string::npos);
+    sim.discoverGround(g.node(g.find("bridge")).pos);
     CHECK(chokepointReport(sim, g).find("[ENEMY] Old Bridge (gunners)") != std::string::npos);
     CHECK(!has(route(sim), "bridge") && has(route(sim), "n1"));
     b.enemyPostDetour = 1.2;
@@ -3016,7 +3020,7 @@ TEST(gunner_checkpoints_detours_capture_scuttle_and_feints) {
     feint.updateZoneActivity();
     feint.returnTroops(60.0);
     const double before = feint.forecastOrder(LogisticsSim::OrderKind::Assault, "north_gunners", 10.0, 0.0, BattlePlan::Frontal);
-    CHECK(feint.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun));
+    CHECK(feint.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun, LogisticsSim::OrderIssuer::Simulation));
     feint.advance(6.0);
     const double drawn = feint.diversionAgainst("gunners", 1);
     CHECK(drawn > 0.0 && feint.diversionAgainst("gunners", 0) == 0.0 && feint.diversionAgainst("raiders", 1) == 0.0);
@@ -3024,7 +3028,7 @@ TEST(gunner_checkpoints_detours_capture_scuttle_and_feints) {
     CHECK(drained(feint, EventType::DiversionDrawn) == 1);
     feint.advance(b.diversionHours);
     CHECK(feint.diversionAgainst("gunners", 1) == 0.0);
-    CHECK(feint.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun));
+    CHECK(feint.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun, LogisticsSim::OrderIssuer::Simulation));
     feint.advance(6.0);
     CHECK(feint.diversionAgainst("gunners", 1) < drawn);  // they learn the trick
 
@@ -3186,6 +3190,7 @@ TEST(armies_lose_men_on_the_march) {
         sim.threat().rebuild();
         sim.setOwnedSettlements({"sanctuary"});
         sim.returnTroops(30.0);
+        sim.learnSector(sim.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
         const auto march = sim.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
         CHECK(march && *march > 0);
         sim.advance(0.5);
@@ -3211,6 +3216,7 @@ TEST(a_battle_scene_says_where_our_men_are_and_how_far_it_went) {
     CHECK(!sim.battleScene(12345));
     using K = LogisticsSim::OrderKind;
     std::uint32_t at = 0;
+    sim.learnSector(sim.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     CHECK(sim.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal, &at).has_value());
     std::uint32_t battle = 0;
     for (int h = 0; h < 30 && battle == 0; ++h) {
@@ -3258,6 +3264,7 @@ TEST(armies_march_and_battles_in_3d) {
     using K = LogisticsSim::OrderKind;
     CHECK(sim.orderTargetNode(K::Assault, "bridge_raiders") == g.find("lair"));
     std::uint32_t at = 99;
+    sim.learnSector(sim.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto march = sim.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal, &at);
     CHECK(march && *march > 0 && at == 0);
     CHECK_NEAR(sim.manpower(), 10.0, 1e-9);
@@ -3294,6 +3301,7 @@ TEST(armies_march_and_battles_in_3d) {
     direct.threat().rebuild();
     direct.returnTroops(30.0);
     at = 0;
+    direct.learnSector(direct.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto none = direct.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal, &at);
     CHECK(none && *none == 0 && at > 0 && direct.battle(at));
 
@@ -3302,6 +3310,7 @@ TEST(armies_march_and_battles_in_3d) {
     fight.threat().zones().push_back(raiderZone());
     fight.threat().rebuild();
     fight.returnTroops(30.0);
+    fight.learnSector(fight.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto id = fight.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
     CHECK(id && fight.takeBattle3D(*id));
     fight.advance(5.0);
@@ -3315,6 +3324,7 @@ TEST(armies_march_and_battles_in_3d) {
     left.threat().zones().push_back(raiderZone());
     left.threat().rebuild();
     left.returnTroops(30.0);
+    left.learnSector(left.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto id2 = left.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
     CHECK(id2 && left.takeBattle3D(*id2));
     const double before = left.battle(*id2)->enemy;
@@ -3338,6 +3348,7 @@ TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
     sim.threat().rebuild();
     sim.returnTroops(30.0);
     sim.advance(12.0);
+    sim.learnSector(sim.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto id = sim.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::NightRaid);
     CHECK(id && sim.battle(*id) && sim.waitingForDark(*sim.battle(*id)));
     sim.advance(7.5);  // 19:30
@@ -3350,6 +3361,7 @@ TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
     day.threat().rebuild();
     day.returnTroops(30.0);
     day.advance(12.0);
+    day.learnSector(day.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto id2 = day.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
     CHECK(id2 && !day.waitingForDark(*day.battle(*id2)));
 
@@ -3359,6 +3371,7 @@ TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
     go.threat().rebuild();
     go.returnTroops(30.0);
     go.advance(12.0);
+    go.learnSector(go.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto gid = go.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::NightRaid);
     CHECK(gid && go.goInNow(*gid));
     CHECK(!go.waitingForDark(*go.battle(*gid)) && go.battle(*gid)->plan == BattlePlan::Frontal);
@@ -3372,6 +3385,7 @@ TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
     clear.threat().rebuild();
     clear.returnTroops(30.0);
     clear.advance(12.0);
+    clear.learnSector(clear.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto cid = clear.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::NightRaid);
     CHECK(cid && clear.zoneClearMethod(0) > 0);
     CHECK(clear.zoneEmptied(0));
@@ -3386,6 +3400,7 @@ TEST(night_raid_waits_for_dark_and_3d_losses_show_at_once) {
     fight.threat().zones().push_back(raiderZone());
     fight.threat().rebuild();
     fight.returnTroops(30.0);
+    fight.learnSector(fight.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto f = fight.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
     CHECK(f && !fight.battle3DLosses(*f, 1.0, 0.0));  // not in 3D yet
     CHECK(fight.takeBattle3D(*f));
@@ -3440,6 +3455,7 @@ TEST(flank_has_a_cost_and_is_learned_fast) {
     sim.returnTroops(60.0);
     using K = LogisticsSim::OrderKind;
     CHECK(sim.orderProblem(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Flank).empty());
+    sim.learnSector(sim.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     CHECK(sim.sendOrder(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Flank));
     CHECK_NEAR(sim.planFamiliarity("raiders", BattlePlan::Flank),
                b.planMemoryPerUse * b.doctrine("raiders").learning * b.flankLearning, 1e-9);
@@ -3557,6 +3573,8 @@ TEST(sector_left_out_when_another_mod_owns_the_place) {
     sim.updateZoneActivity();
     sim.threat().rebuild();
     using K = LogisticsSim::OrderKind;
+    sim.learnSector(0, KnowledgeLevel::Found, "Scouted");
+    sim.learnSector(1, KnowledgeLevel::Found, "Scouted");
     const auto targets = [&] { return sim.orderTargets(K::Assault, {0, 0}); };
     const auto hasPlaza = [&](const std::vector<std::string>& t) {
         return std::find(t.begin(), t.end(), "plaza") != t.end();
@@ -4253,6 +4271,7 @@ TEST(captives_work_and_raids_are_for_armies) {
     nest.center = {80000, 15000};
     sim.threat().zones().push_back(nest);
     sim.threat().rebuild();
+    sim.learnSector(1, KnowledgeLevel::Found, "Scouted");
     CHECK(sim.orderTargets(LogisticsSim::OrderKind::Raid, {0, 0}).empty());
     CHECK(sim.orderTargets(LogisticsSim::OrderKind::Assault, {0, 0}).size() == 1);
     CHECK(sim.addCaptives({40000, 0}, 4.0) == 0);
@@ -4279,6 +4298,7 @@ TEST(captives_work_and_raids_are_for_armies) {
     raid.threat().zones() = {raiderZone()};
     raid.threat().rebuild();
     raid.returnTroops(60.0);
+    raid.learnSector(raid.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto id = raid.sendOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 60.0, 0.0, BattlePlan::Frontal);
     CHECK(id.has_value() && raid.takeBattle3D(*id));
     const Vec2 at = raid.threat().zones()[0].center;
@@ -4713,6 +4733,7 @@ TEST(assault_fights_the_yard_then_inside) {
     sim.markProvincesStale();
     sim.ensureProvinces();
     sim.returnTroops(60.0);
+    sim.learnSector(sim.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto id = sim.sendOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 60.0, 0.0, BattlePlan::Frontal);
     CHECK(id.has_value());
     const Battle* fight = id ? sim.battle(*id) : nullptr;
@@ -5300,7 +5321,8 @@ TEST(player_inside_counts_the_game_people_once) {
         sim.markProvincesStale();
         sim.ensureProvinces();
         sim.returnTroops(60.0);
-        const auto id = sim.sendOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 60.0, 0.0, BattlePlan::Frontal);
+        const auto id = sim.sendOrder(LogisticsSim::OrderKind::Assault, "bridge_raiders", 60.0, 0.0, BattlePlan::Frontal,
+                                      LogisticsSim::OrderIssuer::Simulation);
         if (!id || !sim.takeBattle3D(*id) || !sim.resolveBattle3D(*id, 0.0, 1000.0, 1)) return 0u;
         return *id;
     };
@@ -5733,6 +5755,8 @@ TEST(v25_nerve_mercy_fear_gunners_spies_synths_fog_and_save_v25) {
     CHECK(sim.fearOf("raiders") > 0.0);
 
     // Spy targets exclude machines
+    sim.learnSector(sim.findZone("gz"), KnowledgeLevel::Heard, "Heard from a trader");
+    sim.learnSector(sim.findZone("mz"), KnowledgeLevel::Heard, "Heard from a trader");
     const auto targets = sim.spyTargets();
     CHECK(std::find(targets.begin(), targets.end(), "gz") != targets.end());
     CHECK(std::find(targets.begin(), targets.end(), "mz") == targets.end());
@@ -5934,7 +5958,7 @@ TEST(agent_sells_a_feint_and_may_stay_hidden) {
         sim.advance(1.0);
     };
     auto feint = [&](LogisticsSim& sim) {
-        CHECK(sim.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun));
+        CHECK(sim.sendOrder(LogisticsSim::OrderKind::Diversion, "c_gunners", 20.0, 0.0, BattlePlan::HitAndRun, LogisticsSim::OrderIssuer::Simulation));
         sim.advance(6.0);
         return sim.diversionAgainst("gunners", 1);
     };
@@ -6025,6 +6049,7 @@ TEST(named_soldiers_by_choice) {
     sim.usePickedOfficers();
     CHECK(sim.orderPicks().empty());
     using K = LogisticsSim::OrderKind;
+    sim.learnSector(sim.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto march = sim.startMarch(K::Assault, "bridge_raiders", 30.0, 0.0, BattlePlan::Frontal);
     sim.clearPendingOfficers();
     CHECK(march && *march > 0);
@@ -6160,6 +6185,7 @@ TEST(armies_hold_ground_on_the_war_map) {
     sim.markProvincesStale();
     sim.ensureProvinces();
     using K = LogisticsSim::OrderKind;
+    sim.learnSector(sim.findZone("bridge_raiders"), KnowledgeLevel::Found, "Scouted");
     const auto march = sim.startMarch(K::Assault, "bridge_raiders", 20.0, 0.0, BattlePlan::Frontal);
     CHECK(march && *march > 0);
     sim.advance(1.0);
@@ -6777,6 +6803,7 @@ TEST(barrage_march_reserves_battery_against_road_ambushes) {
     sim.returnTroops(40.0);
 
     std::uint32_t immediate = 0;
+    sim.learnSector(sim.findZone("raider_den"), KnowledgeLevel::Found, "Scouted");
     const auto march = sim.startMarch(LogisticsSim::OrderKind::Assault, "raider_den", 30.0, 0.0,
                                       BattlePlan::Barrage, &immediate);
     CHECK(march.has_value() && *march > 0 && immediate == 0);
@@ -6838,7 +6865,8 @@ TEST(enter_inside_spawns_extras_when_no_game_heads_present) {
     sim.ensureProvinces();
     sim.returnTroops(40.0);
 
-    const auto id = sim.sendOrder(LogisticsSim::OrderKind::Assault, "bos_station", 40.0, 0.0, BattlePlan::Frontal);
+    const auto id = sim.sendOrder(LogisticsSim::OrderKind::Assault, "bos_station", 40.0, 0.0, BattlePlan::Frontal,
+                                  LogisticsSim::OrderIssuer::Simulation);
     CHECK(id.has_value());
     if (!id) return;
     CHECK(sim.takeBattle3D(*id));
@@ -9627,6 +9655,136 @@ TEST(ground_planner_prefers_an_open_verified_road_to_a_short_rubble_trace) {
     CHECK(route && route->steps.size() == 2 && route->steps.front().to == graph.find("dry"));
     const auto reverse = sim.planRoute("east", "west", CarrierKind::Brahmin);
     CHECK(reverse && reverse->steps.size() == 2 && reverse->steps.front().to == graph.find("dry"));
+}
+
+TEST(place_knowledge_gates_orders_and_survives_recon_expiry) {
+    auto graph = makeGraph();
+    Balance balance = quietBalance();
+    balance.intelDays = 0.1;
+    LogisticsSim sim(graph, balance);
+    auto zone = raiderZone();
+    zone.location = "Fallout4.esm|0x12345";
+    sim.threat().zones().push_back(zone);
+    Site site;
+    site.id = "old_camp";
+    site.name = "Old camp";
+    site.pos = {41000, -1000};
+    site.location = zone.location;
+    sim.sites().push_back(site);
+    sim.threat().rebuild();
+    sim.returnTroops(40.0);
+    using K = LogisticsSim::OrderKind;
+    const auto place = [&] { return sim.placeKnowledge(PlaceKind::Sector, 0); };
+    CHECK(place().level == KnowledgeLevel::Unknown);
+    CHECK(sim.zoneName(0) == "an unknown place");
+    CHECK(sim.siteDisplayName(0) == "an unknown place");
+    CHECK(sim.orderTargets(K::Assault, {}).empty());
+    CHECK(!sim.sendOrder(K::Assault, zone.id, 20.0, 0.0, BattlePlan::Frontal));
+
+    sim.learnSite(site.id, KnowledgeLevel::Heard, "Heard from a trader");
+    CHECK(place().level == KnowledgeLevel::Heard && place().reportedHolder.empty());
+    CHECK(distance(sim.reportedPosition(zone.center, place().level), zone.center) > 0.0);
+    sim.learnSite(site.id, KnowledgeLevel::Heard, "Heard from a guard", "raiders");
+    CHECK(place().reportedHolder == "raiders");
+    CHECK(sim.orderTargets(K::Assault, {}).empty());
+    CHECK(!sim.startMarch(K::Assault, zone.id, 20.0, 0.0, BattlePlan::Frontal));
+    CHECK(sim.manpower() > 0.0 && sim.battles().empty());
+
+    sim.scoutSector(0, "Scouted by our agent");
+    CHECK(place().level == KnowledgeLevel::Scouted && sim.intelOn(0));
+    CHECK(place().source == "Heard from a trader");
+    CHECK(sim.orderTargets(K::Assault, {}) == std::vector<std::string>{zone.id});
+    ByteWriter writer;
+    sim.save(writer);
+
+    LogisticsSim loaded(graph, balance);
+    loaded.threat().zones().push_back(zone);
+    loaded.sites().push_back(site);
+    ByteReader reader(writer.data());
+    CHECK(loaded.load(reader) && reader.atEnd());
+    CHECK(loaded.intelOn(0));
+    loaded.advance(3.0);
+    CHECK(!loaded.intelOn(0));
+    const auto known = loaded.placeKnowledge(PlaceKind::Sector, 0);
+    CHECK(known.level == KnowledgeLevel::Found && known.source == place().source);
+    CHECK_NEAR(known.learnedAt, place().learnedAt, 1e-9);
+    CHECK(loaded.orderTargets(K::Assault, {}) == std::vector<std::string>{zone.id});
+}
+
+TEST(v44_held_and_contested_sectors_migrate_without_revealing_appended_zones) {
+    auto graph = makeGraph();
+    auto balance = quietBalance();
+    LogisticsSim before(graph, balance);
+    before.threat().zones().push_back(raiderZone());
+    before.threat().zones().push_back(gunnerZone("fought_over", {60000, 0}));
+    before.threat().zones()[0].playerHeld = true;
+    before.threat().zones()[1].suppression = 0.5;
+    before.threat().zones()[1].suppressedUntil = 100.0;
+    ByteWriter writer;
+    before.save(writer);
+    auto old = writer.data();
+    // The v45 suffix has the briefing flag and two zero record counts here.
+    old.resize(old.size() - 9);
+    old[4] = 44;
+
+    LogisticsSim after(graph, balance);
+    after.threat().zones().push_back(raiderZone());
+    after.threat().zones().push_back(gunnerZone("fought_over", {60000, 0}));
+    after.threat().zones().push_back(gunnerZone("new_sector", {100000, 0}));
+    ByteReader reader(old);
+    CHECK(after.load(reader) && reader.atEnd());
+    CHECK(after.placeKnowledge(PlaceKind::Sector, 0).level == KnowledgeLevel::Found);
+    CHECK(after.placeKnowledge(PlaceKind::Sector, 1).level == KnowledgeLevel::Found);
+    CHECK(after.placeKnowledge(PlaceKind::Sector, 2).level == KnowledgeLevel::Unknown);
+    CHECK(after.threat().zones()[0].playerHeld);
+    CHECK(!after.threat().zones()[2].playerHeld && !after.threat().zones()[2].vacant);
+}
+
+TEST(player_road_danger_ignores_hidden_sites_sectors_and_posts) {
+    auto graph = makeGraph();
+    auto balance = quietBalance();
+    LogisticsSim sim(graph, balance);
+    sim.threat().zones().push_back(raiderZone());
+    const Vec2 pos{40000, 0};
+    sim.threat().hazards().push_back({pos, 3.0, 2000.0, "gunners", 0});
+    sim.addEnemyPost("bridge", "gunners", 0);
+    const std::vector<std::uint8_t> hidden(1, 0);
+    const std::vector<std::uint8_t> hiddenNodes(graph.nodeCount(), 0);
+    const std::vector<std::uint8_t> visible(1, 1);
+    CHECK(sim.threat().samplePoint(pos).value > 0.0);
+    CHECK_NEAR(sim.threat().samplePoint(pos, hidden, hidden, hiddenNodes).value, 0.0, 1e-9);
+    CHECK(sim.threat().samplePoint(pos, visible, hidden, hiddenNodes).value > 0.0);
+    CHECK(sim.attackOrigin(0, {60000, 20000}) == "from the south-west");
+}
+
+TEST(libertalia_keeps_site_state_from_a_save_with_the_old_id) {
+    auto graph = makeGraph();
+    auto balance = quietBalance();
+    LogisticsSim before(graph, balance);
+    Site site;
+    site.id = "liberitalia";
+    site.owner = "us";
+    site.stage = 2.0;
+    site.peopleBack = true;
+    site.peopleGone = true;
+    before.sites().push_back(site);
+    ByteWriter writer;
+    before.save(writer);
+    auto old = writer.data();
+    old.resize(old.size() - 9);
+    old[4] = 44;
+
+    LogisticsSim after(graph, balance);
+    site = {};
+    site.id = "libertalia";
+    after.sites().push_back(site);
+    ByteReader reader(old);
+    CHECK(after.load(reader) && reader.atEnd());
+    CHECK(after.sites()[0].owner == "us");
+    CHECK(after.sites()[0].peopleBack && after.sites()[0].peopleGone);
+    CHECK_NEAR(after.sites()[0].stage, 2.0, 1e-9);
+    CHECK(after.isSiteKnown("libertalia"));
+    CHECK(after.isSiteKnown("liberitalia"));
 }
 
 int main() {

@@ -200,6 +200,10 @@ void LogisticsSim::setFactionStanding(const std::string& f, FactionStanding stan
     if (standing == FactionStanding::Destroyed && state->standing != FactionStanding::Destroyed)
         state->remnant = 1.0;  // the troops left outside when it fell
     if (standing != FactionStanding::Destroyed) state->remnant = 0.0;
+    if (standing == FactionStanding::Friendly && state->standing != FactionStanding::Friendly) {
+        for (std::size_t z = 0; z < threat_.zones().size(); ++z)
+            if (sameId(threat_.zones()[z].faction, f)) learnSector(static_cast<int>(z), KnowledgeLevel::Found, "Allied briefing");
+    }
     state->standing = standing;
     updateZoneActivity();
 }
@@ -1516,6 +1520,11 @@ int LogisticsSim::findZone(const std::string& zoneId) const {
 }
 
 std::string LogisticsSim::zoneName(int zone) const {
+    return zone >= 0 && placeKnowledge(PlaceKind::Sector, static_cast<std::size_t>(zone)).level >= KnowledgeLevel::Heard
+               ? rawZoneName(zone) : "an unknown place";
+}
+
+std::string LogisticsSim::rawZoneName(int zone) const {
     const auto& zones = threat_.zones();
     if (zone < 0 || static_cast<std::size_t>(zone) >= zones.size()) return "?";
     for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
@@ -1540,6 +1549,9 @@ bool LogisticsSim::lairCleared(const std::string& lairId, bool decisive, std::op
     auto& zones = threat_.zones();
     auto& z = zones[static_cast<std::size_t>(zi)];
     if (z.playerHeld || z.skipped) return false;
+    learnSector(zi, KnowledgeLevel::Found, "Taken by our troops");
+    learnNearby(z.center, balance_.knowledgeReportRange, balance_.knowledgeReportCount,
+                KnowledgeLevel::Found, "Captured papers", z.faction);
     const Doctrine& d = balance_.doctrine(z.faction);
     const bool routed = decisive && d.retreatShare > 0.0;  // only armies can rout
 
@@ -1666,6 +1678,21 @@ void LogisticsSim::emitZone(EventType type, int zone, bool flag) {
         rollEnemyPlan(z.faction, zone, z.center, e.note);  // war2.cpp
         if (feintAt(zone) == 2) e.note = "Scouts: only a few of them. It may be a feint.";  // war3.cpp
         if (flag) e.note = "Nobody saw them coming: they are almost here.";  // late word (flag)
+        int source = -1;
+        double nearest = std::numeric_limits<double>::infinity();
+        const auto& zones = threat_.zones();
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            const auto& candidate = zones[i];
+            if (candidate.skipped || candidate.playerHeld || candidate.vacant || candidate.activity <= 0.0 ||
+                !sameId(candidate.faction, z.faction)) continue;
+            const auto d = distance(candidate.center, z.center);
+            if (d < nearest) {
+                source = static_cast<int>(i);
+                nearest = d;
+            }
+        }
+        if (source < 0 || placeKnowledge(PlaceKind::Sector, source).level == KnowledgeLevel::Unknown)
+            e.note = "Attack " + attackOrigin(source, z.center) + ".";
     }
     emit(std::move(e));
 }
@@ -2157,11 +2184,14 @@ void LogisticsSim::emitSettlement(EventType type, const SettlementState& s, bool
         if (feintAt(100000 + static_cast<int>(s.node)) == 2)  // war3.cpp
             e.note = "Scouts: only a few of them. It may be a feint.";
         if (flag) e.note = "Nobody saw them coming: they are almost here.";  // late word (flag)
+        if (s.attackerZone < 0 || placeKnowledge(PlaceKind::Sector, s.attackerZone).level == KnowledgeLevel::Unknown)
+            e.note = "Attack " + attackOrigin(s.attackerZone, e.pos) + ".";
     }
     emit(std::move(e));
 }
 
 void LogisticsSim::startSettlementAttack(SettlementState& s, int zone) {
+    rememberPlace(placeKey(PlaceKind::Node, s.node), KnowledgeLevel::Found, "Settlement report");
     const auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
     s.underAttack = true;
     s.playerDefending = false;
@@ -2524,6 +2554,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepV25(dt);    // mercy/fear decay, POW exchange, artillery arsenal/batteries, synth fear
         stepRestore(dt);  // places we hold put back together (restore.cpp)
     }
+    updateLookoutKnowledge();
 }
 
 GameHours LogisticsSim::advanceTo(GameHours gameTime) {
@@ -2897,7 +2928,7 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
                 s.dutyRef.clear();
                 pendingOfficers_.push_back(s.id);
             }
-        const auto id = occupied ? std::optional<std::uint32_t>{} : sendOrder(kind, c.marchTarget, c.escortTroops, c.escortSynths, plan);
+        const auto id = occupied ? std::optional<std::uint32_t>{} : sendOrder(kind, c.marchTarget, c.escortTroops, c.escortSynths, plan, OrderIssuer::Simulation);
         pendingOfficers_.clear();
         if (id && cut) {
             for (auto& bt : battles_)
@@ -3015,6 +3046,7 @@ void LogisticsSim::deliver(Caravan& c, GameHours when) {
                          c.cargo.countOf(CargoCategory::Aid) * balance_.aidSupply);
     }
     materialsFromCargo(c, when);  // wood, steel ... for a place being restored near there
+    learnFromJourney(c);
     SimEvent e;
     e.type = EventType::Delivered;
     e.caravan = c.id;
@@ -3075,6 +3107,7 @@ double LogisticsSim::artilleryAt(Vec2 p) const {
 }
 
 void LogisticsSim::setOwnedSettlements(const std::vector<std::string>& nodeIds) {
+    const auto previous = std::move(ownedSettlements_);
     ownedSettlements_.clear();
     for (const auto& id : nodeIds) {
         const NodeIndex n = graph_.find(id);
@@ -3088,6 +3121,9 @@ void LogisticsSim::setOwnedSettlements(const std::vector<std::string>& nodeIds) 
                      }),
                      batteries_.end());
     updateZoneActivity();  // sectors on our settlements' ground
+    for (const auto node : ownedSettlements_) {
+        if (std::find(previous.begin(), previous.end(), node) == previous.end()) settlementKnowledge(node);
+    }
 }
 
 double LogisticsSim::supplyAt(Vec2 p) const {
@@ -3520,6 +3556,9 @@ bool LogisticsSim::leaveInside(std::uint32_t id) {
 }
 
 std::uint32_t LogisticsSim::startBattle(Battle b) {
+    if (b.zone >= 0 && (b.kind == BattleKind::Assault || b.kind == BattleKind::Raid ||
+                        b.kind == BattleKind::Diversion || b.kind == BattleKind::ZoneDefense))
+        learnSector(b.zone, KnowledgeLevel::Found, "Battle report");
     b.id = nextBattleId_++;
     // An assault on a place whose people stay partly inside: those inside wait there
     // (the 3D fight puts only the rest in the yard).
@@ -3587,8 +3626,10 @@ NodeIndex LogisticsSim::orderTargetNode(OrderKind kind, const std::string& targe
 }
 
 std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::string& target, double minutemen,
-                                                  double synths, BattlePlan plan, std::uint32_t* battle) {
+                                                  double synths, BattlePlan plan, std::uint32_t* battle,
+                                                  OrderIssuer issuer) {
     if (battle) *battle = 0;
+    if (issuer == OrderIssuer::Player && !knowsOrderTarget(kind, target)) return std::nullopt;
     // Director + intact Institute: synths-only orders teleport straight to battle (24h cooldown, <= 10 synths).
     const bool synthOnly = minutemen < 0.5 && synths >= 1.0 && synths_ >= 1.0;
     const bool canTeleport = synthOnly && synthProduction_ &&
@@ -3596,7 +3637,8 @@ std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::str
                              standingOf("institute") != FactionStanding::Hostile &&
                              now_ >= nextSynthTeleportAt_;
     if (canTeleport) {
-        const auto id = sendOrder(kind, target, 0.0, std::min(synths, balance_.synthTeleportCap), plan);
+        if (issuer == OrderIssuer::Player && orderTargetNode(kind, target) == kInvalidNode) return std::nullopt;
+        const auto id = sendOrder(kind, target, 0.0, std::min(synths, balance_.synthTeleportCap), plan, issuer);
         if (!id) return std::nullopt;
         if (battle) *battle = *id;
         return CaravanId{0};
@@ -3637,7 +3679,7 @@ std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::str
         // Keep the immediate order only when there are no settlements to dispatch from.
         // An unreachable approach must never turn a road march into an instant assault.
         if (!ownedSettlements_.empty() && std::find(ownedSettlements_.begin(), ownedSettlements_.end(), dest) == ownedSettlements_.end()) return std::nullopt;
-        const auto id = sendOrder(kind, target, minutemen, synths, plan);
+        const auto id = sendOrder(kind, target, minutemen, synths, plan, issuer);
         if (!id) return std::nullopt;
         if (battle) *battle = *id;
         return CaravanId{0};
@@ -3954,7 +3996,9 @@ std::optional<Battle> LogisticsSim::diversionBattle(int zone, double minutemen, 
 }
 
 std::optional<std::uint32_t> LogisticsSim::sendOrder(OrderKind kind, const std::string& target, double minutemen,
-                                                     double synths, BattlePlan plan) {
+                                                     double synths, BattlePlan plan, OrderIssuer issuer) {
+    if (issuer == OrderIssuer::Player && (!knowsOrderTarget(kind, target) || orderTargetNode(kind, target) == kInvalidNode))
+        return std::nullopt;
     if (kind == OrderKind::Assault) {  // no man's land: taken at once, no battle (id 0)
         const int zone = findZone(target);
         if (zone >= 0 && threat_.zones()[static_cast<std::size_t>(zone)].vacant)
@@ -4024,10 +4068,12 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
     std::vector<std::pair<double, std::string>> found;
     if (kind == OrderKind::Liberation) {
         for (const auto& s : settlements_)
-            if (s.occupied) found.emplace_back(distance(graph_.node(s.node).pos, from), nodeId(graph_, s.node));
+            if (s.occupied && knowsOrderTarget(kind, nodeId(graph_, s.node)))
+                found.emplace_back(distance(graph_.node(s.node).pos, from), nodeId(graph_, s.node));
     } else if (kind == OrderKind::Post) {
         for (const auto& p : threat_.enemyPosts())
-            if (p.node < graph_.nodeCount()) found.emplace_back(distance(graph_.node(p.node).pos, from), nodeId(graph_, p.node));
+            if (p.node < graph_.nodeCount() && knowsOrderTarget(kind, nodeId(graph_, p.node)))
+                found.emplace_back(distance(graph_.node(p.node).pos, from), nodeId(graph_, p.node));
     } else {
         for (const auto& z : threat_.zones()) {  // roamers have no ground to take
             const bool vacantToTake = z.vacant && kind == OrderKind::Assault;  // no man's land: walk in
@@ -4037,7 +4083,7 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
             if ((kind == OrderKind::Raid || kind == OrderKind::Diversion) &&
                 balance_.doctrine(z.faction).infestation > 0.0)
                 continue;
-            found.emplace_back(distance(z.center, from), z.id);
+            if (knowsOrderTarget(kind, z.id)) found.emplace_back(distance(z.center, from), z.id);
         }
     }
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -4234,6 +4280,9 @@ void LogisticsSim::takeZone(int zone, bool decisive, std::optional<BattlePlan> p
     }
     auto& z = threat_.zones()[static_cast<std::size_t>(zone)];
     if (z.playerHeld || z.skipped) return;
+    learnSector(zone, KnowledgeLevel::Found, "Taken by our troops");
+    learnNearby(z.center, balance_.knowledgeReportRange, balance_.knowledgeReportCount,
+                KnowledgeLevel::Found, "Captured papers", z.faction);
     const Doctrine& d = balance_.doctrine(z.faction);
     z.playerHeld = true;
     z.vacant = false;
@@ -5047,6 +5096,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV41(w);
     saveV43(w);
     saveV44(w);
+    saveV45(w);
 }
 
 void LogisticsSim::saveV39(ByteWriter& w) const {
@@ -5542,6 +5592,8 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 41 && !loadV41(r)) return fail();
     if (version >= 43 && !loadV43(r)) return fail();
     if (version >= 44 && !loadV44(r)) return fail();
+    if (version >= 45 && !loadV45(r)) return fail();
+    if (version < 45) migratePlaceKnowledge();
     if (version < 38) {  // a save from before restoring by materials: nothing back yet
         for (auto& [id, p] : restorePlaces_) {
             p.done.fill(0);
@@ -5578,7 +5630,11 @@ void LogisticsSim::resetV25() {
     synthFear_ = 0.0;
     synthCounter_.clear();
     raidCooldownUntil_.clear();
-    knownSites_.clear();
+    knownPlaces_.clear();
+    ++knowledgeRevision_;
+    lastDiscoverySpot_.reset();
+    nextLookoutReport_ = 0.0;
+    briefedAtFirstSettlement_ = false;
     revealedDisguised_.clear();
 }
 
@@ -5746,8 +5802,7 @@ void LogisticsSim::saveV25(ByteWriter& w) const {
         w.f64(t);
     }
 
-    w.u32(static_cast<std::uint32_t>(knownSites_.size()));
-    for (const auto& s : knownSites_) w.str(s);
+    w.u32(0);  // v25 known sites, superseded by v45
     w.u32(static_cast<std::uint32_t>(revealedDisguised_.size()));
     for (const auto& s : revealedDisguised_) w.str(s);
 
@@ -5833,7 +5888,7 @@ bool LogisticsSim::loadV25(ByteReader& r) {
     for (std::uint32_t i = 0; i < n; ++i) {
         std::string s;
         if (!r.str(s, 256)) return false;
-        knownSites_.insert(std::move(s));
+        if (!s.empty()) rememberPlace(idKey(s), KnowledgeLevel::Found, "Pip-Boy map", {}, 0.0, true);
     }
 
     if (!r.count(n, 2048)) return false;
@@ -5909,7 +5964,7 @@ bool LogisticsSim::loadV26(ByteReader& r) {
         std::string id;
         if (!r.str(id, 256)) return false;
         for (auto& s : sites_)
-            if (s.id == id) s.peopleBack = true;
+            if (sameId(s.id, id)) s.peopleBack = true;
     }
     if (!r.count(n, 10000)) return false;
     for (std::uint32_t i = 0; i < n; ++i) {

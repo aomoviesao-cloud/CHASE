@@ -88,6 +88,15 @@ bool LogisticsSim::canBeCaptive(const std::string& faction) const {
 }
 
 int LogisticsSim::addCaptives(Vec2 p, double n, const std::string& a_faction) {
+    if (n >= 1.0 && !a_faction.empty()) {
+        for (const auto& b : battles_) {
+            if ((b.kind == BattleKind::SettlementDefense || b.kind == BattleKind::CheckpointDefense) &&
+                b.zone >= 0 && sameId(b.faction, a_faction) && distance(p, b.pos) <= balance_.knowledgeFollowReach)
+                learnSector(b.zone, KnowledgeLevel::Found, "Told by a prisoner");
+        }
+        learnNearby(p, balance_.knowledgeReportRange, balance_.knowledgeReportCount,
+                    KnowledgeLevel::Found, "Told by prisoners", a_faction);
+    }
     if (n <= 0.0) return -1;
     // those who fight to the death are never brought in (2026-12-11: a super mutant "captive"
     // walked round the camp at Faneuil Hall; raiders had given up nearby)
@@ -312,6 +321,7 @@ bool LogisticsSim::zoneEmptied(int zi) {
         const Doctrine& d = balance_.doctrine(z.faction);
         if (d.retreatShare > 0.0) regroupFrom(zi, d.retreatShare * balance_.regroupEscaped * z.strength * z.modifier);
     }
+    learnSector(zi, KnowledgeLevel::Found, "Cleared in person");
     z.vacant = true;
     z.underAttack = false;
     z.playerDefending = false;
@@ -345,6 +355,9 @@ bool LogisticsSim::occupyVacant(int zone, double minutemen) {
     manpower_ -= men;
     z.vacant = false;
     z.playerHeld = true;
+    learnSector(zone, KnowledgeLevel::Found, "Taken by our troops");
+    learnNearby(z.center, balance_.knowledgeReportRange, balance_.knowledgeReportCount,
+                KnowledgeLevel::Found, "Captured papers", z.faction);
     z.garrison += men;
     z.modifier = balance_.doctrine(z.faction).residual;  // stragglers, as after a fight
     z.strayUntil = 0.0;
@@ -647,43 +660,6 @@ void LogisticsSim::setSiteModPresent(const std::string& gate, bool present) {
     if (changed) rebuildThreat();
 }
 
-void LogisticsSim::revealSite(const std::string& siteId) {
-    if (!siteId.empty()) knownSites_.insert(idKey(siteId));
-}
-
-bool LogisticsSim::isSiteKnown(std::size_t siteIndex) const {
-    if (siteIndex >= sites_.size()) return false;
-    const Site& s = sites_[siteIndex];
-    if (s.skipped) return false;
-    if (knownSites_.count(idKey(s.id)) > 0) return true;
-    for (const auto& id : knownSites_)
-        if (sameId(id, s.id)) return true;
-    if (s.owner == kUs) return true;
-    if (watchCovers(s.pos)) return true;
-    for (const auto& cp : threat_.checkpoints())
-        if (cp.manned() && cp.node < graph_.nodeCount() && distance(graph_.node(cp.node).pos, s.pos) <= balance_.intelRange)
-            return true;
-    if (footholdNear(s.pos, balance_.intelRange)) return true;
-    for (const NodeIndex n : ownedSettlements_)
-        if (n < graph_.nodeCount() && !isOccupied(n) &&
-            (distance(graph_.node(n).pos, s.pos) <= balance_.homeRange ||
-             (!s.location.empty() && sameId(s.location, graph_.node(n).location))))
-            return true;
-    const auto& zones = threat_.zones();
-    for (std::size_t zi = 0; zi < zones.size(); ++zi) {
-        const auto& z = zones[zi];
-        if (z.skipped || distance(z.center, s.pos) > z.radius) continue;
-        if (z.playerHeld || intelOn(static_cast<int>(zi))) return true;
-    }
-    return false;
-}
-
-bool LogisticsSim::isSiteKnown(const std::string& siteId) const {
-    for (std::size_t i = 0; i < sites_.size(); ++i)
-        if (sameId(sites_[i].id, siteId)) return isSiteKnown(i);
-    return false;
-}
-
 void LogisticsSim::revealDisguisedSite(const std::string& siteId) {
     if (!siteId.empty()) revealedDisguised_.insert(idKey(siteId));
 }
@@ -707,6 +683,7 @@ bool LogisticsSim::isSiteDisguised(const std::string& siteId) const {
 std::string LogisticsSim::siteDisplayName(std::size_t siteIndex) const {
     if (siteIndex >= sites_.size()) return std::string();
     const Site& s = sites_[siteIndex];
+    if (!isSiteKnown(siteIndex)) return "an unknown place";
     if (isSiteDisguised(siteIndex) && !s.coverName.empty()) return s.coverName;
     return s.name;
 }

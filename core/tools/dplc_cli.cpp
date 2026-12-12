@@ -630,6 +630,19 @@ int main(int argc, char** argv) {
         errors += printReport("sites.json", sr);
         if (argc < 3 || std::string(argv[2]).rfind("--", 0) != 0) std::printf("%zu sites\n", sites.size());
     }
+    if (readFile(dir + "/place_mentions.json", text)) {
+        ConfigReport mr;
+        PlaceMentions mentions;
+        if (loadPlaceMentions(text, mentions, mr)) {
+            std::set<std::string> siteIds;
+            for (const auto& site : sites) siteIds.insert(idKey(site.id));
+            for (const auto& table : mentions) for (const auto& [form, entries] : table) {
+                for (const auto& mention : entries) if (!siteIds.contains(idKey(mention.site)))
+                    mr.errors.push_back("place_mentions.json: unknown site " + mention.site + " in " + std::to_string(form >> 16));
+            }
+        }
+        errors += printReport("place_mentions.json", mr);
+    }
     std::vector<WildPoint> wild;
     if (readFile(dir + "/wild.json", text)) {
         ConfigReport wr;
