@@ -14,7 +14,7 @@ Function Check(DPLC:Controller ctl) global
     endif
     ctl.PSS2Ticks = EVERY_TICKS()
     if !Game.IsPluginInstalled("SS2.esm")
-        DPLC:OtherWar.SetLand(new int[0])  ; taken out of the game: nothing is held there any more
+        DPLC:OtherWar.SetLand(new int[0])  ; not there, or taken out of the game: nothing is held there any more
         DPLC:OtherWar.SetFights(new int[0], false)
         ctl.PSS2Ticks = 60
         return

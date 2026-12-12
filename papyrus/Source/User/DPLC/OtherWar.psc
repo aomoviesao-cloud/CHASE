@@ -1,6 +1,7 @@
 Scriptname DPLC:OtherWar Native Hidden
 {Native functions about another mod's war beside ours (DPLC.dll, other_war.cpp). Global only.}
 
+bool Function HasWord(string asList, string asWord) global native  ; asWord in "|one|two|"
 int Function GuestCount() global native                 ; places another mod's people may settle in
 int[] Function GuestMarkers(int aiBase) global native   ; their enable markers (IDs in GuestPlugin)
 string Function GuestPlugin(int aiBase) global native

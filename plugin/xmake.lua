@@ -36,14 +36,14 @@ target("DPLC")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
 
 -- `xmake dplc-package` (after `xmake build`): mod archive for Vortex / MO2 whose
--- root is the game's Data folder. Output: out/dist/DPLC-<version>.zip
+-- root is the game's Data folder, complete: what DPLC does with another mod is in it and switches
+-- itself on in game when that mod is there. Output: out/dist/DPLC-<version>.zip
 task("dplc-package")
     set_menu({
         usage = "xmake dplc-package [options]",
         description = "Pack DPLC.dll and Data/DPLC/*.json into a mod archive.",
         options = {
-            { nil, "no-pdb", "k", nil, "Leave DPLC.pdb out of the archive." },
-            { nil, "full", "k", nil, "For players: also DPLC.esp and the holotape's fragment scripts (from esp/), as DPLC-<version>-full.zip." }
+            { nil, "no-pdb", "k", nil, "Leave DPLC.pdb out of the archive." }
         }
     })
     on_run(function()
@@ -89,7 +89,7 @@ task("dplc-package")
         else
             cprint("${yellow}no interiors/${clear} (run tools/esm/interiors.py first)")
         end
-        local roots = { "F4SE", "DPLC" }
+        local roots = { "F4SE", "DPLC", "DPLC.esp" }
         local pex = path.join(repo, "out", "papyrus", "Scripts")
         if os.isdir(pex) then
             os.cp(pex, stage)
@@ -135,18 +135,13 @@ task("dplc-package")
             end
         end
 
-        -- A local install keeps the esp loose (the CK edits it in Data); a
-        -- player needs it in the archive, with the CK-compiled terminal fragments.
-        local name = "DPLC-" .. project.version()
-        if option.get("full") then
-            os.cp(path.join(repo, "esp", "DPLC.esp"), stage .. "/")
-            os.cp(path.join(repo, "esp", "Scripts", "Fragments", "Terminals", "*.pex"),
-                  path.join(stage, "Scripts", "Fragments", "Terminals") .. "/")
-            os.cp(path.join(repo, "docs", "PLAYER_README.txt"), stage .. "/")
-            table.join2(roots, { "DPLC.esp", "PLAYER_README.txt" })
-            name = name .. "-full"
-        end
-        local zip = path.join(dist, name .. ".zip")
+        -- The esp and the CK-compiled terminal fragments, always: installing an archive without them
+        -- over an older one takes them out of the game.
+        os.cp(path.join(repo, "esp", "DPLC.esp"), stage .. "/")
+        os.cp(path.join(repo, "esp", "Scripts", "Fragments", "Terminals", "*.pex"),
+              path.join(stage, "Scripts", "Fragments", "Terminals") .. "/")
+        os.cp(path.join(repo, "docs", "PLAYER_README.txt"), path.join(stage, "DPLC") .. "/")
+        local zip = path.join(dist, "DPLC-" .. project.version() .. ".zip")
         os.tryrm(zip)
         -- Windows 10+ ships bsdtar, which writes zip files with -a.
         local argv = { "-a", "-c", "-f", zip, "-C", stage }

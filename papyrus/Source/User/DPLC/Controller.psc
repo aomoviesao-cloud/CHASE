@@ -1492,6 +1492,7 @@ EndProperty
 int Property PPlaceMentionNext Auto Hidden
 int Property PSS2Ticks Auto Hidden  ; DPLC:SS2Link: ticks to the next look
 int Property PSS2Look Auto Hidden
+string Property PModsTold Auto Hidden  ; "|Sim Settlements 2|": patches the player was told of
 ObjectReference[] Property PPlaceReadables Auto Hidden
 float Property PLastMarkerScan
     float Function Get()

@@ -271,19 +271,39 @@ Function CheckModGates(DPLC:Controller ctl) global
     endwhile
 EndFunction
 
+; Whether the player was told of this mod on an earlier load.
+bool Function ModTold(DPLC:Controller ctl, string asName) global
+    return ctl.PModsTold != "" && DPLC:OtherWar.HasWord(ctl.PModsTold, asName)
+EndFunction
+
 Function NoteMods(DPLC:Controller ctl) global
-    string[] plugins = new string[4]
+    string[] plugins = new string[5]
     plugins[0] = "Unofficial Fallout 4 Patch.esp"
     plugins[1] = "W.A.T.Minutemen.esp"
-    plugins[2] = "YouAndWhatArmy2.esm"
-    plugins[3] = "SS2.esm"
+    plugins[2] = "WeAreTheMinutemen.esp"
+    plugins[3] = "YouAndWhatArmy2.esm"
+    plugins[4] = "SS2.esm"
+    ; those DPLC does something of its own with, as the player is told ("" not told)
+    string[] names = new string[5]
+    names[1] = "We Are The Minutemen"
+    names[2] = "We Are The Minutemen"
+    names[3] = "You and What Army 2"
+    names[4] = "Sim Settlements 2"
+    string found = ""
     int i = 0
     while i < plugins.Length
         if Game.IsPluginInstalled(plugins[i])
             DPLC:Plugin.NoteMod(plugins[i])
+            if names[i] != ""
+                found += "|" + names[i]
+                if !ModTold(ctl, names[i])
+                    DPLC:Events.Note("Found " + names[i] + ": its patch is on.")
+                endif
+            endif
         endif
         i += 1
     endwhile
+    ctl.PModsTold = found + "|"  ; told once, again only after it was taken out and put back
 EndFunction
 
 int Function FillDestinationSlots(DPLC:Controller ctl, string asOrigin) global

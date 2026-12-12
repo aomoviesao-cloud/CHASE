@@ -37,6 +37,11 @@ std::int32_t GuestCount(std::monostate) {
     return rt.Loaded() ? static_cast<std::int32_t>(rt.Sim().guestBases().size()) : 0;
 }
 
+bool HasWord(std::monostate, RE::BSFixedString list, RE::BSFixedString word) {
+    const std::string key = std::string("|") + word.c_str() + "|";
+    return std::string(list.c_str()).find(key) != std::string::npos;
+}
+
 std::vector<std::int32_t> GuestMarkers(std::monostate, std::int32_t base) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -99,6 +104,7 @@ void SetFights(std::monostate, std::vector<std::int32_t> locations, bool raids) 
 
 bool BindOtherWar(RE::BSScript::IVirtualMachine& vm) {
 #define BIND(name) vm.BindNativeMethod(kOtherWarScript, #name, name, true)
+    BIND(HasWord);
     BIND(GuestCount);
     BIND(GuestMarkers);
     BIND(GuestPlugin);

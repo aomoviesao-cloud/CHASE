@@ -35,7 +35,7 @@ Run `dplc_cli` every time you edit any file in `data/DPLC/`.
 ## Level 1 — The DLL loads (no ESP, no Creation Kit)
 
 1. Build `DPLC.dll` (see `plugin/README.md`).
-2. Package in `plugin/` (`xmake dplc-package`; add `--full` to include `DPLC.esp`,
+2. Package in `plugin/` (`xmake dplc-package`; the archive always holds `DPLC.esp`,
    CK terminal fragments, and `PLAYER_README.txt`) and install via MO2 or Vortex:
    ```
    Data/F4SE/Plugins/DPLC.dll
@@ -167,7 +167,7 @@ hostile road is ambushed within minutes of game time. Restore `balance.json` aft
 
 ## Level 3 — Full in-game testing (with `DPLC.esp`)
 
-Follow `notes/CK_SETUP.md` / `papyrus/README.md` or install the `--full` archive, then
+Follow `notes/CK_SETUP.md` / `papyrus/README.md` or install the archive, then
 verify each system in game:
 
 ### Logistics, crates & dynamic SOS hold

@@ -11,6 +11,9 @@ NEEDS
 INSTALL
 - Vortex or Mod Organizer 2: install this zip as a mod, enable it, make sure
   DPLC.esp is enabled in the load order. Close the game first.
+- No patches to pick: DPLC finds Sim Settlements 2, You and What Army 2 and We
+  Are The Minutemen by itself and says so once in game. None of them is needed,
+  and one added later works at once.
 - An existing save works. The C.H.A.S.E. holotape is put in your inventory.
 
 FIRST STEPS
