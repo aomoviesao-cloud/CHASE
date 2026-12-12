@@ -1970,8 +1970,9 @@ EndFunction
 ; ---------------------------------------------------------------- compact interior held lobby post
 
 Function CheckInteriorPost(DPLC:Controller ctl) global
+    Cell postCell = ctl.PIntPostCell
     if ctl.PInsideBattle != 0
-        if ctl.PIntPostCell != None
+        if postCell
             HideInteriorPost(ctl)
         endif
         return
@@ -1979,7 +1980,7 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     if ctl.PTickOutdoors
         ; kept while the player is out in the place's yard (its camp shown), as the camp is kept
         ; while he is inside: the same guards when he goes back in
-        if ctl.PIntPostCell != None && ctl.PHeldShown < 0
+        if postCell && ctl.PHeldShown < 0
             HideInteriorPost(ctl)
         endif
         return
@@ -1992,10 +1993,10 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     if !curCell
         return
     endif
-    if ctl.PIntPostCell != None && ctl.PIntPostCell == curCell
+    if postCell == curCell
         return
     endif
-    if ctl.PIntPostCell != None
+    if postCell
         HideInteriorPost(ctl)
     endif
     ObjectReference[] pieces = new ObjectReference[0]
@@ -2112,16 +2113,21 @@ Function CheckInteriorPost(DPLC:Controller ctl) global
     while soldier && playerSpot.Length >= 3 && m < 2
         Actor man = player.PlaceActorAtMe(soldier)
         if man
+            men.Add(man)
             float sideSign = 1.0
             if m == 1
                 sideSign = -1.0
             endif
             float gx = ax + rx * (r * 0.45 * sideSign)
             float gy = ay + ry * (r * 0.45 * sideSign)
-            man.MoveTo(player, gx - playerSpot[0], gy - playerSpot[1], az - playerSpot[2], false)
-            man.SetAngle(0.0, 0.0, heading)
+            float dx = gx - playerSpot[0]
+            float dy = gy - playerSpot[1]
+            float dz = az - playerSpot[2]
+            if !DPLC:Plugin.PlaceInteriorGuard(man, player, dx, dy, dz, heading)
+                man.MoveTo(player, dx, dy, dz, false)
+                man.SetAngle(0.0, 0.0, heading)
+            endif
             man.MoveToNearestNavmeshLocation()
-            men.Add(man)
         endif
         m += 1
     endwhile

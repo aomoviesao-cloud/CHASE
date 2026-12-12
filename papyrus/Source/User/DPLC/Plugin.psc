@@ -544,6 +544,7 @@ int[] Function FilterSupplyFoods(Form[] akForms) global native
 int[] Function ScanSupplyFoods(ObjectReference akBench, float afKeep, int aiScanMax, int aiKindsMax) global native
 int[] Function LastSupplyCounts() global native
 Function PlaceRefTransform(ObjectReference akRef, float afX, float afY, float afZ, float afAngleX, float afAngleY, float afAngleZ) global native
+bool Function PlaceInteriorGuard(Actor akGuard, Actor akPlayer, float afDX, float afDY, float afDZ, float afHeading) global native
 Function SetArtilleryBatteries(string[] asNodes) global native
 Function SetSettlementArtillery(string asNode, bool abHasGuns) global native
 bool Function DonateCastleShell(int aiCount) global native

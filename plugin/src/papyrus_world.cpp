@@ -2170,6 +2170,21 @@ void PlaceRefTransform(std::monostate, RE::TESObjectREFR* a_ref, float a_x, floa
     if (a_ref->Get3D()) a_ref->Update3DPosition(true);
 }
 
+// Move and turn a new lobby guard in its current interior. The caller keeps the
+// engine MoveTo fallback when the guard and player are not in the same room.
+bool PlaceInteriorGuard(std::monostate, RE::Actor* a_guard, RE::Actor* a_player,
+                        float a_dx, float a_dy, float a_dz, float a_heading) {
+    if (!a_guard || a_guard->IsDeleted() || !a_player) return false;
+    const auto* cell = a_player->GetParentCell();
+    if (!cell || !cell->IsInterior() || a_guard->GetParentCell() != cell) return false;
+    const auto& position = a_player->data.location;
+    a_guard->SetPosition({position.x + a_dx, position.y + a_dy, position.z + a_dz}, true);
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    a_guard->SetAngleOnReference({0.0f, 0.0f, a_heading * kDegToRad});
+    if (a_guard->Get3D()) a_guard->Update3DPosition(true);
+    return true;
+}
+
 // Main thread (bound non-threadsafe): collects up to 64 precombine-safe vanilla enemy
 // clutter FormIDs outdoors around (a_x, a_y) or in the current interior cell. Never
 // mutates references inside cell iteration (Papyrus toggles them via DisableNoWait /
@@ -5288,6 +5303,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(ScanSupplyFoods);
     BIND_TASK(LastSupplyCounts);
     BIND_MAIN(PlaceRefTransform);
+    BIND_MAIN(PlaceInteriorGuard);
     BIND_TASK(NoteDiagnostic);
     BIND_TASK(BattleVolleyVector);
     BIND_TASK(FlareAimVector);
