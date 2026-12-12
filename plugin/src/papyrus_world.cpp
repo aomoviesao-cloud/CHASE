@@ -1548,6 +1548,74 @@ std::vector<RE::BSFixedString> NextAutoCheckpoints(std::monostate) {
     return out;
 }
 
+// Check all automatic sites in order, reading each workbench/component pair once
+// per pass. SendBuildConvoy still rechecks and debits the actual stock.
+std::vector<RE::BSFixedString> AutoCheckpointPayers(std::monostate, std::vector<RE::BSFixedString> a_sites) {
+    struct SitePayment {
+        std::vector<TierMaterial> materials;
+        std::vector<std::string> suppliers;
+    };
+    std::vector<SitePayment> plans;
+    plans.reserve(a_sites.size());
+    std::unordered_map<std::string, std::string> benchForms;
+    {
+        auto& rt = Runtime::Get();
+        std::scoped_lock lock(rt.Mutex());
+        if (!rt.Loaded()) return {};
+        for (const auto& site : a_sites) {
+            SitePayment plan;
+            if (const auto* tier = TierAt(rt.Sim().siteTier(site.c_str()))) plan.materials = tier->materials;
+            plan.suppliers = rt.Sim().checkpointSuppliers(site.c_str());
+            for (const auto& name : plan.suppliers) {
+                if (benchForms.contains(name)) continue;
+                const auto node = rt.Graph().find(name);
+                if (node != kInvalidNode) benchForms.emplace(name, rt.Graph().node(node).form);
+            }
+            plans.push_back(std::move(plan));
+        }
+    }
+
+    auto* dh = RE::TESDataHandler::GetSingleton();
+    if (!dh) return {};
+    std::unordered_map<std::string, RE::TESObjectREFR*> benches;
+    for (const auto& [name, form] : benchForms) {
+        auto* ref = ResolveFormString(form);
+        benches.emplace(name, ref ? ref->As<RE::TESObjectREFR>() : nullptr);
+    }
+
+    std::unordered_map<std::uint32_t, RE::BGSComponent*> parts;
+    std::unordered_map<RE::TESObjectREFR*, std::unordered_map<std::uint32_t, std::uint32_t>> counts;
+    std::vector<RE::BSFixedString> out;
+    out.reserve(plans.size());
+    for (const auto& plan : plans) {
+        out.emplace_back("");
+        if (plan.suppliers.empty() || !benches[plan.suppliers.front()]) continue;
+        bool payable = true;
+        for (const auto& material : plan.materials) {
+            if (material.count == 0u) continue;
+            const auto [part, newPart] = parts.try_emplace(material.component, nullptr);
+            if (newPart) part->second = dh->LookupForm<RE::BGSComponent>(material.component, "Fallout4.esm");
+            std::uint64_t total = 0;
+            if (part->second) {
+                for (const auto& supplier : plan.suppliers) {
+                    auto* bench = benches[supplier];
+                    if (!bench) continue;
+                    auto [entry, uncached] = counts[bench].try_emplace(material.component, 0u);
+                    if (uncached) bench->GetItemCount(entry->second, part->second, true);
+                    total += entry->second;
+                    if (total >= material.count) break;
+                }
+            }
+            if (total < material.count) {
+                payable = false;
+                break;
+            }
+        }
+        if (payable) out.back() = plan.suppliers.front().c_str();
+    }
+    return out;
+}
+
 // ------------------------------------------------------------- sites, footholds, fog of war
 
 std::int32_t SiteCount(std::monostate) {
@@ -5156,6 +5224,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(AutoCheckpoints);
     BIND_TASK(AutoCheckpointCount);
     BIND_TASK(NextAutoCheckpoints);
+    BIND_MAIN(AutoCheckpointPayers);
 
     BIND_TASK(SiteCount);
     BIND_TASK(SiteMarkerIds);

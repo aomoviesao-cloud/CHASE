@@ -118,6 +118,7 @@ Function SetAutoCheckpoints(bool abOn) global native
 bool Function AutoCheckpoints() global native
 int Function AutoCheckpointCount() global native
 string[] Function NextAutoCheckpoints() global native  ; sites to try in order; non-empty starts a day's wait
+string[] Function AutoCheckpointPayers(string[] asSites) global native  ; first supplier for each payable site
 ; Battles in rounds (round 5). Plans: 0 Frontal, 1 Flank, 2 Encircle, 3 Ambush,
 ; 4 Hit and run, 5 Feigned retreat, 6 Night raid, 7 Barrage, 8 Siege. Operations
 ; return the battle id (0 = refused). Orders by radio arrive after a delay.

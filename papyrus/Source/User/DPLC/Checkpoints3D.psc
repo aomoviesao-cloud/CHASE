@@ -174,65 +174,15 @@ int Function PayAndDispatchBuild(DPLC:Controller ctl, string asSite, string asPa
     return id
 EndFunction
 
-; The settlements near each site pay together. Seen 2026-11-21: a try over 9 sites took
-; up to 8 s, each site reading the same workbenches' stores again: each workbench's count
-; of a component is read once per try (benches, parts, counts kept side by side).
-; Returns the paying settlement (first supplier) when payable, else "".
-string Function PayableCached(DPLC:Controller ctl, string asSite, string[] akBenches, int[] akParts, int[] akCounts) global
-    int tier = DPLC:Plugin.SiteTier(asSite)
-    int[] parts = DPLC:Plugin.TierComponents(tier)
-    int[] need = DPLC:Plugin.TierCounts(tier)
-    string[] suppliers = DPLC:Plugin.CheckpointSuppliers(asSite)
-    if suppliers.Length == 0 || !DPLC:WorldData.NodeRef(ctl, suppliers[0])
-        return ""
-    endif
-    int k = 0
-    while k < parts.Length
-        int total = 0
-        int s = 0
-        while s < suppliers.Length && total < need[k]
-            int at = -1
-            int c = 0
-            while c < akBenches.Length && at < 0
-                if akBenches[c] == suppliers[s] && akParts[c] == parts[k]
-                    at = c
-                endif
-                c += 1
-            endwhile
-            if at < 0
-                int have = 0
-                ObjectReference bench = DPLC:WorldData.NodeRef(ctl, suppliers[s])
-                Component part = CheckpointComponent(ctl, parts[k])
-                if bench && part
-                    have = bench.GetComponentCount(part)
-                endif
-                if akBenches.Length < 120
-                    akBenches.Add(suppliers[s])
-                    akParts.Add(parts[k])
-                    akCounts.Add(have)
-                endif
-                total += have
-            else
-                total += akCounts[at]
-            endif
-            s += 1
-        endwhile
-        if total < need[k]
-            return ""
-        endif
-        k += 1
-    endwhile
-    return suppliers[0]
-EndFunction
-
 Function CheckAutoCheckpoint(DPLC:Controller ctl) global
     string[] sites = DPLC:Plugin.NextAutoCheckpoints()
-    string[] benches = new string[0]
-    int[] parts = new int[0]
-    int[] counts = new int[0]
+    if sites.Length == 0
+        return
+    endif
+    string[] payers = DPLC:Plugin.AutoCheckpointPayers(sites)
     int i = 0
-    while i < sites.Length
-        string payer = PayableCached(ctl, sites[i], benches, parts, counts)
+    while i < sites.Length && i < payers.Length
+        string payer = payers[i]
         if payer != ""
             DPLC:Plugin.PerfMark("AutoCheckpointPayable")
             int id = SendBuildConvoy(ctl, sites[i], payer, true)
@@ -245,9 +195,8 @@ Function CheckAutoCheckpoint(DPLC:Controller ctl) global
         endif
         i += 1
     endwhile
-    if sites.Length > 0
-        DPLC:Plugin.NoteDiagnostic("Auto checkpoint: " + sites.Length + " sites, none paid for by nearby workbenches")
-    endif
+    DPLC:Plugin.PerfMark("AutoCheckpointPayable")
+    DPLC:Plugin.NoteDiagnostic("Auto checkpoint: " + sites.Length + " sites, none paid for by nearby workbenches")
 EndFunction
 
 Function CheckCheckpointSet(DPLC:Controller ctl) global
