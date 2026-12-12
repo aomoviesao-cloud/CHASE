@@ -578,6 +578,7 @@ float[] Function SyncEnvironment() global native  ; [weatherCode 0..4, radioFree
 bool Function IsCampLightForm(int aiFormId) global native
 int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys) global native  ; only rows with something to do: held and not up, or up and not held
 int[] Function FlagRefStates(ObjectReference[] akRefs, float afX, float afY, float afRadius, bool abInterior) global native  ; per ref: -1 gone, 0 out of reach (far / other cell), 1 up, 2 up with 3D
+int[] Function FlagRestoreStates(ObjectReference[] akOriginals, ObjectReference[] akCleans, bool[] abSwaps) global native
 int[] Function SpawnFlagRefs(int[] aiRows) global native  ; disabled clean flags for those rows (not swaps): FormID or 0 each
 bool Function HasEnableParent(ObjectReference akRef) global native
 int[] Function FlagPassRows(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys, int aiMaxAdd, int aiMaxUp, int aiMaxDrop) global native  ; rows to act on now, 6 ints each: [entryKey, origRefId, cleanFormId, isSwap, heldByUs, dress]; drops first, then adds nearest first

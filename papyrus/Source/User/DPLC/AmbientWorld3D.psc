@@ -1764,11 +1764,11 @@ bool Function CheckCapturedFlags(DPLC:Controller ctl) global
     bool[] swaps = ctl.PFlagSwapIsSwap
     bool[] dressed = ctl.PFlagSwapDressed
     ; Lengths only: an empty array reads as false AND equals None (seen 2026-11-28: with no
-    ; flag up this rebuilt all the arrays on every tick, 27-53 ms); the Controller's getters
-    ; never hand back None.
+    ; flag up the old property getters rebuilt all five arrays on every pass).
     bool mismatch = keys.Length != origs.Length || keys.Length != cleans.Length || keys.Length != swaps.Length
     if mismatch || keys.Length != dressed.Length
         RestoreAllFlags(ctl)
+        DPLC:Plugin.PerfMark("FlagsRestore")
         keys = ctl.PFlagSwapKeys
         origs = ctl.PFlagSwapOrig
         cleans = ctl.PFlagSwapClean
@@ -1782,7 +1782,10 @@ bool Function CheckCapturedFlags(DPLC:Controller ctl) global
     ; a frame per call): -1 gone, 0 out of reach (far, or in an interior he is not in), 1 up,
     ; 2 up with its 3D. Out of reach ones go a few a pass (they are not seen meanwhile); outdoor
     ; ones stay up while he is inside.
-    int[] states = DPLC:Plugin.FlagRefStates(cleans, ctl.PTickX, ctl.PTickY, 6500.0, interior)
+    int[] states = new int[0]
+    if cleans.Length > 0
+        states = DPLC:Plugin.FlagRefStates(cleans, ctl.PTickX, ctl.PTickY, 6500.0, interior)
+    endif
     DPLC:Plugin.PerfMark("FlagsCheck")
     int p = keys.Length - 1
     while p >= 0
@@ -1937,23 +1940,26 @@ Function RestoreAllFlags(DPLC:Controller ctl) global
     ObjectReference[] origs = ctl.PFlagSwapOrig
     ObjectReference[] cleans = ctl.PFlagSwapClean
     bool[] swaps = ctl.PFlagSwapIsSwap
-    int n = cleans.Length
-    if origs.Length > n
-        n = origs.Length
+    if origs.Length > 0 || cleans.Length > 0
+        if swaps.Length == 0
+            swaps = new bool[1]
+        endif
+        int[] states = DPLC:Plugin.FlagRestoreStates(origs, cleans, swaps)
+        int k = 0
+        while k < states.Length
+            int refState = states[k]
+            if refState == 1 || refState == 3
+                origs[k].EnableNoWait()
+            endif
+            if refState >= 2
+                ObjectReference clean = cleans[k]
+                clean.SetMaterialSwap(None)
+                clean.DisableNoWait()
+                clean.Delete()
+            endif
+            k += 1
+        endwhile
     endif
-    int k = 0
-    while k < n
-        ObjectReference o = None
-        if k < origs.Length
-            o = origs[k]
-        endif
-        ObjectReference c = None
-        if k < cleans.Length
-            c = cleans[k]
-        endif
-        DropPlacedFlag(c, o, k < swaps.Length && swaps[k])
-        k += 1
-    endwhile
     ctl.PFlagSwapKeys = new int[0]
     ctl.PFlagSwapOrig = new ObjectReference[0]
     ctl.PFlagSwapClean = new ObjectReference[0]

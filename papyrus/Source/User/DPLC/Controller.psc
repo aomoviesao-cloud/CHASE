@@ -3432,9 +3432,6 @@ float Property PLastRadioCueTime
 EndProperty
 int[] Property PFlagSwapKeys
     int[] Function Get()
-        if !FlagSwapKeys
-            FlagSwapKeys = new int[0]
-        endif
         return FlagSwapKeys
     EndFunction
     Function Set(int[] v)
@@ -3443,9 +3440,6 @@ int[] Property PFlagSwapKeys
 EndProperty
 ObjectReference[] Property PFlagSwapOrig
     ObjectReference[] Function Get()
-        if !FlagSwapOrig
-            FlagSwapOrig = new ObjectReference[0]
-        endif
         return FlagSwapOrig
     EndFunction
     Function Set(ObjectReference[] v)
@@ -3454,9 +3448,6 @@ ObjectReference[] Property PFlagSwapOrig
 EndProperty
 ObjectReference[] Property PFlagSwapClean
     ObjectReference[] Function Get()
-        if !FlagSwapClean
-            FlagSwapClean = new ObjectReference[0]
-        endif
         return FlagSwapClean
     EndFunction
     Function Set(ObjectReference[] v)
@@ -3465,9 +3456,6 @@ ObjectReference[] Property PFlagSwapClean
 EndProperty
 bool[] Property PFlagSwapIsSwap
     bool[] Function Get()
-        if !FlagSwapIsSwap
-            FlagSwapIsSwap = new bool[0]
-        endif
         return FlagSwapIsSwap
     EndFunction
     Function Set(bool[] v)
@@ -3476,9 +3464,6 @@ bool[] Property PFlagSwapIsSwap
 EndProperty
 bool[] Property PFlagSwapDressed
     bool[] Function Get()
-        if !FlagSwapDressed
-            FlagSwapDressed = new bool[0]
-        endif
         return FlagSwapDressed
     EndFunction
     Function Set(bool[] v)

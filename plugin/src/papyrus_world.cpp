@@ -3807,6 +3807,7 @@ std::vector<std::int32_t> SpawnRefsBatch(std::monostate, std::vector<std::int32_
 // pass, and all placed again on the way out).
 std::vector<std::int32_t> FlagRefStates(std::monostate, std::vector<RE::TESObjectREFR*> a_refs, float a_x, float a_y,
                                         float a_radius, bool a_interior) {
+    const auto started = std::chrono::steady_clock::now();
     std::vector<std::int32_t> out;
     out.reserve(a_refs.size());
     const float r2 = a_radius * a_radius;
@@ -3832,6 +3833,22 @@ std::vector<std::int32_t> FlagRefStates(std::monostate, std::vector<RE::TESObjec
             }
         }
         out.push_back(ref->Get3D() ? 2 : 1);
+    }
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started).count();
+    if (elapsed >= 50) Log("FlagRefStates: " + std::to_string(a_refs.size()) + " refs in " + std::to_string(elapsed) + " ms");
+    return out;
+}
+
+// Preflight recovery and load cleanup in one call. Papyrus keeps the original order of
+// enabling each original, clearing its replacement's material, and deleting the replacement.
+std::vector<std::int32_t> FlagRestoreStates(std::monostate, std::vector<RE::TESObjectREFR*> a_originals,
+                                             std::vector<RE::TESObjectREFR*> a_cleans, std::vector<bool> a_swaps) {
+    std::vector<std::int32_t> out(std::max(a_originals.size(), a_cleans.size()), 0);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (i < a_originals.size() && i < a_swaps.size() && a_swaps[i] && a_originals[i] &&
+            !HasEnableParent({}, a_originals[i])) out[i] |= 1;
+        if (i < a_cleans.size() && a_cleans[i] && !a_cleans[i]->IsDeleted()) out[i] |= 2;
     }
     return out;
 }
@@ -5300,6 +5317,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(CleanSwapIsSetUp);
     BIND_TASK(MarkCleanSwapSetUp);
     BIND_MAIN(FlagRefStates);
+    BIND_MAIN(FlagRestoreStates);
     BIND_MAIN(SpawnFlagRefs);
     BIND_MAIN(HasEnableParent);
     BIND_MAIN(FlagPassRows);
