@@ -21,7 +21,7 @@ namespace {
 std::vector<Vec2> SimplifyRoadLine(const std::vector<Vec2>& path) {
     if (path.size() < 3) return path;
     std::vector<Vec2> out{path.front()};
-    const double tolerance = 80.0;
+    const double tolerance = 200.0;  // about two pixels of the map at full size
     std::size_t first = 0;
     while (first + 1 < path.size()) {
         std::size_t last = first + 1;
@@ -44,15 +44,18 @@ std::vector<Vec2> SimplifyRoadLine(const std::vector<Vec2>& path) {
 }
 
 std::string ConvoyRoadLine(const RoadGraph& graph, const Caravan& convoy) {
-    std::vector<Vec2> points;
+    std::vector<std::vector<RoadPoint>> legs;
     for (std::size_t i = convoy.stepIndex; i < convoy.route.steps.size(); ++i) {
         const auto& step = convoy.route.steps[i];
         const auto& edge = graph.edge(step.edge);
         if (edge.blocked || edge.path.empty()) return {};
         const double progress = i == convoy.stepIndex ? convoy.progress / edge.length : 0.0;
-        for (const auto& point : graph.remainingPath(step.edge, step.from, progress)) {
-            if (points.empty() || distance(points.back(), point.pos) > 0.001) points.push_back(point.pos);
-        }
+        legs.push_back(graph.remainingPath(step.edge, step.from, progress));
+    }
+    // corners cut where a road doubles back from its node, as the men walk it (joinRoadLegs)
+    std::vector<Vec2> points;
+    for (const auto& point : joinRoadLegs(legs)) {
+        if (points.empty() || distance(points.back(), point.pos) > 0.001) points.push_back(point.pos);
     }
     std::string out;
     for (const auto& point : SimplifyRoadLine(points)) {
@@ -83,6 +86,7 @@ struct MapStateStamp {
 
 constexpr std::size_t kSitesPerLine = 25;
 constexpr std::size_t kLinesPerString = 30;
+constexpr std::size_t kMostStrings = 100;
 
 // Cached map layers 0..4 (guarded by Runtime::Get().Mutex()).
 std::array<std::vector<MapItem>, 5> g_mapCache;
@@ -768,103 +772,9 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
     rt.Sim().ensureProvinces();
     rt.Sim().influence();
     const auto& sim = rt.Sim();
-    const auto& g = rt.Graph();
-    const auto& bal = sim.balance();
-    const auto& zones = sim.threat().zones();
     const auto rings = sim.intelRings();
-
-    struct KnownSiteRef {
-        std::string id;
-        Vec2 pos;
-    };
-    std::vector<KnownSiteRef> knownSites;
-    const auto& sites = sim.sites();
-    knownSites.reserve(sites.size());
-    for (std::size_t si = 0; si < sites.size(); ++si) {
-        const auto& s = sites[si];
-        if (!s.skipped && sim.isSiteKnown(si)) {
-            knownSites.push_back({s.id, s.pos});
-        }
-    }
-
-    const std::size_t nodeCount = g.nodeCount();
-    std::vector<char> nodeKnown(nodeCount, 0);
-    for (NodeIndex ni = 0; ni < nodeCount; ++ni) {
-        const auto& node = g.node(ni);
-        const Vec2 p = node.pos;
-        bool known = false;
-        for (const NodeIndex sn : sim.ownedSettlements()) {
-            if (sn < nodeCount && !sim.isOccupied(sn) &&
-                (sn == ni || distance(g.node(sn).pos, p) <= bal.homeRange)) {
-                known = true;
-                break;
-            }
-        }
-        if (!known) {
-            for (const auto& cp : sim.threat().checkpoints()) {
-                if (cp.manned() && cp.node == ni) {
-                    known = true;
-                    break;
-                }
-            }
-        }
-        if (!known) {
-            for (const auto& [center, radius] : rings) {
-                if (distance(center, p) <= radius) {
-                    known = true;
-                    break;
-                }
-            }
-        }
-        if (!known && sim.footholdNear(p, bal.footholdReach)) {
-            known = true;
-        }
-        if (!known) {
-            for (std::size_t zi = 0; zi < zones.size(); ++zi) {
-                const auto& z = zones[zi];
-                if (z.skipped) continue;
-                if ((z.playerHeld || sim.intelOn(static_cast<int>(zi))) && distance(z.center, p) <= z.radius) {
-                    known = true;
-                    break;
-                }
-            }
-        }
-        if (!known) {
-            for (const auto& ks : knownSites) {
-                if (sameId(ks.id, node.id) || distance(ks.pos, p) <= bal.nativeReach) {
-                    known = true;
-                    break;
-                }
-            }
-        }
-        nodeKnown[ni] = known ? 1 : 0;
-    }
-
+    // The roads are not sent: the window colours the map's own roads by MapDanger.
     std::vector<std::string> items;
-    for (EdgeIndex ei = 0; ei < g.edgeCount(); ++ei) {
-        const auto& edge = g.edge(ei);
-        if (edge.split || edge.blocked || edge.a >= nodeCount || edge.b >= nodeCount) continue;
-        const Vec2 posA = g.node(edge.a).pos;
-        const Vec2 posB = g.node(edge.b).pos;
-        int level = -1;
-        if (nodeKnown[edge.a] || nodeKnown[edge.b]) {
-            const double v = std::max(sim.threat().edgeThreat(ei),
-                                      std::max(sim.threat().samplePoint(posA).value,
-                                               sim.threat().samplePoint(posB).value));
-            level = v < 2.0 ? 0 : v < 3.0 ? 1 : v < 4.0 ? 2 : 3;
-        }
-        // The road polyline comes from the same edge as convoy progress and SOS.
-        // Render straight runs with fewer map segments while retaining tight bends.
-        const auto way = sim.edgePath(ei);
-        auto pts = SimplifyRoadLine(way);
-        if (pts.size() < 2) pts = {posA, posB};
-        for (std::size_t k = 1; k < pts.size(); ++k) {
-            if (distance(pts[k - 1], pts[k]) < 1.0) continue;
-            items.push_back("r|" + Num(pts[k - 1].x) + "|" + Num(pts[k - 1].y) + "|" + Num(pts[k].x) + "|" + Num(pts[k].y) + "|" +
-                            std::to_string(level));
-        }
-    }
-
     for (const auto& arrow : sim.mapArrows()) {
         const std::string who =
             arrow.owner == 0 ? std::string("minutemen") : MapSide(sim, sim.provinceOwnerName(arrow.owner));
@@ -879,12 +789,15 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
         items.push_back("c|" + Num(c.x) + "|" + Num(c.y) + "|" + Num(r));
     }
 
+    // Papyrus makes no array longer than 128 (seen 2026-12-12: 227 strings, the window got none):
+    // however many there are, they go in at most kMostStrings.
+    const std::size_t perString = std::max(kLinesPerString, items.size() / kMostStrings + 1);
     std::string line;
     std::size_t inLine = 0;
     for (const auto& it : items) {
         if (inLine > 0) line += ';';
         line += it;
-        if (++inLine == kLinesPerString) {
+        if (++inLine == perString) {
             out.emplace_back(line.c_str());
             line.clear();
             inLine = 0;

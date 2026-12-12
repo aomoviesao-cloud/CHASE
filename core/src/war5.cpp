@@ -598,14 +598,16 @@ std::vector<LogisticsSim::MapArrow> LogisticsSim::mapArrows() const {
         MapArrow a;
         a.owner = 0;
         a.men = c.escortTroops + c.escortSynths;
+        std::vector<std::vector<RoadPoint>> legs;
         for (std::size_t i = c.stepIndex; i < c.route.steps.size(); ++i) {
             const auto& step = c.route.steps[i];
             const auto& edge = graph_.edge(step.edge);
             if (edge.blocked) break;
             const double t = i == c.stepIndex ? c.progress / edge.length : 0.0;
-            for (const auto& p : graph_.remainingPath(step.edge, step.from, t))
-                if (a.path.empty() || distance(a.path.back(), p.pos) > 0.001) a.path.push_back(p.pos);
+            legs.push_back(graph_.remainingPath(step.edge, step.from, t));
         }
+        for (const auto& p : joinRoadLegs(legs))
+            if (a.path.empty() || distance(a.path.back(), p.pos) > 0.001) a.path.push_back(p.pos);
         if (a.path.size() >= 2) out.push_back(std::move(a));
     }
     const auto& zones = threat_.zones();

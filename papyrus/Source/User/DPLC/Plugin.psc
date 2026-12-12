@@ -295,7 +295,7 @@ string[] Function MapProvinces() global native  ; who holds the ground: grid, fa
 string[] Function MapSites() global native  ; the game's places: "name|x|y|kind|holder|role|stage", 25 a string joined by ';'
 bool Function BreakOut(string asZoneId) global native  ; our men cut off there break out: half come home, the sector is lost
 string[] Function MapDanger() global native  ; per province row a digit per cell: 0 quiet, 1..3 dangerous (every road is coloured by it)
-string[] Function MapLines() global native  ; roads by safety, march arrows, watch rings, 30 a string joined by ';'
+string[] Function MapLines() global native  ; march arrows, watch rings, joined by ';' (never over 100 strings: Papyrus makes no array over 128)
 int Function SiteCount() global native
 int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs (in their plugins) of sites aiStart.. (100 at most), 0 none
 string[] Function SiteMarkerFiles(int aiStart) global native  ; the plugin of each, matching SiteMarkerIds
