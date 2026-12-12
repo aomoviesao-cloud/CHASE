@@ -4790,7 +4790,9 @@ std::string DressNamedBody(RE::Actor* a_actor, const std::vector<std::uint32_t>&
     for (auto* obj : before.unworn) equip(obj);
     const auto mid = ReadClothes(a_actor, a_own);
     std::size_t off = 0;
-    if (mid.bodyWorn) {
+    if (mid.bodyWorn && !mid.extra.empty()) {
+        // before, not after: should the game fail in here, this is the log's last line
+        Log("Named clothes: taking " + std::to_string(mid.extra.size()) + " pieces not his off a named soldier");
         for (auto* obj : mid.extra) {
             const auto count = a_actor->GetInventoryObjectCount(obj);
             if (count == 0u) continue;
