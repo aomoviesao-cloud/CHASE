@@ -577,17 +577,13 @@ bool Function ApplySoldierName(Actor akActor, int aiSoldierId) global native  ; 
 Function UnregisterSoldier3D(Actor akActor) global native
 float[] Function SyncEnvironment() global native  ; [weatherCode 0..4, radioFreedomOn 0/1, lightsWanted 0/1, gameHour]
 bool Function IsCampLightForm(int aiFormId) global native
-int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys) global native  ; only rows with something to do: held and not up, or up and not held
 int[] Function FlagRefStates(ObjectReference[] akRefs, float afX, float afY, float afRadius, bool abInterior) global native  ; per ref: -1 gone, 0 out of reach (far / other cell), 1 up, 2 up with 3D
 int[] Function FlagRestoreStates(ObjectReference[] akOriginals, ObjectReference[] akCleans, bool[] abSwaps) global native
-int[] Function SpawnFlagRefs(int[] aiRows) global native  ; disabled clean flags for those rows (not swaps): FormID or 0 each
 bool Function HasEnableParent(ObjectReference akRef) global native
 int[] Function FlagPassRows(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys, int aiMaxAdd, int aiMaxUp, int aiMaxDrop) global native  ; rows to act on now, 6 ints each: [entryKey, origRefId, cleanFormId, isSwap, heldByUs, dress]; drops first, then adds nearest first
 int[] Function SpawnFlagRows(int[] aiRows) global native  ; what those FlagPassRows rows put up (covers and swaps' stand-ins), placed, turned, scaled; disabled only when to be dressed: FormID or 0 each
 bool Function CleanSwapIsSetUp() global native  ; the clean swap's remap list already set this game run
 Function MarkCleanSwapSetUp() global native
-int[] Function FlagSwapIds(int aiIndex) global native  ; [entryKey, origRefId, cleanFormId, isSwap 0/1, heldByUs 0/1, dress 0/1, cover 0/1]
-float[] Function FlagSwapTransform(int aiIndex) global native  ; [x, y, z, rxDeg, ryDeg, rzDeg, scale]
 string Function PlaceReport(string asSite) global native  ; the war's view of one place and why (also in DPLC.log)
 int Function CleanFlagSwapId() global native  ; DPLC.esp local FormID of the clean flag material swap (0: none)
 int Function CrewBaseId(int aiJob) global native  ; DPLC.esp local FormID of the crew NPC for a job: 0 carpenter, 1 labourer, 2 foreman (0: none)

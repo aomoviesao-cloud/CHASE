@@ -5310,7 +5310,6 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(ArtillerySkyArc);
     BIND_MAIN(SyncEnvironment);
     BIND_TASK(IsCampLightForm);
-    BIND_MAIN(PrepareFlagSwaps);
     BIND_MAIN(RestoreHere);  // reads the interior cell
     BIND_TASK(RestoreStatus);
     BIND_TASK(RestoreName);
@@ -5319,8 +5318,6 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(RestorePlan);
     BIND_TASK(RestoreCostText);
     BIND_TASK(MapRestoreMarks);
-    BIND_TASK(FlagSwapIds);
-    BIND_TASK(FlagSwapTransform);
     BIND_TASK(CleanFlagSwapId);
     BIND_TASK(CrewBaseId);
     BIND_MAIN(TacticalCoverSpots);
@@ -5334,7 +5331,6 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_TASK(MarkCleanSwapSetUp);
     BIND_MAIN(FlagRefStates);
     BIND_MAIN(FlagRestoreStates);
-    BIND_MAIN(SpawnFlagRefs);
     BIND_MAIN(HasEnableParent);
     BIND_MAIN(FlagPassRows);
     BIND_MAIN(SpawnFlagRows);
