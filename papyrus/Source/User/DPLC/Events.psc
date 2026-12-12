@@ -304,30 +304,29 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
     if ctl.PDistressFlareVisual && Utility.GetCurrentRealTime() >= ctl.PDistressFlareUntil
         DPLC:DistantFX.ClearDistressFlare(ctl)
     endif
-    if ctl.PActiveSOS == 0 || !ctl.PSOSMarker
+    int convoyId = ctl.PActiveSOS
+    ObjectReference marker = ctl.PSOSMarker
+    if convoyId == 0 || !marker
         return
     endif
-    Actor player = DPLC:WorldData.Me(ctl)
-    if ctl.PTickOutdoors && ctl.PSOSFlareConvoy != ctl.PActiveSOS
-        ObjectReference markerForFlare = ctl.PSOSMarker
-        if player.GetWorldSpace() == markerForFlare.GetWorldSpace() && DPLC:DistantFX.FireDistressFlare(ctl, markerForFlare.GetPositionX(), markerForFlare.GetPositionY(), markerForFlare.GetPositionZ())
-            ctl.PSOSFlareConvoy = ctl.PActiveSOS
+    bool engaged = ctl.PActiveSOSEngaged
+    bool tryFlare = ctl.PTickOutdoors && ctl.PSOSFlareConvoy != convoyId
+    if !engaged || tryFlare
+        float[] spot = DPLC:Plugin.SOSGroupStatus(None, None, false, marker)
+        bool sameWorld = spot[10] != 0.0
+        if tryFlare && sameWorld && DPLC:DistantFX.FireDistressFlare(ctl, spot[7], spot[8], spot[9])
+            ctl.PSOSFlareConvoy = convoyId
         endif
-    endif
-
-    if !ctl.PActiveSOSEngaged
-        ; Flat distance: the spot's height comes from the road node and may be off
-        ; until the player is there (SpawnFight puts it on the ground).
-        float dx = ctl.PTickX - ctl.PSOSMarker.GetPositionX()
-        float dy = ctl.PTickY - ctl.PSOSMarker.GetPositionY()
-        ; set up before the player can see it (seen 2026-11-21: the convoy and its attackers
-        ; appeared when he was right there)
-        ; the cheap distance first: the world space and engagement checks only when close
-        if Math.Sqrt(dx * dx + dy * dy) <= ctl.SOS_SPAWN_DIST && player.GetWorldSpace() == ctl.PSOSMarker.GetWorldSpace() && DPLC:Plugin.PlayerEngaged(ctl.PActiveSOS)
-            ctl.PActiveSOSEngaged = true
-            SpawnFight(ctl)
+        if !engaged
+            ; Use flat distance: the road height may be off until SpawnFight settles the marker.
+            float dx = ctl.PTickX - spot[7]
+            float dy = ctl.PTickY - spot[8]
+            if sameWorld && Math.Sqrt(dx * dx + dy * dy) <= ctl.SOS_SPAWN_DIST && DPLC:Plugin.PlayerEngaged(convoyId)
+                ctl.PActiveSOSEngaged = true
+                SpawnFight(ctl)
+            endif
+            return
         endif
-        return
     endif
 
     ; Engaged: decide the outcome from the living actors.
@@ -337,9 +336,8 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
     ; if the player leaves the attackers standing there.
     Actor[] convoy = ctl.PSpawnedConvoy
     Actor[] attackers = ctl.PSpawnedAttackers
-    ObjectReference marker = ctl.PSOSMarker
     bool march = ctl.PActiveSOSMarch
-    int[] status = DPLC:Plugin.SOSGroupStatus(convoy, attackers, march)
+    float[] status = DPLC:Plugin.SOSGroupStatus(convoy, attackers, march)
     bool brahminAlive = status[0] != 0
     if !brahminAlive && march
         DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, false, 0.0)
@@ -349,14 +347,15 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
     if status[3] > 0 || status[4] > 0 || status[6] != 0
         UpdateSOSMorale(ctl, convoy, attackers, march, status)
     endif
-    int alive = status[5]
+    int alive = status[5] as int
     if ctl.PSOSBroken
         alive = DPLC:MoraleAndCrowd.StillFighting(ctl, attackers, marker, true, ctl.FLEE_SOS)
     endif
     if alive > 0 && !brahminAlive
-        float lx = ctl.PTickX - ctl.PSOSMarker.GetPositionX()
-        float ly = ctl.PTickY - ctl.PSOSMarker.GetPositionY()
-        if player.IsDead() || player.GetWorldSpace() != ctl.PSOSMarker.GetWorldSpace() || Math.Sqrt(lx * lx + ly * ly) > ctl.EngageDistance * 1.5
+        Actor player = DPLC:WorldData.Me(ctl)
+        float lx = ctl.PTickX - marker.GetPositionX()
+        float ly = ctl.PTickY - marker.GetPositionY()
+        if player.IsDead() || player.GetWorldSpace() != marker.GetWorldSpace() || Math.Sqrt(lx * lx + ly * ly) > ctl.EngageDistance * 1.5
             DPLC:Plugin.NoteDiagnostic("SOS #" + ctl.PActiveSOS + ": the Brahmin fell and the player left " + alive + " attackers there")
             DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, false, 0.0)
         endif
@@ -367,8 +366,8 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
             DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PSpawnedAttackers, ctl.PSOSMarker, ctl.PActiveSOSFaction)
         endif
         ; Survival scales with how many guards made it.
-        int guards = status[1]
-        int guardsAlive = status[2]
+        int guards = status[1] as int
+        int guardsAlive = status[2] as int
         float survival = 1.0
         if guards > 0
             survival = 0.7 + 0.3 * (guardsAlive as float / guards as float)
@@ -446,9 +445,9 @@ Function SpawnFight(DPLC:Controller ctl) global
     endif
 EndFunction
 
-Function UpdateSOSMorale(DPLC:Controller ctl, Actor[] akConvoy, Actor[] attackers, bool march, int[] status) global
+Function UpdateSOSMorale(DPLC:Controller ctl, Actor[] akConvoy, Actor[] attackers, bool march, float[] status) global
     string side = ctl.PActiveSOSFaction
-    int dead = status[4]
+    int dead = status[4] as int
     bool leaderDown = status[6] != 0
     bool broken = ctl.PSOSBroken
     if !broken && !ctl.PSOSWaveCalled && ctl.PSOSWave2 > 0 && attackers.Length > 0 && !leaderDown && dead * 2 >= attackers.Length

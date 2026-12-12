@@ -3312,9 +3312,9 @@ std::vector<float> GroupStatus(std::monostate, std::vector<RE::Actor*> a_group, 
     return {dead, alive, near, leaderDead ? 1.0f : 0.0f};
 }
 
-// Snapshot only the states used by the SOS outcome and morale checks.
-std::vector<std::int32_t> SOSGroupStatus(std::monostate, std::vector<RE::Actor*> a_convoy,
-                                         std::vector<RE::Actor*> a_attackers, bool a_march) {
+// Read only the actors and marker requested for this phase of the SOS.
+std::vector<float> SOSGroupStatus(std::monostate, std::vector<RE::Actor*> a_convoy,
+                                    std::vector<RE::Actor*> a_attackers, bool a_march, RE::TESObjectREFR* a_marker) {
     std::int32_t convoyAlive = 0, guards = 0, guardsAlive = 0, guardsDead = 0;
     for (std::size_t i = 0; i < a_convoy.size(); ++i) {
         auto* actor = a_convoy[i];
@@ -3332,8 +3332,19 @@ std::vector<std::int32_t> SOSGroupStatus(std::monostate, std::vector<RE::Actor*>
     }
 
     const auto attackers = GroupStatus({}, std::move(a_attackers), nullptr, 0.0f);
-    return {convoyAlive, guards, guardsAlive, guardsDead, static_cast<std::int32_t>(attackers[0]),
-            static_cast<std::int32_t>(attackers[1]), static_cast<std::int32_t>(attackers[3])};
+    const auto mark = a_marker ? a_marker->data.location : RE::NiPoint3{};
+    bool sameWorld = false;
+    if (a_marker) {
+        const auto* player = RE::PlayerCharacter::GetSingleton();
+        const auto* playerCell = player ? player->GetParentCell() : nullptr;
+        const auto* markerCell = a_marker->GetParentCell();
+        const auto* playerWorld = playerCell && playerCell->IsExterior() ? playerCell->worldSpace : nullptr;
+        const auto* markerWorld = markerCell && markerCell->IsExterior() ? markerCell->worldSpace : nullptr;
+        sameWorld = player && playerWorld == markerWorld;
+    }
+    return {static_cast<float>(convoyAlive), static_cast<float>(guards), static_cast<float>(guardsAlive),
+            static_cast<float>(guardsDead), attackers[0], attackers[1], attackers[3],
+            mark.x, mark.y, mark.z, sameWorld ? 1.0f : 0.0f};
 }
 
 // One snapshot for the four groups that decide a 3D battle tick.
