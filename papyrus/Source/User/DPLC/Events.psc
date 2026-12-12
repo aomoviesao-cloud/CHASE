@@ -45,13 +45,13 @@ Function ProcessEvents(DPLC:Controller ctl) global
             endif
         elseif type == ctl.EVENT_REPELLED
             if DPLC:Plugin.EventMarch(i)
-                Note("Army #" + convoy + " beat off the attack and marches on.")
+                Note("Army #" + convoy + " has repelled the attack and resumes its march.")
             elseif DPLC:Plugin.EventFlag(i)
                 Note("Convoy #" + convoy + " beat off the attack, but its Brahmin is dead. The cargo lies on the road.")
                 ReturnSettlers(ctl, convoy, false)
                 ctl.DropTransit(convoy)
             else
-                Note("Convoy #" + convoy + " repelled the attack and is moving again.")
+                Note("Convoy #" + convoy + " has held the line and is back underway.")
             endif
             if convoy == ctl.PActiveSOS
                 FireFlare(ctl, ctl.GreenFlareExplosion)
@@ -62,9 +62,9 @@ Function ProcessEvents(DPLC:Controller ctl) global
             if DPLC:Plugin.EventMarch(i)
                 Note("Army #" + convoy + " was beaten on the march by the " + who + ".")
             elseif DPLC:Plugin.EventNodeId(i) == ""  ; creatures carry nothing off
-                Note("Convoy #" + convoy + " was overrun by " + who + ". The cargo lies on the road.")
+                Note("Convoy #" + convoy + " has been overrun by " + who + ". The cargo lies on the road.")
             else
-                Note("Convoy #" + convoy + " was overrun. The " + who + " took the cargo.")
+                Note("Convoy #" + convoy + " has been overrun. The " + who + " have seized the cargo.")
             endif
             if DPLC:Plugin.EventFlag(i)
                 Note("Convoy #" + convoy + "'s escort broke and ran.")
@@ -80,7 +80,7 @@ Function ProcessEvents(DPLC:Controller ctl) global
             if !ctl.DeliverTransit(convoy, destNode)
                 DPLC:WorldData.GiveToNode(ctl, destNode, DPLC:WorldData.FormsOf(ctl, DPLC:Plugin.EventItemIDs(i)), DPLC:Plugin.EventCounts(i))
             endif
-            Note("Convoy #" + convoy + " delivered to " + DPLC:Plugin.NodeName(destNode) + ".")
+            Note("Convoy #" + convoy + " has arrived at " + DPLC:Plugin.NodeName(destNode) + ". Delivery confirmed.")
         elseif type == ctl.EVENT_CANCELLED
             ReturnSettlers(ctl, convoy, false)
             string origNode = DPLC:Plugin.EventNodeId(i)
@@ -123,11 +123,11 @@ Function ProcessEvents(DPLC:Controller ctl) global
         elseif type == ctl.EVENT_MARCH_ARRIVED
             string place = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
             if DPLC:Plugin.EventBattle(i) > 0
-                Note("Army #" + convoy + " reached " + place + ". Battle #" + DPLC:Plugin.EventBattle(i) + " begins.")
+                Note("Army #" + convoy + " has reached " + place + ". Battle #" + DPLC:Plugin.EventBattle(i) + " begins.")
             elseif DPLC:Plugin.EventFlag(i)
                 Note("Army #" + convoy + " reached " + place + ". Nobody there: the men hold it.")
             else
-                Note("Army #" + convoy + " reached " + place + ": nothing left to fight. The men go home.")
+                Note("Army #" + convoy + " has reached " + place + ". No hostiles detected. The men return home.")
             endif
             DPLC:HolotapeUI.HoloClearMarker(ctl)
             if convoy == ctl.PVisibleMarch
@@ -189,7 +189,7 @@ Function OnAmbush(DPLC:Controller ctl, int i, int aiConvoy) global
     ctl.PActiveSOSGlowing = DPLC:Plugin.EventFlag(i)
     ctl.PActiveSOSMarch = DPLC:Plugin.EventMarch(i)
     if ctl.PActiveSOSGlowing
-        Note("Convoy #" + aiConvoy + ": a Glowing One is with them!")
+        Note("Convoy #" + aiConvoy + ": a Glowing One is among the hostiles! Keep your distance.")
     endif
     ctl.PActiveSOSEngaged = false
 
@@ -458,7 +458,7 @@ Function UpdateSOSMorale(DPLC:Controller ctl, Actor[] akConvoy, Actor[] attacker
             attackers.Add(more[k])
             k += 1
         endwhile
-        Note("The Gunner leader radios for help. More are coming!")
+        Note("Enemy transmission intercepted: a second Gunner wave is approaching!")
         return  ; counted afresh next tick, with the new ones
     endif
     bool breaks = DPLC:MoraleAndCrowd.FactionBreaks(ctl, side) && attackers.Length > 0 && ((side == "gunners" && leaderDown) || dead * 2 >= attackers.Length)
@@ -486,7 +486,7 @@ Function UpdateSOSMorale(DPLC:Controller ctl, Actor[] akConvoy, Actor[] attacker
             endwhile
             ctl.PSOSEscortBroken = true
             DPLC:MoraleAndCrowd.BreakGroup(ctl, guards, ctl.FLEE_ESCORT, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, side) + 180.0)
-            Note("Our escort breaks and runs!")
+            Note("Morale has collapsed! Our escort is fleeing!")
         endif
     endif
 EndFunction
@@ -628,5 +628,5 @@ Function CheckRoadLoot(DPLC:Controller ctl) global
         endif
         i += 1
     endwhile
-    Note("C.H.A.S.E.: the lost convoy's cargo is near.")
+    Note("C.H.A.S.E. has detected cargo from a lost convoy nearby.")
 EndFunction

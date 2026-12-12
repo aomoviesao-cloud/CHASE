@@ -246,7 +246,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
         ctl.POur3DBroken = true
         ourBroken = true
         DPLC:MoraleAndCrowd.BreakGroup(ctl, our3D, ctl.FLEE_OURS3D, marker, ctl.PBattle3DOurSide)
-        Debug.Notification("Our men break and run!")
+        Debug.Notification("Morale has collapsed! Our men are fleeing the battlefield!")
     endif
     float oursLost = 0.0
     float enemyLost = 0.0
@@ -312,7 +312,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
         EndBattle3D(ctl)
     elseif player.GetDistance(marker) > ctl.BATTLE3D_LEAVE || !outdoors
         DPLC:Plugin.ResolveBattle3D(battle, oursLost, enemyLost, 0)  ; he left: the rounds go on
-        Debug.Notification("You left battle #" + battle + ". The men fight on without you.")
+        Debug.Notification("The General has departed battle #" + battle + ". The troops fight on.")
         EndBattle3D(ctl)
     endif
 EndFunction
@@ -773,7 +773,7 @@ string Function PlanOpening(DPLC:Controller ctl, int aiPlan, bool abReady, float
     elseif aiPlan == ctl.PLAN_BARRAGE
         return "the guns fire first. Keep clear of the target!"
     endif
-    return "you are here. Lead them!"
+    return "the General has arrived. Lead from the front!"
 EndFunction
 
 string Function CompassWord(DPLC:Controller ctl, float afHeading) global

@@ -323,7 +323,7 @@ float SetSOSDistance(std::monostate, std::int32_t a_id, float a_distance, float 
     if (!rt.Loaded()) return -1.0f;
     const auto hold = rt.Sim().setSOSDistance(static_cast<CaravanId>(a_id), a_distance, a_timescale);
     if (!hold) return -1.0f;
-    // Keep the queued SOS text ("Can hold about ...") in step with the new hold.
+    // Keep the queued SOS text ("Holding for about ...") in step with the new hold.
     for (auto& e : rt.Pending())
         if (e.type == EventType::AmbushStarted && e.caravan == static_cast<CaravanId>(a_id))
             e.holdHours = *hold;

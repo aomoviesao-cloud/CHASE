@@ -411,7 +411,7 @@ int Function DispatchContents()
             (DPLC_Controller as DPLC:Controller).SendSettlers(id, origin, EscortSettlers)
         endif
         EscortSettlers = new Actor[0]
-        Debug.Notification("Convoy #" + id + " departs for " + DPLC:Plugin.NodeName(DestinationNode) + ".")
+        Debug.Notification("Convoy #" + id + " has departed for " + DPLC:Plugin.NodeName(DestinationNode) + ". Route is active.")
     else
         Debug.MessageBox(ErrorText(id))
     endif

@@ -188,8 +188,8 @@ Function CheckAutoCheckpoint(DPLC:Controller ctl) global
             int id = SendBuildConvoy(ctl, sites[i], payer, true)
             DPLC:Plugin.PerfMark("AutoCheckpointSend")
             if id > 0
-                DPLC:Events.Note("C.H.A.S.E.: convoy #" + id + " to build at " + DPLC:Plugin.NodeName(sites[i]) + ".")
-                DPLC:Events.Note("Materials from " + DPLC:Plugin.NodeName(payer) + " and nearby.")
+                DPLC:Events.Note("C.H.A.S.E.: Convoy #" + id + " dispatched to build at " + DPLC:Plugin.NodeName(sites[i]) + ".")
+                DPLC:Events.Note("Materials sourced from " + DPLC:Plugin.NodeName(payer) + " and nearby areas.")
                 return
             endif
         endif

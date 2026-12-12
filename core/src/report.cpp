@@ -657,8 +657,8 @@ std::string sosMessage(const SimEvent& e, const RoadGraph& graph, const Logistic
                                                                             : std::string("the road");
     std::string who = e.faction.empty() ? std::string("Hostiles") : niceFaction(e.faction);
     if (sim && e.node != kInvalidNode) where = sim->nodeDisplayName(e.node);
-    return "SOS: Convoy #" + std::to_string(e.caravan) + " ambushed near " + where + " by " + who +
-           ". Can hold about " + fmt("%.1f", e.holdHours) + " hours.";
+    return "MAYDAY: Convoy #" + std::to_string(e.caravan) + " under heavy attack near " + where + ". Enemy: " + who +
+           ". Holding for about " + fmt("%.1f", e.holdHours) + " hours. Requesting backup!";
 }
 
 }  // namespace dplc

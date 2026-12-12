@@ -49,44 +49,48 @@ name). Menus: lines of 60, button labels of 25. Plain ASCII.
 
 ### B-01 Convoy departs
 NOW: Convoy #{n} departs for {place}.
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> Convoy #{n} has departed for {place}. Route is active.
 
 ### B-02 SOS (box with the alarm)
 WHEN: a convoy is ambushed; a flare goes up, a radio alarm plays.
 NOW: SOS: Convoy #{n} ambushed near {place} by {enemy}. Can hold about {hours} hours.
 LIMITS: up to 2 lines of 60.
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> MAYDAY: Convoy #{n} under heavy attack near {place}. Enemy: {enemy}.
+> Holding for about {hours} hours. Requesting backup!
 
 ### B-03 Convoy repelled the attack
 NOW: Convoy #{n} repelled the attack and is moving again.
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> Convoy #{n} has held the line and is back underway.
 
 ### B-04 Convoy overrun (three cases)
 NOW: Convoy #{n} was overrun. The {enemy} took the cargo. /
 Convoy #{n} was overrun by {enemy}. The cargo lies on the road. (creatures) /
 Convoy #{n}'s escort broke and ran.
-WRITE HERE (3 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Convoy #{n} has been overrun. The {enemy} have seized the cargo.
+> Convoy #{n} has been overrun by {enemy}. The cargo lies on the road.
+> Convoy #{n}'s escort broke and ran. (placeholder kept)
 
 ### B-05 Delivered / returned
 NOW: Convoy #{n} delivered to {place}. / Convoy #{n} returned its cargo.
-WRITE HERE (2 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Convoy #{n} has arrived at {place}. Delivery confirmed.
+> Convoy #{n} returned its cargo. (placeholder kept)
 
 ### B-06 Cargo on the road found
 WHEN: the player comes near what a beaten convoy left on the road.
 NOW: C.H.A.S.E.: the lost convoy's cargo is near.
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> C.H.A.S.E. has detected cargo from a lost convoy nearby.
 
 ### B-07 Enemies use your stolen gear
 WHEN: the player reaches the lair that took a convoy's weapons.
 NOW: They're using your stolen gear.
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> Minutemen equipment spotted in enemy hands. Recover it!
 
 ---
 
@@ -95,14 +99,16 @@ WRITE HERE:
 ### B-08 Army beat off an attack / was beaten on the march
 NOW: Army #{n} beat off the attack and marches on. / Army #{n} was beaten on the
 march by the {enemy}.
-WRITE HERE (2 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Army #{n} has repelled the attack and resumes its march.
+> Army #{n} was beaten on the march by the {enemy}. (placeholder kept)
 
 ### B-09 Army arrived
 NOW: Army #{n} reached {place}. Battle #{b} begins. /
 Army #{n} reached {place}: nothing left to fight. The men go home.
-WRITE HERE (2 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Army #{n} has reached {place}. Battle #{b} begins.
+> Army #{n} has reached {place}. No hostiles detected. The men return home.
 
 ---
 
@@ -110,30 +116,32 @@ WRITE HERE (2 lines):
 
 ### B-10 Battle begins
 NOW: Battle #{b} begins at {place}.
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> Battle #{b} has begun at {place}. Stand your ground!
 
 ### B-11 Hourly report
 NOW: #{b} hour {h}: {ours} of ours, about {theirs} of theirs. Morale {m}.
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> Battle #{b}, hour {h}: {ours} of ours, about {theirs} of theirs. Morale {m}.
 
 ### B-12 Battle ends (4 results)
 NOW: Battle #{b} at {place} won. / ... lost. / ... lost: our men broke and ran. /
 ... over: we fell back in order.
-WRITE HERE (4 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Victory! Battle #{b} at {place} is won. Regroup and treat the wounded.
+> ... lost. / ... lost: our men broke and ran. / ... over: we fell back in order. (placeholders kept)
 
 ### B-13 The player arrives / leaves a battle in 3D
 NOW: Battle #{b}: you are here. Lead them! / You left battle #{b}. The men fight
 on without you.
-WRITE HERE (2 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Battle #{b}: the General has arrived. Lead from the front!
+> The General has departed battle #{b}. The troops fight on.
 
 ### B-14 Field commander wounded
 NOW: Our field commander is wounded and will be out for a few days.
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> Our field commander has been wounded and will be out for several days.
 
 ---
 
@@ -142,24 +150,26 @@ WRITE HERE:
 ### B-15 Enemies break (by faction)
 NOW: Their leader is down. The Gunners fall back! / The Gunners fall back in
 order! / The {enemy} break and run! (raiders, the Forged)
-WRITE HERE (3 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Their leader has been eliminated. The Gunners are falling back!
+> The Gunners fall back in order! / The {enemy} break and run! (placeholders kept)
 
 ### B-16 Gunner leader calls a second wave
 NOW: The Gunner leader radios for help. More are coming!
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> Enemy transmission intercepted: a second Gunner wave is approaching!
 
 ### B-17 Our men run
 NOW: Our men break and run! / Our escort breaks and runs!
-WRITE HERE (2 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Morale has collapsed! Our men are fleeing the battlefield!
+> Morale has collapsed! Our escort is fleeing!
 
 ### B-18 Glowing One
 WHEN: ghouls ambush a convoy with a Glowing One among them.
 NOW: Convoy #{n}: a Glowing One is with them!
-WRITE HERE:
->
+IN GAME (Justin Smith, edited for length and facts):
+> Convoy #{n}: a Glowing One is among the hostiles! Keep your distance.
 
 ---
 
@@ -168,14 +178,19 @@ WRITE HERE:
 ### B-19 Sector taken (3 ways)
 NOW: {sector} taken. The {enemy} are routed! / {sector} taken. The gunners fall
 back in order. / {sector} taken. The {enemy} scatter.
-WRITE HERE (3 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Minutemen have secured {sector}. The {enemy} are broken!
+> Minutemen have secured {sector}. The Gunners fall back in order.
+> Minutemen have secured {sector}. The {enemy} scatter.
 
 ### B-20 Counterattack coming / held / fallen / withdrawn
 NOW: Counterattack on {sector} in {hours} h. / {sector} held. The attack was
 beaten off. / {sector} has fallen. / We left {sector}. The garrison is safe.
-WRITE HERE (4 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Enemy counterattack on {sector} in {hours} h. Prepare defensive positions!
+> {sector} defended. The enemy assault has been repelled.
+> {sector} has fallen. (placeholder kept)
+> Minutemen have withdrawn from {sector}. The garrison is safe.
 
 ### B-21 Creatures are back
 WHEN: a sector cleared of ghouls or mirelurks is theirs again.
@@ -191,21 +206,26 @@ WRITE HERE:
 NOW: Attack on {place} in {hours} h. / {place} held. The {enemy} were beaten off.
 / {place} has fallen to the {enemy}. / We left {place} to the {enemy}. The
 garrison is safe. / {place} is free again.
-WRITE HERE (5 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> Attack on {place} in {hours} h.
+> {place} held. The {enemy} were driven off.
+> {place} has fallen to the {enemy}.
+> We left {place} to the {enemy}. The garrison is safe.
+> {place} is free again.
 
 ### B-23 Defending in person
 NOW: The {enemy} are attacking {place}! / Already defending {place}.
-WRITE HERE (2 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> The {enemy} are attacking {place}! Move to defend!
+> We are defending {place}. Hold your positions!
 
 ### B-24 Occupied settlement, uprisings
 NOW: The {enemy} hold {place}. / The settlers of {place} are fighting. Help them!
 / The settlers broke out and joined the fight! / Uprising at {place}! The settlers
 fight the {enemy}. / Uprising at {place} crushed by the {enemy}. / Reprisal at
 {place}: {n} settlers killed.
-WRITE HERE (6 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> The six lines above, unchanged.
 
 ---
 
@@ -216,14 +236,15 @@ NOW: Convoy #{n} is building the checkpoint at {place}. / Checkpoint at {place} 
 ready. / Roads quiet: {place} post unmanned. / Enemy back: {place} post manned
 again. / Checkpoint at {place} overrun. / Checkpoint at {place} taken by the
 {enemy}. / Our post at {place} is blown up. The men fall back.
-WRITE HERE (7 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> The seven lines above, unchanged.
 
 ### B-26 Automatic checkpoint convoy
 NOW: C.H.A.S.E.: convoy #{n} to build at {place}. / Materials from {settlement}
 and nearby.
-WRITE HERE (2 lines):
->
+IN GAME (Justin Smith, edited for length and facts):
+> C.H.A.S.E.: Convoy #{n} dispatched to build at {place}.
+> Materials sourced from {settlement} and nearby areas.
 
 ### B-27 Enemy posts
 NOW: The {enemy} set up a post at {place}. / The {enemy} pushed a post forward to

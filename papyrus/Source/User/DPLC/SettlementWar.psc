@@ -380,19 +380,19 @@ Function OnWarEvent(DPLC:Controller ctl, int i, int aiType) global
         if scouts == "occupied"
             ; no man's land walked into: the march notice says so
         elseif DPLC:Plugin.EventFlag(i)
-            DPLC:Events.Note(name + " taken. The " + enemy + " are routed!")
+            DPLC:Events.Note("Minutemen have secured " + name + ". The " + enemy + " are broken!")
         elseif enemy == "gunners"
-            DPLC:Events.Note(name + " taken. The gunners fall back in order.")
+            DPLC:Events.Note("Minutemen have secured " + name + ". The Gunners fall back in order.")
         else
-            DPLC:Events.Note(name + " taken. The " + enemy + " scatter.")
+            DPLC:Events.Note("Minutemen have secured " + name + ". The " + enemy + " scatter.")
         endif
     elseif aiType == ctl.EVENT_ZONE_ATTACKED
         OnZoneAttacked(ctl, i, zone, name)
     elseif aiType == ctl.EVENT_ZONE_HELD
-        DPLC:Events.Note(name + " held. The attack was beaten off.")
+        DPLC:Events.Note(name + " defended. The enemy assault has been repelled.")
     elseif aiType == ctl.EVENT_ZONE_LOST
         if DPLC:Plugin.EventFlag(i)
-            DPLC:Events.Note("We left " + name + ". The garrison is safe.")
+            DPLC:Events.Note("Minutemen have withdrawn from " + name + ". The garrison is safe.")
         else
             DPLC:Events.Note(name + " has fallen.")
         endif
@@ -515,15 +515,15 @@ Function OnBattleEvent(DPLC:Controller ctl, int i, int aiType, string asSector) 
         asSector = DPLC:Plugin.NodeName(DPLC:Plugin.EventNodeId(i))
     endif
     if aiType == ctl.EVENT_BATTLE_STARTED
-        DPLC:Events.Note("Battle #" + battle + " begins at " + asSector + ".")
+        DPLC:Events.Note("Battle #" + battle + " has begun at " + asSector + ". Stand your ground!")
     elseif aiType == ctl.EVENT_BATTLE_REPORT && n.Length >= 3
         int r = DPLC:Plugin.EventRound(i)
         string note = DPLC:Plugin.EventNote(i)
         if DPLC:Plugin.EventOutcome(i) == 0 && (r == 1 || r % ctl.PReportEveryRounds == 0 || n[2] < 40.0)
             if note != ""
-                DPLC:Events.Note("#" + battle + " hour " + r + ": " + note)
+                DPLC:Events.Note("Battle #" + battle + ", hour " + r + ": " + note)
             endif
-            DPLC:Events.Note("#" + battle + ": " + (n[0] as int) + " of ours, about " + (n[1] as int) + " of theirs. Morale " + (n[2] as int) + ".")
+            DPLC:Events.Note("Battle #" + battle + ", hour " + r + ": " + (n[0] as int) + " of ours, about " + (n[1] as int) + " of theirs. Morale " + (n[2] as int) + ".")
         endif
     elseif aiType == ctl.EVENT_BATTLE_ENDED
         int outcome = DPLC:Plugin.EventOutcome(i)
@@ -535,12 +535,16 @@ Function OnBattleEvent(DPLC:Controller ctl, int i, int aiType, string asSector) 
         elseif outcome == 4
             result = "over: we fell back in order"
         endif
-        DPLC:Events.Note("Battle #" + battle + " at " + asSector + " " + result + ".")
+        if outcome == 1
+            DPLC:Events.Note("Victory! Battle #" + battle + " at " + asSector + " is won. Regroup and treat the wounded.")
+        else
+            DPLC:Events.Note("Battle #" + battle + " at " + asSector + " " + result + ".")
+        endif
         if kind == ctl.BATTLE_RAID
             RaidEnded(ctl, i, outcome == 1)
         endif
     elseif aiType == ctl.EVENT_COMMANDER_WOUNDED
-        DPLC:Events.Note("Our field commander is wounded and will be out for a few days.")
+        DPLC:Events.Note("Our field commander has been wounded and will be out for several days.")
     endif
 EndFunction
 
@@ -550,7 +554,7 @@ Function OnZoneAttacked(DPLC:Controller ctl, int i, int aiZone, string asName) g
     endif
     float hours = DPLC:Plugin.EventHoldHours(i)
     if !ctl.DPLC_ZoneAttackMenu
-        DPLC:Events.Note("Counterattack on " + asName + " in " + (hours as int) + " h.")
+        DPLC:Events.Note("Enemy counterattack on " + asName + " in " + (hours as int) + " h. Prepare defensive positions!")
         return
     endif
     float chance = DPLC:Plugin.EventWinChance(i) * 100.0
@@ -593,7 +597,7 @@ Function OnSettlementEvent(DPLC:Controller ctl, int i, int aiType) global
     if aiType == ctl.EVENT_SETTLEMENT_ATTACKED
         OnSettlementAttacked(ctl, i, node, name)
     elseif aiType == ctl.EVENT_SETTLEMENT_HELD
-        DPLC:Events.Note(name + " held. The " + enemy + " were beaten off.")
+        DPLC:Events.Note(name + " held. The " + enemy + " were driven off.")
         if node == ctl.PDefendNode
             ctl.SetObjectiveCompleted(ctl.DEFEND_OBJECTIVE)
             EndDefense(ctl)
@@ -869,7 +873,7 @@ EndFunction
 
 Function StartDefense(DPLC:Controller ctl, string asNode, Location akLoc, bool abForce = false) global
     if !abForce && ctl.PDefendNode != "" && ctl.PDefendNode != asNode && DPLC:Plugin.SettlementUnderAttack(ctl.PDefendNode)
-        DPLC:Events.Note("Already defending " + DPLC:Plugin.NodeName(ctl.PDefendNode) + ".")
+        DPLC:Events.Note("We are defending " + DPLC:Plugin.NodeName(ctl.PDefendNode) + ". Hold your positions!")
         return
     endif
     ObjectReference workshop = DPLC:WorldData.NodeRef(ctl, asNode)
@@ -1021,7 +1025,7 @@ Function StartDefenseFight(DPLC:Controller ctl) global
     if (enemy == "institute" || enemy == "synths") && !DPLC:Plugin.FactionDestroyed(enemy)
         TriggerRelayFX(ctl.PDefendAttackers)
     endif
-    DPLC:Events.Note("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(ctl.PDefendNode) + "!")
+    DPLC:Events.Note("The " + enemy + " are attacking " + DPLC:Plugin.NodeName(ctl.PDefendNode) + "! Move to defend!")
 EndFunction
 
 Function UpdateDefenseMorale(DPLC:Controller ctl, ObjectReference akWorkshop, string asEnemy) global
@@ -1039,7 +1043,7 @@ Function UpdateDefenseMorale(DPLC:Controller ctl, ObjectReference akWorkshop, st
             ctl.PDefendAttackers.Add(more[k])
             k += 1
         endwhile
-        DPLC:Events.Note("The Gunner leader radios for help. More are coming!")
+        DPLC:Events.Note("Enemy transmission intercepted: a second Gunner wave is approaching!")
     endif
     if !ctl.PDefendBroken && (leaderDown || ((ctl.PDefendWaveCalled || ctl.PDefendWave2 == 0) && DPLC:MoraleAndCrowd.GroupShouldBreak(ctl, ctl.PDefendAttackers, asEnemy, false)))
         ctl.PDefendBroken = true
@@ -1944,6 +1948,6 @@ Function CheckLairs(DPLC:Controller ctl) global
         i += 1
     endwhile
     if residents.Length > 0
-        DPLC:Events.Note("They're using your stolen gear.")
+        DPLC:Events.Note("Minutemen equipment spotted in enemy hands. Recover it!")
     endif
 EndFunction

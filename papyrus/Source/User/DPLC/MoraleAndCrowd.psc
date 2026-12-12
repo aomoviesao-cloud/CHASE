@@ -718,7 +718,7 @@ EndFunction
 Function AnnounceBreak(DPLC:Controller ctl, string asFaction, bool abLeaderDown) global
     if asFaction == "gunners"
         if abLeaderDown
-            Debug.Notification("Their leader is down. The Gunners fall back!")
+            Debug.Notification("Their leader has been eliminated. The Gunners are falling back!")
         else
             Debug.Notification("The Gunners fall back in order!")
         endif
