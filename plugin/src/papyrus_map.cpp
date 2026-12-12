@@ -80,6 +80,7 @@ struct MapStateStamp {
     std::int32_t occupiedCount = -1;
     double manpower = -1.0;
     std::uint64_t detailHash = 0;
+    std::uint64_t knowledgeRevision = 0;
 
     bool operator==(const MapStateStamp&) const = default;
 };
@@ -142,6 +143,7 @@ BattlePlan PlanOf(std::int32_t a_plan) {
 
 MapStateStamp ComputeMapStateStamp(const LogisticsSim& a_sim) {
     MapStateStamp stamp;
+    stamp.knowledgeRevision = a_sim.knowledgeRevision();
     stamp.simHour = a_sim.now() == 0.0 ? 0.0 : a_sim.now();
     stamp.battleCount = a_sim.battles().size();
     stamp.caravanCount = a_sim.caravans().size();
@@ -255,16 +257,42 @@ MapStateStamp ComputeMapStateStamp(const LogisticsSim& a_sim) {
     return stamp;
 }
 
+std::vector<std::pair<std::size_t, PlaceKnowledge>> MapSectors(const LogisticsSim& sim) {
+    std::vector<std::pair<std::size_t, PlaceKnowledge>> out;
+    const auto& zones = sim.threat().zones();
+    for (std::size_t i = 0; i < zones.size() && out.size() < 120; ++i) {
+        const auto& z = zones[i];
+        if (z.skipped || (z.activity <= 0.0 && !z.playerHeld && !z.vacant)) continue;
+        auto known = sim.placeKnowledge(PlaceKind::Sector, i);
+        if (known.level >= KnowledgeLevel::Heard) out.emplace_back(i, std::move(known));
+    }
+    return out;
+}
+
+std::string DiscoverySource(const PlaceKnowledge& known) {
+    if (known.source.empty() || known.learnedAt < 0.0) return known.source;
+    return known.source + " (day " + std::to_string(static_cast<int>(known.learnedAt / 24.0) + 1) + ")";
+}
+
 std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
     std::vector<MapItem> out;
     const auto& sim = a_rt.Sim();
     const auto& g = a_rt.Graph();
     if (a_kind == 0) {
         const auto& zones = sim.threat().zones();
-        for (std::size_t i = 0; i < zones.size() && out.size() < 120; ++i) {
+        for (const auto& [i, known] : MapSectors(sim)) {
             const auto& z = zones[i];
-            if (z.skipped || (z.activity <= 0.0 && !z.playerHeld && !z.vacant)) continue;
             const int zi = static_cast<int>(i);
+            const auto name = sim.zoneName(zi);
+            const auto pos = sim.reportedPosition(z.center, known.level);
+            const auto source = known.source.empty() ? std::string() : DiscoverySource(known) + "\n";
+            if (known.level == KnowledgeLevel::Heard) {
+                const auto holder = known.reportedHolder.empty() ? "?" : Title(MapSide(sim, known.reportedHolder));
+                out.push_back({z.id + "|" + name + "|" + Num(pos.x) + "|" + Num(pos.y) + "|0|unknown|0|0|-1",
+                               name + "\nHeard of\nHeld by: " + holder + "\n" + source + "Scout for a precise location.\n", {}});
+                continue;
+            }
+            const bool exactIntel = known.level == KnowledgeLevel::Scouted;
             bool fighting = false;
             for (const auto& b : sim.battles()) {
                 fighting |= b.zone == zi && b.outcome == BattleOutcome::Ongoing;
@@ -275,12 +303,11 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
                               (front ? 8 : 0) | (z.suppression > 0.0 ? 16 : 0) | (z.sweepPending ? 32 : 0) |
                               (fighting ? 64 : 0) | (cut > 0.0 ? 128 : 0);
             const double strength = z.strength * z.modifier * z.activity * (1.0 - z.suppression);
-            const std::string name = sim.zoneName(zi);
             const std::string side = MapSide(sim, z.faction);
             MapItem it;
             it.line = z.id + "|" + name + "|" + Num(z.center.x) + "|" + Num(z.center.y) + "|" + Num(z.radius) + "|" +
-                      side + "|" + std::to_string(flags) + "|" + Dec(z.garrison) + "|" + Dec(strength);
-            it.info = name + "\n";
+                      side + "|" + std::to_string(flags) + "|" + Dec(z.garrison) + "|" + (exactIntel ? Dec(strength) : "-1");
+            it.info = name + "\n" + source;
             if (z.playerHeld) {
                 it.info += "Held by: Minutemen\nGarrison: " + Num(z.garrison) + " men\nWants it back: " +
                            Title(side) + "\n";
@@ -288,7 +315,8 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
                 it.info += "Held by: nobody\nWas: " + Title(side) + "\nOur men can walk in without a fight.\n";
                 it.action = "hold|" + z.id;
             } else {
-                it.info += "Held by: " + Title(side) + "\nStrength: " + Dec(strength) + " of 5\n";
+                it.info += "Held by: " + Title(side) + "\n";
+                if (exactIntel) it.info += "Strength: " + Dec(strength) + " of 5\n";
                 it.action = "assault|" + z.id;
             }
             if (!z.playerHeld && sim.orderTargetNode(LogisticsSim::OrderKind::Assault, z.id) == kInvalidNode)
@@ -319,6 +347,9 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             const auto& node = g.node(n);
             if (node.kind != NodeKind::Settlement) continue;
             const bool ours = std::find(owned.begin(), owned.end(), n) != owned.end();
+            const auto known = sim.placeKnowledge(PlaceKind::Node, n);
+            if (known.level == KnowledgeLevel::Unknown) continue;
+            const auto pos = sim.reportedPosition(node.pos, known.level);
             const SettlementState* s = sim.settlement(node.id);
             const bool occupied = s && s->occupied;
             const bool attacked = s && s->underAttack;
@@ -326,14 +357,14 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             const std::string attackerSide =
                 (s && !s->attacker.empty()) ? MapSide(sim, s->attacker) : std::string();
             MapItem it;
-            it.line = node.id + "|" + node.name + "|" + Num(node.pos.x) + "|" + Num(node.pos.y) + "|" +
+            it.line = node.id + "|" + node.name + "|" + Num(pos.x) + "|" + Num(pos.y) + "|" +
                       std::to_string(flags) + "|" + Dec(s ? s->garrison : 0.0) + "|" + attackerSide;
             it.info = node.name + "\nSettlement: " + std::string(ours ? "ours" : "not ours") + "\n";
             if (occupied) {
                 it.info += "Occupied by: " + Title(attackerSide) + "\nOccupiers: about " + Num(s->occupiers) + "\n";
                 it.action = "liberate|" + node.id;
             }
-            if (attacked) it.info += "Under attack by: " + Title(attackerSide) + "\n";
+            if (attacked) it.info += "Attack " + sim.attackOrigin(s->attackerZone, node.pos) + "\n";
             if (s && s->garrison >= 1.0) it.info += "Garrison: " + Num(s->garrison) + " men\n";
             if (s && ours) {
                 it.info += "Defense: " + Num(s->defenseRating) + "\nSettlers: " + Num(s->settlers) + "\n";
@@ -346,7 +377,7 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             const std::string place = sim.battlePlace(b.id);
             const NodeIndex pn = place.empty() ? kInvalidNode : g.find(place);
             const std::string name = pn != kInvalidNode
-                                         ? g.node(pn).name
+                                         ? sim.nodeDisplayName(pn)
                                          : (b.zone >= 0 ? sim.zoneName(b.zone) : std::string("the field"));
             const bool dark = sim.waitingForDark(b);
             const std::string side = MapSide(sim, b.faction);
@@ -373,13 +404,18 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             const auto at = sim.caravanPosition(c.id);
             if (!at || c.destination >= g.nodeCount()) continue;
             const auto& dest = g.node(c.destination);
-            const std::string originName = c.origin < g.nodeCount() ? g.node(c.origin).name : std::string("unknown");
+            const int targetZone = c.march ? sim.findZone(c.marchTarget) : -1;
+            const bool destinationKnown = targetZone >= 0
+                ? sim.placeKnowledge(PlaceKind::Sector, targetZone).level >= KnowledgeLevel::Found
+                : sim.placeKnowledge(PlaceKind::Node, c.destination).level >= KnowledgeLevel::Found;
+            const Vec2 shownEnd = destinationKnown ? dest.pos : *at;
+            const std::string originName = sim.nodeDisplayName(c.origin);
             const int type = c.march ? 1 : c.build ? 2 : 0;
             const double totalMen = c.escortTroops + c.escortSynths;
             MapItem it;
-            it.line = std::to_string(c.id) + "|" + Num(at->x) + "|" + Num(at->y) + "|" + Num(dest.pos.x) + "|" +
-                      Num(dest.pos.y) + "|" + Num(totalMen) + "|" + std::to_string(type);
-            if (!c.march) it.line += "|" + ConvoyRoadLine(g, c);
+            it.line = std::to_string(c.id) + "|" + Num(at->x) + "|" + Num(at->y) + "|" + Num(shownEnd.x) + "|" +
+                      Num(shownEnd.y) + "|" + Num(totalMen) + "|" + std::to_string(type);
+            if (!c.march && destinationKnown) it.line += "|" + ConvoyRoadLine(g, c);
             double left = 0.0;
             const double speedMult = std::max(0.01, sim.balance().carrier(c.carrier).speedMult);
             for (std::size_t i = c.stepIndex; i < c.route.steps.size(); ++i) {
@@ -392,7 +428,7 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
                                    : c.build   ? "Construction convoy #"
                                    : c.ammoRun ? "Shell convoy #"
                                                : "Convoy #";
-            std::string toName = dest.name;
+            std::string toName = sim.nodeDisplayName(c.destination);
             if (c.march && !c.marchTarget.empty()) {
                 const int zi = sim.findZone(c.marchTarget);
                 if (zi >= 0) toName = sim.zoneName(zi);
@@ -420,7 +456,7 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
                 const auto& s = c.route.steps[i];
                 const auto& edge = g.edge(s.edge);
                 if (!edge.walkReason.empty())
-                    routeNote = edge.walkReason + "\n" + g.node(s.from).name + " to " + g.node(s.to).name;
+                    routeNote = edge.walkReason + "\n" + sim.nodeDisplayName(s.from) + " to " + sim.nodeDisplayName(s.to);
             }
             if (!routeNote.empty()) it.info += "Route: " + routeNote + "\n";
             if (c.stepIndex < c.route.steps.size() && g.edge(c.route.steps[c.stepIndex].edge).blocked)
@@ -438,14 +474,14 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
             out.push_back(std::move(it));
         }
         for (const auto& r : sim.activeEnemyReliefs()) {
-            if (!r.seen || out.size() >= 60) continue;
+            if (!r.seen || out.size() >= 60 || (r.fromZone >= 0 && !sim.intelOn(r.fromZone))) continue;
             std::string targetName = "the field";
             if (r.targetZone >= 0) {
                 targetName = sim.zoneName(r.targetZone);
             } else {
                 const std::string place = sim.battlePlace(r.battle);
                 const NodeIndex pn = place.empty() ? kInvalidNode : g.find(place);
-                if (pn != kInvalidNode) targetName = g.node(pn).name;
+                if (pn != kInvalidNode) targetName = sim.nodeDisplayName(pn);
             }
             const std::string fmtHours = OneDecimal(std::max(0.0, r.hoursLeft));
             MapItem it;
@@ -462,6 +498,7 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
     } else if (a_kind == 4) {
         auto post = [&](const Checkpoint& cp) {
             if (cp.node >= g.nodeCount() || out.size() >= 100) return;
+            if (!cp.faction.empty() && sim.placeKnowledge(PlaceKind::Node, cp.node).level < KnowledgeLevel::Found) return;
             const auto& node = g.node(cp.node);
             const int flags = (cp.manned() ? 1 : 0) | (cp.building ? 2 : 0) | (cp.mothballed ? 4 : 0);
             const std::string side = cp.faction.empty() ? std::string() : MapSide(sim, cp.faction);
@@ -561,10 +598,10 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     const auto& zones = sim.threat().zones();
     std::vector<int> item(zones.size(), -1);
     int listed = 0;
-    for (std::size_t i = 0; i < zones.size() && listed < 120; ++i) {
-        const auto& z = zones[i];
-        if (z.skipped || (z.activity <= 0.0 && !z.playerHeld && !z.vacant)) continue;
+    std::vector<bool> foundZone(zones.size(), false);
+    for (const auto& [i, known] : MapSectors(sim)) {
         item[i] = listed++;
+        foundZone[i] = known.level >= KnowledgeLevel::Found;
     }
     std::vector<std::string> factions{"minutemen"};
     auto factionIndex = [&](const std::string& name) {
@@ -577,9 +614,12 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
     };
     const auto& sites = sim.sites();
     std::vector<int> siteItem(sites.size(), -1);
+    std::vector<bool> foundSite(sites.size(), false);
     int listedSites = 0;
     for (std::size_t s = 0; s < sites.size(); ++s) {
-        if (!sites[s].skipped) siteItem[s] = listedSites++;
+        const auto level = sim.placeKnowledge(PlaceKind::Site, s).level;
+        if (level >= KnowledgeLevel::Heard) siteItem[s] = listedSites++;
+        foundSite[s] = level >= KnowledgeLevel::Found;
     }
     const auto& cellSites = sim.provinceSites();
     const auto& from = sim.provinceFrom();
@@ -590,6 +630,16 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
         for (int x = 0; x < side; ++x) {
             const auto cell = static_cast<std::size_t>(y * side + x);
             int owner = cells[cell];
+            if (x > 0) row += ' ';
+            const int sourceSite = cell < from.size() ? from[cell] : -1;
+            const bool hiddenSector = owner > 0 && owner < LogisticsSim::kNativeBase &&
+                                      static_cast<std::size_t>(owner - 1) < foundZone.size() && !foundZone[owner - 1];
+            const bool hiddenSite = owner != 0 && sourceSite >= 0 &&
+                                    static_cast<std::size_t>(sourceSite) < foundSite.size() && !foundSite[sourceSite];
+            if (hiddenSector || hiddenSite) {
+                row += std::to_string(factionIndex("unknown")) + ".-1.-1";
+                continue;
+            }
             const bool rabble = owner > 0 && owner < LogisticsSim::kNativeBase &&
                                 static_cast<std::size_t>(owner - 1) < zones.size() &&
                                 sim.balance().doctrine(zones[static_cast<std::size_t>(owner - 1)].faction).encircles <=
@@ -608,16 +658,17 @@ std::vector<RE::BSFixedString> MapProvinces(std::monostate) {
                 const int code = cover.empty() ? -1 : sim.ownerCode(cover);
                 owner = code >= 0 ? code : -1;
             }
-            if (x > 0) row += ' ';
             int site = -1;
             if (cell < cellSites.size() && cellSites[cell] >= 0 &&
-                static_cast<std::size_t>(cellSites[cell]) < siteItem.size()) {
+                static_cast<std::size_t>(cellSites[cell]) < siteItem.size() && foundSite[cellSites[cell]]) {
                 site = siteItem[static_cast<std::size_t>(cellSites[cell])];
             }
             if (owner < 0) {
                 if (!sim.noMansLand(static_cast<int>(cell))) site = -1;
                 const int in = cell < infl.size() ? infl[cell] : -1;
-                const std::string who = in > 0 ? sim.provinceOwnerName(in) : std::string();
+                const bool visible = in > 0 && in < LogisticsSim::kNativeBase &&
+                                     static_cast<std::size_t>(in - 1) < foundZone.size() && foundZone[in - 1];
+                const std::string who = visible ? sim.provinceOwnerName(in) : std::string();
                 const int inf = in == 0 ? 0 : who.empty() ? -1 : factionIndex(who);
                 if (site < 0 && inf < 0) {
                     row += "-";
@@ -684,25 +735,28 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
     const auto& all = sim.sites();
     for (std::size_t si = 0; si < all.size(); ++si) {
         const auto& s = all[si];
-        if (s.skipped) continue;
-        if (si < g_siteSeen.size() && g_siteSeen[si] == 0) continue;
+        const auto known = sim.placeKnowledge(PlaceKind::Site, si);
+        if (known.level == KnowledgeLevel::Unknown) continue;
         if (inLine > 0) line += ';';
-        if (!sim.isSiteKnown(si)) {
-            line += "?|" + Num(s.pos.x) + "|" + Num(s.pos.y) + "|" + std::to_string(s.kind) + "|unknown|" +
-                    siteRoleName(s.role) + "|0";
-        } else {
-            std::string holder;
+        const auto pos = sim.reportedPosition(s.pos, known.level);
+        const bool heard = known.level == KnowledgeLevel::Heard;
+        std::string holder = known.reportedHolder.empty() ? "?" : MapSide(sim, known.reportedHolder);
+        if (!heard) {
             const int cell = sim.provinceAt(s.pos);
             if (cell >= 0 && static_cast<std::size_t>(cell) < cells.size()) {
                 holder = sim.provinceOwnerName(cells[static_cast<std::size_t>(cell)]);
             }
             holder = sim.isSiteDisguised(si) ? MapSide(sim, sim.siteDisplayFaction(si)) : MapSide(sim, holder);
-            std::string name = sim.siteDisplayName(si);
-            std::replace(name.begin(), name.end(), '|', '/');
-            std::replace(name.begin(), name.end(), ';', ',');
-            line += name + "|" + Num(s.pos.x) + "|" + Num(s.pos.y) + "|" + std::to_string(s.kind) + "|" + holder +
-                    "|" + siteRoleName(s.role) + "|" + std::to_string(static_cast<int>(std::floor(s.stage)));
         }
+        std::string name = sim.siteDisplayName(si);
+        std::string source = DiscoverySource(known);
+        for (auto* field : {&name, &source}) {
+            std::replace(field->begin(), field->end(), '|', '/');
+            std::replace(field->begin(), field->end(), ';', ',');
+        }
+        line += name + "|" + Num(pos.x) + "|" + Num(pos.y) + "|" + std::to_string(heard ? -1 : s.kind) + "|" + holder +
+                "|" + (heard ? "" : siteRoleName(s.role)) + "|" + std::to_string(heard ? 0 : static_cast<int>(std::floor(s.stage))) +
+                "|" + source + "|" + std::to_string(static_cast<int>(known.level));
         if (++inLine == kSitesPerLine) {
             out.emplace_back(line.c_str());
             line.clear();
@@ -739,13 +793,23 @@ std::vector<RE::BSFixedString> MapDanger(std::monostate) {
     const Vec2 hi = sim.provinceMax();
     const double cw = (hi.x - lo.x) / side;
     const double ch = (hi.y - lo.y) / side;
+    const auto found = [&](PlaceKind kind, std::size_t count) {
+        std::vector<std::uint8_t> mask(count);
+        for (std::size_t i = 0; i < count; ++i)
+            mask[i] = sim.placeKnowledge(kind, i).level >= KnowledgeLevel::Found;
+        return mask;
+    };
+    const auto sectors = found(PlaceKind::Sector, sim.threat().zones().size());
+    auto sites = found(PlaceKind::Site, sim.sites().size());
+    for (std::size_t i = 0; i < sites.size(); ++i) if (sim.isSiteDisguised(i)) sites[i] = 0;
+    const auto nodes = found(PlaceKind::Node, sim.graph().nodeCount());
     for (int y = 0; y < side; ++y) {
         std::string row(static_cast<std::size_t>(side), '0');
         for (int x = 0; x < side; ++x) {
             const Vec2 c{lo.x + (x + 0.5) * cw, lo.y + (y + 0.5) * ch};
-            const double v = sim.threat().samplePoint(c).value;
+            const double v = sim.threat().samplePoint(c, sectors, sites, nodes).value;
             int level = v < 2.0 ? 0 : v < 3.0 ? 1 : v < 4.0 ? 2 : 3;
-            const int place = sim.placeDangerAt(c);
+            const int place = sim.placeDangerAt(c, sites);
             if (place >= 2) level = std::max(level, place - 1);
             row[static_cast<std::size_t>(x)] = static_cast<char>('0' + level);
         }
@@ -778,7 +842,7 @@ std::vector<RE::BSFixedString> MapLines(std::monostate) {
     for (const auto& arrow : sim.mapArrows()) {
         const std::string who =
             arrow.owner == 0 ? std::string("minutemen") : MapSide(sim, sim.provinceOwnerName(arrow.owner));
-        if (who.empty()) continue;
+        if (who.empty() || (arrow.owner > 0 && !sim.intelOn(arrow.owner - 1))) continue;
         std::string pts;
         for (const auto& p : SimplifyRoadLine(arrow.path)) {
             pts += (pts.empty() ? "" : ",") + Num(p.x) + "," + Num(p.y);
@@ -816,8 +880,9 @@ RE::BSFixedString MapSummary(std::monostate) {
     int enemy = 0;
     int vacant = 0;
     int attacked = 0;
-    for (const auto& z : sim.threat().zones()) {
-        if (z.skipped || (z.activity <= 0.0 && !z.playerHeld && !z.vacant)) continue;
+    for (const auto& [i, known] : MapSectors(sim)) {
+        if (known.level < KnowledgeLevel::Found) continue;
+        const auto& z = sim.threat().zones()[i];
         if (z.playerHeld) {
             ++ours;
         } else if (z.vacant) {
@@ -873,15 +938,15 @@ std::vector<RE::BSFixedString> TargetNames(std::monostate, std::int32_t a_mode,
         std::string name;
         if (a_mode == 0) {
             if (rt.Loaded()) {
-                const int z = rt.Sim().findZone(id.c_str());
-                if (z >= 0) name = rt.Sim().zoneName(z);
+                name = rt.Sim().spyTargetName(id.c_str());
             }
         } else {
             const NodeIndex n = rt.Graph().find(id.c_str());
-            if (n != kInvalidNode) name = rt.Graph().node(n).name;
+            if (rt.Loaded()) name = rt.Sim().nodeDisplayName(n);
             if (a_mode == 2) {
                 const Checkpoint* cp = rt.Loaded() ? rt.Sim().postAt(id.c_str()) : nullptr;
-                const std::string side = cp ? MapSide(rt.Sim(), cp->faction) : std::string();
+                const bool known = rt.Loaded() && rt.Sim().placeKnowledge(PlaceKind::Node, n).level >= KnowledgeLevel::Found;
+                const std::string side = cp && known ? MapSide(rt.Sim(), cp->faction) : std::string("?");
                 name += " (" + side + ")";
             }
         }
@@ -918,7 +983,7 @@ float ForecastOrder(std::monostate, std::int32_t a_kind, RE::BSFixedString a_tar
                     float a_synths, std::int32_t a_plan) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    if (!rt.Loaded()) return -1.0f;
+    if (!rt.Loaded() || !rt.Sim().knowsOrderTarget(OrderKindOf(a_kind), a_target.c_str())) return -1.0f;
     return static_cast<float>(
         rt.Sim().forecastOrder(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan)));
 }
@@ -946,6 +1011,8 @@ RE::BSFixedString OrderProblem(std::monostate, std::int32_t a_kind, RE::BSFixedS
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return "";
+    if (!rt.Sim().knowsOrderTarget(OrderKindOf(a_kind), a_target.c_str())) return "Scout this place first.";
+    if (rt.Sim().orderTargetNode(OrderKindOf(a_kind), a_target.c_str()) == kInvalidNode) return "No verified approach.";
     return rt.Sim().orderProblem(OrderKindOf(a_kind), a_target.c_str(), a_minutemen, a_synths, PlanOf(a_plan)).c_str();
 }
 

@@ -1,6 +1,52 @@
 Scriptname DPLC:WorldData Hidden
 {Modular helper extracted from DPLC:Controller.}
 
+Function CatchUpMentions(DPLC:Controller ctl) global
+    int[] ids = DPLC:Plugin.KnowledgeBatch(ctl.PPlaceMentionNext)
+    if ids.Length == 0
+        ctl.PPlaceMentionNext = 0
+        return
+    endif
+    int[] heard = new int[0]
+    int i = 0
+    while i < ids.Length
+        TopicInfo lineInfo = Game.GetFormFromFile(ids[i], "Fallout4.esm") as TopicInfo
+        if lineInfo && lineInfo.HasBeenSaid()
+            heard.Add(ids[i])
+        endif
+        i += 1
+    endwhile
+    if heard.Length > 0
+        DPLC:Plugin.ObserveMentions(0, heard)
+    endif
+    ctl.PPlaceMentionNext += ids.Length
+EndFunction
+
+Function WatchReadables(DPLC:Controller ctl) global
+    int[] ids = DPLC:Plugin.KnowledgeBatch(-1)
+    ObjectReference[] active = new ObjectReference[0]
+    int i = 0
+    while i < ids.Length
+        ObjectReference noteRef = Game.GetForm(ids[i]) as ObjectReference
+        if noteRef
+            active.Add(noteRef)
+            if ctl.PPlaceReadables.Length == 0 || ctl.PPlaceReadables.Find(noteRef) < 0
+                ctl.RegisterForRemoteEvent(noteRef, "OnRead")
+            endif
+        endif
+        i += 1
+    endwhile
+    i = 0
+    while i < ctl.PPlaceReadables.Length
+        ObjectReference oldRef = ctl.PPlaceReadables[i]
+        if oldRef && (active.Length == 0 || active.Find(oldRef) < 0)
+            ctl.UnregisterForRemoteEvent(oldRef, "OnRead")
+        endif
+        i += 1
+    endwhile
+    ctl.PPlaceReadables = active
+EndFunction
+
 Function ScanMapMarkers(DPLC:Controller ctl) global
     if !ctl.PScanningMarkers
         ctl.PScanningMarkers = true
@@ -10,6 +56,7 @@ Function ScanMapMarkers(DPLC:Controller ctl) global
 EndFunction
 
 Function ScanMapMarkersNow(DPLC:Controller ctl) global
+    WatchReadables(ctl)
     int n = DPLC:Plugin.SiteCount()
     int start = 0
     while start < n
@@ -22,7 +69,6 @@ Function ScanMapMarkersNow(DPLC:Controller ctl) global
             int[] gone = new int[ids.Length]  ; off: the place moved on or is gone (holds no ground)
             int k = 0
             while k < ids.Length
-                seen[k] = 1
                 if ids[k] != 0
                     string file = "Fallout4.esm"
                     if k < files.Length && files[k] != ""
@@ -30,10 +76,9 @@ Function ScanMapMarkersNow(DPLC:Controller ctl) global
                     endif
                     ObjectReference m = Game.GetFormFromFile(ids[k], file) as ObjectReference
                     if m && m.IsDisabled()
-                        seen[k] = 0
                         gone[k] = 1
-                    elseif m && !m.IsMapMarkerVisible()
-                        seen[k] = 0  ; not found yet: hidden, but its people are there
+                    elseif m && m.IsMapMarkerVisible()
+                        seen[k] = 1
                     endif
                 endif
                 k += 1

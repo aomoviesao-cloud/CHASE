@@ -167,7 +167,7 @@ string[] Function SpyZonesNow() global native
 ; Agents (the Agents tab, 2026-11-22): from the Castle only; missions 0 scout, 1 burn
 ; stores, 2 rally settlers, 4 find their leader, 5 hunt their spies (3 is gone).
 bool Function SpiesReady() global native
-string[] Function SpyTargetsFor(int aiMission) global native
+string[] Function SpyTargetsFor(int aiMission, int aiPage = 0) global native
 string[] Function SpyAgentRows() global native
 float Function EnemySpyLevel() global native
 string Function SpyAgentNameIn(string asZone) global native  ; our agent working there now, "" none
@@ -300,6 +300,8 @@ int Function SiteCount() global native
 int[] Function SiteMarkerIds(int aiStart) global native  ; map marker form IDs (in their plugins) of sites aiStart.. (100 at most), 0 none
 string[] Function SiteMarkerFiles(int aiStart) global native  ; the plugin of each, matching SiteMarkerIds
 Function SetSitesSeen(int aiStart, int[] aiSeen) global native  ; 1 the Pip-Boy shows it, 0 not
+int[] Function KnowledgeBatch(int aiStart) global native  ; -1 nearby readable references, else a batch of INFO IDs
+Function ObserveMentions(int aiKind, int[] aiForms) global native  ; 0 dialogue said, 1 book read
 int[] Function SiteLocationIds(int aiStart) global native  ; Location form IDs in Fallout4.esm of sites aiStart.. (100 at most), 0 none
 Function SetSitesCleared(int aiStart, int[] aiCleared) global native  ; 1 the game has cleared its Location
 int Function LookAtClearedSites() global native  ; cleared places near the player: their people back outdoors? (changed count)

@@ -37,14 +37,24 @@ Function RefreshTargets(DPLC:Controller ctl) global
     int mission = ctl.PSpyMissionNow
     if mission == 2
         ctl.PSpyTargets = DPLC:Plugin.OrderTargets(ctl.ORDER_LIBERATE, ctl.PMapX, ctl.PMapY)
+        ctl.PSpyTargetPage = 0
     elseif mission == 5
         ctl.PSpyTargets = new string[0]
+        ctl.PSpyTargetPage = 0
     else
-        ctl.PSpyTargets = DPLC:Plugin.SpyTargetsFor(mission)
+        ctl.PSpyTargets = DPLC:Plugin.SpyTargetsFor(mission, ctl.PSpyTargetPage)
+        if ctl.PSpyTargets.Length == 0 && ctl.PSpyTargetPage > 0
+            ctl.PSpyTargetPage = 0
+            ctl.PSpyTargets = DPLC:Plugin.SpyTargetsFor(mission)
+        endif
     endif
-    if !ctl.PSpyTargets || ctl.PSpyTargetIndex >= ctl.PSpyTargets.Length || ctl.PSpyTargetIndex < 0
+    if ctl.PSpyTargetIndex >= ctl.PSpyTargets.Length || ctl.PSpyTargetIndex < 0
         ctl.PSpyTargetIndex = 0
     endif
+EndFunction
+
+bool Function CanPageTargets(DPLC:Controller ctl) global
+    return ctl.PSpyTargetPage > 0 || ctl.PSpyTargets.Length == 96
 EndFunction
 
 Function RenderAgents(DPLC:Controller ctl) global
@@ -136,7 +146,7 @@ Function RenderAgents(DPLC:Controller ctl) global
             info += "No named soldier free to go.\n"
         else
             float walk = 0.0
-            if mission != 2 && mission != 5 && ctl.PSpyTargets && ctl.PSpyTargetIndex < ctl.PSpyTargets.Length
+            if mission != 2 && mission != 5 && ctl.PSpyTargetIndex < ctl.PSpyTargets.Length
                 walk = DPLC:Plugin.SpyTravelHours(ctl.PSpyTargets[ctl.PSpyTargetIndex])
             endif
             info += "Chance: about " + ((chance * 100.0) as int) + "%.\n"
@@ -170,6 +180,9 @@ Function RenderAgents(DPLC:Controller ctl) global
     else
         b.Add("M|R2|Agent marker: Off")
     endif
+    if ready && CanPageTargets(ctl)
+        b.Add("E|R1|Next targets")
+    endif
     b.Add("Tab|B|Close")
     DPLC:CommandWindow.WindowShow(ctl, "C.H.A.S.E. Agents", info, "Mission", missions, ids.Find(mission), "Target", targets, pick, "Agents", agents, agentPick, b)
 EndFunction
@@ -181,7 +194,7 @@ string Function SendAgent(DPLC:Controller ctl) global
     RefreshTargets(ctl)
     string target = ""
     if ctl.PSpyMissionNow != 5
-        if !ctl.PSpyTargets || ctl.PSpyTargets.Length == 0
+        if ctl.PSpyTargets.Length == 0
             return "No target for this mission."
         endif
         target = ctl.PSpyTargets[ctl.PSpyTargetIndex]
@@ -386,11 +399,12 @@ Function Row(DPLC:Controller ctl, int aiList, int aiIndex) global
         int[] ids = MissionIds()
         if aiList == 1 && aiIndex >= 0 && aiIndex < ids.Length
             ctl.PSpyMissionNow = ids[aiIndex]
+            ctl.PSpyTargetPage = 0
             ctl.PSpyTargetIndex = 0
         elseif aiList == 2 && aiIndex >= 0
             ctl.PSpyTargetIndex = aiIndex
             ; our agent already in that sector: picked at once (H changes strike / stay hidden)
-            if ctl.PSpyTargets && aiIndex < ctl.PSpyTargets.Length
+            if aiIndex < ctl.PSpyTargets.Length
                 int there = DPLC:Plugin.SpyJobRowIn(ctl.PSpyTargets[aiIndex])
                 if there >= 0
                     ctl.PSpyAgentRow = there
@@ -447,6 +461,13 @@ bool Function Button(DPLC:Controller ctl, int aiIndex) global
             else
                 note = "No marker on our agent (F still finds him)."
             endif
+        elseif aiIndex == 6 && DPLC:Plugin.SpiesReady() && CanPageTargets(ctl)
+            if ctl.PSpyTargets.Length == 96
+                ctl.PSpyTargetPage += 1
+            else
+                ctl.PSpyTargetPage = 0
+            endif
+            ctl.PSpyTargetIndex = 0
         else
             DPLC:CommandWindow.CloseWindow(ctl)
             return true

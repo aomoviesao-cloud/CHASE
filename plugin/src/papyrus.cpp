@@ -2,6 +2,7 @@
 // for DPLC:Plugin (papyrus/Source/User/DPLC/Plugin.psc), plus shared helpers and registration.
 
 #include "papyrus.hpp"
+#include "place_knowledge.hpp"
 #include "papyrus_internal.hpp"
 
 #include <algorithm>
@@ -20,7 +21,6 @@
 namespace dplc::plugin {
 
 std::unordered_map<std::int32_t, std::pair<double, double>> g_lost3D;
-std::vector<std::int8_t> g_siteSeen;
 
 // "Plugin.ext|0x0001F278" -> {"Plugin.ext", 0x01F278} (or 0xFFF for 0xFE... light forms). False if malformed.
 bool ParseFormString(const std::string& s, std::string& file, std::uint32_t& id) {
@@ -120,7 +120,6 @@ std::string OneDecimal(double v) {
 
 void ClearPapyrusCaches() {
     g_lost3D.clear();
-    g_siteSeen.clear();
     InvalidateMapCaches();
     ClearSupplyRunsWaiting();
     ClearFootholdsRead();
@@ -890,7 +889,7 @@ RE::BSFixedString EventMessage(std::monostate, std::int32_t i) {
     std::scoped_lock lock(rt.Mutex());
     const auto* e = EventAt(i);
     if (!e) return "";
-    if (e->type == EventType::AmbushStarted) return sosMessage(*e, rt.Graph()).c_str();
+    if (e->type == EventType::AmbushStarted) return sosMessage(*e, rt.Graph(), &rt.Sim()).c_str();
     return "";
 }
 
@@ -968,6 +967,7 @@ void PerfReset() {
 
 bool RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm) {
     if (!a_vm) return false;
+    BindPlaceKnowledge(*a_vm);
     Runtime::Get().SetCacheClearCallback(&ClearPapyrusCaches);
 
 #define BIND(name) a_vm->BindNativeMethod(kScript, #name, name, true)

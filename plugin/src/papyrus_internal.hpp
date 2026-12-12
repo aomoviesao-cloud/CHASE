@@ -119,7 +119,6 @@ std::string OneDecimal(double v);
 
 // Shared transient caches (guarded by Runtime::Get().Mutex(), cleared on Load/Revert/LoadData)
 extern std::unordered_map<std::int32_t, std::pair<double, double>> g_lost3D;
-extern std::vector<std::int8_t> g_siteSeen;
 
 // Implemented in papyrus_map.cpp; clears/invalidates map caches and exposes faction-masking helper
 std::string MapSide(const LogisticsSim& sim, const std::string& faction);

@@ -11,6 +11,7 @@
 #include "RE/Fallout.h"
 
 #include "papyrus.hpp"
+#include "place_knowledge.hpp"
 #include "plan3d.hpp"
 #include "runtime.hpp"
 
@@ -177,6 +178,7 @@ void OnMessage(F4SE::MessagingInterface::Message* a_msg) {
             RegisterMenuPauseSink();
             dplc::plugin::RegisterDeathEventSink();
             dplc::plugin::RegisterWorldEventSinks();
+            dplc::plugin::StartPlaceProbe();
             break;
         }
         case F4SE::MessagingInterface::kPreSaveGame:

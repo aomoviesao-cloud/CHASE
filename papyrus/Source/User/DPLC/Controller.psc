@@ -1489,6 +1489,8 @@ bool Property PScanningMarkers
         ScanningMarkers = v
     EndFunction
 EndProperty
+int Property PPlaceMentionNext Auto Hidden
+ObjectReference[] Property PPlaceReadables Auto Hidden
 float Property PLastMarkerScan
     float Function Get()
         return LastMarkerScan
@@ -2609,6 +2611,7 @@ int Property PSpyMissionNow
         SpyMissionNow = v
     EndFunction
 EndProperty
+int Property PSpyTargetPage Auto Hidden
 string[] Property PSpyTargets
     string[] Function Get()
         return SpyTargets
@@ -3924,6 +3927,8 @@ Event OnTimer(int aiTimerID)
     endif
     DPLC:DistantFX.CheckDistantBattle(self)
     DPLC:Plugin.PerfMark("DistantBattle")
+    DPLC:WorldData.CatchUpMentions(self)
+    DPLC:Plugin.PerfMark("Place knowledge")
     DPLC:Plugin.PerfEnd()
     StartTimer(TickSeconds, TickTimer)
 EndEvent
@@ -3932,6 +3937,17 @@ EndEvent
 Function ScanMapMarkersNow()
     DPLC:WorldData.ScanMapMarkersNow(self)
 EndFunction
+
+Event ObjectReference.OnRead(ObjectReference akSender)
+    if akSender
+        Form readForm = akSender.GetBaseObject()
+        if readForm
+            int[] readIds = new int[1]
+            readIds[0] = readForm.GetFormID()
+            DPLC:Plugin.ObserveMentions(1, readIds)
+        endif
+    endif
+EndEvent
 
 Function HoloRun(int aiPage, int aiItem)
     DPLC:HolotapeUI.HoloRun(self, aiPage, aiItem)

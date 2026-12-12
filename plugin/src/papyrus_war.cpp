@@ -1,4 +1,5 @@
 #include "papyrus.hpp"
+#include <format>
 #include "papyrus_internal.hpp"
 #include "gamecode.hpp"
 
@@ -77,7 +78,10 @@ double MarchRemainingHours(Runtime& rt, const Caravan& c) {
 std::int32_t OrderAssault(std::monostate, std::int32_t a_zone, float a_minutemen, float a_synths, std::int32_t a_plan) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    if (!rt.Loaded()) return 0;
+    if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= rt.Sim().threat().zones().size()) return 0;
+    const auto& target = rt.Sim().threat().zones()[a_zone].id;
+    if (!rt.Sim().knowsOrderTarget(LogisticsSim::OrderKind::Assault, target) ||
+        rt.Sim().orderTargetNode(LogisticsSim::OrderKind::Assault, target) == kInvalidNode) return 0;
     const auto id = rt.Sim().orderAssault(a_zone, a_minutemen, a_synths, PlanOf(a_plan));
     if (id) {
         SyncLyingLowFlag(rt.Sim());
@@ -90,7 +94,10 @@ std::int32_t OrderAssault(std::monostate, std::int32_t a_zone, float a_minutemen
 std::int32_t OrderRaid(std::monostate, std::int32_t a_zone, float a_minutemen, float a_synths, std::int32_t a_plan) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
-    if (!rt.Loaded()) return 0;
+    if (!rt.Loaded() || a_zone < 0 || static_cast<std::size_t>(a_zone) >= rt.Sim().threat().zones().size()) return 0;
+    const auto& target = rt.Sim().threat().zones()[a_zone].id;
+    if (!rt.Sim().knowsOrderTarget(LogisticsSim::OrderKind::Raid, target) ||
+        rt.Sim().orderTargetNode(LogisticsSim::OrderKind::Raid, target) == kInvalidNode) return 0;
     const auto id = rt.Sim().orderRaid(a_zone, a_minutemen, a_synths, PlanOf(a_plan));
     if (id) {
         SyncLyingLowFlag(rt.Sim());
@@ -877,8 +884,9 @@ std::vector<RE::BSFixedString> SpyTargets(std::monostate) {
     std::vector<RE::BSFixedString> out;
     if (!rt.Loaded()) return out;
     const auto targets = rt.Sim().spyTargets();
-    out.reserve(targets.size());
-    for (const auto& id : targets) out.emplace_back(id.c_str());
+    const auto count = std::min<std::size_t>(targets.size(), 120);
+    out.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) out.emplace_back(targets[i].c_str());
     return out;
 }
 
@@ -1243,9 +1251,7 @@ std::int32_t SendSpyBy(std::monostate, std::int32_t a_mission, RE::BSFixedString
     if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return 0;
     const auto m = static_cast<SpyMission>(a_mission);
     const std::string target = a_target.c_str();
-    const int zone = m == SpyMission::Agitate || m == SpyMission::CounterIntel ? -1 : rt.Sim().findZone(target);
-    const auto id = rt.Sim().sendSpy(m, zone, m == SpyMission::Agitate ? target : std::string(),
-                                     static_cast<std::uint32_t>(std::max(0, a_agent)));
+    const auto id = rt.Sim().sendSpyTo(m, target, static_cast<std::uint32_t>(std::max(0, a_agent)));
     if (id) {
         Log("Spy sent: " + std::string(spyMissionName(m)) + " at '" + target + "', agent " + std::to_string(id));
         InvalidateMapCaches();
@@ -1532,14 +1538,17 @@ bool SpiesReady(std::monostate) {
 
 // Enemy sectors (ids) the mission can go to (Recon, Sabotage only where they keep stores,
 // FindLeader).
-std::vector<RE::BSFixedString> SpyTargetsFor(std::monostate, std::int32_t a_mission) {
+std::vector<RE::BSFixedString> SpyTargetsFor(std::monostate, std::int32_t a_mission, std::int32_t a_page) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     std::vector<RE::BSFixedString> out;
-    if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count)) return out;
+    if (!rt.Loaded() || a_mission < 0 || a_mission >= static_cast<int>(SpyMission::Count) || a_page < 0) return out;
     const auto m = static_cast<SpyMission>(a_mission);
-    for (const auto& id : rt.Sim().spyTargets())
-        if (rt.Sim().spyMissionFits(m, rt.Sim().findZone(id))) out.emplace_back(id.c_str());
+    constexpr std::size_t pageSize = 96;
+    const auto targets = rt.Sim().spyTargets(m);
+    const auto start = static_cast<std::size_t>(a_page) * pageSize;
+    for (std::size_t i = start; i < targets.size() && i - start < pageSize; ++i)
+        out.emplace_back(targets[i].c_str());
     return out;
 }
 
@@ -1557,7 +1566,7 @@ std::vector<RE::BSFixedString> SpyAgentRows(std::monostate) {
             out.emplace_back("(no one)");
             continue;
         }
-        std::string where = j.zone >= 0 ? sim.zoneName(j.zone)
+        std::string where = !j.site.empty() ? sim.spyTargetName("site/" + j.site) : j.zone >= 0 ? sim.zoneName(j.zone)
                             : j.node != kInvalidNode ? sim.graph().node(j.node).name
                                                      : std::string("our settlements");
         std::string line = std::string(rankName(s->rank)) + " " + s->name + ": ";
@@ -3704,7 +3713,8 @@ std::vector<float> PlayerSpot(std::monostate) {
     const auto& p = player->data.location;
     const RE::BGSLocation* loc = player->GetCurrentLocation();
     const RE::TESFormID locId = loc ? loc->GetFormID() : 0;
-    if (locId != g_lastPlayerLocId) {
+    const bool changedLocation = locId != g_lastPlayerLocId;
+    if (changedLocation) {
         g_lastPlayerLocId = locId;
         ++g_playerLocSeq;
     }
@@ -3718,6 +3728,12 @@ std::vector<float> PlayerSpot(std::monostate) {
         std::scoped_lock lock(rt.Mutex());
         if (rt.Loaded()) {
             rt.Sim().setPlayerSpot({p.x, p.y}, outdoors);
+            if (changedLocation) {
+                auto* visited = loc;
+                for (int depth = 0; visited && depth < 8; ++depth, visited = visited->parentLoc)
+                    if (visited->GetFormID() < 0x01000000)
+                        rt.Sim().discoverLocation(std::format("Fallout4.esm|0x{:08X}", visited->GetFormID()));
+            }
             // inside a sector's own place (its interior): he is there for an attack on it
             const bool interior = cell && !cell->IsExterior();
             const int insideZone = interior ? ZoneOfLocation(rt.Sim(), rt.Graph(), loc) : -1;

@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "place_knowledge.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -156,6 +157,7 @@ bool Runtime::LoadData() {
         } else {
             Log("sites.json missing: places do not develop");
         }
+        LoadPlaceMentions(ReadFile(DataDir() / "place_mentions.json", text) ? text : std::string{});
         if (ReadFile(DataDir() / "road_paths.json", text)) {
             ConfigReport pathsRep;
             std::vector<RoadPath> roadPaths;

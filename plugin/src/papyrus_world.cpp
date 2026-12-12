@@ -1820,14 +1820,8 @@ void SetSitesSeen(std::monostate, std::int32_t a_start, std::vector<std::int32_t
     if (!rt.Loaded() || a_start < 0) return;
     const auto& sites = rt.Sim().sites();
     const std::size_t n = sites.size();
-    if (g_siteSeen.size() != n) g_siteSeen.assign(n, -1);
     for (std::size_t k = 0; k < a_seen.size() && static_cast<std::size_t>(a_start) + k < n; ++k) {
         const std::size_t si = static_cast<std::size_t>(a_start) + k;
-        const std::int8_t now = a_seen[k] != 0 ? 1 : 0;
-        // a place found since the last look goes on the War Map from now on: say so, so a place
-        // the Pip-Boy shows and the map does not can be told apart from one found after it opened
-        if (g_siteSeen[si] == 0 && now == 1) Log("Map: found " + sites[si].name + ", on the War Map from now");
-        g_siteSeen[si] = now;
         if (a_seen[k] != 0) rt.Sim().revealSite(sites[si].id);
     }
     InvalidateMapCaches();
@@ -2004,7 +1998,7 @@ RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     const NodeIndex n = rt.Graph().find(a_node.c_str());
-    return n == kInvalidNode ? "" : rt.Graph().node(n).name.c_str();
+    return !rt.Loaded() || n == kInvalidNode ? "" : RE::BSFixedString(rt.Sim().nodeDisplayName(n).c_str());
 }
 
 // [x, y, z] of a road node (roads.json), empty if unknown.

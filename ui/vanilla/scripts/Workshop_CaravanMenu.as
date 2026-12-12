@@ -1379,7 +1379,7 @@ package
       private static const SEA:uint = 0x101826;
       private static const SHORE:uint = 0x9A9A90;
       // who holds the ground, in colours that read on the dark map
-      private static const COLOURS:Object = {"minutemen": 0x2F78FF, "gunners": 0x3E9B3A, "raiders": 0xC0392B,
+      private static const COLOURS:Object = {"unknown": 0x48505A, "minutemen": 0x2F78FF, "gunners": 0x3E9B3A, "raiders": 0xC0392B,
          "supermutants": 0xD4A72C, "ghouls": 0x9A6FD0, "mirelurks": 0x1FB5AD, "deathclaws": 0xB86A2C,
          "forged": 0xFF6A1A, "cultists": 0x7FF0FF, "synths": 0xF0F0F5, "institute": 0xF0F0F5, "triggermen": 0xB89458,
          // the Commonwealth's own people (2026-11-15): friends and neutrals hold their places too
@@ -1392,7 +1392,7 @@ package
       private static const SPARE_COLOURS:Array = [0xE05AA8, 0x8FD14F, 0x5A7FBF, 0xD08A5A, 0xA0A0A0];
       // a place nobody holds (cleared, in the game or in the war): side -1
       private static const NOBODY_COLOUR:uint = 0x787878;
-      private static const NAMES:Object = {"minutemen": "Minutemen (us)", "supermutants": "Super mutants",
+      private static const NAMES:Object = {"unknown": "Unknown ground", "minutemen": "Minutemen (us)", "supermutants": "Super mutants",
          "cultists": "Children of Atom", "forged": "The Forged", "mirelurks": "Mirelurks", "deathclaws": "Deathclaws",
          "institute": "Institute", "triggermen": "Triggermen", "brotherhood": "Brotherhood of Steel", "railroad": "Railroad", "diamondcity": "Diamond City",
          "goodneighbor": "Goodneighbor", "settlers": "Settlers", "vault81": "Vault 81", "covenant": "Covenant",
@@ -4446,6 +4446,10 @@ package
                   text += "Role: " + role + "\nBuilt up: stage " + stageNum + "\n";
                }
             }
+         }
+         if (s.length > 7 && String(s[7]) != "")
+         {
+            text += String(s[7]) + "\n";
          }
          this.FillInfo(text + "\nPick ground or a marker to see it.");
       }

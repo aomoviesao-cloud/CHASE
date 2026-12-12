@@ -14,6 +14,7 @@ namespace dplc::plugin {
 
 // gamecode.cpp (it needs Windows.h, kept out of the other sources)
 bool IsGameCode(std::uintptr_t a_address);
+bool IsGameData(std::uintptr_t a_address, std::size_t a_size);
 
 // a_id: an RE::ID entry; false (and logged by a_what) when it is not code here
 template <class Id>
