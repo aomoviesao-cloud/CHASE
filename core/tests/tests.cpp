@@ -9836,6 +9836,78 @@ TEST(a_settlement_tells_its_neighbours_once_not_on_every_load) {
     CHECK(heardOf(before) == first);
 }
 
+TEST(a_secret_place_is_known_only_by_being_there) {
+    std::vector<Site> read;
+    ConfigReport report;
+    CHECK(loadSites(R"({"sites": [{"id": "a", "pos": [0, 0], "secret": true}, {"id": "b", "pos": [0, 0]}]})", read, report));
+    CHECK(read.size() == 2 && read[0].secret && !read[1].secret);
+
+    auto graph = makeGraph();
+    auto balance = quietBalance();
+    balance.knowledgeReportCount = 10;
+    const Vec2 home = graph.node(graph.find("sanctuary")).pos;
+    const auto addSites = [&](LogisticsSim& sim) {
+        for (const bool secret : {true, false}) {
+            Site site;
+            site.id = secret ? "hidden_lab" : "open_lab";
+            site.name = site.id;
+            site.location = secret ? "Fallout4.esm|0x000681AC" : "Fallout4.esm|0x00000001";
+            site.native = "raiders";
+            site.secret = secret;
+            site.pos = {home.x + 500.0, home.y + 500.0};
+            sim.sites().push_back(site);
+        }
+    };
+    const auto only = [](const LogisticsSim& sim) { return !sim.isSiteKnown("hidden_lab") && sim.isSiteKnown("open_lab"); };
+
+    LogisticsSim told(graph, balance);  // by a settlement
+    addSites(told);
+    told.setOwnedSettlements({"sanctuary"});
+    CHECK(only(told));
+    LogisticsSim talk(graph, balance);  // in dialogue, notes, terminals
+    addSites(talk);
+    for (const char* id : {"hidden_lab", "open_lab"}) talk.learnSite(id, KnowledgeLevel::Heard, "Heard from a guard");
+    CHECK(only(talk));
+    LogisticsSim walked(graph, balance);  // on the ground over it
+    addSites(walked);
+    walked.discoverGround({home.x + 500.0, home.y + 500.0});
+    CHECK(only(walked));
+    LogisticsSim prisoners(graph, balance);
+    addSites(prisoners);
+    prisoners.addCaptives(home, 1.0, "raiders");
+    CHECK(only(prisoners));
+    LogisticsSim lookout(graph, balance);
+    addSites(lookout);
+    Foothold camp;
+    camp.id = "camp";
+    camp.pos = home;
+    camp.active = true;
+    lookout.footholds().push_back(camp);
+    CHECK(only(lookout));
+
+    walked.discoverLocation("Fallout4.esm|0x000681AC");
+    CHECK(walked.isSiteKnown("hidden_lab"));
+    told.revealSite("hidden_lab");
+    CHECK(told.isSiteKnown("hidden_lab"));
+
+    ByteWriter writer;
+    walked.save(writer);
+    LogisticsSim loaded(graph, balance);
+    addSites(loaded);
+    ByteReader reader(writer.data());
+    CHECK(loaded.load(reader) && reader.atEnd());
+    CHECK(loaded.isSiteKnown("hidden_lab"));
+
+    // a v45 save may have it from hearsay: forgotten, the rest kept
+    auto old = writer.data();
+    old.resize(old.size() - 8);
+    old[4] = 45;
+    LogisticsSim before(graph, balance);
+    addSites(before);
+    ByteReader oldReader(old);
+    CHECK(before.load(oldReader) && oldReader.atEnd());
+    CHECK(only(before));
+}
 TEST(those_who_fight_to_the_death_tell_nothing) {
     auto graph = makeGraph();
     const auto balance = quietBalance();

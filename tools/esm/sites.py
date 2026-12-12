@@ -130,6 +130,8 @@ SKIP_WITH = {}
 # A place far smaller than the reach of a place (Balance::nativeReach 2000): how far round
 # its marker it holds. The ship's Location covers whole cells of the yard round it.
 REACH = {'USS Constitution': 1200}
+# Where it lies is the game's own secret: known only once the player was in it.
+SECRET = {'The Institute'}
 
 def slug(name, fid):
     s = re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')
@@ -155,6 +157,8 @@ for name, fid, (x, y, z), kind in sorted(markers, key=lambda m: (m[0], m[1])):
         site['skipWith'] = SKIP_WITH[name]
     if name in REACH:
         site['reach'] = REACH[name]
+    if name in SECRET:
+        site['secret'] = True
     sites.append(site)
 
 print('{')

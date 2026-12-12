@@ -100,7 +100,8 @@ PlaceKnowledge LogisticsSim::placeKnowledge(PlaceKind kind, std::size_t index) c
 
     const Vec2 pos = kind == PlaceKind::Site ? sites_[index].pos :
                      kind == PlaceKind::Sector ? zones[index].center : graph_.node(static_cast<NodeIndex>(index)).pos;
-    if (watchCovers(pos) || footholdNear(pos, balance_.intelRange)) {
+    const bool secret = kind == PlaceKind::Site && sites_[index].secret;
+    if (!secret && (watchCovers(pos) || footholdNear(pos, balance_.intelRange))) {
         if (best.level == KnowledgeLevel::Unknown) best.source = "Reported by a lookout";
         best.level = scouted;
     }
@@ -127,6 +128,7 @@ void LogisticsSim::rememberPlace(const std::string& key, KnowledgeLevel level, s
 void LogisticsSim::learnSite(std::string_view id, KnowledgeLevel level, std::string_view source, std::string_view holder) {
     for (std::size_t s = 0; s < sites_.size(); ++s) {
         if (!sites_[s].skipped && sameId(sites_[s].id, id)) {
+            if (sites_[s].secret) return;
             const GameHours until = level == scouted ? now_ + balance_.intelDays * 24.0 : 0.0;
             rememberPlace(placeKey(PlaceKind::Site, s), level, source, holder, until);
             return;
@@ -144,7 +146,14 @@ void LogisticsSim::learnSector(int zone, KnowledgeLevel level, std::string_view 
 
 void LogisticsSim::scoutSector(int zone, std::string_view source) { learnSector(zone, scouted, source); }
 
-void LogisticsSim::revealSite(const std::string& id) { learnSite(id, found, "Pip-Boy map"); }
+void LogisticsSim::revealSite(const std::string& id) {
+    for (std::size_t s = 0; s < sites_.size(); ++s) {
+        if (!sites_[s].skipped && sameId(sites_[s].id, id)) {
+            rememberPlace(placeKey(PlaceKind::Site, s), found, "Pip-Boy map");
+            return;
+        }
+    }
+}
 
 bool LogisticsSim::isSiteKnown(std::size_t site) const { return placeKnowledge(PlaceKind::Site, site).level >= heard; }
 
@@ -160,7 +169,7 @@ void LogisticsSim::discoverGround(Vec2 pos) {
     const auto cell = std::make_pair(static_cast<int>(std::floor(pos.x / 4096.0)), static_cast<int>(std::floor(pos.y / 4096.0)));
     for (std::size_t i = 0; i < sites_.size(); ++i) {
         const auto& s = sites_[i];
-        if (s.skipped || s.off()) continue;
+        if (s.skipped || s.off() || s.secret) continue;
         const bool inGrounds = std::find(s.grounds.begin(), s.grounds.end(), cell) != s.grounds.end();
         const bool nearMarker = s.grounds.empty() && distance(pos, s.pos) <= (s.reach > 0.0 ? s.reach : balance_.nativeReach);
         if (inGrounds || nearMarker) rememberPlace(placeKey(PlaceKind::Site, i), found, "Visited");
@@ -212,7 +221,7 @@ void LogisticsSim::learnNearby(Vec2 origin, double range, int count, KnowledgeLe
     for (std::size_t i = 0; i < sites_.size(); ++i) {
         const auto& s = sites_[i];
         const double d = distance(s.pos, origin);
-        if (!s.skipped && !s.off() && d <= range &&
+        if (!s.skipped && !s.off() && !s.secret && d <= range &&
             (faction.empty() || sameId(s.native, faction)) && placeKnowledge(PlaceKind::Site, i).level < level)
             candidates.emplace_back(d, i);
     }
@@ -254,7 +263,7 @@ void LogisticsSim::learnFromJourney(const Caravan& caravan) {
     std::vector<std::pair<double, std::size_t>> reports;
     for (std::size_t i = 0; i < sites_.size(); ++i) {
         const auto& s = sites_[i];
-        if (s.skipped || s.off() || isSiteKnown(i)) continue;
+        if (s.skipped || s.off() || s.secret || isSiteKnown(i)) continue;
         double nearest = balance_.intelRange;
         for (const auto& step : caravan.route.steps) {
             const Vec2 a = graph_.node(step.from).pos, b = graph_.node(step.to).pos;
@@ -275,7 +284,7 @@ void LogisticsSim::updateLookoutKnowledge() {
     nextLookoutReport_ = now_ + balance_.knowledgeLookoutHours;
     for (std::size_t i = 0; i < sites_.size(); ++i) {
         const auto& s = sites_[i];
-        if (s.skipped || s.off()) continue;
+        if (s.skipped || s.off() || s.secret) continue;
         if (s.owner == "us") rememberPlace(placeKey(PlaceKind::Site, i), found, "Held by our troops");
         else if (watchCovers(s.pos) || footholdNear(s.pos, balance_.intelRange) ||
                  std::any_of(threat_.checkpoints().begin(), threat_.checkpoints().end(), [&](const Checkpoint& cp) {

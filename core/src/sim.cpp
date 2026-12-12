@@ -5601,6 +5601,9 @@ bool LogisticsSim::load(ByteReader& r) {
     if (version >= 44 && !loadV44(r)) return fail();
     if (version >= 45 && !loadV45(r)) return fail();
     if (version < 45) migratePlaceKnowledge();
+    if (version < 46)  // until then anyone could tell of a secret place; the Pip-Boy tells again if it shows it
+        for (std::size_t s = 0; s < sites_.size(); ++s)
+            if (sites_[s].secret) knownPlaces_.erase(placeKey(PlaceKind::Site, s));
     if (version >= 46 && !loadV46(r)) return fail();
     settlementsToldBefore_ = version == 45;  // that version did not save who had told
     if (version < 38) {  // a save from before restoring by materials: nothing back yet

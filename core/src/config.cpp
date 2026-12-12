@@ -384,6 +384,7 @@ bool loadSites(const std::string& text, std::vector<Site>& out, ConfigReport& re
         site.role = siteRoleFromName(readString(s, "role", "none"));
         if (s.contains("biome") && s["biome"].is_string()) site.biome = parseBiome(s["biome"].get<std::string>());
         if (s.contains("disguised") && s["disguised"].is_boolean()) site.disguised = s["disguised"].get<bool>();
+        if (s.contains("secret") && s["secret"].is_boolean()) site.secret = s["secret"].get<bool>();
         if (s.contains("coverName") && s["coverName"].is_string()) site.coverName = s["coverName"].get<std::string>();
         if (s.contains("coverFaction") && s["coverFaction"].is_string())
             site.coverFaction = factionId(s["coverFaction"].get<std::string>());

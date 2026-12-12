@@ -46,6 +46,9 @@ struct Site {
     SiteRole role = SiteRole::None;
     Biome biome = Biome::Rural;
     bool disguised = false;         // hides real native faction under cover until revealed
+    // Where it lies is the game's own secret (the Institute): nobody can tell of it, no lookout
+    // sees it and walking over it shows nothing; known once he was in it or the Pip-Boy shows it.
+    bool secret = false;
     std::string coverName;
     std::string coverFaction;
     int kind = -1;                  // the map marker's type (its Pip-Boy icon), -1 unknown

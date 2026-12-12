@@ -1831,7 +1831,8 @@ void RevealSite(std::monostate, RE::BSFixedString a_id) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
     if (!rt.Loaded()) return;
-    rt.Sim().revealSite(a_id.c_str());
+    // he is near it, the Pip-Boy does not show it yet: a secret place stays one (learnSite)
+    rt.Sim().learnSite(a_id.c_str(), KnowledgeLevel::Found, "Pip-Boy map");
     InvalidateMapCaches();
 }
 
