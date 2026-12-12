@@ -444,10 +444,9 @@ float Function GroundAt(float afX, float afY, float afZ) global native  ; real g
 int[] Function PostGroundFoes(float afX, float afY, float afRadius, string asOwner) global native  ; others hostile on a post's ground ("" ours)
 bool Function PostOverrunInGame(string asNode) global native  ; its soldiers killed by others, none by us: a wreck
 int[] Function InsideBattleHere() global native  ; the player inside an assault's place: [battle, game's people inside, Location id], [] if not
-float[] Function EnterInside(int aiBattle, int aiGameHeads, int aiExtrasAlive) global native  ; [ok, share found dead, extras, heads alive]
+float[] Function EnterInside(int aiBattle, int aiGameHeads, int aiExtrasAlive) global native  ; [ok, share found dead, extras, heads alive, squad size]
 int Function InsideReport(int aiBattle, int aiKills, float afOursLost, bool abCellEmpty) global native  ; 0 gone, 1 goes on, 2 the place is ours
 bool Function LeaveInside(int aiBattle) global native  ; the player came out: the hourly rounds go on
-int Function InsideSquadMax() global native  ; our men who follow the player in (balance.json)
 ; Sectors with no lair node: which wait for a sweep, their area and faction, the
 ; generic enemies of a faction around a centre, and closing the sweep.
 int[] Function SweepZones() global native

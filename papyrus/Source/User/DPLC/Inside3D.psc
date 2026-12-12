@@ -92,7 +92,7 @@ bool Function StartSession(DPLC:Controller ctl, int[] aiHere, int[] aiEntryTarge
     endif
     DPLC:Plugin.PerfMark("InsideScan")
     float[] entry = DPLC:Plugin.EnterInside(battle, gameHeads, extrasLeft)
-    if entry.Length < 4 || entry[0] < 0.5
+    if entry.Length < 5 || entry[0] < 0.5
         return false
     endif
     ctl.PInsideBattle = battle
@@ -106,13 +106,10 @@ bool Function StartSession(DPLC:Controller ctl, int[] aiHere, int[] aiEntryTarge
     ctl.PInsideCells = new Cell[0]
     ctl.PInsideTargets = new Actor[0]
     ctl.PInsideExtras = new Actor[0]
-    ctl.PInsideSquad = new Actor[0]
+    Actor[] squad = new Actor[0]
+    ctl.PInsideSquad = squad
     ; Our men: a few of those in the battle come in behind him (the rest hold the yard).
-    float[] s = DPLC:Plugin.BattleState(battle)
-    int men = DPLC:Plugin.InsideSquadMax()
-    if s.Length >= 4 && s[3] < men
-        men = s[3] as int
-    endif
+    int men = entry[4] as int
     Actor player = DPLC:WorldData.Me(ctl)
     ActorBase soldier = Game.GetFormFromFile(DPLC:Plugin.CheckpointSoldier(""), "Fallout4.esm") as ActorBase
     RefCollectionAlias follow = ctl.GetAlias(ctl.INSIDE_SQUAD_ALIAS) as RefCollectionAlias
@@ -120,27 +117,27 @@ bool Function StartSession(DPLC:Controller ctl, int[] aiHere, int[] aiEntryTarge
     while soldier && k < men
         Actor man = player.PlaceActorAtMe(soldier)
         if man
-            ctl.PInsideSquad.Add(man)
+            squad.Add(man)
         endif
         k += 1
     endwhile
-    DPLC:AmbientWorld3D.AssignNamedSoldiers(ctl.PInsideSquad, DPLC:Plugin.BattleZone(battle), DPLC:Plugin.BattlePlace(battle), battle, 2)
+    DPLC:AmbientWorld3D.AssignNamedSoldiers(squad, DPLC:Plugin.BattleZone(battle), DPLC:Plugin.BattlePlace(battle), battle, 2)
     k = 0
-    while follow && k < ctl.PInsideSquad.Length  ; after the names: a named one takes a man's place
-        if ctl.PInsideSquad[k]
-            follow.AddRef(ctl.PInsideSquad[k])
+    while follow && k < squad.Length  ; after the names: a named one takes a man's place
+        if squad[k]
+            follow.AddRef(squad[k])
         endif
         k += 1
     endwhile
     DPLC:Plugin.PerfMark("InsideSquad")
-    BehindPlayer(ctl, ctl.PInsideSquad, player)
+    BehindPlayer(ctl, squad, player)
     DPLC:Plugin.PerfMark("InsidePlaceSquad")
     string note = "Battle #" + battle + ": you go in."
-    if ctl.PInsideSquad.Length > 0
-        note += " " + ctl.PInsideSquad.Length + " of our men follow you."
+    if squad.Length > 0
+        note += " " + squad.Length + " of our men follow you."
     endif
     Debug.Notification(note)
-    DPLC:Plugin.NoteDiagnostic("Battle #" + battle + " inside: " + aiHere[1] + " of the game's people, found dead " + ((entry[1] * 100.0) as int) + "%, extras " + (entry[2] as int) + ", squad " + ctl.PInsideSquad.Length + " (follow alias " + (follow != None) + ")")
+    DPLC:Plugin.NoteDiagnostic("Battle #" + battle + " inside: " + aiHere[1] + " of the game's people, found dead " + ((entry[1] * 100.0) as int) + "%, extras " + (entry[2] as int) + ", squad " + squad.Length + " (follow alias " + (follow != None) + ")")
     return true
 EndFunction
 

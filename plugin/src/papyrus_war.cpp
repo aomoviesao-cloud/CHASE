@@ -3154,7 +3154,7 @@ std::vector<std::int32_t> InsideBattleHere(std::monostate) {
     return {};
 }
 
-// [ok, share of the game's people inside already dead, extras to spawn, heads alive now].
+// [ok, share found dead, extras to spawn, heads alive now, squad size].
 std::vector<float> EnterInside(std::monostate, std::int32_t a_battle, std::int32_t a_gameHeads, std::int32_t a_extrasAlive) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
@@ -3164,7 +3164,14 @@ std::vector<float> EnterInside(std::monostate, std::int32_t a_battle, std::int32
     Log("Battle #" + std::to_string(a_battle) + ": the player goes in (" + std::to_string(a_gameHeads) +
         " of the game's people inside, " + std::to_string(static_cast<int>(std::lround(in.sweep * 100.0))) +
         "% found dead, " + std::to_string(in.extras) + " extras, " + std::to_string(in.heads) + " alive)");
-    return {1.0f, static_cast<float>(in.sweep), static_cast<float>(in.extras), static_cast<float>(in.heads)};
+    // BattleState used to supply the remaining men immediately after entry.
+    SyncLyingLowFlag(rt.Sim());
+    float squad = static_cast<float>(rt.Sim().balance().insideSquadMax);
+    const auto* battle = rt.Sim().battle(static_cast<std::uint32_t>(a_battle));
+    if (battle && battle->outcome == BattleOutcome::Ongoing) {
+        squad = std::min(squad, static_cast<float>(battle->ours()));
+    }
+    return {1.0f, static_cast<float>(in.sweep), static_cast<float>(in.extras), static_cast<float>(in.heads), squad};
 }
 
 // 0 no such battle, 1 it goes on, 2 the place is ours.
@@ -3186,12 +3193,6 @@ bool LeaveInside(std::monostate, std::int32_t a_battle) {
     if (!rt.Loaded() || a_battle <= 0) return false;
     Log("Battle #" + std::to_string(a_battle) + ": the player came out");
     return rt.Sim().leaveInside(static_cast<std::uint32_t>(a_battle));
-}
-
-std::int32_t InsideSquadMax(std::monostate) {
-    auto& rt = Runtime::Get();
-    std::scoped_lock lock(rt.Mutex());
-    return rt.Loaded() ? rt.Sim().balance().insideSquadMax : 0;
 }
 
 RE::TESFaction* NativeFaction(const std::string& a_native);
@@ -5242,7 +5243,6 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(EnterInside);
     BIND(InsideReport);
     BIND(LeaveInside);
-    BIND(InsideSquadMax);
     BIND(SetRecruitment);
     BIND_MAIN(GroupDead);
     BIND_MAIN(GroupAlive);
