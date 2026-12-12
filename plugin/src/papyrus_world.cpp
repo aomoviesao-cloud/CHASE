@@ -4287,7 +4287,11 @@ bool SetLinkedRefNative(std::monostate, RE::TESObjectREFR* a_ref, RE::TESObjectR
 // scripts asked IsDead, GetFurnitureReference and Is3DLoaded twice for every man on every crew
 // pass; with men whose 3D never came, seen 2026-12-06, that was some 270 ms each pass). Per man:
 // 0 gone or dead, 1 near enough to use the spot, 2 waiting for 3D, 3 at work, 4 needs to walk.
+// A man still not at work on the second and the sixth pass in a row is logged with what he does
+// instead: how far off he is, the package he follows, the furniture he is in, his weapon.
 std::vector<std::int32_t> CrewSnapStates(std::monostate, std::vector<RE::Actor*> a_men, std::vector<RE::TESObjectREFR*> a_spots) {
+    static std::unordered_map<std::uint32_t, int> s_idlePasses;  // main thread only
+    std::unordered_map<std::uint32_t, int> idle;
     std::vector<std::int32_t> out;
     out.reserve(a_men.size());
     for (std::size_t i = 0; i < a_men.size(); ++i) {
@@ -4314,7 +4318,27 @@ std::vector<std::int32_t> CrewSnapStates(std::monostate, std::vector<RE::Actor*>
         const bool roomMatches = !tes || !tes->interiorCell || man->GetParentCell() == spot->GetParentCell();
         const bool nearby = std::hypot(from.x - to.x, from.y - to.y) <= 84.0f && std::fabs(from.z - to.z) <= 32.0f;
         out.push_back(roomMatches && nearby ? 1 : 4);
+        const auto id = man->GetFormID();
+        const auto before = s_idlePasses.find(id);
+        const int passes = before == s_idlePasses.end() ? 1 : before->second + 1;
+        idle[id] = passes;
+        if (passes == 2 || passes == 6) {
+            std::uint32_t package = 0u, furniture = 0u;
+            if (auto* proc = man->currentProcess) {
+                if (proc->currentPackage.package) package = proc->currentPackage.package->GetFormID();
+                if (const auto in = proc->GetOccupiedFurniture().get()) furniture = in->GetFormID();
+            }
+            char buf[256];
+            std::snprintf(buf, sizeof buf,
+                          "Crew man %08X not at work on pass %d: %.0f from his spot (%.0f up), package %08X, in furniture %08X, "
+                          "weapon %s%s%s",
+                          id, passes, std::hypot(from.x - to.x, from.y - to.y), to.z - from.z, package, furniture,
+                          man->GetWeaponMagicDrawn() ? "drawn" : "down", man->IsInCombat() ? ", fighting" : "",
+                          roomMatches ? "" : ", in another room");
+            Log(buf);
+        }
     }
+    s_idlePasses = std::move(idle);
     return out;
 }
 
@@ -4429,6 +4453,24 @@ std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_
                 if (floors[m * 4u + 3u] != 0.0f && floors[m * 4u + 2u] < a_xyzh[row + 2] - 56.0f &&
                     std::hypot(floors[m * 4u] - a_xyzh[row], floors[m * 4u + 1u] - a_xyzh[row + 1]) <= 64.0f)
                     a_xyzh[row + 2] = floors[m * 4u + 2u];
+            }
+        }
+    }
+    // Outside, a thing on a roof or high on a front (a lamp, a flag) with nowhere to walk beside it is
+    // worked on from the street under it: the nearest walkable ground up to 900 below.
+    if (const auto* tes = RE::TES::GetSingleton(); tes && !tes->interiorCell) {
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto row = i * 4u;
+            const float x = a_xyzh[row], y = a_xyzh[row + 1], z = a_xyzh[row + 2];
+            const auto here = NavmeshSpots({}, {x, y, z, 0.0f});
+            if (here.size() >= 4u && here[3] != 0.0f && here[2] <= z + 56.0f) continue;
+            for (const float down : {300.0f, 600.0f, 900.0f}) {
+                const auto under = NavmeshSpots({}, {x, y, z - down, 0.0f});
+                if (under.size() < 4u || under[3] == 0.0f || under[2] > z) continue;
+                a_xyzh[row] = under[0];
+                a_xyzh[row + 1] = under[1];
+                a_xyzh[row + 2] = under[2];
+                break;
             }
         }
     }

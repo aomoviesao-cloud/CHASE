@@ -47,9 +47,20 @@ Function CheckCrew(DPLC:Controller ctl) global
     endif
     ObjectReference clipboard = None
     bool reuse = jobKey != "" && site == ctl.PCrewSite && ctl.PCrewMen.Length > 0
-    if reuse && room
+    if reuse
+        ; the crew and the foreman's station stay for the next job only where he is now: the same room,
+        ; or outside as before. Kept on the way out of a building, the station left the materials at
+        ; the room's own coordinates (z 4800 at Faneuil Hall, 2026-12-12: 5 of 12 pieces refused).
         ObjectReference[] previousSpots = ctl.PCrewSpots
-        reuse = previousSpots.Length > 0 && previousSpots[0] && previousSpots[0].GetParentCell() == room
+        Cell where = None
+        if previousSpots.Length > 0 && previousSpots[0]
+            where = previousSpots[0].GetParentCell()
+        endif
+        if room
+            reuse = where == room
+        else
+            reuse = where && !where.IsInterior()
+        endif
     endif
     if reuse
         clipboard = ForemanClipboard(ctl)
@@ -245,9 +256,18 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus, ObjectRe
         endif
         i2 += 1
     endwhile
+    RefCollectionAlias atWork = DPLC:Watch.Crowd(ctl)
+    int put = 0
+    while put < men.Length
+        PutToWork(atWork, men[put], spots[put])
+        put += 1
+    endwhile
     int reuse = 0
     while reuse < had.Length  ; those this job has no place for
         if had[reuse] && !used[reuse]
+            if atWork
+                atWork.RemoveRef(had[reuse])
+            endif
             if !had[reuse].IsDead()
                 DPLC:Plugin.UnregisterSoldier3D(had[reuse])
             endif
@@ -270,6 +290,21 @@ Function ShowCrew(DPLC:Controller ctl, string asSite, float[] afStatus, ObjectRe
     DPLC:Plugin.NoteDiagnostic("Crew at " + DPLC:Plugin.RestoreName(asSite) + ": " + men.Length + " men, " + props.Length + " pieces, " + what)
 EndFunction
 
+; A crewman to his work furniture, by the package of the watch (DPLC_PostWatch: use the furniture
+; he is linked to, and stay at it): he walks there himself and keeps at it. Put into it by script
+; alone, his own people's package (the Minutemen's, from his template) took him out again and he
+; wandered off.
+Function PutToWork(RefCollectionAlias akAtWork, Actor akMan, ObjectReference akSpot) global
+    if !akMan || !akSpot
+        return
+    endif
+    akMan.SetLinkedRef(akSpot)
+    if akAtWork && akAtWork.Find(akMan) < 0
+        akAtWork.AddRef(akMan)
+    endif
+    akMan.EvaluatePackage()
+EndFunction
+
 int Function FindForemanFloor(float x, float y, float z, float heading) global
     int[] forms = new int[0]
     float[] positions = new float[0]
@@ -287,7 +322,9 @@ EndFunction
 ; those not yet loaded are tried again on the next crew pass.
 ; Every man asked in one DLL call; only those ready are snapped (2026-12-06: four calls a man on
 ; every pass while their 3D never came, some 270 ms a pass).
-; Only a man already near the furniture can use it. Crew assigned a new spot walk to it.
+; Only a man already near the furniture is put straight into it; the others walk to it by their
+; package (PutToWork), asked again on each pass until they are there (asked once only, before their
+; 3D came, they never set out: "4 away from furniture" for the rest of the job, 2026-12-12).
 Function SnapCrew(DPLC:Controller ctl, bool abInitial = false) global
     Actor[] men = ctl.PCrewMen
     ObjectReference[] spots = ctl.PCrewSpots
@@ -297,6 +334,7 @@ Function SnapCrew(DPLC:Controller ctl, bool abInitial = false) global
     int accepted = 0
     int working = 0
     int walking = 0
+    RefCollectionAlias atWork = DPLC:Watch.Crowd(ctl)
     int k = 0
     while k < st.Length && k < men.Length && k < spots.Length
         if st[k] == 1
@@ -312,11 +350,16 @@ Function SnapCrew(DPLC:Controller ctl, bool abInitial = false) global
             working += 1
         elseif st[k] == 4
             walking += 1
-            if abInitial && !men[k].IsInCombat()
-                Var[] args = new Var[2]
-                args[0] = spots[k]
-                args[1] = 0.0
-                men[k].CallFunctionNoWait("PathToReference", args)
+            if !men[k].IsInCombat()
+                Disarm(men[k])
+                if atWork
+                    PutToWork(atWork, men[k], spots[k])
+                else  ; a quest from before the watch's package
+                    Var[] args = new Var[2]
+                    args[0] = spots[k]
+                    args[1] = 0.0
+                    men[k].CallFunctionNoWait("PathToReference", args)
+                endif
             endif
         endif
         k += 1
@@ -426,9 +469,16 @@ EndFunction
 
 Function HideCrew(DPLC:Controller ctl) global
     Actor[] men = ctl.PCrewMen
+    RefCollectionAlias atWork = None
+    if men.Length > 0
+        atWork = DPLC:Watch.Crowd(ctl)
+    endif
     int k = 0
     while k < men.Length
         if men[k]
+            if atWork
+                atWork.RemoveRef(men[k])  ; out of the collection, or he stays in the save
+            endif
             if !men[k].IsDead()
                 DPLC:Plugin.UnregisterSoldier3D(men[k])
             endif
