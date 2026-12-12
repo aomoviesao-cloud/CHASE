@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,6 +36,40 @@ double roleTilt(CampRole r);
 // A checkpoint tier's piece by its role (Balance::postRoles; else by its shape: a furniture
 // marker with no bounds is a seat, anything else decor).
 CampRole postRoleOf(const Balance& b, std::uint32_t form, const PieceShape& shape);
+
+// One rule for the flags of every camp and checkpoint, whoever's it is: few, and never two in one
+// spot. Any two of a place's flags (its pole, the banners on walls, the guard hut's banner) stand
+// at least this far from each other, centre to centre (1200: about 17 m), so a banner marks
+// another side of the place than the pole. The pole stays; a banner with no free wall that far
+// from the other flags is left out, and is not counted as missing.
+inline constexpr double kFlagSpacing = 1200.0;
+// How far from the place's middle (a checkpoint's gate too) a banner may hang and still be the
+// place's own (1500: about 21 m; that much is needed to reach a wall far enough from the pole).
+inline constexpr double kBannerReach = 1500.0;
+inline bool isFlagRole(CampRole r) { return r == CampRole::Flag || r == CampRole::WallFlag; }
+// The most the DLL moves a banner in or out to lie on the game's own wall: the plan leaves that
+// much more room round it, so the spacing still holds once it hangs.
+inline constexpr double kBannerShift = 120.0;
+// p stands far enough from every one of these flags (and room more).
+bool clearOfFlags(Vec2 p, const std::vector<Vec2>& flags, double room = 0.0);
+
+// What the game says of the wall behind a banner: it hangs there, that is no wall for it, or the
+// game cannot tell (the walls not loaded).
+enum class BannerSpot { Hangs, NoWall, CannotTell };
+struct HungBanner {
+    BannerSpot spot = BannerSpot::NoWall;  // Hangs: at `at`; else left out
+    bool asPlanned = false;                // on the wall it was planned for, not on a spare
+    PlannedPiece at;
+};
+// The last word on a plan's banners once the game's own walls can be asked: each where it was
+// planned, then those with no wall there on the first spare that has one, each at least
+// kFlagSpacing from the flags that stand for certain (fixed: the poles, the hut's banner) and
+// from every banner already hung. fit(i, at) asks the game about banner i at `at` and moves it
+// onto the wall; the spacing is checked again after it. tried: how many spares were looked at.
+std::vector<HungBanner> hangBanners(const std::vector<PlannedPiece>& planned, const std::vector<PlannedPiece>& spares,
+                                    const std::vector<Vec2>& fixed,
+                                    const std::function<BannerSpot(std::size_t, PlannedPiece&)>& fit,
+                                    std::size_t* tried = nullptr);
 
 // One thing a kit offers for a role (balance.json campKits). The shape comes from the
 // form's bounds (the DLL reads the game's; dplc_cli reads bounds.json).
@@ -211,6 +246,7 @@ struct CampOrder {
     double reach = 1500.0;               // how far from center the camp may stand
     std::optional<double> enemyHeading;  // toward the enemy (game degrees), none when no front
     bool flag = true, fire = true;
+    int banners = 1;                     // at most so many on walls besides the pole (kFlagSpacing)
     int tents = 0, beds = 0, crates = 0, watches = 0, barriers = 0, workers = 0;
     std::uint64_t seed = 0;              // the place (and stage): the same camp each visit
     int tables = 0, seats = 0, lights = 0, dressing = 0;
@@ -263,10 +299,12 @@ struct CampPlan {
     std::vector<CampPiece> pieces;
     std::vector<CampPost> watches;
     int wanted = 0, missing = 0;  // pieces asked for and left out (no ground for them)
+    int flagsSpaced = 0;          // flags left out by kFlagSpacing (rightly: not missing)
     std::string why;              // when not ok
     CampBrief brief;              // how it was thought out (its reasons for the log)
     int bedsInside = 0;           // beds the men take inside (brief.sleepInside), not laid here
-    // other places a banner could hang (nearest first), for one whose wall the game shows to be none
+    // other places a banner could hang (nearest first), for one whose wall the game shows to be
+    // none; each kFlagSpacing from the flags that stand for certain (not from the banner it is for)
     std::vector<PlannedPiece> wallSpares;
 };
 

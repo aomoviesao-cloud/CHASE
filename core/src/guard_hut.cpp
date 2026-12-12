@@ -176,7 +176,36 @@ bool addGuardHut(PostPlan& plan, const GroundMap& ground, const std::vector<Foot
     add(kit.lamp, at(tp, f, table.halfX * 0.5, 0.0), f, z + std::max(40.0, table.maxZ));
     const PieceShape bed = shapeOf(kit.bed);
     add(kit.bed, at(best.c, f, inside - bed.halfX, 10.0), f, z);
-    add(kit.banner, at(best.c, f, -(kHalf + 4.0), 0.0), f + 90.0, z + 140.0);
+    if (kit.banner) {
+        // one of the post's flags (kFlagSpacing): none near its pole. It hangs for certain, on our
+        // own hut: a wall banner too near it goes to another wall, else it is left out.
+        const Vec2 bp = at(best.c, f, -(kHalf + 4.0), 0.0);
+        std::vector<Vec2> certain;           // the other flags that stand whatever the walls are
+        std::vector<std::size_t> onWalls;    // the plan's banners on the game's walls
+        for (std::size_t i = 0; i < plan.pieces.size(); ++i) {
+            const bool flag = plan.pieces[i].placed && std::any_of(order.pieces.begin(), order.pieces.end(), [&](const CampItem& k) {
+                return isFlagRole(k.role) && k.form == plan.pieceForms[i];
+            });
+            if (!flag) continue;
+            if (plan.pieces[i].onWall) onWalls.push_back(i);
+            else certain.push_back(plan.pieces[i].pos);
+        }
+        if (clearOfFlags(bp, certain)) {
+            add(kit.banner, bp, f + 90.0, z + 140.0);
+            std::erase_if(plan.wallSpares, [&](const PlannedPiece& s) { return !clearOfFlags(s.pos, {bp}); });
+            std::vector<PlannedPiece> banners;
+            for (const std::size_t i : onWalls) banners.push_back(plan.pieces[i]);
+            certain.push_back(bp);
+            std::size_t tried = 0;
+            const auto hung = hangBanners(banners, plan.wallSpares, certain,
+                                          [](std::size_t, PlannedPiece&) { return BannerSpot::Hangs; }, &tried);
+            for (std::size_t k = 0; k < onWalls.size(); ++k) {
+                plan.pieces[onWalls[k]] = hung[k].at;
+                plan.pieces[onWalls[k]].placed = hung[k].spot == BannerSpot::Hangs;
+            }
+            plan.wallSpares.erase(plan.wallSpares.begin(), plan.wallSpares.begin() + static_cast<std::ptrdiff_t>(tried));
+        }
+    }
     // the men sleep in the hut: the post's tents are not pitched
     int tentsDropped = 0;
     for (std::size_t i = 0; i < order.pieces.size() && i < plan.pieces.size(); ++i)

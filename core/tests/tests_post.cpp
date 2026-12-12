@@ -725,3 +725,171 @@ TEST(post_guard_hut_by_the_gate) {
     const double off = std::fmod(std::abs(toGate - rep.facing) + 720.0, 360.0);
     CHECK(std::min(off, 360.0 - off) < 1.0);
 }
+
+// ---- few flags, never two in one spot (kFlagSpacing)
+
+namespace {
+
+CampItem bannerItem() {
+    PieceShape s = box(95, 8, 104);
+    s.offY = -8.0;
+    return {CampRole::WallFlag, 0x16BD71, 0.0, s, 0.0};
+}
+CampItem poleItem() { return {CampRole::Flag, 0x16BD74, 0.0, box(24, 24, 217), 0.0}; }
+
+// A camp at 0, 0 with the enemy north, its pole on the north side, these real walls round it.
+CampPlan flaggedCamp(const GroundMap& ground, const std::vector<Footprint>& walls) {
+    CampOrder order;
+    order.center = {0, 0};
+    order.reach = 300.0;
+    order.enemyHeading = 0.0;
+    order.seed = 4;
+    order.walls = &walls;
+    const std::vector<CampItem> kit{{CampRole::Fire, 0x10C3B6, 0.0, box(46, 46, 150), 0.0}, poleItem(), bannerItem()};
+    return planCamp(ground, walls, {}, kit, order);
+}
+
+std::vector<Vec2> flagsOf(const CampPlan& plan, CampRole role) {
+    std::vector<Vec2> out;
+    for (const auto& p : plan.pieces)
+        if (p.role == role && p.at.placed) out.push_back(p.at.pos);
+    return out;
+}
+
+}  // namespace
+
+// A wall by the pole gets no banner (the two would fly side by side); a wall on another side of
+// the place, far enough from the pole, gets the one banner a camp hangs, and so are all the other
+// walls the game may have to move it to.
+TEST(camp_flags_never_in_one_spot) {
+    const GroundMap ground = flatGround();
+    const Footprint byThePole = wall(0, 700, 500, 100), farSide = wall(0, -1300, 500, 100);
+
+    const CampPlan one = flaggedCamp(ground, {byThePole});
+    CHECK(one.ok && flagsOf(one, CampRole::Flag).size() == 1);
+    CHECK(flagsOf(one, CampRole::WallFlag).empty());
+    CHECK(one.flagsSpaced == 1 && one.missing == 0);  // left out by the rule, not for want of a wall
+
+    const CampPlan two = flaggedCamp(ground, {byThePole, farSide});
+    const auto poles = flagsOf(two, CampRole::Flag), banners = flagsOf(two, CampRole::WallFlag);
+    CHECK(two.ok && poles.size() == 1 && banners.size() == 1);
+    CHECK(two.flagsSpaced == 0 && two.missing == 0);
+    if (poles.size() == 1 && banners.size() == 1) {
+        CHECK(distance(poles[0], banners[0]) >= kFlagSpacing);
+        CHECK(std::abs(banners[0].y - farSide.center.y) < 130.0);
+        CHECK(!two.wallSpares.empty());
+        for (const auto& s : two.wallSpares) CHECK(distance(poles[0], s.pos) >= kFlagSpacing + kBannerShift);
+    }
+    // a wall far enough from the pole but out of the place's reach is not the place's
+    const CampPlan beyond = flaggedCamp(ground, {wall(0, -2600, 500, 100)});
+    CHECK(flagsOf(beyond, CampRole::WallFlag).empty());
+}
+
+// The game has the last word on each wall, and the spacing still holds after it: two banners
+// never end on neighbouring spares, nor near the pole, nor moved too near it onto their wall.
+TEST(banners_keep_apart_when_moved_to_spares) {
+    auto spot = [](double x) {
+        PlannedPiece p;
+        p.placed = p.onWall = true;
+        p.pos = {x, 0.0};
+        return p;
+    };
+    const std::vector<PlannedPiece> planned{spot(2000), spot(4000)};
+    const std::vector<PlannedPiece> spares{spot(1100), spot(1300), spot(1500), spot(2400), spot(2600), spot(2900)};
+    const std::vector<Vec2> pole{{0, 0}};
+    std::size_t tried = 0;
+    // no real wall where they were planned: the first spare far from the pole, then the first
+    // far from that banner too
+    auto onSpares = [&](std::size_t, PlannedPiece& at) {
+        return at.pos.x == 2000.0 || at.pos.x == 4000.0 ? BannerSpot::NoWall : BannerSpot::Hangs;
+    };
+    auto hung = hangBanners(planned, spares, pole, onSpares, &tried);
+    CHECK(hung.size() == 2 && tried == 5);
+    CHECK(hung[0].spot == BannerSpot::Hangs && !hung[0].asPlanned && hung[0].at.pos.x == 1300.0);
+    CHECK(hung[1].spot == BannerSpot::Hangs && !hung[1].asPlanned && hung[1].at.pos.x == 2600.0);
+    // a banner that hangs as planned is kept clear of before any spare is taken
+    auto secondHolds = [&](std::size_t i, PlannedPiece&) { return i == 1 ? BannerSpot::Hangs : BannerSpot::NoWall; };
+    hung = hangBanners(planned, {spot(3500)}, pole, secondHolds, &tried);
+    CHECK(hung[0].spot == BannerSpot::NoWall && hung[1].asPlanned);
+    // moved onto its wall, too near the pole now: the next spare
+    auto shifts = [&](std::size_t, PlannedPiece& at) {
+        if (at.pos.x == 1300.0) at.pos.x -= 120.0;
+        return at.pos.x == 2000.0 ? BannerSpot::NoWall : BannerSpot::Hangs;
+    };
+    hung = hangBanners({spot(2000)}, spares, pole, shifts, &tried);
+    CHECK(hung[0].spot == BannerSpot::Hangs && hung[0].at.pos.x == 1500.0);
+    // the game cannot tell: left out, no spare tried
+    hung = hangBanners(planned, spares, pole, [](std::size_t, PlannedPiece&) { return BannerSpot::CannotTell; }, &tried);
+    CHECK(hung[0].spot == BannerSpot::CannotTell && hung[1].spot == BannerSpot::CannotTell && tried == 0);
+}
+
+// A checkpoint keeps what its kit asks for under the same rule: its banner is not hung by its
+// pole, which is no piece missing, by either planner.
+TEST(post_flags_never_in_one_spot) {
+    const GroundMap ground = flatGround();
+    const std::vector<Footprint> houses{wall(800, 0, 200, 300)};
+    const std::vector<RoadSegment> roads{{{0, -3000}, {0, 3000}, 300.0, -50.0, 50.0}};
+    PostOrder po;
+    po.road = {true, {0, 0}, 0.0, 300.0, {0.0}};
+    po.enemyHeading = 0.0;
+    po.pieces = {bannerItem(), poleItem(), bannerItem(), poleItem()};
+    const PostPlan plan = planPost(ground, houses, roads, po);
+    std::vector<Vec2> flags;
+    for (const auto& p : plan.pieces)
+        if (p.placed) flags.push_back(p.pos);
+    CHECK(plan.ok && !flags.empty());
+    for (std::size_t i = 0; i < flags.size(); ++i)
+        for (std::size_t j = i + 1; j < flags.size(); ++j) CHECK(distance(flags[i], flags[j]) >= kFlagSpacing);
+    CHECK(plan.pieces[1].placed);  // the pole stays
+    CHECK(plan.missing == 0);
+
+    SearchOrder so;
+    so.post = po;
+    so.post.pieces = {bannerItem(), poleItem(), {CampRole::Block, 0x1E02, 10.0, box(64, 24, 64), 0.0}};
+    const PostPlan searched = planPostSearch(ground, houses, roads, so, {});
+    CHECK(searched.ok && searched.pieces[1].placed);
+    if (searched.pieces[0].placed) CHECK(distance(searched.pieces[0].pos, searched.pieces[1].pos) >= kFlagSpacing);
+    CHECK(searched.missing == 0);
+}
+
+// The guard hut's banner is one of the post's flags: none by the pole. It hangs for certain (on
+// our own hut), so a wall banner near it gives way: to another wall, else it is left out.
+TEST(guard_hut_banner_keeps_the_spacing) {
+    const GroundMap ground = flatGround();
+    const std::vector<RoadSegment> roads{{{-2000, 0}, {2000, 0}, 200.0, 0.0, 0.0}};
+    const HutKit kit = hutKitFor(2, true);
+    auto withHut = [&](const CampItem& flag, Vec2 where, bool onWall, std::vector<Vec2> spares) {
+        PostOrder order;
+        order.enemyHeading = 0.0;
+        order.pieces = {flag};
+        PostPlan plan;
+        plan.ok = true;
+        plan.pieces.resize(1);
+        plan.pieces[0].placed = true;
+        plan.pieces[0].pos = where;
+        plan.pieces[0].onWall = onWall;
+        for (const Vec2 s : spares) {
+            PlannedPiece at;
+            at.placed = at.onWall = true;
+            at.pos = s;
+            plan.wallSpares.push_back(at);
+        }
+        CHECK(addGuardHut(plan, ground, {}, roads, order, kit, [](std::uint32_t) { return box(60, 30, 80); }));
+        return plan;
+    };
+    auto hutBanners = [&](const PostPlan& plan) {
+        std::vector<Vec2> out;
+        for (std::size_t i = 1; i < plan.pieces.size(); ++i)
+            if (plan.pieceForms[i] == kit.banner && plan.pieces[i].placed) out.push_back(plan.pieces[i].pos);
+        return out;
+    };
+    const PostPlan byPole = withHut(poleItem(), {500, -500}, false, {});
+    CHECK(byPole.pieces[0].placed && hutBanners(byPole).empty() && byPole.pieces.size() == 1 + 8);
+    const PostPlan farPole = withHut(poleItem(), {3000, -500}, false, {});
+    CHECK(farPole.pieces[0].placed && hutBanners(farPole).size() == 1);
+    const PostPlan noWall = withHut(bannerItem(), {700, -500}, true, {{900, -500}});
+    CHECK(!noWall.pieces[0].placed && hutBanners(noWall).size() == 1 && noWall.wallSpares.empty());
+    const PostPlan otherWall = withHut(bannerItem(), {700, -500}, true, {{900, -500}, {2500, -500}});
+    CHECK(otherWall.pieces[0].placed && otherWall.pieces[0].pos.x == 2500.0 && hutBanners(otherWall).size() == 1);
+    CHECK(otherWall.wallSpares.empty());
+}

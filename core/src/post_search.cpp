@@ -1070,6 +1070,7 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
         }
     }
     co.flag = firstOfRole(kit, CampRole::Flag) != nullptr;
+    co.banners = static_cast<int>(allOfRole(kit, CampRole::WallFlag).size());  // what its kit asks for
     co.fire = firstOfRole(kit, CampRole::Fire) != nullptr;
     co.seed = po.seed;
     co.biome = po.biome;
@@ -1107,6 +1108,7 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
             if (!cp.ok) continue;
             int placed = 0, onRoad = 0;
             for (const auto& p : cp.pieces) {
+                if (p.role == CampRole::WallFlag) continue;  // up on a wall: neither asked for (wantedCamp) nor in the way
                 placed += p.at.placed ? 1 : 0;
                 onRoad += p.at.placed && roadGap(p.at.pos, p.at.z, roads) < 0.0 ? 1 : 0;
             }
@@ -1190,7 +1192,7 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
     int missing = 0;
     for (std::size_t i = 0; i < kit.size(); ++i)
         if (!used[i] && kit[i].role != CampRole::Block && kit[i].role != CampRole::Barrier) ++missing;
-    out.missing = missing;
+    out.missing = std::max(0, missing - best.camp.flagsSpaced);  // left out by kFlagSpacing: not missing
     out.gatePos = win.gate;
     out.gateZ = win.gateZ;
     out.facing = wc.enemyHeading;

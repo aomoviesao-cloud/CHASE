@@ -207,7 +207,7 @@ public:
         layCamp(o_.fire ? 1 : 0, tents, beds, o_.crates, workers, o_.seats, lights, 0, o_.tables,
                 std::max(0, dressing - watchDressing_));
         if (o_.flag) placeFlag(plan_.core, plan_.facing);
-        if (hasKitRole(CampRole::WallFlag) && !campBudgetFull()) placeWallFlags(plan_.core, plan_.core, 2);
+        if (hasKitRole(CampRole::WallFlag) && !campBudgetFull()) placeWallFlags(plan_.core, plan_.core, o_.banners);
         for (int i = 0; i < o_.watches; ++i) placeWatchOut(i);
         // Any reserved watch dressing not used behind sandbags is placed back in camp.
         while (watchDressing_ > 0 && hasKitRole(CampRole::Dressing) && !campBudgetFull()) {
@@ -304,7 +304,7 @@ public:
         layCamp(count(CampRole::Fire), count(CampRole::Tent), count(CampRole::Bed), count(CampRole::Crate),
                 count(CampRole::Work), count(CampRole::Seat), count(CampRole::Light), count(CampRole::Decor),
                 count(CampRole::Table), count(CampRole::Dressing));
-        for (int i = count(CampRole::Flag); i > 0; --i) placeFlag(plan_.core, dir);  // a second pole
+        for (int i = count(CampRole::Flag); i > 0; --i) placeFlag(plan_.core, dir);  // a second pole (kFlagSpacing)
         placeWallFlags(gate, plan_.core, count(CampRole::WallFlag));
         if (o_.safeRear) {
             suppressKitRole(CampRole::Barrier, count(CampRole::Barrier));
@@ -401,6 +401,15 @@ private:
         for (std::size_t i = 0; i < kit_.size(); ++i)
             if ((!post_ || !used_[i]) && kit_[i].role == role && kit_[i].form != 0) return kit_[i].shape;
         return {};
+    }
+
+    // Where this plan's flags stand (kFlagSpacing). certain: only those that stand whatever the
+    // game says of its walls, the poles and the banners on our own pieces.
+    std::vector<Vec2> flagsUp(bool certain = false) const {
+        std::vector<Vec2> out;
+        for (const auto& p : plan_.pieces)
+            if (isFlagRole(p.role) && p.at.placed && !(certain && p.at.onWall)) out.push_back(p.at.pos);
+        return out;
     }
 
     // ---- the camp's brief (camp_mind.hpp): the place read before a piece is laid
@@ -757,7 +766,7 @@ private:
                     continue;
                 }
                 const VignettePiece& vp = def.pieces[pi];
-                if (vp.form == 0) {
+                if (vp.form == 0 || isFlagRole(vp.role)) {  // the place flies its own flags (kFlagSpacing)
                     if (pi == 0) break;
                     continue;
                 }
@@ -1261,13 +1270,15 @@ private:
         bool ours;  // the host is a piece of this plan, not a thing standing in the game
     };
 
-    // a: places along each face to try, as shares of the room beside its middle (0: the middle)
-    std::vector<WallSpot> wallSpots(const PieceShape& shape, Vec2 nearA, Vec2 nearB, const std::vector<double>& a_along) const {
+    // a_along: places along each face to try, as shares of the room beside its middle (0: the
+    // middle); flags: those a banner there must keep kFlagSpacing from
+    std::vector<WallSpot> wallSpots(const PieceShape& shape, Vec2 nearA, Vec2 nearB, const std::vector<double>& a_along,
+                                    const std::vector<Vec2>& flags) const {
         std::vector<WallSpot> spots;
         auto faces = [&](const Footprint& h, bool ours) {
             if (h.zMax - h.zMin < 150.0) return;
             const double dA = std::min(distance(h.center, nearA), distance(h.center, nearB)) - reachOf(h);
-            if (dA > 900.0) return;
+            if (dA > kBannerReach) return;
             const Vec2 r = headingRight(h.heading), u = headingForward(h.heading);
             const struct {
                 Vec2 n;
@@ -1283,7 +1294,9 @@ private:
                 for (const double share : a_along) {
                     const double side = share * (s.length - shape.halfX - 10.0);
                     const Vec2 p{h.center.x + s.n.x * out + t.x * side, h.center.y + s.n.y * out + t.y * side};
-                    spots.push_back({std::min(distance(p, nearA), distance(p, nearB)), p, wrap(bearing({0, 0}, s.n) + 180.0), &h, ours});
+                    const double d = std::min(distance(p, nearA), distance(p, nearB));
+                    if (d > kBannerReach || !clearOfFlags(p, flags, kBannerShift)) continue;
+                    spots.push_back({d, p, wrap(bearing({0, 0}, s.n) + 180.0), &h, ours});
                 }
             }
         };
@@ -1327,9 +1340,9 @@ private:
             if (!it) return;
             bannerShape_ = it->shape;
             bool done = false;
-            for (const auto& s : wallSpots(it->shape, nearA, nearB, {0.0})) {
-                double z = 0.0;
-                Footprint f;
+            double z = 0.0;
+            Footprint f;
+            for (const auto& s : wallSpots(it->shape, nearA, nearB, {0.0}, flagsUp())) {
                 if (!wallSpotFree(s, it->shape, z, f)) continue;
                 PlannedPiece at{true, s.pos, s.heading, z, 0.0, 0.0};
                 at.onWall = !s.ours;
@@ -1339,17 +1352,31 @@ private:
                 done = true;
                 break;
             }
-            if (!done) return;  // no wall for it, nor for the rest: left out
+            if (done) continue;
+            // no wall for it, nor for the rest: left out. When only the flags already up keep it
+            // off a wall that is there, that is the rule at work, not a piece missing.
+            const auto anywhere = wallSpots(it->shape, nearA, nearB, {0.0}, {});
+            if (std::any_of(anywhere.begin(), anywhere.end(),
+                            [&](const WallSpot& s) { return wallSpotFree(s, it->shape, z, f); })) {
+                plan_.flagsSpaced += maxFlags - placedCount;
+                if (index >= 0) suppressed_[static_cast<std::size_t>(index)] = true;
+                suppressKitRole(CampRole::WallFlag, count(CampRole::WallFlag));
+            }
+            return;
         }
     }
 
     // Once everything else stands: where else a banner could hang, the nearest first, for the DLL to
     // try when the game shows that the planned wall is none (a model's box is bigger than its wall).
+    // Each keeps kFlagSpacing from the flags that stand for certain; hangBanners keeps the banners
+    // themselves apart.
     void findWallSpares() {
         constexpr std::size_t kSpares = 12;
-        if (!bannerShape_) return;
+        if (!bannerShape_ || std::none_of(plan_.pieces.begin(), plan_.pieces.end(), [](const CampPiece& p) { return p.at.onWall; }))
+            return;  // no banner the game could refuse
         std::vector<Footprint> taken;
-        for (const auto& s : wallSpots(*bannerShape_, bannerNearA_, bannerNearB_, {0.0, 0.5, -0.5, 1.0, -1.0})) {
+        for (const auto& s :
+             wallSpots(*bannerShape_, bannerNearA_, bannerNearB_, {0.0, 0.5, -0.5, 1.0, -1.0}, flagsUp(true))) {
             if (plan_.wallSpares.size() >= kSpares) return;
             double z = 0.0;
             Footprint f;
@@ -2082,6 +2109,13 @@ private:
             s.score = (h ? *h - plan_.coreZ : -1000.0) * 0.02 - turnBetween(bearing(c, s.pos), facing) / 180.0;
             s.heading = facing;
         }
+        const auto flags = flagsUp();
+        std::erase_if(spots, [&](const Candidate& s) { return !clearOfFlags(s.pos, flags); });
+        if (spots.empty()) {  // another flag is too near everywhere: left out by the rule
+            ++plan_.flagsSpaced;
+            suppressKitRole(CampRole::Flag, 1);
+            return;
+        }
         byScore(spots);
         place(CampRole::Flag, spots);
     }
@@ -2351,6 +2385,35 @@ std::optional<CampRole> parseCampRole(std::string_view s) {
                    CampRole::WallFlag, CampRole::Table, CampRole::Dressing})
         if (s == campRoleName(r)) return r;
     return std::nullopt;
+}
+
+bool clearOfFlags(Vec2 p, const std::vector<Vec2>& flags, double room) {
+    return std::none_of(flags.begin(), flags.end(), [&](Vec2 f) { return distance(p, f) < kFlagSpacing + room; });
+}
+
+std::vector<HungBanner> hangBanners(const std::vector<PlannedPiece>& planned, const std::vector<PlannedPiece>& spares,
+                                    const std::vector<Vec2>& fixed,
+                                    const std::function<BannerSpot(std::size_t, PlannedPiece&)>& fit, std::size_t* tried) {
+    std::vector<HungBanner> out(planned.size());
+    std::vector<Vec2> flags = fixed;
+    // too near another flag is no wall for it either: asked before the game is, and again once
+    // the banner was moved onto its wall
+    auto hang = [&](std::size_t i, const PlannedPiece& spot) {
+        out[i].at = spot;
+        out[i].spot = clearOfFlags(spot.pos, flags) ? fit(i, out[i].at) : BannerSpot::NoWall;
+        if (out[i].spot != BannerSpot::Hangs) return;
+        if (clearOfFlags(out[i].at.pos, flags)) flags.push_back(out[i].at.pos);
+        else out[i].spot = BannerSpot::NoWall;
+    };
+    for (std::size_t i = 0; i < planned.size(); ++i) {
+        hang(i, planned[i]);
+        out[i].asPlanned = out[i].spot == BannerSpot::Hangs;
+    }
+    std::size_t next = 0;
+    for (std::size_t i = 0; i < planned.size(); ++i)
+        while (out[i].spot == BannerSpot::NoWall && next < spares.size()) hang(i, spares[next++]);
+    if (tried) *tried = next;
+    return out;
 }
 
 double roleTilt(CampRole r) {

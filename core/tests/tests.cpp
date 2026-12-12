@@ -6908,14 +6908,17 @@ TEST(camp_wall_snap_and_surface_dressing) {
 
     const CampPiece* table = nullptr;
     const CampPiece* tent = nullptr;
-    bool hasWallFlag = false;
+    const CampPiece* pole = nullptr;
+    const CampPiece* banner = nullptr;
     int onTable = 0;
     for (const auto& p : plan.pieces) {
         if (p.role == CampRole::Table) table = &p;
         if (p.role == CampRole::Tent) tent = &p;
-        if (p.role == CampRole::WallFlag) hasWallFlag = true;
+        if (p.role == CampRole::Flag) pole = &p;
+        if (p.role == CampRole::WallFlag) banner = &p;
     }
-    CHECK(table != nullptr && tent != nullptr && hasWallFlag);
+    CHECK(table != nullptr && tent != nullptr && pole != nullptr);
+    CHECK(banner == nullptr);  // every side of the only wall is too near the pole (kFlagSpacing)
     auto snappedToNorthFace = [&](const CampPiece* p, const PieceShape& s) {
         if (!p) return false;
         const double expectedY = wall.center.y + wall.halfY + s.halfY + 18.0;
@@ -7461,6 +7464,7 @@ TEST(camp_oillamp_no_float_and_wall_banner_facing) {
     order.z = 1000;
     order.reach = 900;
     order.enemyHeading = 0.0;
+    order.flag = false;  // no pole: the only wall here is too near one for a banner (kFlagSpacing)
     order.tables = 1;
     order.lights = 1;
     order.seed = 42;
