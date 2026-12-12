@@ -525,4 +525,33 @@ SetPlan planCheckpointSet(const RoadSpot& road, double z, const std::vector<SetP
     return best.plan;
 }
 
+WallFit fitOnWall(const std::array<double, 9>& hits, double halfAcross, double halfUp) {
+    constexpr double kFlat = 3.0;      // how far any point may stray from the one plane
+    constexpr double kMaxTurn = 0.18;  // the wall at most some 10 degrees off the planned heading
+    constexpr double kMaxLean = 0.06;  // and upright
+    WallFit out;
+    if (halfAcross <= 0.0 || halfUp <= 0.0) return out;
+    double sum = 0.0, across = 0.0, up = 0.0;
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col) {
+            const double d = hits[static_cast<std::size_t>(row * 3 + col)];
+            if (!(d >= 0.0)) return out;
+            sum += d;
+            across += d * (col - 1);
+            up += d * (row - 1);
+        }
+    const double mean = sum / 9.0;
+    const double slope = across / (6.0 * halfAcross), lean = up / (6.0 * halfUp);
+    if (std::abs(slope) > kMaxTurn || std::abs(lean) > kMaxLean) return out;
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col) {
+            const double plane = mean + slope * halfAcross * (col - 1) + lean * halfUp * (row - 1);
+            if (std::abs(hits[static_cast<std::size_t>(row * 3 + col)] - plane) > kFlat) return out;
+        }
+    out.ok = true;
+    out.depth = mean;
+    out.turn = -std::atan(slope) * 180.0 / 3.14159265358979323846;
+    return out;
+}
+
 }  // namespace dplc

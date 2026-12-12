@@ -215,6 +215,7 @@ public:
             --watchDressing_;
         }
         if (!o_.safeRear) frontLine();
+        findWallSpares();
         plan_.ok = true;
         return plan_;
     }
@@ -317,6 +318,8 @@ public:
             if (count(CampRole::Block) > 0) layBlock(along(gate, dir, 420.0), dir, half, wL, wR, gateGap);
             wings(gate, dir, wL, wR, CampRole::Block);
         }
+        findWallSpares();
+        out.wallSpares = plan_.wallSpares;
         // 7. men: the watch posts, both sides of the gate, the fire; the Brahmin by the camp
         for (const auto& w : out.watches) out.guards.push_back(w.pos);
         out.guards.push_back(offset(gate, dir, wR + 90.0, -60.0));
@@ -1250,73 +1253,112 @@ private:
     // Flags made to hang on a wall: on the face of a building or a wall near the gate or the
     // camp (or of our own tower or barricade wall), at a man's height, facing out; with no
     // wall near, left out (a banner standing alone in the grass is wrong).
+    struct WallSpot {
+        double dist;
+        Vec2 pos;
+        double heading;
+        const Footprint* host;
+        bool ours;  // the host is a piece of this plan, not a thing standing in the game
+    };
+
+    // a: places along each face to try, as shares of the room beside its middle (0: the middle)
+    std::vector<WallSpot> wallSpots(const PieceShape& shape, Vec2 nearA, Vec2 nearB, const std::vector<double>& a_along) const {
+        std::vector<WallSpot> spots;
+        auto faces = [&](const Footprint& h, bool ours) {
+            if (h.zMax - h.zMin < 150.0) return;
+            const double dA = std::min(distance(h.center, nearA), distance(h.center, nearB)) - reachOf(h);
+            if (dA > 900.0) return;
+            const Vec2 r = headingRight(h.heading), u = headingForward(h.heading);
+            const struct {
+                Vec2 n;
+                double depth, length;
+            } sides[] = {{u, h.halfY, h.halfX}, {{-u.x, -u.y}, h.halfY, h.halfX}, {r, h.halfX, h.halfY}, {{-r.x, -r.y}, h.halfX, h.halfY}};
+            for (const auto& s : sides) {
+                if (s.length < shape.halfX + 10.0) continue;
+                // Wall banners (FlagWallMinutemen01, FlagWallBOS, FlagWallInstitute) face -Y locally,
+                // so +Y points into the host wall; backLocalY is how far the mesh extends toward the wall.
+                const double backLocalY = std::max(0.0, shape.offY + shape.halfY);
+                const double out = s.depth + backLocalY + 1.5;
+                const Vec2 t{s.n.y, -s.n.x};  // along the face
+                for (const double share : a_along) {
+                    const double side = share * (s.length - shape.halfX - 10.0);
+                    const Vec2 p{h.center.x + s.n.x * out + t.x * side, h.center.y + s.n.y * out + t.y * side};
+                    spots.push_back({std::min(distance(p, nearA), distance(p, nearB)), p, wrap(bearing({0, 0}, s.n) + 180.0), &h, ours});
+                }
+            }
+        };
+        // a banner hangs on a building's wall: with the real walls known only on those (a
+        // lamp post's or a tree's rough box, or our own tent, is no wall: seen 2026-11-28,
+        // banners standing in the middle of a street)
+        if (o_.walls && !o_.walls->empty()) {
+            for (const auto& w : *o_.walls) faces(w, false);
+        } else {
+            for (const auto& o : obstacles_) faces(o, false);
+            for (const auto& p : planned_) faces(p, true);
+        }
+        std::stable_sort(spots.begin(), spots.end(), [](const WallSpot& x, const WallSpot& y) { return x.dist < y.dist; });
+        return spots;
+    }
+
+    // Room for a banner there: the ground known, clear of the door, the things and our own pieces.
+    bool wallSpotFree(const WallSpot& s, const PieceShape& shape, double& z, Footprint& f) const {
+        const auto ground = g_.at(s.pos, zRefAt(s.pos, plan_.coreZ + 100.0));
+        if (!ground) return false;
+        z = *ground + 60.0;  // hung, its foot off the ground (no ground sink)
+        f = footAt(s.pos, s.heading, z, shape);
+        if (inDoorExclusion(f)) return false;
+        const bool realWall = o_.walls && !o_.walls->empty();
+        for (const auto& o : obstacles_)
+            if (&o != s.host && distance(o.center, f.center) <= reachOf(o) + reachOf(f) + 8.0 && overlaps(f, o, 4.0) &&
+                !(realWall && overlaps(o, *s.host, 0.0)))  // world.bin's box of that same building
+                return false;
+        for (const auto& p : planned_)
+            if (&p != s.host && overlaps(f, p, 4.0)) return false;
+        return true;
+    }
+
     void placeWallFlags(Vec2 nearA, Vec2 nearB, int maxFlags) {
+        bannerNearA_ = nearA;
+        bannerNearB_ = nearB;
         for (int placedCount = 0; placedCount < maxFlags; ++placedCount) {
             if (post_ && count(CampRole::WallFlag) <= 0) return;
             int index = -1;
             const CampItem* it = item(CampRole::WallFlag, static_cast<std::uint64_t>(placedCount), &index);
             if (!it) return;
-            struct Spot {
-                double dist;
-                Vec2 pos;
-                double heading;
-                const Footprint* host;
-            };
-            std::vector<Spot> spots;
-            auto faces = [&](const Footprint& h) {
-                if (h.zMax - h.zMin < 150.0) return;
-                const double dA = std::min(distance(h.center, nearA), distance(h.center, nearB)) - reachOf(h);
-                if (dA > 900.0) return;
-                const Vec2 r = headingRight(h.heading), u = headingForward(h.heading);
-                const struct {
-                    Vec2 n;
-                    double depth, length;
-                } sides[] = {{u, h.halfY, h.halfX}, {{-u.x, -u.y}, h.halfY, h.halfX}, {r, h.halfX, h.halfY}, {{-r.x, -r.y}, h.halfX, h.halfY}};
-                for (const auto& s : sides) {
-                    if (s.length < it->shape.halfX + 10.0) continue;
-                    // Wall banners (FlagWallMinutemen01, FlagWallBOS, FlagWallInstitute) face -Y locally,
-                    // so +Y points into the host wall; backLocalY is how far the mesh extends toward the wall.
-                    const double backLocalY = std::max(0.0, it->shape.offY + it->shape.halfY);
-                    const double out = s.depth + backLocalY + 1.5;
-                    const Vec2 p{h.center.x + s.n.x * out, h.center.y + s.n.y * out};
-                    spots.push_back({std::min(distance(p, nearA), distance(p, nearB)), p, wrap(bearing({0, 0}, s.n) + 180.0), &h});
-                }
-            };
-            // a banner hangs on a building's wall: with the real walls known only on those (a
-            // lamp post's or a tree's rough box, or our own tent, is no wall: seen 2026-11-28,
-            // banners standing in the middle of a street)
-            if (o_.walls && !o_.walls->empty()) {
-                for (const auto& w : *o_.walls) faces(w);
-            } else {
-                for (const auto& o : obstacles_) faces(o);
-                for (const auto& p : planned_) faces(p);
-            }
-            std::stable_sort(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.dist < b.dist; });
+            bannerShape_ = it->shape;
             bool done = false;
-            for (const auto& s : spots) {
-                const auto ground = g_.at(s.pos, zRefAt(s.pos, plan_.coreZ + 100.0));
-                if (!ground) continue;
-                const double z = *ground + 60.0;  // hung, its foot off the ground (no ground sink)
-                const Footprint f = footAt(s.pos, s.heading, z, it->shape);
-                if (inDoorExclusion(f)) continue;
-                bool ok = true;
-                const bool realWall = o_.walls && !o_.walls->empty();
-                for (const auto& o : obstacles_)
-                    if (&o != s.host && distance(o.center, f.center) <= reachOf(o) + reachOf(f) + 8.0 && overlaps(f, o, 4.0) &&
-                        !(realWall && overlaps(o, *s.host, 0.0))) {  // world.bin's box of that same building
-                        ok = false;
-                        break;
-                    }
-                for (const auto& p : planned_)
-                    if (ok && &p != s.host && overlaps(f, p, 4.0)) ok = false;
-                if (!ok) continue;
-                plan_.pieces.push_back({CampRole::WallFlag, it->form, {true, s.pos, s.heading, z, 0.0, 0.0}, index});
+            for (const auto& s : wallSpots(it->shape, nearA, nearB, {0.0})) {
+                double z = 0.0;
+                Footprint f;
+                if (!wallSpotFree(s, it->shape, z, f)) continue;
+                PlannedPiece at{true, s.pos, s.heading, z, 0.0, 0.0};
+                at.onWall = !s.ours;
+                plan_.pieces.push_back({CampRole::WallFlag, it->form, at, index});
                 planned_.push_back(f);
                 plannedGroup_.push_back(0);
                 done = true;
                 break;
             }
             if (!done) return;  // no wall for it, nor for the rest: left out
+        }
+    }
+
+    // Once everything else stands: where else a banner could hang, the nearest first, for the DLL to
+    // try when the game shows that the planned wall is none (a model's box is bigger than its wall).
+    void findWallSpares() {
+        constexpr std::size_t kSpares = 12;
+        if (!bannerShape_) return;
+        std::vector<Footprint> taken;
+        for (const auto& s : wallSpots(*bannerShape_, bannerNearA_, bannerNearB_, {0.0, 0.5, -0.5, 1.0, -1.0})) {
+            if (plan_.wallSpares.size() >= kSpares) return;
+            double z = 0.0;
+            Footprint f;
+            if (s.ours || !wallSpotFree(s, *bannerShape_, z, f)) continue;
+            if (std::any_of(taken.begin(), taken.end(), [&](const Footprint& t) { return overlaps(f, t, 4.0); })) continue;
+            PlannedPiece at{true, s.pos, s.heading, z, 0.0, 0.0};
+            at.onWall = true;
+            plan_.wallSpares.push_back(at);
+            taken.push_back(f);
         }
     }
 
@@ -2245,6 +2287,8 @@ private:
     std::vector<Footprint> yards_;
     std::vector<Footprint> planned_;
     std::vector<int> plannedGroup_;
+    std::optional<PieceShape> bannerShape_;  // the banner hung (placeWallFlags), for findWallSpares
+    Vec2 bannerNearA_, bannerNearB_;
     int nextGroup_ = 0;
     int barriersUsed_ = 0;
     int watchDressing_ = 0;

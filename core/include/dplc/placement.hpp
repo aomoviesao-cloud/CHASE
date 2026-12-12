@@ -3,6 +3,7 @@
 // the node) and clear of what is already there (buildings, trees, other mods'
 // objects). Pure geometry; the plugin feeds it the references near the site.
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -125,7 +126,21 @@ struct PlannedPiece {
     // Leaning with the ground (degrees): pitch raises the piece's front (its +y side),
     // roll its right (+x) side. The DLL turns these into the game's angles.
     double pitch = 0.0, roll = 0.0;
+    // A banner hung on a wall that stands in the game already (not on a piece of ours): the DLL
+    // checks the real wall behind it (fitOnWall) before it is hung.
+    bool onWall = false;
 };
+
+// What stands behind a banner, felt at nine points over its whole face (left, middle, right by
+// low, middle, high: hits[row * 3 + column]): how far in front of it each ray met something, less
+// than 0 for nothing. It hangs only on one flat surface behind all nine: a pillar, a door frame,
+// steps or a doorway behind part of it are no wall for it.
+struct WallFit {
+    bool ok = false;
+    double depth = 0.0;  // the wall at the banner's middle, from where the rays start
+    double turn = 0.0;   // degrees to add to its heading to lie flat on the wall
+};
+WallFit fitOnWall(const std::array<double, 9>& hits, double halfAcross, double halfUp);
 
 // How a piece sits on the real ground at pos, turned to heading: the ground under its four
 // corners and its middle (as a thing dropped from just above zRef finds it), the slope
@@ -153,6 +168,7 @@ struct SetPlan {
     double passage = 0.0;     // the clear way across the road there (asphalt and open shoulders)
     std::vector<PlannedPiece> pieces;  // one per layout piece, in order
     std::vector<Vec2> guards;          // soldiers' and the Brahmin's spots
+    std::vector<PlannedPiece> wallSpares;  // other walls for its banners (CampPlan::wallSpares)
 };
 
 // How far a piece of this shape may lean with the ground: a tall thing (a tower) or a

@@ -1153,6 +1153,7 @@ PostPlan planPostSearch(const GroundMap& ground, const std::vector<Footprint>& a
     }
     for (const auto& cp : best.camp.pieces)
         if (cp.at.placed) take(cp.form, cp.role, cp.at);
+    out.wallSpares = best.camp.wallSpares;
     // ruined walls by the post patched the way Bethesda patched that very model (the boards it
     // nailed on it elsewhere, in the wall's own frame), the nearest first
     int repairs = 0;

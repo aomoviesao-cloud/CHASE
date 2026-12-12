@@ -266,6 +266,8 @@ struct CampPlan {
     std::string why;              // when not ok
     CampBrief brief;              // how it was thought out (its reasons for the log)
     int bedsInside = 0;           // beds the men take inside (brief.sleepInside), not laid here
+    // other places a banner could hang (nearest first), for one whose wall the game shows to be none
+    std::vector<PlannedPiece> wallSpares;
 };
 
 // The kit for a place: where the place's people left their own things (place_lore.json) for a
@@ -365,6 +367,7 @@ struct PostPlan {
     std::vector<CampPost> watches;
     std::vector<Vec2> guards;            // men's spots: the watch posts, both sides of the gate,
                                          // the fire; then the Brahmin's (by the camp)
+    std::vector<PlannedPiece> wallSpares;  // as CampPlan
     int missing = 0;
     std::string why;
 };

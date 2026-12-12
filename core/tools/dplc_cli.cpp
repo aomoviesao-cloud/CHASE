@@ -577,9 +577,9 @@ static int drawCamp(const std::string& dir, RoadGraph& graph, const Balance& bal
         for (const auto& line : plan.brief.reasons) std::fprintf(stderr, "  - %s\n", line.c_str());
         if (plan.bedsInside > 0) std::fprintf(stderr, "  - %d men sleep inside\n", plan.bedsInside);
     }
-    std::fprintf(stderr, "%s: %s, core %.0f %.0f z %.0f facing %.0f, %zu pieces, %d of %d left out, %.0f ms\n", zoneId.c_str(),
+    std::fprintf(stderr, "%s: %s, core %.0f %.0f z %.0f facing %.0f, %zu pieces, %d of %d left out, %zu other walls for a banner, %.0f ms\n", zoneId.c_str(),
                  plan.ok ? "ok" : plan.why.c_str(), plan.core.x, plan.core.y, plan.coreZ, plan.facing, plan.pieces.size(),
-                 plan.missing, plan.wanted, ms);
+                 plan.missing, plan.wanted, plan.wallSpares.size(), ms);
     return 0;
 }
 

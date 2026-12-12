@@ -427,6 +427,7 @@ std::optional<PlannedCheckpointResult> PlanCheckpointSetImpl(Runtime& a_rt, cons
         res.plan.passage = pp.passage;
         res.plan.pieces = pp.pieces;
         res.plan.guards = pp.guards;
+        res.plan.wallSpares = pp.wallSpares;
         if (!pp.pieceForms.empty() && pp.pieceForms.size() == pp.pieces.size()) {
             res.forms = pp.pieceForms;
         }
@@ -3472,7 +3473,8 @@ struct BatchSpawnPiece {
     float rxDeg = 0.0f;
     float ryDeg = 0.0f;
     float rzDeg = 0.0f;
-    float wallBack = -1.0f;  // a wall banner: how far its back is from its origin; -1 not one
+    bool banner = false;  // hung on a wall of the game's (PlannedPiece::onWall): checked first
+    PieceShape shape{};   // a banner's
 };
 
 RE::BGSProjectile* LookupRaycastProjectile();
@@ -3494,40 +3496,105 @@ float RayHitDistance(const RE::NiPoint3& a_from, const RE::NiPoint3& a_to) {
     return frac * std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-// A wall banner flat against what is really behind it, for every camp: two rays into the wall
-// (a man's height and higher) from just in front of it. The wall found a little off: moved
-// onto it; nothing behind it (a doorway, an alcove, a box from world.bin bigger than the
-// building): left out. 2026-12-11: two banners stood free in front of Faneuil Hall's boarded door.
-bool FitWallBanner(BatchSpawnPiece& a_pc) {
+// One rule for every banner of ours on a wall of the game's, at any camp or checkpoint: it hangs
+// only where one flat surface stands behind the whole of it. Nine rays over its face (its own
+// width and height, fitOnWall) say so; it is then moved and turned flat onto that wall. A pillar, a
+// door frame, steps or an alcove behind a part of it, or nothing, and the spot is no wall for it.
+// (Two rays above its top, as before, met the lintel over Faneuil Hall's boarded door and left
+// the banner standing edge-on beside the door.)
+enum class BannerSpot { Hangs, NoWall, CannotTell };
+
+BannerSpot FitWallBanner(BatchSpawnPiece& a_pc) {
     constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    constexpr double kFront = 40.0, kReach = 160.0, kMaxShift = 120.0;
+    const PieceShape& s = a_pc.shape;
     const float h = a_pc.rzDeg * kDegToRad;
-    const float dx = std::sin(h), dy = std::cos(h);  // its +Y: into the wall
-    constexpr float kFront = 40.0f, kReach = 160.0f;
-    float nearest = 1e9f;
-    for (const float up : {90.0f, 160.0f}) {
-        const RE::NiPoint3 from{a_pc.x - dx * kFront, a_pc.y - dy * kFront, a_pc.z + up};
-        const RE::NiPoint3 to{a_pc.x + dx * kReach, a_pc.y + dy * kReach, a_pc.z + up};
-        const float d = RayHitDistance(from, to);
-        if (d == -2.0f) return true;  // cannot tell here: as planned
-        if (d < 0.0f) return false;   // open behind it at this height
-        nearest = std::min(nearest, d - kFront);
+    const double ux = std::sin(h), uy = std::cos(h);   // its +Y: into the wall
+    const double rx = std::cos(h), ry = -std::sin(h);  // its +X: along it
+    const double halfAcross = std::max(10.0, s.halfX * 0.92);
+    const double low = s.minZ + 6.0, high = s.maxZ - 4.0;
+    const double halfUp = std::max(10.0, (high - low) / 2.0), midUp = (high + low) / 2.0;
+    std::array<double, 9> hits{};
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col) {
+            const double side = s.offX + halfAcross * (col - 1), up = midUp + halfUp * (row - 1);
+            const double x = a_pc.x + rx * side, y = a_pc.y + ry * side, z = a_pc.z + up;
+            const RE::NiPoint3 from{static_cast<float>(x - ux * kFront), static_cast<float>(y - uy * kFront), static_cast<float>(z)};
+            const RE::NiPoint3 to{static_cast<float>(x + ux * kReach), static_cast<float>(y + uy * kReach), static_cast<float>(z)};
+            const float d = RayHitDistance(from, to);
+            if (d == -2.0f) return BannerSpot::CannotTell;
+            if (d < 0.0f) return BannerSpot::NoWall;
+            hits[static_cast<std::size_t>(row * 3 + col)] = d;
+        }
+    const WallFit fit = fitOnWall(hits, halfAcross, halfUp);
+    if (!fit.ok) return BannerSpot::NoWall;
+    const double back = std::max(0.0, s.offY + s.halfY) + 1.5;  // its back this far behind its origin
+    const double shift = fit.depth - kFront - back;             // + the wall is further, - it is in the banner
+    if (std::abs(shift) > kMaxShift) return BannerSpot::NoWall;
+    a_pc.x += static_cast<float>(ux * shift);
+    a_pc.y += static_cast<float>(uy * shift);
+    a_pc.rzDeg += static_cast<float>(fit.turn);
+    return BannerSpot::Hangs;
+}
+
+// The banners among the pieces hung by that rule: each where it was planned, else at the first spare
+// spot with a real wall behind it, else left out (form 0). Logged with where each went.
+void HangBanners(std::vector<BatchSpawnPiece>& a_work, std::vector<BatchSpawnPiece> a_spares, const char* a_what) {
+    int banners = 0, asPlanned = 0, elsewhere = 0, dropped = 0, unsure = 0;
+    std::string where;
+    std::size_t next = 0;
+    for (auto& pc : a_work) {
+        if (!pc.banner || !pc.placed || pc.formId == 0u) continue;
+        ++banners;
+        BatchSpawnPiece at = pc;
+        BannerSpot spot = FitWallBanner(at);
+        const bool planned = spot == BannerSpot::Hangs;
+        while (spot == BannerSpot::NoWall && next < a_spares.size()) {
+            at = a_spares[next++];
+            at.formId = pc.formId;
+            at.shape = pc.shape;
+            at.banner = true;
+            spot = FitWallBanner(at);
+        }
+        if (spot == BannerSpot::Hangs) {
+            ++(planned ? asPlanned : elsewhere);
+            pc = at;
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "; at (%.0f, %.0f, %.0f) facing %.0f", pc.x, pc.y, pc.z, pc.rzDeg);
+            where += buf;
+        } else {
+            // never hung on trust: the physics not there to ask counts as no wall
+            ++(spot == BannerSpot::CannotTell ? unsure : dropped);
+            pc.placed = false;
+            pc.formId = 0u;
+        }
     }
-    const float shift = nearest - a_pc.wallBack;  // + the wall is further, - it is in the banner
-    if (std::fabs(shift) > 2.0f) {
-        a_pc.x += dx * shift;
-        a_pc.y += dy * shift;
-    }
-    return true;
+    if (banners > 0)
+        Log(std::string(a_what) + " banners: " + std::to_string(banners) + " planned, " + std::to_string(asPlanned) +
+            " hung there, " + std::to_string(elsewhere) + " on another wall (" + std::to_string(next) + " of " +
+            std::to_string(a_spares.size()) + " tried), " + std::to_string(dropped) + " left out (no flat wall), " +
+            std::to_string(unsure) + " left out (walls not loaded)" + where);
+}
+
+BatchSpawnPiece SpareSpot(const PlannedPiece& a_at) {
+    BatchSpawnPiece out;
+    out.x = static_cast<float>(a_at.pos.x);
+    out.y = static_cast<float>(a_at.pos.y);
+    out.z = static_cast<float>(a_at.z);
+    out.rzDeg = static_cast<float>(a_at.heading);
+    out.banner = true;
+    return out;
 }
 
 // Main thread (bound non-threadsafe): spawns all pieces from the last PlanHeldCamp / PlanRearCamp
 // in one native call. Returns spawned reference FormIDs in piece order (0 on failure).
 std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
-    std::vector<BatchSpawnPiece> work;
+    std::vector<BatchSpawnPiece> work, spares;
     {
         auto& rt = Runtime::Get();
         std::scoped_lock lock(rt.Mutex());
         if (!g_camp || g_camp->pieces.empty()) return {};
+        for (const auto& s : g_camp->wallSpares) spares.push_back(SpareSpot(s));
         const auto& b = rt.BalanceData();
         const std::size_t count = std::min<std::size_t>(g_camp->pieces.size(), 128u);
         work.reserve(count);
@@ -3541,9 +3608,9 @@ std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
                             static_cast<float>(b.pieceTiltSignX * p.at.pitch),
                             static_cast<float>(b.pieceTiltSignY * p.at.roll),
                             static_cast<float>(p.at.heading)});
-            if (p.role == CampRole::WallFlag) {
-                const PieceShape s = ShapeOfForm(p.form);
-                work.back().wallBack = static_cast<float>(std::max(0.0, s.offY + s.halfY) + 1.5);
+            if (p.at.onWall) {
+                work.back().banner = true;
+                work.back().shape = ShapeOfForm(p.form);
             }
         }
     }
@@ -3552,21 +3619,11 @@ std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
     if (!dh) return {};
     std::vector<std::int32_t> out;
     out.reserve(work.size());
-    int banners = 0, moved = 0, dropped = 0;
+    HangBanners(work, std::move(spares), "Camp");
     for (auto& pc : work) {
         if (pc.formId == 0u) {
             out.push_back(0);
             continue;
-        }
-        if (pc.wallBack >= 0.0f) {
-            ++banners;
-            const float x0 = pc.x, y0 = pc.y;
-            if (!FitWallBanner(pc)) {
-                ++dropped;
-                out.push_back(0);
-                continue;
-            }
-            if (std::hypot(pc.x - x0, pc.y - y0) > 2.0f) ++moved;
         }
         auto* form = dh->LookupForm(pc.formId, "Fallout4.esm");
         auto* obj = form ? form->As<RE::TESBoundObject>() : nullptr;
@@ -3575,16 +3632,13 @@ std::vector<std::int32_t> SpawnHeldCampBatch(std::monostate, bool a_lightsOn) {
             SpawnRefNative(obj, pc.x, pc.y, pc.z, pc.rxDeg, pc.ryDeg, pc.rzDeg, disabled);
         out.push_back(static_cast<std::int32_t>(refId));
     }
-    if (banners > 0)
-        Log("Camp banners: " + std::to_string(banners) + " planned, " + std::to_string(moved) + " moved onto the wall, " +
-            std::to_string(dropped) + " left out (nothing behind them)");
     return out;
 }
 
 // Main thread (bound non-threadsafe): spawns all placed pieces from the last PlanCheckpointSet
 // in one native call. Returns spawned reference FormIDs in piece order (0 if omitted or failed).
 std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) {
-    std::vector<BatchSpawnPiece> work;
+    std::vector<BatchSpawnPiece> work, spares;
     std::vector<bool> cutsNavmesh;  // balance checkpointDynamicNavmesh: the block and barrier pieces
     {
         auto& rt = Runtime::Get();
@@ -3596,6 +3650,7 @@ std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) 
         if (count == 0u) return {};
         const auto& b = rt.BalanceData();
         work.reserve(count);
+        for (const auto& s : res.plan.wallSpares) spares.push_back(SpareSpot(s));
         for (std::size_t i = 0; i < count; ++i) {
             const auto& p = res.plan.pieces[i];
             work.push_back({res.forms[i],
@@ -3606,6 +3661,10 @@ std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) 
                             static_cast<float>(b.pieceTiltSignX * p.pitch),
                             static_cast<float>(b.pieceTiltSignY * p.roll),
                             static_cast<float>(p.heading)});
+            if (p.onWall) {
+                work.back().banner = true;
+                work.back().shape = ShapeOfForm(res.forms[i]);
+            }
             bool cuts = false;
             if (b.checkpointDynamicNavmesh) {
                 const CampRole role = postRoleOf(b, res.forms[i], PieceShape{});
@@ -3617,6 +3676,7 @@ std::vector<std::int32_t> SpawnCheckpointBatch(std::monostate, bool a_lightsOn) 
 
     auto* dh = RE::TESDataHandler::GetSingleton();
     if (!dh) return {};
+    HangBanners(work, std::move(spares), "Checkpoint");
     std::vector<std::int32_t> out;
     out.reserve(work.size());
     for (std::size_t i = 0; i < work.size(); ++i) {

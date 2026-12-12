@@ -394,6 +394,39 @@ TEST(camp_banner_on_real_wall_only) {
             CHECK(distance(p.at.pos, lamp.center) > 100.0);
         }
     CHECK(banners >= 1);
+    // the game has the last word on that wall: the plan says which banners to check, and where else
+    // one could hang, each on the same building, clear of the banner already up
+    for (const auto& p : plan.pieces)
+        if (p.role == CampRole::WallFlag) CHECK(p.at.onWall);
+    CHECK(plan.wallSpares.size() >= 2);
+    for (const auto& s : plan.wallSpares) {
+        CHECK(s.placed && s.onWall);
+        CHECK(std::abs(s.pos.y - 550.0) < 60.0 || std::abs(s.pos.y - 850.0) < 60.0 || std::abs(std::abs(s.pos.x) - 600.0) < 60.0);
+        for (const auto& p : plan.pieces)
+            if (p.role == CampRole::WallFlag) CHECK(distance(p.at.pos, s.pos) > 150.0);
+    }
+}
+
+// A banner hangs only with one flat surface behind the whole of it.
+TEST(banner_needs_a_flat_wall) {
+    const double across = 87.0, up = 47.0;
+    const WallFit flat = fitOnWall({50, 50, 50, 50, 51, 50, 50, 50, 49}, across, up);
+    CHECK(flat.ok);
+    CHECK_NEAR(flat.depth, 50.0, 0.5);
+    CHECK_NEAR(flat.turn, 0.0, 0.5);
+    CHECK(!fitOnWall({50, -1, 50, 50, 50, 50, 50, 50, 50}, across, up).ok);      // a hole behind it
+    CHECK(!fitOnWall({90, 50, 90, 90, 50, 90, 90, 50, 90}, across, up).ok);      // a pillar
+    CHECK(!fitOnWall({50, 50, 70, 50, 50, 70, 50, 50, 70}, across, up).ok);      // a door frame beside a recess
+    CHECK(!fitOnWall({20, 20, 20, 50, 50, 50, 50, 50, 50}, across, up).ok);      // steps before it
+    CHECK(!fitOnWall({50, 50, 50, 50, 50, 50, 30, 30, 30}, across, up).ok);      // a lintel over it
+    CHECK(!fitOnWall({30, 30, 30, 50, 50, 50, 70, 70, 70}, across, up).ok);      // a bank, not upright
+    // a wall a few degrees off its box: turned onto it (the right side further: turned left)
+    const double k = std::tan(6.0 * 3.14159265358979 / 180.0) * across;
+    const WallFit turned = fitOnWall({50 - k, 50, 50 + k, 50 - k, 50, 50 + k, 50 - k, 50, 50 + k}, across, up);
+    CHECK(turned.ok);
+    CHECK_NEAR(turned.turn, -6.0, 0.1);
+    const double far = std::tan(25.0 * 3.14159265358979 / 180.0) * across;
+    CHECK(!fitOnWall({90 - far, 90, 90 + far, 90 - far, 90, 90 + far, 90 - far, 90, 90 + far}, across, up).ok);
 }
 
 // No cut known (open ground or a node with no navmesh): the post still stands, by a line
