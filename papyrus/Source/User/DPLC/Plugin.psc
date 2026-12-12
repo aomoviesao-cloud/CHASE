@@ -564,17 +564,15 @@ float[] Function BattleVolleyVector(float afBx, float afBy, float afBz, float af
 float[] Function FlareAimVector(float afX, float afY, float afZ) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg]
 float[] Function ArtillerySkyArc(int aiBattle, float afTx, float afTy, float afTz) global native  ; [ox, oy, oz, pitchDeg, 0, yawDeg, batDist]
 int[] Function SoldiersForContext(int aiZone, string asNode, int aiBattle, int aiMax) global native  ; never one already standing somewhere
-Function RefreshSoldierNames() global native  ; the names over placed soldiers' heads follow their rank (one call a tick)
+Function RefreshSoldierNames() global native  ; the names over placed soldiers' heads follow their rank, their clothes stay their own (one call a tick)
 bool Function NameCrewMan(Actor akActor, int aiJob) global native  ; a crewman's own name: 0 carpenter, 1 labourer, 2 foreman
 int[] Function SoldierAppearanceRows(int[] aiSoldiers, bool abKeepClothes) global native  ; [sex, face FormID] per name
 string Function DescribeBody(Actor akActor) global native  ; who he is and the NPC his face is drawn from
-bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId) global native
+; Names him (and logs who he is); with WATM he wears his own clothes. akStandIn: the man this body
+; takes the place of: it turns and is linked as he was.
+bool Function ApplySoldierIdentity(Actor akActor, int aiSoldierId, Actor akStandIn = None) global native
 bool Function ApplySoldierName(Actor akActor, int aiSoldierId) global native  ; as ApplySoldierIdentity, but he keeps what he wears (the work crew)
 Function UnregisterSoldier3D(Actor akActor) global native
-; With WATM: a named soldier's own clothes from WATM's list, the same each time he is placed.
-; [n to take off, their ids..., ids to put on...]; empty: he wears them already.
-int[] Function NamedOutfitFix(Actor akActor) global native
-int[] Function NamedOutfitsDue() global native  ; actor ids the game dressed again since, at most 4
 float[] Function SyncEnvironment() global native  ; [weatherCode 0..4, radioFreedomOn 0/1, lightsWanted 0/1, gameHour]
 bool Function IsCampLightForm(int aiFormId) global native
 int Function PrepareFlagSwaps(float afX, float afY, float afRadius, bool abInterior, int[] aiPlacedKeys) global native  ; only rows with something to do: held and not up, or up and not held

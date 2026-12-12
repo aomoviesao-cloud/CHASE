@@ -3882,7 +3882,6 @@ Event OnTimer(int aiTimerID)
     DPLC:AmbientWorld3D.CheckHeldSectors(self)
     DPLC:Plugin.PerfMark("HeldSectors")
     DPLC:Plugin.RefreshSoldierNames()  ; a promotion shows over his head at once
-    DPLC:AmbientWorld3D.DressDueNamed()
     DPLC:Plugin.PerfMark("SoldierNames")
     FlagTicks -= 1
     bool restorePass = FlagTicks <= 0 || FlagLocSeq != TickLocSeq

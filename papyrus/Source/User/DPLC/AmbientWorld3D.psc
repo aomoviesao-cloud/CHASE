@@ -1577,86 +1577,27 @@ Actor[] Function AssignNamedSoldiers(Actor[] akMen, int aiZone, string asNode, i
             if m >= 0
                 sexes[m] = -1
                 Actor man = akMen[m]
+                Actor body = None
                 if face && man.GetActorBase() != face
-                    Actor body = man.PlaceActorAtMe(face)
-                    if body
-                        body.SetAngle(0.0, 0.0, man.GetAngleZ())
-                        ObjectReference link = man.GetLinkedRef()
-                        if link
-                            body.SetLinkedRef(link)
-                        endif
-                        man.DisableNoWait()
-                        man.Delete()
-                        gone.Add(man)
-                        akMen[m] = body
-                        man = body
-                    endif
+                    body = man.PlaceAtMe(face, 1, false, true, true) as Actor  ; out of sight until named and dressed
                 endif
-                bool named = false
-                if abKeepClothes
-                    named = DPLC:Plugin.ApplySoldierName(man, ids[k])
+                if body
+                    DPLC:Plugin.ApplySoldierIdentity(body, ids[k], man)
+                    body.EnableNoWait()
+                    man.DisableNoWait()
+                    man.Delete()
+                    gone.Add(man)
+                    akMen[m] = body
+                elseif abKeepClothes
+                    DPLC:Plugin.ApplySoldierName(man, ids[k])
                 else
-                    named = DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
-                    if named
-                        DressNamed(man)
-                    endif
+                    DPLC:Plugin.ApplySoldierIdentity(man, ids[k])
                 endif
-                ; every named body with where its face comes from: the same soldier must show the
-                ; same face source in every scene (a different one: the face changed here)
-                string own = ""
-                if !face
-                    own = " (no face of his own here: a generic body)"
-                elseif man.GetActorBase() != face && man.GetLeveledActorBase() != face
-                    own = " (his own body could not be placed)"
-                endif
-                DPLC:Plugin.NoteDiagnostic("Named body: roster " + ids[k] + ", named " + named + own + ": " + DPLC:Plugin.DescribeBody(man))
             endif
         endif
         k += 1
     endwhile
     return gone
-EndFunction
-
-; A named soldier in his own clothes (with WATM: drawn from its list by his own seed, the same each
-; time he is placed): what the game's roll gave him beyond them taken off, his own put on.
-Function DressNamed(Actor akMan) global
-    int[] fix = DPLC:Plugin.NamedOutfitFix(akMan)
-    if fix.Length == 0
-        return
-    endif
-    int off = fix[0]
-    DPLC:Plugin.NoteDiagnostic("Named clothes: " + DPLC:Plugin.DescribeBody(akMan) + "; " + off + " off, " + (fix.Length - 1 - off) + " on")
-    int i = 1
-    while i <= off && i < fix.Length
-        Form piece = Game.GetForm(fix[i])
-        if piece
-            akMan.RemoveItem(piece, -1, true)
-        endif
-        i += 1
-    endwhile
-    while i < fix.Length
-        Armor own = Game.GetForm(fix[i]) as Armor
-        if own
-            if akMan.GetItemCount(own) == 0
-                akMan.AddItem(own, 1, true)
-            endif
-            akMan.EquipItem(own, false, true)
-        endif
-        i += 1
-    endwhile
-EndFunction
-
-; Once a tick: named men the game dressed again after we did (their 3D came in later).
-Function DressDueNamed() global
-    int[] due = DPLC:Plugin.NamedOutfitsDue()
-    int k = 0
-    while k < due.Length
-        Actor man = Game.GetForm(due[k]) as Actor
-        if man
-            DressNamed(man)
-        endif
-        k += 1
-    endwhile
 EndFunction
 
 ; The armour and clothes an actor wears (each once), from the F4SE worn slots.
