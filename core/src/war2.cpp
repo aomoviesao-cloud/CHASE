@@ -1567,7 +1567,12 @@ void LogisticsSim::stepProvinces(double dt) {
             zi = -1;  // its own people, not the sector's holder
         if (ours || camp) {
             siteHolder[s] = 0;
-            if (camp) siteLocal[s] = balance_.footholdReach;
+            if (camp) {
+                siteLocal[s] = balance_.footholdReach;
+                for (const auto& f : footholds_)
+                    if (f.ours() && f.cut && distance(site.pos, f.pos) <= f.reach(balance_.footholdReach))
+                        siteLocal[s] = f.reach(balance_.footholdReach);
+            }
         } else if (site.cleared()) {
             siteHolder[s] = -1;
         } else if (zi >= 0) {
@@ -1607,6 +1612,8 @@ void LogisticsSim::stepProvinces(double dt) {
     // covering it, else ours near one of our settlements, else nobody.
     auto heldRaw = [&](int cell) -> std::int16_t {
         const Vec2 c{provinceMin_.x + (cell % side + 0.5) * cw, provinceMin_.y + (cell / side + 0.5) * ch};
+        if (const auto* camp = occupiedCampNear(c, balance_.footholdReach))
+            return static_cast<std::int16_t>(ownerCode(camp->occupier));
         // A friendly people's grounds stay theirs though our camp is near or our sector
         // covers them (seen 2026-11-22: the USS Constitution in our Faneuil Hall sector).
         const int site = static_cast<std::size_t>(cell) < provinceSites_.size() ? provinceSites_[static_cast<std::size_t>(cell)] : -1;

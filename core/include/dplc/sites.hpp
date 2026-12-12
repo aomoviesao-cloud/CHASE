@@ -122,6 +122,14 @@ struct Foothold {
     std::uint32_t enable = 0;   // its enable marker (a reference in that plugin)
     bool opposite = false;      // on while the marker is off
     bool active = false;        // runtime, from the game (not saved)
+    bool cut = false;
+    bool defendedElsewhere = false;
+    std::string occupier;
+    double guards = 0.0;
+    bool ours() const { return active && occupier.empty(); }
+    bool lost() const { return active && !occupier.empty(); }
+    double reach(double full) const { return cut ? full * 0.5 : full; }
+
 };
 
 }  // namespace dplc

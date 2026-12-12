@@ -456,7 +456,7 @@ std::vector<float> BattleState(std::monostate, std::int32_t a_battle) {
     return {static_cast<float>(b->pos.x), static_cast<float>(b->pos.y), static_cast<float>(static_cast<int>(b->kind)),
             static_cast<float>(b->ours()), static_cast<float>(b->enemy), static_cast<float>(b->hasPeople() ? b->morale : 100.0),
             rt.Sim().waitingForDark(*b) ? 1.0f : 0.0f,   // [6]: a night raid lying low until dark
-            static_cast<float>(std::min(b->enemyInside, b->enemy))};  // [7]: of [4], inside their place
+            static_cast<float>(std::min(b->enemyInside, b->enemy)), b->camp.empty() ? 0.0f : 1.0f};  // [7]: of [4], inside their place
 }
 
 // How a battle stands when the player comes on it: [ourHeading (< 0 unknown), progress 0..1,
@@ -584,6 +584,8 @@ std::int32_t MenKilled(std::monostate, float a_x, float a_y, float a_men) {
 RE::BSFixedString CheckpointFaction(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded())
+        if (const auto* camp = rt.Sim().campById(a_node.c_str())) return camp->occupier.c_str();
     const Checkpoint* cp = rt.Loaded() ? rt.Sim().postAt(a_node.c_str()) : nullptr;
     return cp ? cp->faction.c_str() : "";
 }
@@ -779,6 +781,7 @@ RE::BSFixedString GunsLine(std::monostate, std::int32_t a_kind, RE::BSFixedStrin
         if (a_kind == 2 || a_kind == 3) {  // a settlement or an enemy post: a node
             const NodeIndex n = rt.Graph().find(target);
             if (n != kInvalidNode) pos = rt.Graph().node(n).pos;
+            else if (const auto* camp = rt.Sim().campById(target)) pos = camp->pos;
         } else {
             for (const auto& z : rt.Sim().threat().zones())
                 if (sameId(z.id, target)) pos = z.center;

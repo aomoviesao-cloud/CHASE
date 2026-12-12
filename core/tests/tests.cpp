@@ -9726,7 +9726,7 @@ TEST(v44_held_and_contested_sectors_migrate_without_revealing_appended_zones) {
     before.save(writer);
     auto old = writer.data();
     // The v45 suffix has the briefing flag and two zero record counts here, v46 two more.
-    old.resize(old.size() - 17);
+    old.resize(old.size() - 12 - 17);
     old[4] = 44;
 
     LogisticsSim after(graph, balance);
@@ -9773,7 +9773,7 @@ TEST(libertalia_keeps_site_state_from_a_save_with_the_old_id) {
     ByteWriter writer;
     before.save(writer);
     auto old = writer.data();
-    old.resize(old.size() - 17);
+    old.resize(old.size() - 12 - 17);
     old[4] = 44;
 
     LogisticsSim after(graph, balance);
@@ -9826,7 +9826,7 @@ TEST(a_settlement_tells_its_neighbours_once_not_on_every_load) {
 
     // a v45 save did not keep who had told: those owned then are taken as having told
     auto old = writer.data();
-    old.resize(old.size() - (4 + 4 + std::string("sanctuary").size() + 4));
+    old.resize(old.size() - 12 - (4 + 4 + std::string("sanctuary").size() + 4));
     old[4] = 45;
     LogisticsSim before(graph, balance);
     addSites(before);
@@ -9900,7 +9900,7 @@ TEST(a_secret_place_is_known_only_by_being_there) {
 
     // a v45 save may have it from hearsay: forgotten, the rest kept
     auto old = writer.data();
-    old.resize(old.size() - 8);
+    old.resize(old.size() - 12 - 8);
     old[4] = 45;
     LogisticsSim before(graph, balance);
     addSites(before);
@@ -10041,6 +10041,116 @@ TEST(land_held_in_another_war_is_ours_and_left_to_it) {
     CHECK(own.settlementLeftToOtherWar(graph.find("sanctuary")));
     own.setOtherWarRaids(false);
     CHECK(!own.settlementLeftToOtherWar(graph.find("sanctuary")));
+}
+
+static Foothold waystation(std::string id, Vec2 pos = {40000, 0}) {
+    Foothold camp;
+    camp.id = std::move(id);
+    camp.name = "Camp near an undiscovered place";
+    camp.pos = pos;
+    return camp;
+}
+
+TEST(waystations_wait_for_the_player_and_share_the_post_raid_limit) {
+    auto graph = makeGraph();
+    Balance balance;
+    balance.checkpointRaidPerDay = 100000;
+    LogisticsSim sim(graph, balance);
+    sim.threat().zones() = {raiderZone()};
+    sim.setOwnedSettlements({"sanctuary"});
+    for (int i = 0; i < 30; ++i) {
+        sim.footholds().push_back(waystation("camp_" + std::to_string(i)));
+        sim.setCampActive(i, true);
+    }
+    sim.setPlayerSpot({40000, 0}, true);
+    sim.advance(24);
+    CHECK(sim.battleIds().empty());
+    sim.campDefenses({}, true);
+    sim.advance(1);
+    CHECK(sim.battleIds().empty());
+    sim.campDefenses({}, false);
+    sim.advance(12);
+    CHECK(sim.battleIds().size() == 1);
+    CHECK(sim.attackAtHand());
+    if (sim.battleIds().empty()) return;
+    const auto id = sim.battleIds().front();
+    CHECK(sim.battle(id)->round == 0);
+    CHECK(sim.takeBattle3D(id));
+    CHECK(sim.resolveBattle3D(id, 3, 0, 2));
+    CHECK(sim.footholds()[0].lost());
+    CHECK(sim.setCampActive(0, false));
+    CHECK(sim.footholds()[0].occupier.empty());
+}
+
+TEST(lost_camp_has_enemy_ground_no_cover_and_two_ways_back) {
+    auto graph = makeGraph();
+    Balance balance;
+    balance.checkpointRaidPerDay = 100000;
+    LogisticsSim sim(graph, balance);
+    sim.threat().zones() = {raiderZone()};
+    sim.setOwnedSettlements({"sanctuary"});
+    sim.footholds() = {waystation("camp_1")};
+    sim.setCampActive(0, true);
+    sim.advance(0.5);
+    sim.campDefenses({{40100, 0}}, false);
+    sim.advance(1);
+    CHECK(sim.battleIds().empty());
+    sim.campDefenses({}, false);
+    sim.advance(0.25);
+    CHECK(sim.battleIds().size() == 1);
+    if (sim.battleIds().empty()) return;
+    const auto id = sim.battleIds().front();
+    sim.resolveBattle3D(id, 3, 0, 2);
+    const auto& camp = sim.footholds()[0];
+    CHECK(camp.lost() && camp.occupier == "raiders");
+    CHECK(sim.campLabel(camp) == "Minutemen camp 1");
+    CHECK(!sim.footholdNear(camp.pos, 20000));
+    CHECK(sim.threat().coverSources().empty() && !sim.threat().hazards().empty());
+    sim.ensureProvinces();
+    CHECK(sim.provinces()[sim.provinceAt(camp.pos)] > 0);
+    using K = LogisticsSim::OrderKind;
+    CHECK(sim.orderTargets(K::Post, {}) == std::vector<std::string>{"camp_1"});
+    ByteWriter saved;
+    sim.save(saved);
+    CHECK(sim.retakeCamp(camp.id) && camp.ours());
+    CHECK(!sim.retakeCamp(camp.id));
+    ByteReader reader(saved.data());
+    CHECK(sim.load(reader) && reader.atEnd());
+    CHECK(sim.footholds()[0].lost());
+    sim.returnTroops(10);
+    const auto assault = sim.sendOrder(K::Post, "camp_1", 5, 0, BattlePlan::Frontal);
+    CHECK(assault.has_value());
+    if (!assault) return;
+    CHECK(!sim.retakeCamp("camp_1"));
+    CHECK(sim.resolveBattle3D(*assault, 0, 10, 1));
+    CHECK(sim.footholds()[0].ours() && sim.threat().coverSources().size() == 1);
+    ByteReader again(saved.data());
+    CHECK(sim.load(again));
+    sim.setCampActive(0, false);
+    CHECK(sim.orderTargets(K::Post, {}).empty() && sim.threat().hazards().empty());
+    sim.setCampActive(0, true);
+    CHECK(sim.footholds()[0].ours());
+}
+
+TEST(waystations_migrate_from_v46_and_lose_reach_when_isolated) {
+    auto graph = makeGraph();
+    Balance balance;
+    LogisticsSim sim(graph, balance);
+    ByteWriter writer;
+    sim.save(writer);
+    auto old = writer.data();
+    old.resize(old.size() - 12);
+    old[4] = 46;
+    sim.footholds() = {waystation("camp_1")};
+    ByteReader reader(old);
+    CHECK(sim.load(reader) && reader.atEnd());
+    sim.setCampActive(0, true);
+    CHECK(sim.footholds()[0].ours() && sim.footholds()[0].cut);
+    CHECK(sim.footholdNear({41000, 0}, 3000) && !sim.footholdNear({42000, 0}, 3000));
+    sim.setOwnedSettlements({"sanctuary"});
+    CHECK(!sim.footholds()[0].cut && sim.footholdNear({42000, 0}, 3000));
+    sim.setCampActive(0, false);
+    CHECK(!sim.footholdNear({40000, 0}, 3000));
 }
 
 int main() {

@@ -702,6 +702,7 @@ std::string LogisticsSim::siteDisplayFaction(std::size_t siteIndex) const {
 }
 
 std::string LogisticsSim::siteOwnerAt(Vec2 p) const {
+    if (const auto* camp = occupiedCampNear(p, balance_.footholdReach)) return camp->occupier;
     const auto& zones = threat_.zones();
     for (const auto& z : zones)
         if (!z.skipped && z.playerHeld && distance(z.center, p) <= z.radius) return kUs;

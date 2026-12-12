@@ -66,6 +66,8 @@ enum class BattleOutcome : std::uint8_t {
 };
 
 struct Battle {
+    std::string camp;  // an off-road post, keyed separately from road nodes
+    int campWait = 0;
     std::uint32_t id = 0;
     BattleKind kind = BattleKind::ZoneDefense;
     int zone = -1;

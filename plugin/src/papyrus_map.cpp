@@ -526,6 +526,17 @@ std::vector<MapItem> BuildMapLayer(Runtime& a_rt, int a_kind) {
         };
         for (const auto& cp : sim.threat().checkpoints()) post(cp);
         for (const auto& cp : sim.threat().enemyPosts()) post(cp);
+        for (const auto& camp : sim.footholds()) {
+            if (!camp.lost() || out.size() >= 127) continue;
+            MapItem it;
+            const auto label = sim.campLabel(camp);
+            const auto side = MapSide(sim, camp.occupier);
+            it.line = camp.id + "|" + label + "|" + Num(camp.pos.x) + "|" + Num(camp.pos.y) + "|" +
+                      side + "|" + Dec(camp.guards) + "|1";
+            it.info = label + "\nOverrun by " + Title(side) + "\nGuards: " + Num(camp.guards);
+            if (!sim.campBusy(camp)) it.action = "post|" + camp.id;
+            out.push_back(std::move(it));
+        }
     }
     return out;
 }
@@ -766,8 +777,8 @@ std::vector<RE::BSFixedString> MapSites(std::monostate) {
         }
     }
     for (const auto& c : sim.footholds()) {
-        if (!c.active) continue;
-        std::string cname = c.name;
+        if (!c.ours()) continue;
+        std::string cname = sim.campLabel(c) + (c.cut ? " (cut off)" : "");
         std::replace(cname.begin(), cname.end(), '|', '/');
         std::replace(cname.begin(), cname.end(), ';', ',');
         if (inLine > 0) line += ';';
@@ -940,6 +951,12 @@ std::vector<RE::BSFixedString> TargetNames(std::monostate, std::int32_t a_mode,
     out.reserve(a_ids.size());
     for (const auto& id : a_ids) {
         std::string name;
+        if (rt.Loaded() && a_mode == 2) {
+            if (const auto* camp = rt.Sim().campById(id.c_str()); camp && camp->lost()) {
+                out.emplace_back((rt.Sim().campLabel(*camp) + " (" + MapSide(rt.Sim(), camp->occupier) + ")").c_str());
+                continue;
+            }
+        }
         if (a_mode == 0) {
             if (rt.Loaded()) {
                 name = rt.Sim().spyTargetName(id.c_str());

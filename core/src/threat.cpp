@@ -46,7 +46,7 @@ ThreatSample ThreatMap::samplePoint(Vec2 p, std::span<const std::uint8_t> visibl
     }
     // Dynamic outdoor native hazards take max against zones so overlapping spawns do not stack past cap.
     for (const auto& h : hazards_) {
-        if (!visibleSites.empty() && (h.site < 0 || !visibleSites[static_cast<std::size_t>(h.site)])) continue;
+        if (h.site != -2 && !visibleSites.empty() && (h.site < 0 || !visibleSites[static_cast<std::size_t>(h.site)])) continue;
         if (h.strength <= 0.0 || h.radius <= 0.0) continue;
         const double v = h.strength * falloff(distance(p, h.pos), h.radius);
         if (v > raw) {

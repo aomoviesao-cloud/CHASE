@@ -147,7 +147,7 @@ Function CheckBattle3D(DPLC:Controller ctl) global
                 ; inside, not in the yard (nothing to spawn outdoors)
                 bool yardLeft = s.Length < 8 || s[4] - s[7] >= 0.5
                 bool near = s.Length >= 7 && DPLC:WorldData.PlayerDist(ctl, s[0], s[1]) <= ctl.BATTLE3D_TAKE
-                if ids[i] != ctl.PBattle3DLeft && s.Length >= 7 && s[6] < 0.5 && yardLeft && KindIn3D(ctl, s[2] as int) && near
+                if ids[i] != ctl.PBattle3DLeft && s.Length >= 7 && s[6] < 0.5 && yardLeft && (KindIn3D(ctl, s[2] as int) || (s.Length >= 9 && s[8] > 0.5)) && near
                     StartBattle3D(ctl, ids[i], s, player)
                     return
                 elseif near && !yardLeft && s[7] >= 0.5

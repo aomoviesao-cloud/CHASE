@@ -1126,6 +1126,13 @@ public:
     const std::vector<Foothold>& footholds() const { return footholds_; }
     // An active camp of ours within reach of p.
     bool footholdNear(Vec2 p, double reach) const;
+    const Foothold* campById(const std::string& id) const;
+    const Foothold* occupiedCampNear(Vec2 pos, double range) const;
+    std::string campLabel(const Foothold& camp) const;
+    bool setCampActive(std::size_t index, bool active);
+    void campDefenses(const std::vector<Vec2>& centers, bool unresolved);
+    bool retakeCamp(const std::string& id);
+    bool campBusy(const Foothold& camp) const;
     // Roads as they run on the map (road_paths.json), set by the game layer at load.
     void setRoadPaths(const std::vector<RoadPath>& paths) { for (const auto& path : paths) graph_.setPath(path); }
     // The way an edge runs, from its node a to b: the map's path if known, else the
@@ -1460,7 +1467,7 @@ public:
 
     // ----- persistence -----
     static constexpr std::uint32_t kSaveMagic = 0x434C5044;  // "DPLC"
-    static constexpr std::uint32_t kSaveVersion = 46;  // 46 settlements that told what they know; 45 known places; 44 captives remember who they were; 43 named soldiers' outfits; 42 assault garrison grace period; 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
+    static constexpr std::uint32_t kSaveVersion = 47;  // 47 waystations; 46 settlements that told what they know; 45 known places; 44 captives remember who they were; 43 named soldiers' outfits; 42 assault garrison grace period; 41 named soldiers' faces; 40 restored things one by one and the player's crew orders, debris and furniture; 39 convoys past enemy posts (tolls, robbery); 38 restoring places with materials; 37 places whose people are gone outdoors; 36 posts taken empty, men sent, retaken; 35 regrouping after a lost sector; 34 defense plans, battle hours; 33 agents walk there, where leaders are; 32 beaten armies going home; 31 named soldiers' posts, records, picks; 30 agents staying / hidden; 29 unseen attacks, our relief; 28 inside at the start of a battle; 27 the player inside a place (heads); 26 people back at cleared places; 25 nerve/artillery-net/synths/fog/disguise/v5-fixes; 24 prisoners; 23 empty places taken, encirclement; 22 no man's land; 21 captives; 20 roadside nodes, sites; 19 relief armies, feints, quartermaster; 17 arsenal, 18 roster, spies, enemy plans, fronts, provinces;  // 3 war, 4 escorts, 5 morale, 6 factions, 7 battles, 8 settlements, 9 uprisings, 10 gun reload, 11 automatic checkpoints, 12 mothballed, 13 construction, 14 enemy posts, diversions, 15 roamers, 16 marches, 3D battles
     void save(ByteWriter& w) const;
     // On failure the simulation is left empty but valid and false is returned.
     bool load(ByteReader& r);
@@ -1895,6 +1902,19 @@ private:
     void resetOtherWar();  // another save: nothing is known of that war until the game says
     void saveV46(ByteWriter& w) const;
     bool loadV46(ByteReader& r);
+    void saveCamps(ByteWriter& w) const;
+    bool loadCamps(ByteReader& r);
+    void campChanged();
+    void checkCampRoads();
+    std::vector<char> campRoads(NodeIndex source) const;
+    void raidCamps(double dt);
+    bool campWaits(const Battle& b) const;
+    void finishCampBattle(const Battle& b, bool won);
+    void clearCampOrders(const std::string& id);
+    GameHours nextCampRaid_ = 0.0;
+    bool campGrace_ = true;
+    bool raidStarted_ = false;
+
     std::set<std::string> revealedDisguised_;
     WeatherKind weather_ = WeatherKind::Clear;  // runtime only, not saved
     bool radioFreedom_ = false;                 // runtime only, not saved

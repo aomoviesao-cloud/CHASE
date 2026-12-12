@@ -209,6 +209,8 @@ std::string LogisticsSim::attackOrigin(int zone, Vec2 destination) const {
 }
 
 bool LogisticsSim::knowsOrderTarget(OrderKind kind, const std::string& target) const {
+    if (kind == OrderKind::Post)
+        if (const auto* camp = campById(target)) return camp->lost();
     if (kind == OrderKind::Liberation || kind == OrderKind::Post)
         return placeKnowledge(PlaceKind::Node, graph_.find(target)).level >= found;
     const int zone = findZone(target);

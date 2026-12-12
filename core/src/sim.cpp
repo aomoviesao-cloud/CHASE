@@ -1803,6 +1803,7 @@ bool LogisticsSim::settlementAwaitsPlayer(const SettlementState& s) const {
 }
 
 void LogisticsSim::notePlayerTick() {
+    for (auto& b : battles_) if (campWaits(b)) ++b.campWait;
     auto& zones = threat_.zones();
     for (auto it = zoneAwaited_.begin(); it != zoneAwaited_.end();) {
         const bool attacked = it->first >= 0 && static_cast<std::size_t>(it->first) < zones.size() &&
@@ -1839,6 +1840,11 @@ int LogisticsSim::zoneAttackAtHand() const {
 }
 
 bool LogisticsSim::attackAtHand(std::string* a_where) const {
+    for (const auto& b : battles_)
+        if (campWaits(b)) {
+            if (a_where) *a_where = "Minutemen camp";
+            return true;
+        }
     if (const int zi = zoneAttackAtHand(); zi >= 0) {
         if (a_where) *a_where = zoneName(zi);
         return true;
@@ -1937,7 +1943,7 @@ double LogisticsSim::armySize() const {
     for (const auto& s : settlements_) n += s.garrison;
     for (const auto& cp : threat_.checkpoints()) n += cp.troops;
     for (const auto& b : battles_)
-        if (b.outcome == BattleOutcome::Ongoing) n += b.minutemen;
+        if (b.outcome == BattleOutcome::Ongoing && (b.camp.empty() || b.kind != BattleKind::CheckpointDefense)) n += b.minutemen;
     for (const auto& c : caravans_) n += c.escortTroops;
     return n + combatSiteStaff();  // war4.cpp: combat site roles only
 }
@@ -2062,10 +2068,12 @@ void LogisticsSim::stepWar(double dt) {
         if (covered || busy || enemy < 0) continue;
         if (rng_.chance(Rng::hazard(balance_.checkpointRaidPerDay * zones[enemy].activity / 24.0, dt))) {
             startCheckpointRaid(i, enemy);
+            raidStarted_ = true;
             break;  // the list may change; others next step
         }
     }
     if (changed) rebuildThreat();
+    raidCamps(dt);
     stepSettlements(dt);
 }
 
@@ -2519,6 +2527,8 @@ void LogisticsSim::advance(GameHours delta) {
     // Guard against absurd jumps (e.g. a broken clock) taking forever to simulate.
     delta = std::min(delta, 24.0 * 365.0);
 
+    raidStarted_ = false;
+    checkCampRoads();
     const double maxStep = balance_.maxStepHours > 0.0 ? balance_.maxStepHours : 0.25;
     while (delta > kEps) {
         const double dt = std::min(maxStep, delta);
@@ -2558,6 +2568,7 @@ void LogisticsSim::advance(GameHours delta) {
         stepV25(dt);    // mercy/fear decay, POW exchange, artillery arsenal/batteries, synth fear
         stepRestore(dt);  // places we hold put back together (restore.cpp)
     }
+    campGrace_ = false;
     updateLookoutKnowledge();
 }
 
@@ -3124,6 +3135,7 @@ void LogisticsSim::setOwnedSettlements(const std::vector<std::string>& nodeIds) 
                      }),
                      batteries_.end());
     updateZoneActivity();  // sectors on our settlements' ground
+    checkCampRoads();
     // A settlement tells what it knows once, when it joins (the list is set again on every load).
     for (const auto node : ownedSettlements_) {
         if (isOccupied(node) || !toldSettlements_.insert(idKey(graph_.node(node).id)).second) continue;
@@ -3237,7 +3249,7 @@ double LogisticsSim::supplyAt(Vec2 p) const {
             return 1.0;
 
     for (const auto& f : footholds_)  // active YAWA2 camps
-        if (f.active && sourceSupplies(f.pos, kInvalidNode, balance_.homeRange)) return 1.0;
+        if (f.ours() && !f.cut && sourceSupplies(f.pos, kInvalidNode, balance_.homeRange)) return 1.0;
 
     for (NodeIndex n = 0; n < lastDelivery_.size() && n < nodes; ++n)  // depots
         if (lastDelivery_[n] >= 0.0 && now_ - lastDelivery_[n] <= balance_.depotDays * 24.0 && !isOccupied(n) &&
@@ -3621,6 +3633,8 @@ std::uint32_t LogisticsSim::startBattle(Battle b) {
 // ---------------------------------------------------------------- marches, 3D battles
 
 NodeIndex LogisticsSim::orderTargetNode(OrderKind kind, const std::string& target) const {
+    if (kind == OrderKind::Post)
+        if (const auto* camp = campById(target); camp && camp->lost()) return graph_.nearestNode(camp->pos);
     if (kind == OrderKind::Liberation || kind == OrderKind::Post) return graph_.find(target);
     const int zone = findZone(target);
     if (zone < 0) return kInvalidNode;
@@ -3730,7 +3744,8 @@ std::optional<CaravanId> LogisticsSim::startMarch(OrderKind kind, const std::str
         s->duty = Duty::March;
         s->dutyRef = std::to_string(id);
         s->role = 0;
-        noteSoldier(*s, "marches on " + (findZone(target) >= 0 ? zoneName(findZone(target)) : graph_.node(dest).name) + ".");
+        noteSoldier(*s, "marches on " + (campById(target) ? campLabel(*campById(target)) :
+                       findZone(target) >= 0 ? zoneName(findZone(target)) : nodeDisplayName(dest)) + ".");
     }
     pendingOfficers_.clear();
     return id;
@@ -3874,7 +3889,7 @@ double LogisticsSim::reinforceBattle(std::uint32_t id, double minutemen) {
                           b.kind == BattleKind::Diversion || b.kind == BattleKind::Spoiling ||
                           b.kind == BattleKind::ZoneDefense || b.kind == BattleKind::SettlementDefense ||
                           b.kind == BattleKind::CheckpointDefense;
-        if (!ours) return 0.0;
+        if (!ours || (!b.camp.empty() && b.kind == BattleKind::CheckpointDefense)) return 0.0;
         const double n = std::min(minutemen, std::floor(manpower_));
         if (n <= 0.0) return 0.0;
         manpower_ -= n;
@@ -3955,6 +3970,23 @@ std::optional<Battle> LogisticsSim::assaultBattle(int zone, double minutemen, do
 std::optional<Battle> LogisticsSim::postBattle(const std::string& nodeId, double minutemen, double synths,
                                                BattlePlan plan) const {
     const NodeIndex n = graph_.find(nodeId);
+    if (const auto* camp = campById(nodeId)) {
+        if (!camp->lost() || campBusy(*camp) || plan >= BattlePlan::Count ||
+            !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
+        Battle fight;
+        fight.kind = BattleKind::PostAssault;
+        fight.camp = camp->id;
+        fight.pos = camp->pos;
+        fight.faction = camp->occupier;
+        fight.enemy = camp->guards;
+        fight.minutemen = minutemen;
+        fight.synths = synths;
+        fight.morale = balance_.moraleMinutemen;
+        fight.supply = supplyAt(fight.pos);
+        fight.artillery = artilleryAt(fight.pos);
+        fight.plan = plan;
+        return fight;
+    }
     const Checkpoint* post = n == kInvalidNode ? nullptr : threat_.enemyPostAt(n);
     if (!post || plan >= BattlePlan::Count || !pickTroops(minutemen, synths, manpower_, synths_)) return std::nullopt;
     for (const auto& o : battles_)
@@ -4077,6 +4109,8 @@ std::vector<std::string> LogisticsSim::orderTargets(OrderKind kind, Vec2 from) c
             if (s.occupied && knowsOrderTarget(kind, nodeId(graph_, s.node)))
                 found.emplace_back(distance(graph_.node(s.node).pos, from), nodeId(graph_, s.node));
     } else if (kind == OrderKind::Post) {
+        for (const auto& f : footholds_)
+            if (f.lost() && !campBusy(f)) found.emplace_back(distance(f.pos, from), f.id);
         for (const auto& p : threat_.enemyPosts())
             if (p.node < graph_.nodeCount() && knowsOrderTarget(kind, nodeId(graph_, p.node)))
                 found.emplace_back(distance(graph_.node(p.node).pos, from), nodeId(graph_, p.node));
@@ -4201,6 +4235,10 @@ BattlePlan LogisticsSim::effectiveOrderPlan(OrderKind kind, const std::string& t
         }
     } else if (kind == OrderKind::Post) {
         const NodeIndex n = graph_.find(target);
+        if (const auto* f = campById(target)) {
+            p = f->pos;
+            found = true;
+        }
         if (n != kInvalidNode) {
             p = graph_.node(n).pos;
             found = true;
@@ -4225,6 +4263,7 @@ std::vector<std::uint32_t> LogisticsSim::battleIds() const {
 std::string LogisticsSim::battlePlace(std::uint32_t id) const {
     const Battle* b = battle(id);
     if (!b) return {};
+    if (!b->camp.empty()) return b->camp;
     if (b->node != kInvalidNode && b->node < graph_.nodeCount()) return nodeId(graph_, b->node);
     if (b->zone >= 0)
         for (NodeIndex n = 0; n < graph_.nodeCount(); ++n)
@@ -4383,6 +4422,10 @@ void LogisticsSim::finishBattle(Battle& b) {
             returnSynths(b.synths);
             break;
         case BattleKind::CheckpointDefense: {
+            if (!b.camp.empty()) {
+                finishCampBattle(b, won);
+                break;
+            }
             auto& cps = threat_.checkpoints();
             returnSynths(b.synths);
             for (std::size_t i = 0; i < cps.size(); ++i) {
@@ -4407,6 +4450,10 @@ void LogisticsSim::finishBattle(Battle& b) {
             break;
         }
         case BattleKind::PostAssault: {
+            if (!b.camp.empty()) {
+                finishCampBattle(b, won);
+                break;
+            }
             auto& posts = threat_.enemyPosts();
             auto it = std::find_if(posts.begin(), posts.end(), [&](const Checkpoint& p) { return p.node == b.node; });
             if (it == posts.end()) {  // gone meanwhile
@@ -4555,6 +4602,7 @@ void LogisticsSim::stepBattles() {
     for (std::size_t i = 0; i < battles_.size(); ++i) {
         while (battles_[i].outcome == BattleOutcome::Ongoing && battles_[i].nextRound <= now_ + kEps) {
             Battle& b = battles_[i];
+            if (campWaits(b)) break;
             SettlementState* rebels = nullptr;
             if (b.kind == BattleKind::Uprising)
                 for (auto& st : settlements_)
@@ -4950,7 +4998,7 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.u32(b.id);
         w.u8(static_cast<std::uint8_t>(b.kind));
         w.str(b.zone >= 0 && static_cast<std::size_t>(b.zone) < threat_.zones().size() ? threat_.zones()[b.zone].id : std::string());
-        w.str(nodeId(graph_, b.node));
+        w.str(b.camp.empty() ? nodeId(graph_, b.node) : "camp/" + b.camp);
         w.str(b.faction);
         w.f64(b.pos.x);
         w.f64(b.pos.y);
@@ -4961,7 +5009,8 @@ void LogisticsSim::save(ByteWriter& w) const {
         w.u8(static_cast<std::uint8_t>(b.plan));
         w.u8(static_cast<std::uint8_t>(b.pendingPlan));
         w.u8(static_cast<std::uint8_t>((b.playerPresent ? 1 : 0) | (b.retreatOrdered ? 2 : 0) |
-                                       (b.backfire ? 4 : 0) | (b.enemyRouted ? 8 : 0)));
+                                       (b.backfire ? 4 : 0) | (b.enemyRouted ? 8 : 0) |
+                                       (b.outcome != BattleOutcome::Ongoing ? 16 : 0)));
         w.u32(static_cast<std::uint32_t>(b.round));
     }
 
@@ -5104,6 +5153,7 @@ void LogisticsSim::save(ByteWriter& w) const {
     saveV44(w);
     saveV45(w);
     saveV46(w);
+    saveCamps(w);
 }
 
 void LogisticsSim::saveV39(ByteWriter& w) const {
@@ -5400,7 +5450,9 @@ bool LogisticsSim::load(ByteReader& r) {
             b.round = static_cast<int>(std::min<std::uint32_t>(round, 10000));
             b.zone = findZone(zone);
             b.node = node.empty() ? kInvalidNode : graph_.find(node);
+            if (version >= 47 && node.starts_with("camp/")) b.camp = node.substr(5);
             if (!zone.empty() && b.zone < 0) continue;  // its sector left zones.json: drop it
+            if (version >= 47 && (flags & 16)) continue;  // resolved in 3D between ticks
             battles_.push_back(std::move(b));
         }
     }
@@ -5605,6 +5657,7 @@ bool LogisticsSim::load(ByteReader& r) {
         for (std::size_t s = 0; s < sites_.size(); ++s)
             if (sites_[s].secret) knownPlaces_.erase(placeKey(PlaceKind::Site, s));
     if (version >= 46 && !loadV46(r)) return fail();
+    if (version >= 47 && !loadCamps(r)) return fail();
     settlementsToldBefore_ = version == 45;  // that version did not save who had told
     if (version < 38) {  // a save from before restoring by materials: nothing back yet
         for (auto& [id, p] : restorePlaces_) {
@@ -5650,6 +5703,13 @@ void LogisticsSim::resetV25() {
     toldSettlements_.clear();
     settlementsToldBefore_ = false;
     resetOtherWar();
+    nextCampRaid_ = 0;
+    campGrace_ = true;
+    for (auto& camp : footholds_) {
+        camp.active = camp.cut = camp.defendedElsewhere = false;
+        camp.guards = 0;
+        camp.occupier.clear();
+    }
     revealedDisguised_.clear();
 }
 

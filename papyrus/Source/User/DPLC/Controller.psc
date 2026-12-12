@@ -1490,6 +1490,9 @@ bool Property PScanningMarkers
     EndFunction
 EndProperty
 int Property PPlaceMentionNext Auto Hidden
+string Property POverrunId Auto Hidden
+Actor[] Property PCampGuards Auto Hidden
+ObjectReference Property PCampMarker Auto Hidden
 int Property PSS2Ticks Auto Hidden  ; DPLC:SS2Link: ticks to the next look
 int Property PSS2Look Auto Hidden
 string Property PModsTold Auto Hidden  ; "|Sim Settlements 2|": patches the player was told of
@@ -3838,6 +3841,10 @@ Event OnTimer(int aiTimerID)
         DPLC:Plugin.PerfMark("minuteWatch")
     endif
     LastTickGameTime = gameTime
+    if TicksToRecruit == RECRUIT_EVERY_TICKS && Game.IsPluginInstalled("YouAndWhatArmy2.esm")
+        DPLC:WorldData.ScanFootholds(self)
+    endif
+    DPLC:ArmyLink.BeforeAdvance(self)
     DPLC:Plugin.Advance(gameTime)
     DPLC:Plugin.PerfMark("Advance")
     DPLC:Events.ProcessEvents(self)
@@ -3867,6 +3874,7 @@ Event OnTimer(int aiTimerID)
     DPLC:Plugin.PerfMark("AutoCheckpoint")
     DPLC:HolotapeUI.CheckSupplyRuns(self)
     DPLC:Plugin.PerfMark("SupplyRuns")
+    DPLC:ArmyLink.CheckOccupiers(self)
     DPLC:Checkpoints3D.CheckCheckpointSet(self)
     DPLC:Plugin.PerfMark("CheckpointSet")
     DPLC:AmbientWorld3D.CheckMarchers(self)

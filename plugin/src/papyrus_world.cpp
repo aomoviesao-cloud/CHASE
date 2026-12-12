@@ -1753,10 +1753,7 @@ void SetFootholdsActive(std::monostate, std::int32_t a_start, std::vector<std::i
     bool changed = false;
     int on = 0;
     for (std::size_t k = 0; k < a_active.size() && static_cast<std::size_t>(a_start) + k < camps.size(); ++k) {
-        auto& c = camps[static_cast<std::size_t>(a_start) + k];
-        const bool now = a_active[k] != 0;
-        changed |= c.active != now;
-        c.active = now;
+        changed |= rt.Sim().setCampActive(static_cast<std::size_t>(a_start) + k, a_active[k] != 0);
     }
     for (const auto& c : camps) on += c.active ? 1 : 0;
     if (changed) {
@@ -1998,6 +1995,9 @@ bool SetAliasText(std::monostate, RE::TESQuest* a_quest, std::int32_t a_aliasID,
 RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded())
+        if (const auto* camp = rt.Sim().campById(a_node.c_str()); camp && camp->active)
+            return rt.Sim().campLabel(*camp).c_str();
     const NodeIndex n = rt.Graph().find(a_node.c_str());
     return !rt.Loaded() || n == kInvalidNode ? "" : RE::BSFixedString(rt.Sim().nodeDisplayName(n).c_str());
 }
@@ -2006,6 +2006,9 @@ RE::BSFixedString NodeName(std::monostate, RE::BSFixedString a_node) {
 std::vector<float> NodePosition(std::monostate, RE::BSFixedString a_node) {
     auto& rt = Runtime::Get();
     std::scoped_lock lock(rt.Mutex());
+    if (rt.Loaded())
+        if (const auto* camp = rt.Sim().campById(a_node.c_str()); camp && camp->active)
+            return {static_cast<float>(camp->pos.x), static_cast<float>(camp->pos.y), 0.0f};
     const NodeIndex n = rt.Graph().find(a_node.c_str());
     if (n == kInvalidNode) return {};
     const auto& node = rt.Graph().node(n);

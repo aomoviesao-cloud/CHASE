@@ -194,6 +194,7 @@ Function Boot(DPLC:Controller ctl) global
         DPLC:SettlementWar.StartDefense(ctl, node, NodeLocation(ctl, node))  ; aliases are empty after a quest restart
     endif
     ClearSpawned(ctl)
+    ScanFootholds(ctl)
     ctl.PLastRadioCueTime = -100.0
     ctl.PLastPostFlareTime = -100.0
     ctl.PArtillerySeeded = false
@@ -208,6 +209,7 @@ EndFunction
 ; it belongs): on every load, and before the quest restarts for an update, while the
 ; script still holds the lists of what it placed.
 Function ClearSpawned(DPLC:Controller ctl) global
+    DPLC:ArmyLink.ClearOccupiers(ctl)
     DPLC:Checkpoints3D.ClearCheckpointSet(ctl)  ; a set left from before the save; the next tick places it again
     DPLC:DistantFX.ClearDistantBattle(ctl)
     DPLC:DistantFX.ClearBallisticMarkers(ctl)

@@ -279,8 +279,9 @@ void LogisticsSim::rebuildThreat() {
     auto& covers = threat_.coverSources();
     covers.clear();
     for (const auto& f : footholds_) {
-        if (!f.active) continue;
-        covers.push_back({f.pos, balance_.footholdReach, balance_.footholdCover});
+        if (f.lost())
+            hazards.push_back({f.pos, balance_.enemyPostThreat, balance_.footholdReach, f.occupier, -2});
+        if (f.ours()) covers.push_back({f.pos, f.reach(balance_.footholdReach), balance_.footholdCover});
     }
     threat_.rebuild();
 }
@@ -327,7 +328,7 @@ int LogisticsSim::placeDangerAt(Vec2 p, std::span<const std::uint8_t> visibleSit
 
 bool LogisticsSim::footholdNear(Vec2 p, double reach) const {
     for (const auto& f : footholds_)
-        if (f.active && distance(f.pos, p) <= reach) return true;
+        if (f.ours() && distance(f.pos, p) <= f.reach(reach)) return true;
     return false;
 }
 
@@ -357,6 +358,7 @@ std::string LogisticsSim::siteTakenBy(std::size_t s) const {
             return "minutemen";
     for (const auto& z : threat_.zones())
         if (z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius) return "minutemen";
+    if (const auto* camp = occupiedCampNear(site.pos, balance_.footholdReach)) return camp->occupier;
     if (footholdNear(site.pos, balance_.footholdReach)) return "minutemen";
     for (const auto& cp : threat_.checkpoints())
         if (cp.manned() && cp.node < graph_.nodeCount() &&
@@ -379,6 +381,7 @@ bool LogisticsSim::siteEmpty(std::size_t s) const {
     const auto& zones = threat_.zones();
     for (const auto& z : zones)
         if (z.playerHeld && !z.skipped && distance(z.center, site.pos) <= z.radius) return false;
+    if (occupiedCampNear(site.pos, balance_.footholdReach)) return false;
     if (footholdNear(site.pos, balance_.footholdReach)) return false;  // a camp of ours stands there
     for (const auto& cp : threat_.checkpoints())
         if (cp.manned() && cp.node < graph_.nodeCount() &&
@@ -429,8 +432,11 @@ void LogisticsSim::computeInfluence() {
     for (const auto& cp : threat_.checkpoints())
         if (cp.node < nodes && !cp.building)
             src.push_back({graph_.node(cp.node).pos, balance_.influencePost * (cp.manned() ? 1.0 : 0.5), 0});
-    for (const auto& f : footholds_)  // camps another mod gives us (You and What Army 2)
-        if (f.active) src.push_back({f.pos, balance_.influencePost, 0});
+    for (const auto& f : footholds_) {
+        if (f.ours() && !f.cut) src.push_back({f.pos, balance_.influencePost, 0});
+        else if (f.lost() && ownerCode(f.occupier) > 0)
+            src.push_back({f.pos, balance_.influencePost, ownerCode(f.occupier)});
+    }
     const auto& zones = threat_.zones();
     for (const auto& cp : threat_.enemyPosts()) {
         if (cp.node >= nodes) continue;
@@ -681,8 +687,11 @@ void LogisticsSim::checkEncirclement() {
         if (cp.manned() && cp.node < nodes) ours[cp.node] = 1;
     for (const auto& f : footholds_) {
         if (!f.active) continue;
-        for (NodeIndex n = 0; n < nodes; ++n)
-            if (distance(graph_.node(n).pos, f.pos) <= balance_.footholdReach) ours[n] = 1;
+        for (NodeIndex n = 0; n < nodes; ++n) {
+            if (distance(graph_.node(n).pos, f.pos) > f.reach(balance_.footholdReach)) continue;
+            if (f.ours()) ours[n] = 1;
+            else if (balance_.doctrine(f.occupier).encircles > 0.0) theirs[n] = 1;
+        }
     }
     for (const auto& cp : threat_.enemyPosts())
         if (cp.node < nodes && balance_.doctrine(cp.faction).encircles > 0.0) theirs[cp.node] = 1;
