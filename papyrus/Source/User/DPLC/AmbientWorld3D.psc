@@ -615,18 +615,17 @@ bool Function ShowHeldCamp(DPLC:Controller ctl, int aiZone, float[] at, ObjectRe
     if men > ctl.HELD_MAX
         men = ctl.HELD_MAX
     endif
-    float[] spots = new float[0]
+    float[] spots = new float[men * 4]
     int m = 0
     while m < men
-        DPLC:Ground.AddSpot(spots, plan[1] + Utility.RandomFloat(-300.0, 300.0), plan[2] + Utility.RandomFloat(-300.0, 300.0), plan[3], Utility.RandomFloat(0.0, 360.0))
+        int row = m * 4
+        spots[row] = plan[1] + Utility.RandomFloat(-300.0, 300.0)
+        spots[row + 1] = plan[2] + Utility.RandomFloat(-300.0, 300.0)
+        spots[row + 2] = plan[3]
+        spots[row + 3] = Utility.RandomFloat(0.0, 360.0)
         m += 1
     endwhile
-    Actor[] placed = DPLC:Ground.SpawnMen(soldier, spots, anchor)
-    m = 0
-    while m < placed.Length
-        heldMen.Add(placed[m])
-        m += 1
-    endwhile
+    DPLC:Ground.SpawnMen(soldier, spots, anchor, true, true, heldMen, camp)
     DPLC:Plugin.PerfMark("HeldMen")
     AssignNamedSoldiers(heldMen, aiZone, "", 0, 3)
     DPLC:Plugin.PerfMark("HeldNames")

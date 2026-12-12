@@ -13,9 +13,12 @@ Scriptname DPLC:Ground Hidden
 ; it; the others are settled here. Where the DLL places none (nativeActorSpawn off, or a man it
 ; could not make) they come one by one at akAt, as before. abOnGround false: exactly at z (a
 ; roof, a cover spot read from the navmesh).
-Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt, bool abOnGround = true) global
+Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt, bool abOnGround = true, bool abHeldCamp = false, Actor[] akHeldMen = None, ObjectReference[] akCamp = None) global
     Actor[] men = new Actor[0]
-    if !akBase || afXYZH == None
+    if abHeldCamp
+        men = akHeldMen
+    endif
+    if !akBase || afXYZH.Length == 0
         return men
     endif
     int n = afXYZH.Length / 4
@@ -23,7 +26,7 @@ Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt
         n = 30
     endif
     int[] got = DPLC:Plugin.SpawnActorsBatch(akBase, afXYZH, abOnGround)
-    bool batch = got != None && got.Length >= 2
+    bool batch = got.Length >= 2
     ; One by one (the default): the ground under each spot read from the data first (no
     ; frame's wait), so a man costs about 4 waits, not 7. Only in the Commonwealth.
     ; Each spot put on the loaded navmesh in one DLL call first (2026-12-06): a man found a place
@@ -31,6 +34,22 @@ Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt
     float[] nav = new float[0]
     if !batch && akAt && abOnGround
         nav = DPLC:Plugin.NavmeshSpots(afXYZH)
+    endif
+    ObjectReference[] markers = new ObjectReference[0]
+    if abHeldCamp && nav.Length > 0
+        int[] ids = DPLC:Plugin.HeldManMarkers(akAt, nav, 128 - akCamp.Length)
+        int k = 0
+        while k < ids.Length
+            ObjectReference marker = None
+            if ids[k] != 0
+                marker = Game.GetForm(ids[k]) as ObjectReference
+                if marker
+                    akCamp.Add(marker)
+                endif
+            endif
+            markers.Add(marker)
+            k += 1
+        endwhile
     endif
     bool known = false
     if !batch && akAt && abOnGround
@@ -41,13 +60,23 @@ Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt
         Actor man = None
         if batch && i * 2 + 1 < got.Length && got[i * 2] != 0
             man = Game.GetForm(got[i * 2]) as Actor
+            if man
+                men.Add(man)
+            endif
             if man && got[i * 2 + 1] != 1 && abOnGround
                 Settle(man)
+            endif
+        endif
+        if !man && i < markers.Length && markers[i]
+            man = markers[i].PlaceActorAtMe(akBase)
+            if man
+                men.Add(man)
             endif
         endif
         if !man && akAt
             man = akAt.PlaceActorAtMe(akBase)
             if man
+                men.Add(man)
                 float x = afXYZH[i * 4]
                 float y = afXYZH[i * 4 + 1]
                 float z = afXYZH[i * 4 + 2]
@@ -70,9 +99,6 @@ Actor[] Function SpawnMen(ActorBase akBase, float[] afXYZH, ObjectReference akAt
                     endif
                 endif
             endif
-        endif
-        if man
-            men.Add(man)
         endif
         i += 1
     endwhile

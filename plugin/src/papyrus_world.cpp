@@ -4415,6 +4415,32 @@ std::vector<float> NavmeshSpots(std::monostate, std::vector<float> a_xyzh) {
     return out;
 }
 
+// Put invisible spawn anchors on confirmed navmesh spots in the camp anchor's grid
+// square. Papyrus still creates each actor with PlaceActorAtMe in the same area.
+std::vector<std::int32_t> HeldManMarkers(std::monostate, RE::TESObjectREFR* a_anchor,
+                                         std::vector<float> a_nav, std::int32_t a_limit) {
+    if (!a_anchor || a_limit <= 0) return {};
+    const auto* cell = a_anchor->GetParentCell();
+    auto* marker = a_anchor->GetObjectReference();
+    if (!cell || !cell->IsExterior() || !marker) return {};
+    const auto& origin = a_anchor->data.location;
+    const auto& angle = a_anchor->data.angle;
+    constexpr float kCellSize = 4096.0f;
+    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+    const auto gridX = std::floor(origin.x / kCellSize);
+    const auto gridY = std::floor(origin.y / kCellSize);
+    const auto count = std::min(a_nav.size() / 4u, static_cast<std::size_t>(a_limit));
+    std::vector<std::int32_t> out(count, 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto k = i * 4u;
+        if (a_nav[k + 3u] <= 0.5f || std::floor(a_nav[k] / kCellSize) != gridX ||
+            std::floor(a_nav[k + 1u] / kCellSize) != gridY) continue;
+        out[i] = static_cast<std::int32_t>(SpawnRefNative(marker, a_nav[k], a_nav[k + 1u], a_nav[k + 2u],
+            angle.x * kRadToDeg, angle.y * kRadToDeg, angle.z * kRadToDeg, false));
+    }
+    return out;
+}
+
 // A furniture origin alone can be on a balcony edge even when the actor's animation
 // extends past it. Use loaded navigation and check the actual floor around it.
 std::vector<std::int32_t> SpawnCrewBatch(std::monostate, std::vector<std::int32_t> a_forms,
@@ -5228,6 +5254,7 @@ void RegisterPapyrusWorld(RE::BSScript::IVirtualMachine* a_vm) {
     BIND_MAIN(GroupSexes);
     BIND_MAIN(FightersState);
     BIND_MAIN(NavmeshSpots);
+    BIND_MAIN(HeldManMarkers);
     BIND_TASK(RooftopWatchSpots);
     BIND_MAIN(SpawnPowerWire);
     BIND_MAIN(StringCampWires);
