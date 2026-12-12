@@ -335,34 +335,23 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
     ; while the fight goes on (seen 2026-11-21: the player killed every Gunner and the
     ; convoy still counted as raided): beaten off, its cargo stays on the road; lost only
     ; if the player leaves the attackers standing there.
-    ; read once: each ctl.P... is a call into the Controller (seen 2026-11-20: ~300 ms a tick)
-    ; Each side read once a tick, in one DLL call each (seen 2026-11-21: 0.25-0.9 s a tick
-    ; asking every one in turn). The convoy was spawned Brahmin first, then its guards.
     Actor[] convoy = ctl.PSpawnedConvoy
     Actor[] attackers = ctl.PSpawnedAttackers
     ObjectReference marker = ctl.PSOSMarker
     bool march = ctl.PActiveSOSMarch
-    float[] cf = DPLC:Plugin.GroupFlags(convoy, marker)  ; [flags, distance] a man
-    float[] af = DPLC:Plugin.GroupStatus(attackers, marker, ctl.FLED_DISTANCE)  ; [dead, alive, near, leader dead]
-    bool brahminAlive = false
-    int k = 0
-    while k < convoy.Length && k * 2 < cf.Length
-        if Math.LogicalAnd(cf[k * 2] as int, 3) == 0 && (march || k == 0)
-            brahminAlive = true
-        endif
-        k += 1
-    endwhile
+    int[] status = DPLC:Plugin.SOSGroupStatus(convoy, attackers, march)
+    bool brahminAlive = status[0] != 0
     if !brahminAlive && march
         DPLC:Plugin.ResolveByPlayer(ctl.PActiveSOS, false, 0.0)
         return  ; the Raided event clears the SOS
     endif
 
-    UpdateSOSMorale(ctl, convoy, cf, af)
-    int alive = 0
+    if status[3] > 0 || status[4] > 0 || status[6] != 0
+        UpdateSOSMorale(ctl, convoy, attackers, march, status)
+    endif
+    int alive = status[5]
     if ctl.PSOSBroken
-        alive = DPLC:MoraleAndCrowd.StillFighting(ctl, ctl.PSpawnedAttackers, marker, true, ctl.FLEE_SOS)
-    elseif af.Length >= 2
-        alive = af[1] as int
+        alive = DPLC:MoraleAndCrowd.StillFighting(ctl, attackers, marker, true, ctl.FLEE_SOS)
     endif
     if alive > 0 && !brahminAlive
         float lx = ctl.PTickX - ctl.PSOSMarker.GetPositionX()
@@ -378,18 +367,8 @@ Function UpdateActiveSOS(DPLC:Controller ctl) global
             DPLC:MoraleAndCrowd.CountEscapees(ctl, ctl.PSpawnedAttackers, ctl.PSOSMarker, ctl.PActiveSOSFaction)
         endif
         ; Survival scales with how many guards made it.
-        int guardsAlive = 0
-        int guards = 0
-        k = 0
-        while k < convoy.Length && k * 2 < cf.Length
-            if convoy[k] && (march || k > 0)  ; the guards (k 0 is the Brahmin)
-                guards += 1
-                if Math.LogicalAnd(cf[k * 2] as int, 3) == 0
-                    guardsAlive += 1
-                endif
-            endif
-            k += 1
-        endwhile
+        int guards = status[1]
+        int guardsAlive = status[2]
         float survival = 1.0
         if guards > 0
             survival = 0.7 + 0.3 * (guardsAlive as float / guards as float)
@@ -467,16 +446,10 @@ Function SpawnFight(DPLC:Controller ctl) global
     endif
 EndFunction
 
-; afCf: the convoy's flags this tick (GroupFlags), afAf: the attackers' status (GroupStatus).
-Function UpdateSOSMorale(DPLC:Controller ctl, Actor[] akConvoy, float[] afCf, float[] afAf) global
-    Actor[] attackers = ctl.PSpawnedAttackers
+Function UpdateSOSMorale(DPLC:Controller ctl, Actor[] akConvoy, Actor[] attackers, bool march, int[] status) global
     string side = ctl.PActiveSOSFaction
-    int dead = 0
-    bool leaderDown = false
-    if afAf.Length >= 4
-        dead = afAf[0] as int
-        leaderDown = afAf[3] > 0.5
-    endif
+    int dead = status[4]
+    bool leaderDown = status[6] != 0
     bool broken = ctl.PSOSBroken
     if !broken && !ctl.PSOSWaveCalled && ctl.PSOSWave2 > 0 && attackers.Length > 0 && !leaderDown && dead * 2 >= attackers.Length
         ctl.PSOSWaveCalled = true
@@ -501,27 +474,20 @@ Function UpdateSOSMorale(DPLC:Controller ctl, Actor[] akConvoy, float[] afCf, fl
         DPLC:MoraleAndCrowd.AnnounceBreak(ctl, side, true)
     endif
     ; Our escort: half the guards down and their morale low, the rest run.
-    if !ctl.PSOSEscortBroken
-        bool march = ctl.PActiveSOSMarch
-        Actor[] guards = new Actor[0]
-        int guardsDead = 0
-        int g = 0
-        while g < akConvoy.Length && g * 2 < afCf.Length
-            if akConvoy[g] && (march || g > 0)  ; spawned Brahmin first
-                guards.Add(akConvoy[g])
-                if Math.LogicalAnd(afCf[g * 2] as int, 1) != 0
-                    guardsDead += 1
+    if status[1] > 0 && status[3] * 2 >= status[1] && !ctl.PSOSEscortBroken
+        float morale = DPLC:Plugin.ConvoyMorale(ctl.PActiveSOS)
+        if morale >= 0.0 && morale < ctl.ESCORT_BREAK_MORALE
+            Actor[] guards = new Actor[0]
+            int g = 0
+            while g < akConvoy.Length
+                if akConvoy[g] && (march || g > 0)  ; spawned Brahmin first
+                    guards.Add(akConvoy[g])
                 endif
-            endif
-            g += 1
-        endwhile
-        if guards.Length > 0 && guardsDead * 2 >= guards.Length
-            float morale = DPLC:Plugin.ConvoyMorale(ctl.PActiveSOS)
-            if morale >= 0.0 && morale < ctl.ESCORT_BREAK_MORALE
-                ctl.PSOSEscortBroken = true
-                DPLC:MoraleAndCrowd.BreakGroup(ctl, guards, ctl.FLEE_ESCORT, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, side) + 180.0)
-                Note("Our escort breaks and runs!")
-            endif
+                g += 1
+            endwhile
+            ctl.PSOSEscortBroken = true
+            DPLC:MoraleAndCrowd.BreakGroup(ctl, guards, ctl.FLEE_ESCORT, ctl.PSOSMarker, DPLC:MoraleAndCrowd.SideOfHome(ctl, ctl.PSOSMarker, side) + 180.0)
+            Note("Our escort breaks and runs!")
         endif
     endif
 EndFunction

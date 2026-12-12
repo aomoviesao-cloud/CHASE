@@ -3311,6 +3311,30 @@ std::vector<float> GroupStatus(std::monostate, std::vector<RE::Actor*> a_group, 
     return {dead, alive, near, leaderDead ? 1.0f : 0.0f};
 }
 
+// Snapshot only the states used by the SOS outcome and morale checks.
+std::vector<std::int32_t> SOSGroupStatus(std::monostate, std::vector<RE::Actor*> a_convoy,
+                                         std::vector<RE::Actor*> a_attackers, bool a_march) {
+    std::int32_t convoyAlive = 0, guards = 0, guardsAlive = 0, guardsDead = 0;
+    for (std::size_t i = 0; i < a_convoy.size(); ++i) {
+        auto* actor = a_convoy[i];
+        if (!actor) continue;
+        const bool isGuard = a_march || i > 0;
+        if (isGuard) ++guards;
+        // A deleted guard still counts in the original group's size.
+        if (actor->IsDeleted()) continue;
+        if (actor->IsDead(false)) {
+            if (isGuard) ++guardsDead;
+            continue;
+        }
+        if (isGuard) ++guardsAlive;
+        if (a_march || i == 0) convoyAlive = 1;
+    }
+
+    const auto attackers = GroupStatus({}, std::move(a_attackers), nullptr, 0.0f);
+    return {convoyAlive, guards, guardsAlive, guardsDead, static_cast<std::int32_t>(attackers[0]),
+            static_cast<std::int32_t>(attackers[1]), static_cast<std::int32_t>(attackers[3])};
+}
+
 // One snapshot for the four groups that decide a 3D battle tick.
 std::vector<float> BattleGroupStatus(std::monostate, std::vector<RE::Actor*> a_enemy, std::vector<RE::Actor*> a_ours,
                                      std::vector<RE::Actor*> a_yard, std::vector<RE::Actor*> a_reserve,
@@ -5222,7 +5246,7 @@ void RegisterPapyrusWar(RE::BSScript::IVirtualMachine* a_vm) {
     BIND(SetRecruitment);
     BIND_MAIN(GroupDead);
     BIND_MAIN(GroupAlive);
-    BIND_MAIN(GroupStatus);
+    BIND_MAIN(SOSGroupStatus);
     BIND_MAIN(BattleGroupStatus);
     BIND_MAIN(GroupIdleFar);
     BIND_MAIN(GroupDistances);
