@@ -143,6 +143,10 @@ mod's file is present. All simulation state is kept in the co-save, and every ac
 mod spawns is deleted when it is no longer needed, so the mod does not grow the save
 file.
 
+## Credits
+
+- Justin Smith: writing, field radio messages (`docs/writers/WRITER_B_FIELD.md`).
+
 ## Documentation
 
 - [`docs/DESIGN.md`](docs/DESIGN.md): architecture and phases

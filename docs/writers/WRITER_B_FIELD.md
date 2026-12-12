@@ -229,18 +229,35 @@ WRITE HERE (2 lines):
 NOW: The {enemy} set up a post at {place}. / The {enemy} pushed a post forward to
 {place}. / The {enemy} post at {place} is destroyed. / The {enemy} left their
 post at {place}. / The post at {place} is ours. {n} men hold it.
-WRITE HERE (5 lines):
->
+WRITTEN (Justin Smith):
+> Enemy scouts report a new {enemy} position at {place}.
+> The {enemy} are reinforcing their post at {place}.
+> Minutemen forces have destroyed the {enemy} post at {place}.
+> The {enemy} have abandoned their position at {place}.
+> Our forces have secured {place}. {n} Minutemen hold the post.
+
+IN GAME (edited: the scouts are ours; line 2 is a new post further forward; shorter):
+> Scouts report a new {enemy} position at {place}.
+> The {enemy} have advanced their post to {place}.
+> Minutemen have destroyed the {enemy} post at {place}.
+> The {enemy} have abandoned their position at {place}.
+> Our forces have secured {place}. {n} Minutemen hold the post.
 
 ### B-28 Feint
 NOW: Feint at {sector}: the {enemy} pull men from elsewhere for {hours} h.
-WRITE HERE:
->
+WRITTEN (Justin Smith):
+> C.H.A.S.E.: Feint operation at {sector} successful. Enemy units diverted for {hours} h.
+
+IN GAME (edited: shorter):
+> Feint at {sector} successful. Enemy units diverted for {hours} h.
 
 ### B-29 Castle guns fired
 NOW: Castle guns fired near {place}. Shells left: {n}.
-WRITE HERE:
->
+WRITTEN (Justin Smith):
+> Castle artillery engaged targets near {place}. Ammunition remaining: {n} shells.
+
+IN GAME (edited: settlements have guns too, not only the Castle):
+> Artillery engaged targets near {place}. Ammunition remaining: {n} shells.
 
 ---
 

@@ -22,6 +22,9 @@ FIRST STEPS
 - The holotape: orders, battles, reports, checkpoints.
 - Minutemen recruiting and orders need you to be the General (Taking Independence).
 
+CREDITS
+- Justin Smith: writing (field radio messages)
+
 IF SOMETHING GOES WRONG, SEND
 - Documents\My Games\Fallout4\F4SE\DPLC.log
 - Documents\My Games\Fallout4\Logs\Script\Papyrus.0.log (if script logging is on)

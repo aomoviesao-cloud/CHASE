@@ -412,20 +412,24 @@ Function OnPostEvent(DPLC:Controller ctl, int i, int aiType) global
     string enemy = DPLC:Plugin.EventFaction(i)
     if aiType == ctl.EVENT_ENEMY_POST_BUILT
         if DPLC:Plugin.EventFlag(i)
-            DPLC:Events.Note("The " + enemy + " pushed a post forward to " + place + ".")
+            DPLC:Events.Note("The " + enemy + " have advanced their post to " + place + ".")
         else
-            DPLC:Events.Note("The " + enemy + " set up a post at " + place + ".")
+            DPLC:Events.Note("Scouts report a new " + enemy + " position at " + place + ".")
         endif
     elseif aiType == ctl.EVENT_ENEMY_POST_GONE
         if DPLC:Plugin.EventFlag(i)
-            DPLC:Events.Note("The " + enemy + " post at " + place + " is destroyed.")
+            DPLC:Events.Note("Minutemen have destroyed the " + enemy + " post at " + place + ".")
         else
-            DPLC:Events.Note("The " + enemy + " left their post at " + place + ".")
+            DPLC:Events.Note("The " + enemy + " have abandoned their position at " + place + ".")
         endif
     elseif aiType == ctl.EVENT_CHECKPOINT_CAPTURED
         int holding = DPLC:Plugin.EventBattleNumbers(i)[0] as int
         if holding > 0
-            DPLC:Events.Note("The post at " + place + " is ours. " + holding + " men hold it.")
+            string holders = " Minutemen hold the post."
+            if holding == 1
+                holders = " Minuteman holds the post."
+            endif
+            DPLC:Events.Note("Our forces have secured " + place + ". " + holding + holders)
         else
             ; taken by the player alone (2026-11-24): empty until our men come
             float[] claim = DPLC:Plugin.PostClaim(DPLC:Plugin.EventNodeId(i))
@@ -439,7 +443,7 @@ Function OnPostEvent(DPLC:Controller ctl, int i, int aiType) global
         DPLC:Events.Note("Our post at " + place + " is blown up. The men fall back.")
     elseif aiType == ctl.EVENT_DIVERSION_DRAWN
         string sector = DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i))
-        DPLC:Events.Note("Feint at " + sector + ": the " + enemy + " pull men from elsewhere for " + (DPLC:Plugin.EventHoldHours(i) as int) + " h.")
+        DPLC:Events.Note("Feint at " + sector + " successful. Enemy units diverted for " + (DPLC:Plugin.EventHoldHours(i) as int) + " h.")
     endif
 EndFunction
 
@@ -637,7 +641,7 @@ Function OnArtilleryFired(DPLC:Controller ctl, int i) global
     elseif DPLC:Plugin.EventZone(i) >= 0
         place = DPLC:Plugin.ZoneName(DPLC:Plugin.EventZone(i))
     endif
-    DPLC:Events.Note("Artillery fired near " + place + ". Shells left across network: " + DPLC:Plugin.TotalArtilleryShells() + ".")
+    DPLC:Events.Note("Artillery engaged targets near " + place + ". Ammunition remaining: " + DPLC:Plugin.TotalArtilleryShells() + " shells.")
 EndFunction
 
 Function Reprisal(DPLC:Controller ctl, string asNode, string asName) global
