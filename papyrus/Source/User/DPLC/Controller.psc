@@ -833,6 +833,9 @@ int MapSelIndex = -1
 string MapActionKind = ""
 string MapActionTarget = ""
 string MapLoggedSource = ""
+; switched in the command window and kept in the save (root1.SetOptions, list -4)
+bool Property PWindowEasy = false Auto     ; easy reading on every page
+bool Property PWindowKeyShut = false Auto  ; the War Map's key of factions shut to a tab
 
 ; ---------------------------------------------------------------- one-page orders (CK part J)
 ; One Order page

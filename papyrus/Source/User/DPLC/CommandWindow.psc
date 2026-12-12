@@ -152,6 +152,18 @@ Function WindowReadyNow(DPLC:Controller ctl) global
     Var[] color = new Var[1]
     color[0] = DPLC:Plugin.HudColor() as float  ; the player's HUD colour, like the Pip-Boy
     UI.Invoke(ctl.WINDOW_MENU, "root1.SetColor", color)
+    ; what the player switched last time: the window is made anew each time, and its first
+    ; page is to be drawn right
+    int options = 0
+    if ctl.PWindowEasy
+        options += 1
+    endif
+    if ctl.PWindowKeyShut
+        options += 2
+    endif
+    Var[] opt = new Var[1]
+    opt[0] = options as float
+    UI.Invoke(ctl.WINDOW_MENU, "root1.SetOptions", opt)
     WindowRender(ctl)
 EndFunction
 
@@ -227,6 +239,14 @@ int Function HandleClick(DPLC:Controller ctl, int aiList, int aiIndex) global
             return 1
         endif
         return 0
+    elseif aiList == -4  ; the window's options switched (1 = easy reading on, 2 = the map's key shut)
+        bool easy = aiIndex % 2 == 1
+        ctl.PWindowKeyShut = aiIndex >= 2
+        if easy != ctl.PWindowEasy
+            ctl.PWindowEasy = easy
+            return 1
+        endif
+        return 0
     elseif aiList == ctl.PLAN_PICK_LIST && ctl.PWindowScreen == ctl.WINDOW_PLACES  ; a spot picked on a place's plan
         DPLC:PlacesPage.PlanPick(ctl, aiIndex)
         return 1
@@ -262,9 +282,14 @@ Var Function Rows(DPLC:Controller ctl, string[] asRows) global
     if !asRows
         return Utility.VarArrayToVar(new Var[0])  ; a native that gave none
     endif
-    Var[] v = new Var[asRows.Length]
+    int rows = asRows.Length
+    if rows > 128  ; no longer array can be made: better the first ones than none
+        DPLC:Plugin.NoteDiagnostic("Command window: " + rows + " rows, only 128 shown")
+        rows = 128
+    endif
+    Var[] v = new Var[rows]
     int k = 0
-    while k < asRows.Length
+    while k < rows
         v[k] = asRows[k]
         k += 1
     endwhile

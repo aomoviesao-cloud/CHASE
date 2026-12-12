@@ -1,5 +1,6 @@
 package
 {
+   import Shared.AS3.BSButtonHint;
    import Shared.AS3.BSButtonHintBar;
    import Shared.AS3.BSButtonHintData;
    import Shared.AS3.BSScrollingList;
@@ -38,6 +39,8 @@ package
    // writes Interface/DPLCMenu.swf. It only shows what Papyrus sends
    // (DPLC:Controller.WindowRender) and reports clicks:
    //   root1.SetColor(0xRRGGBB)
+   //   root1.SetOptions(n): what the player switched last time, before the first page:
+   //     1 = easy reading on (see "easy reading" below), 2 = the key of factions shut
    //   root1.Show(title, info, t1, a1, s1, t2, a2, s2, t3, a3, s3, buttons)
    //     t = list title ("" hides the list), a = rows, s = picked row (-1 none),
    //     buttons = "Key|Pad|Label" (Key: Enter, Tab, or a letter; Pad: the game's
@@ -50,7 +53,8 @@ package
    //   root1.SetRestoreMarks(rows): restoration on the war map (see "war map")
    //   f4se.SendExternalEvent("DPLC_Menu", list, index)
    //     list 1..3 = a row, 0 = a button, -1 = the window is ready, -2 = close,
-   //     -3 = a tab, 10..15 = the war map, 20 = an item on the place plan
+   //     -3 = a tab, -4 = the options changed (index as SetOptions' n), 10..15 = the
+   //     war map, 20 = an item on the place plan
    // Controller: up/down move in the column in focus, left/right or LB/RB change
    // column, A picks, B closes, the other buttons as their hints show.
    public class Workshop_CaravanMenu extends IMenu
@@ -110,6 +114,7 @@ package
          this.Header_tf.x = LIST_X[0];
          this.Header_tf.y = 58;
          this.Header_tf.width = 1136;
+         this.headerPlain = this.Header_tf.defaultTextFormat;
          this.frames = new Shape();
          this.addChild(this.frames);
          this.SetupList(this.CaravanList_mc, 0);
@@ -138,6 +143,14 @@ package
          this.addChild(this.info);
          this.tabBar = new Sprite();
          this.addChild(this.tabBar);
+         this.easyTab = new Sprite();
+         this.easyTab.x = 1216 - EASY_W;
+         this.easyTab.y = 76;
+         this.easyTab.buttonMode = true;
+         this.easyTab.mouseChildren = false;
+         this.easyTab.addEventListener(MouseEvent.CLICK, this.onEasyTab);
+         this.addChild(this.easyTab);
+         this.DrawEasyTab();
          this.DrawFrames();
          this.addEventListener(Event.ENTER_FRAME, this.onFirstFrame);
       }
@@ -204,9 +217,19 @@ package
          fmt.size = param6;
          fmt.color = 0xFFFFFF;  // white like the menu's own text; SetColor tints the whole menu
          fmt.align = "left";
+         if (this.easy)
+         {
+            fmt.italic = false;
+            fmt.letterSpacing = Math.max(1, param6 * 0.08);
+            fmt.leading = Math.round(param6 * 0.3);
+         }
          t.defaultTextFormat = fmt;
          t.text = "";
          t.alpha = 1;
+         if (this.easy)
+         {
+            this.Paint(t, this.Cream());
+         }
          t.selectable = false;
          t.mouseEnabled = false;
          t.multiline = param5;
@@ -216,6 +239,282 @@ package
          t.width = param3;
          t.height = param4;
          return t;
+      }
+
+      // ---- easy reading
+      // For players with dyslexia, after the British Dyslexia Association's style guide:
+      // nothing in capitals, more room between letters and lines, bigger text, all of it
+      // from the left, a soft cream instead of the HUD colour, a more solid backdrop and a
+      // dark plate under each name on the map. Switched with the label at the top right or
+      // Y (no page of this window has a button on Y); Papyrus keeps it
+      // (list -4) and gives it back with SetOptions when the window opens again.
+      // A colour transform multiplies down the display list, so cream text cannot stand in
+      // a parent tinted with the HUD colour. While this is on, whatever holds both text and
+      // lines stays untinted itself: its text gets the cream, its lines and fills the HUD
+      // colour, each on its own.
+      private static const EASY_W:Number = 190;
+      private var easy:Boolean = false;
+      private var easyTab:Sprite;
+      private var headerPlain:TextFormat;       // the title's own format, as the game laid it out
+      private var headerEasy:Boolean = false;   // the title's format was changed
+      private var rowsEasy:Array = [false, false, false];
+      private var rowSpacing:Number = 0;        // the list rows' own letter spacing
+      private var planEasy:Boolean = false;
+      private var titleText:String = "";        // what the page shows now, to write it again
+      private var headText:Array = ["", "", ""];
+      private var infoText:String = "";
+      private var toastText:String = "";
+      private var buttonRows:Array = null;
+
+      public function SetOptions(param1:Number) : void
+      {
+         var n:int = int(param1);
+         this.keyOpen = (n & 2) == 0;
+         this.SetEasy((n & 1) != 0);
+         this.DrawKey();
+      }
+
+      private function SendOptions() : void
+      {
+         this.Send(-4, (this.easy ? 1 : 0) | (this.keyOpen ? 0 : 2));
+      }
+
+      private function onEasyTab(param1:MouseEvent) : void
+      {
+         this.ToggleEasy();
+      }
+
+      private function ToggleEasy() : void
+      {
+         this.SetEasy(!this.easy);
+         this.SendOptions();
+      }
+
+      // The page on screen is written again here, at once; Papyrus draws it once more after.
+      private function SetEasy(param1:Boolean) : void
+      {
+         if (param1 == this.easy)
+         {
+            return;
+         }
+         this.easy = param1;
+         if (!this.planInside)
+         {
+            this.InsideBackdrop(false);
+         }
+         // the text fields kept from page to page are made anew, the rest with their page
+         var i:int = 0;
+         while (i < 3)
+         {
+            this.heads[i] = this.Remade(this.heads[i] as TextField, 18);
+            GlobalFunc.SetText(this.heads[i] as TextField, this.Caps(String(this.headText[i])), false);
+            i++;
+         }
+         if (this.toast != null)
+         {
+            this.toast = this.Remade(this.toast, 20);
+            this.AlignToast();
+            GlobalFunc.SetText(this.toast, this.Caps(this.toastText), false);
+         }
+         if (this.mapTip != null)
+         {
+            this.mapTip = this.Remade(this.mapTip, 16);
+         }
+         if (this.planTip != null)
+         {
+            this.planTip = this.Remade(this.planTip, 16);
+         }
+         this.SetTitle(this.titleText);
+         this.DrawEasyTab();
+         this.ApplyTint();
+         this.SetTabs(this.tabNames.concat(), this.tabCur);
+         this.FillInfo(this.infoText);
+         if (this.mapMode)
+         {
+            this.BuildSites(null);
+            this.DrawMarks();
+            this.Redraw();
+         }
+         else
+         {
+            this.siteKey = "";  // the names on the map are made again when it is shown
+            this.marksKey = "";
+         }
+         if (this.buttonRows != null)
+         {
+            this.SetButtons(this.buttonRows);
+         }
+         this.SetFocus(this.focusList);
+      }
+
+      // Titles, tabs, headings and names are in capitals, but as they come for easy reading.
+      private function Caps(param1:String) : String
+      {
+         return this.easy ? param1 : param1.toUpperCase();
+      }
+
+      private function Cream() : ColorTransform  // white text to 0xFFF1D6, black stays black
+      {
+         return new ColorTransform(1, 241 / 255, 214 / 255, 1, 0, 0, 0, 0);
+      }
+
+      // A colour on one object, its transparency kept.
+      private function Paint(param1:DisplayObject, param2:ColorTransform) : void
+      {
+         if (param1 != null)
+         {
+            param2.alphaMultiplier = param1.alpha;
+            param1.transform.colorTransform = param2;
+         }
+      }
+
+      // Wider letters must not run out of a field of one line.
+      private function Shrinks(param1:TextField) : TextField
+      {
+         if (this.easy)
+         {
+            TextFieldEx.setTextAutoSize(param1, "shrink");
+         }
+         return param1;
+      }
+
+      private function Remade(param1:TextField, param2:Number) : TextField
+      {
+         var t:TextField = this.Shrinks(this.MakeText(param1.x, param1.y, param1.width, param1.height, param1.multiline, param2));
+         t.visible = param1.visible;
+         var at:int = param1.parent.getChildIndex(param1);
+         param1.parent.addChildAt(t, at);
+         param1.parent.removeChild(param1);
+         return t;
+      }
+
+      private function SetTitle(param1:String) : void
+      {
+         this.titleText = param1 == null ? "" : param1;
+         GlobalFunc.SetText(this.Header_tf, this.Caps(this.titleText), false);
+         if (!this.easy && !this.headerEasy)
+         {
+            return;
+         }
+         var fmt:TextFormat = this.Header_tf.defaultTextFormat;
+         fmt.align = this.easy ? "left" : (this.headerPlain.align == null ? "center" : this.headerPlain.align);
+         fmt.letterSpacing = this.easy ? 1.9 : Number(this.headerPlain.letterSpacing);
+         this.Header_tf.defaultTextFormat = fmt;
+         this.Header_tf.setTextFormat(fmt);
+         this.headerEasy = this.easy;
+      }
+
+      private function DrawEasyTab() : void
+      {
+         while (this.easyTab.numChildren > 0)
+         {
+            this.easyTab.removeChildAt(0);
+         }
+         var g:Graphics = this.easyTab.graphics;
+         g.clear();
+         g.beginFill(0xFFFFFF, 0);  // only to catch the mouse
+         g.drawRect(0, 0, EASY_W, 24);
+         g.endFill();
+         var t:TextField = this.MakeText(4, 1, EASY_W - 4, 23, false, 15);
+         TextFieldEx.setTextAutoSize(t, "shrink");
+         GlobalFunc.SetText(t, "Y) Easy reading: " + (this.easy ? "on" : "off"), false);
+         this.easyTab.addChild(t);
+      }
+
+      // The list rows are the game's own clips, used again for every scroll. Their text is
+      // written by GlobalFunc.SetText, which keeps the letter spacing it finds, and turned
+      // white or (picked) black each time; so the spacing is set once on each row and the
+      // cream is laid over the field, not into its text colour.
+      private function StyleRows(param1:int) : void
+      {
+         if (!this.easy && !this.rowsEasy[param1])
+         {
+            return;
+         }
+         var list:BSScrollingList = this.lists[param1] as BSScrollingList;
+         var i:int = 0;
+         while (i < ROWS)
+         {
+            var row:BSScrollingListEntry = list.GetClipByIndex(i);
+            if (row != null && row.textField != null)
+            {
+               var fmt:TextFormat = row.textField.defaultTextFormat;
+               if (!this.rowsEasy[param1] && i == 0)
+               {
+                  this.rowSpacing = Number(fmt.letterSpacing);
+               }
+               fmt.letterSpacing = this.easy ? 1 : this.rowSpacing;  // more made the long names shrink too far
+               row.textField.defaultTextFormat = fmt;
+               var only:TextFormat = new TextFormat();
+               only.letterSpacing = fmt.letterSpacing;
+               row.textField.setTextFormat(only);
+               this.Paint(row.textField, this.easy ? this.Cream() : new ColorTransform());
+               this.Paint(row.border, this.easy ? this.Tint(1) : new ColorTransform());
+               this.rowsEasy[param1] = true;
+            }
+            i++;
+         }
+         this.Paint(list.border, this.easy ? this.Tint(1) : new ColorTransform());
+         this.Paint(list.ScrollUp, this.easy ? this.Tint(1) : new ColorTransform());
+         this.Paint(list.ScrollDown, this.easy ? this.Tint(1) : new ColorTransform());
+         if (!this.easy)
+         {
+            this.rowsEasy[param1] = false;
+         }
+      }
+
+      private function TintPlan() : void
+      {
+         if (this.planView == null || (!this.easy && !this.planEasy))
+         {
+            return;
+         }
+         this.planEasy = this.easy;
+         var i:int = 0;
+         while (i < this.planView.numChildren)
+         {
+            var child:DisplayObject = this.planView.getChildAt(i);
+            this.Paint(child, !this.easy ? new ColorTransform() : child == this.planTip ? this.Cream() : this.Tint(1));
+            i++;
+         }
+      }
+
+      // The game's button hints write their labels in capitals each time they are drawn (a
+      // new page, the mouse over one): written again as they came, right after that.
+      private function PlainHints() : void
+      {
+         if (!this.easy || this.ButtonHintBar_mc == null)
+         {
+            return;
+         }
+         var i:int = 0;
+         while (i < this.ButtonHintBar_mc.numChildren)
+         {
+            var holder:MovieClip = this.ButtonHintBar_mc.getChildAt(i) as MovieClip;
+            var k:int = 0;
+            while (holder != null && k < holder.numChildren)
+            {
+               var hint:BSButtonHint = holder.getChildAt(k) as BSButtonHint;
+               if (hint != null && hint.ButtonVisible && hint.textField_tf.text != hint.ButtonText)
+               {
+                  GlobalFunc.SetText(hint.textField_tf, hint.ButtonText, false);
+               }
+               k++;
+            }
+            i++;
+         }
+      }
+
+      // A key held down comes again and again: a switch takes only its first press.
+      private var lastSwitch:uint = 0;
+      private var lastSwitchAt:int = -10000;
+
+      private function HeldDown(param1:uint) : Boolean
+      {
+         var held:Boolean = param1 == this.lastSwitch && getTimer() - this.lastSwitchAt < 600;
+         this.lastSwitch = param1;
+         this.lastSwitchAt = getTimer();
+         return held;
       }
 
       override protected function onStageInit(param1:Event) : *
@@ -347,17 +646,35 @@ package
             var child:DisplayObject = this.getChildAt(i);
             if (child != this.mapView && child != this.mapKey)  // the key keeps the sides' colours
             {
-               child.transform.colorTransform = ct;
+               if (this.easy && child is TextField)
+               {
+                  this.Paint(child, this.Cream());
+               }
+               else if (this.easy && (child == this.info || child == this.tabBar || child == this.easyTab || child == this.planView || this.lists.indexOf(child) >= 0))
+               {
+                  child.transform.colorTransform = new ColorTransform();  // holds text: its parts have their colours
+               }
+               else
+               {
+                  child.transform.colorTransform = ct;
+               }
             }
             i++;
          }
+         i = 0;
+         while (i < this.lists.length)
+         {
+            this.StyleRows(i);
+            i++;
+         }
+         this.TintPlan();
          if (this.mapView != null)
          {
             this.mapDirty = true;  // the map's colours are made from the HUD colour (Redraw)
             // the lines keep their own colours (roads blue/red, arrows by side; seen in
             // game 2026-11-15 tinted all green); what was white there uses the HUD colour
-            this.mapIcons.transform.colorTransform = ct;
-            this.mapTip.transform.colorTransform = ct;
+            this.mapIcons.transform.colorTransform = this.easy ? new ColorTransform() : ct;  // easy: each marker its own (DrawMarks)
+            this.mapTip.transform.colorTransform = this.easy ? this.Cream() : ct;
             this.mapCross.transform.colorTransform = ct;
             this.keyDrawn = "";
             this.DrawKey();
@@ -400,15 +717,24 @@ package
             var tab:Sprite = new Sprite();
             tab.x = LIST_X[0] - 8 + i * w;
             tab.y = TAB_Y;
-            tab.graphics.beginFill(0xFFFFFF, i == this.tabCur ? 0.22 : 0.0);
+            tab.graphics.beginFill(this.easy ? this.hud : 0xFFFFFF, i == this.tabCur ? 0.22 : 0.0);
             tab.graphics.drawRect(2, 0, w - 4, TAB_H);
             tab.graphics.endFill();
-            var label:TextField = this.MakeText(2, 0, w - 4, TAB_H, false, 15);
+            var label:TextField = this.MakeText(2, 0, w - 4, TAB_H, false, this.easy ? 14 : 15);
             var fmt:TextFormat = label.defaultTextFormat;
-            fmt.align = "center";
+            if (this.easy)
+            {
+               label.x = 6;
+               label.width = w - 8;
+               fmt.letterSpacing = 0.4;  // eleven tabs in one row: wider letters ran out of theirs
+            }
+            else
+            {
+               fmt.align = "center";
+            }
             label.defaultTextFormat = fmt;
             TextFieldEx.setTextAutoSize(label, "shrink");
-            GlobalFunc.SetText(label, (i + 1) + " " + String(this.tabNames[i]).toUpperCase(), false);
+            GlobalFunc.SetText(label, (i + 1) + " " + this.Caps(String(this.tabNames[i])), false);
             label.alpha = i == this.tabCur ? 1 : GlobalFunc.DIMMED_ALPHA;
             tab.addChild(label);
             tab.buttonMode = true;
@@ -444,7 +770,7 @@ package
       {
          this.shownOnce = true;
          this.SetMapMode(false);
-         GlobalFunc.SetText(this.Header_tf, param1 == null ? "" : param1.toUpperCase(), false);
+         this.SetTitle(param1);
          var second:Boolean = param6 != null && param6 != "";
          var third:Boolean = param9 != null && param9 != "";
          this.PlaceInfo(!second && !third, third);
@@ -475,7 +801,8 @@ package
          {
             return;
          }
-         GlobalFunc.SetText(head, param2.toUpperCase(), false);
+         this.headText[param1] = param2;
+         GlobalFunc.SetText(head, this.Caps(param2), false);
          var rows:Array = [];
          var k:int = 0;
          while (param3 != null && k < param3.length)
@@ -487,6 +814,7 @@ package
          list.InvalidateData();
          this.picks[param1] = param4;
          list.selectedIndex = param4;
+         this.StyleRows(param1);
       }
 
       // The game's bracket frames: a rule along the top and bottom of each column with
@@ -533,16 +861,21 @@ package
       // value" lines as rows on a faint bar (label left, value right), other lines as
       // text, an empty line a gap. Compacts on tall map cards and reserves the bottom
       // WindowNote line so tall Order cards never drop status feedback.
+      // Easy reading: infoGrow sizes bigger, and "Label: value" as one line from the left
+      // (no gap to cross), or as text when it is too long for its bar.
+      private var infoGrow:int = 0;
+
       private function BuildInfoItem(param1:String, param2:Boolean, param3:Boolean) : Object
       {
-         var rowH:Number = param3 ? 22 : ROW_H;
-         var barH:Number = param3 ? 20 : ROW_H - 2;
-         var rowStep:Number = param3 ? 22 : ROW_H + 2;
-         var kvSize:Number = param3 ? 15 : 18;
-         var headSize:Number = param3 ? 19 : 21;
+         var up:int = this.easy ? this.infoGrow : 0;
+         var rowH:Number = (param3 ? 22 : ROW_H) + up;
+         var barH:Number = (param3 ? 20 : ROW_H - 2) + up;
+         var rowStep:Number = (param3 ? 22 : ROW_H + 2) + (this.easy ? up + 1 : 0);
+         var kvSize:Number = (param3 ? 15 : 18) + up;
+         var headSize:Number = (param3 ? 19 : 21) + up;
          var headGap:Number = param3 ? 6 : 10;
-         var paraSize:Number = param3 ? 16 : 18;
-         var paraGap:Number = param3 ? 4 : 6;
+         var paraSize:Number = (param3 ? 16 : 18) + up;
+         var paraGap:Number = (param3 ? 4 : 6) + up;
          var blankGap:Number = param3 ? 6 : 10;
          if (param1 == "")
          {
@@ -552,7 +885,7 @@ package
          {
             var head:TextField = this.MakeText(0, 0, this.infoW, 60, true, headSize);
             head.autoSize = "left";
-            GlobalFunc.SetText(head, param1.toUpperCase(), false);
+            GlobalFunc.SetText(head, this.Caps(param1), false);
             return {"objs": [head], "h": head.textHeight + headGap, "blank": false};
          }
          var colon:int = param1.indexOf(": ");
@@ -563,16 +896,29 @@ package
             var kvW:Number = Math.min(this.infoW, 420);
             bar.graphics.drawRect(0, 0, kvW, barH);
             bar.graphics.endFill();
-            var label:TextField = this.MakeText(6, param3 ? 0 : 1, 128, rowH, false, kvSize);
-            TextFieldEx.setTextAutoSize(label, "shrink");
-            GlobalFunc.SetText(label, param1.substr(0, colon), false);
-            var value:TextField = this.MakeText(138, param3 ? 0 : 1, kvW - 144, rowH, false, kvSize);
-            var right:TextFormat = value.defaultTextFormat;
-            right.align = "right";
-            value.defaultTextFormat = right;
-            TextFieldEx.setTextAutoSize(value, "shrink");
-            GlobalFunc.SetText(value, param1.substr(colon + 2), false);
-            return {"objs": [bar, label, value], "h": rowStep, "blank": false};
+            if (this.easy)
+            {
+               var line:TextField = this.MakeText(6, param3 ? 0 : 1, kvW - 8, rowH, false, kvSize);
+               GlobalFunc.SetText(line, param1, false);
+               if (line.textWidth + 6 <= kvW - 8)
+               {
+                  this.Paint(bar, this.Tint(1));
+                  return {"objs": [bar, line], "h": rowStep, "blank": false};
+               }
+            }
+            else
+            {
+               var label:TextField = this.MakeText(6, param3 ? 0 : 1, 128, rowH, false, kvSize);
+               TextFieldEx.setTextAutoSize(label, "shrink");
+               GlobalFunc.SetText(label, param1.substr(0, colon), false);
+               var value:TextField = this.MakeText(138, param3 ? 0 : 1, kvW - 144, rowH, false, kvSize);
+               var right:TextFormat = value.defaultTextFormat;
+               right.align = "right";
+               value.defaultTextFormat = right;
+               TextFieldEx.setTextAutoSize(value, "shrink");
+               GlobalFunc.SetText(value, param1.substr(colon + 2), false);
+               return {"objs": [bar, label, value], "h": rowStep, "blank": false};
+            }
          }
          var para:TextField = this.MakeText(0, 0, this.infoW, 200, true, paraSize);
          para.autoSize = "left";
@@ -593,8 +939,45 @@ package
          }
       }
 
+      // Easy reading's lines, built: at the bigger sizes, or (too long for the panel) at the
+      // compact ones, and those a size smaller at a time, so that no line is left out that
+      // would fit without it.
+      private function EasyItems(param1:Array, param2:Boolean, param3:Number) : Array
+      {
+         var items:Array = [];
+         var small:Boolean = param2;
+         var more:Boolean = true;
+         this.infoGrow = 2;
+         while (more)
+         {
+            items = [];
+            var y:Number = 0;
+            var used:Number = 0;  // down to the last line that is not empty
+            var k:int = 0;
+            while (k < param1.length)
+            {
+               var item:Object = this.BuildInfoItem(String(param1[k]), k == 0, small);
+               items.push(item);
+               y += Number(item.h);
+               if (!item.blank)
+               {
+                  used = y;
+               }
+               k++;
+            }
+            more = used > param3 && (!small || this.infoGrow > 0);
+            if (more && small)
+            {
+               this.infoGrow--;
+            }
+            small = small || more;
+         }
+         return items;
+      }
+
       private function FillInfo(param1:String) : void
       {
+         this.infoText = param1;
          while (this.info.numChildren > 0)
          {
             this.info.removeChildAt(0);
@@ -607,7 +990,8 @@ package
          {
             tailIdx = lines.length - 1;
          }
-         var tailItem:Object = tailIdx >= 0 ? this.BuildInfoItem(String(lines[tailIdx]), false, compact) : null;
+         var built:Array = this.easy ? this.EasyItems(lines, compact, maxH - 4) : null;
+         var tailItem:Object = tailIdx < 0 ? null : built != null ? built[tailIdx] : this.BuildInfoItem(String(lines[tailIdx]), false, compact);
          var bodyEnd:int = tailIdx >= 0 ? tailIdx : lines.length;
          var bodyLimit:Number = tailItem != null ? maxH - Number(tailItem.h) - 4 : maxH;
          var y:Number = 0;
@@ -615,7 +999,7 @@ package
          var k:int = 0;
          while (k < bodyEnd)
          {
-            var item:Object = this.BuildInfoItem(String(lines[k]), k == 0, compact);
+            var item:Object = built != null ? built[k] : this.BuildInfoItem(String(lines[k]), k == 0, compact);
             if (k > 0 && y + Number(item.h) > bodyLimit)
             {
                break;
@@ -632,16 +1016,8 @@ package
                y += 4;
             }
             this.PlaceInfoItem(tailItem, y);
-            y += Number(tailItem.h);
-         }
-         this.infoEnd = y;
-         if (this.mapMode)
-         {
-            this.DrawKey();  // under the text, beside the map
          }
       }
-
-      private var infoEnd:Number = 0;  // where the right-hand text ends (the key goes under it)
 
       private function RestorePick(param1:int) : void
       {
@@ -728,12 +1104,13 @@ package
       {
          if (this.toast == null)
          {
-            this.toast = this.MakeText(LIST_X[0], 18, 1136, 30, false, 20);
-            var fmt:TextFormat = this.toast.defaultTextFormat;
-            fmt.align = "center";
-            this.toast.defaultTextFormat = fmt;
+            this.toast = this.Shrinks(this.MakeText(LIST_X[0], 18, 1136, 30, false, 20));
+            this.AlignToast();
             this.addChild(this.toast);
-            this.toast.transform.colorTransform = this.Tint(1);
+            if (!this.easy)
+            {
+               this.toast.transform.colorTransform = this.Tint(1);
+            }
             var me:Workshop_CaravanMenu = this;
             this.addEventListener(Event.ENTER_FRAME, function(e:Event):void {
                if (me.toast.visible && getTimer() > me.toastUntil)
@@ -742,15 +1119,27 @@ package
                }
             });
          }
-         GlobalFunc.SetText(this.toast, param1 == null ? "" : param1.toUpperCase(), false);
+         this.toastText = param1 == null ? "" : param1;
+         GlobalFunc.SetText(this.toast, this.Caps(this.toastText), false);
          this.toast.visible = true;
          this.toastUntil = getTimer() + 3500;
+      }
+
+      private function AlignToast() : void
+      {
+         if (!this.easy)  // easy reading: from the left, like everything
+         {
+            var fmt:TextFormat = this.toast.defaultTextFormat;
+            fmt.align = "center";
+            this.toast.defaultTextFormat = fmt;
+         }
       }
 
       // The game's button bar: "Key|Pad|Label" from Papyrus; a click, the key or the
       // controller button sends it.
       private function SetButtons(param1:Array) : void
       {
+         this.buttonRows = param1;
          var data:Vector.<BSButtonHintData> = new Vector.<BSButtonHintData>();
          this.keys = [];
          this.pads = [];
@@ -778,6 +1167,7 @@ package
             this.fitBarPending = false;
             this.FitButtonBar();
          }
+         this.PlainHints();
       }
 
       private function onMenuFrame(param1:Event) : void
@@ -787,6 +1177,7 @@ package
             this.fitBarPending = false;
             this.FitButtonBar();
          }
+         this.PlainHints();
       }
 
       private function FitButtonBar() : void
@@ -901,9 +1292,20 @@ package
             return;
          }
          this.UsePad(false);
-         if (this.mapMode && code == 75)  // K: the colour key
+         if (this.mapMode && code == 75)  // K: the key of factions
          {
-            this.ToggleKey();
+            if (!this.HeldDown(code))
+            {
+               this.ToggleKey();
+            }
+            return;
+         }
+         if (code == 89)  // Y: easy reading, on every page
+         {
+            if (!this.HeldDown(code))
+            {
+               this.ToggleEasy();
+            }
             return;
          }
          if (code == 9)
@@ -1029,7 +1431,7 @@ package
       private var mapShore:Shape;     // the shore line (flat map only)
       private var mapLines:Shape;     // armies' and convoys' roads, the picked sector
       private var mapIcons:Sprite;    // markers and labels
-      private var mapKey:Sprite;      // the colour key
+      private var mapKey:Sprite;      // the key of factions
       private var mapTip:TextField;
       private var mapCross:Shape;
       private var mapBmp:BitmapData;
@@ -1049,7 +1451,7 @@ package
       // every road on the map in runs by what is there (seen 2026-11-15: the network's few
       // roads were drawn as straight lines): {p, b, s: 0 plain, 1 ours, 2..4 dangerous, major}
       private var roadRuns:Array = [];
-      private var roadsColoured:Boolean = false;
+      private var roadsColoured:Boolean = false;  // some road has a side's or a danger's colour
       private var dangerCells:Array = [];  // MapDanger: 0 quiet, 1..3 dangerous, per province cell
       private var dangerKey:String = "";
       private var mapRoads:Shape;
@@ -1081,9 +1483,8 @@ package
       private var lineArrows:Array = []; // march arrows {colour, men, p (texture points)}
       private var lineRings:Array = [];  // watch rings {c (texture point), r (texture units)}
       private var linesKey:String = "";
-      private var keyOpen:Boolean = true;   // the colour key: open, or shut to a tab
+      private var keyOpen:Boolean = true;   // the key of factions: open, or shut to a tab
       private var keyDrawn:String = "";     // what it shows now (drawn again only on a change)
-      private var keyH:Number = 0;          // current height of mapKey for bottom clamping
       private var viewedSite:int = -1;      // locally viewed MapSites index across async redraws
       private var viewedSiteName:String = "";
       private var lastSummary:String = "";
@@ -1174,7 +1575,7 @@ package
          this.mapCross.graphics.moveTo(MAP_W / 2, MAP_H / 2 - 10);
          this.mapCross.graphics.lineTo(MAP_W / 2, MAP_H / 2 + 10);
          this.mapCross.visible = false;
-         this.mapTip = this.MakeText(0, 0, 300, 26, false, 16);
+         this.mapTip = this.Shrinks(this.MakeText(0, 0, 300, 26, false, 16));
          this.mapTip.visible = false;
          this.mapPicHolder = new Sprite();
          this.mapPicHolder.mouseEnabled = false;
@@ -1203,14 +1604,17 @@ package
          this.mapLayer.addChild(this.mapSiteIcons);
          this.mapLayer.addChild(this.mapIcons);
          this.mapView.scrollRect = new Rectangle(0, 0, MAP_W, MAP_H);  // where the game honours it
-         this.addChild(this.mapKey);  // beside the map, under the text (not over the ground)
-         this.mapKey.visible = false;
          this.mapView.addChild(this.mapCross);
          this.mapView.addChild(this.mapTip);
          this.mapView.visible = false;
          this.addChild(this.mapView);
+         // over the map, beside it on the stage and not in it: a click on the key never
+         // reaches the ground under it
+         this.addChild(this.mapKey);
+         this.mapKey.visible = false;
          var me:Workshop_CaravanMenu = this;
          this.mapKey.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void { me.ToggleKey(); });
+         this.mapKey.addEventListener(MouseEvent.MOUSE_WHEEL, function(e:MouseEvent):void { me.ZoomAt(e.delta > 0 ? 1.25 : 0.8, me.mapView.mouseX, me.mapView.mouseY); });
          this.mapView.addEventListener(MouseEvent.MOUSE_DOWN, function(e:MouseEvent):void { me.dragFrom = new Point(e.stageX, e.stageY); me.dragged = false; });
          this.mapView.addEventListener(MouseEvent.MOUSE_MOVE, function(e:MouseEvent):void { me.OnMapDrag(e); });
          this.mapView.addEventListener(MouseEvent.MOUSE_UP, function(e:MouseEvent):void { me.OnMapUp(e); });
@@ -1414,7 +1818,7 @@ package
          var showAt:int = getTimer();
          var first:Boolean = !this.mapMode;
          this.SetMapMode(true);
-         GlobalFunc.SetText(this.Header_tf, param1 == null ? "" : param1.toUpperCase(), false);
+         this.SetTitle(param1);
          var raw:Array = [param3, param4, param5, param6, param7];
          var l:int = 0;
          while (l < 5)
@@ -1446,6 +1850,7 @@ package
          if (newGround || sel != this.selected)
          {
             this.selected = sel;
+            this.clearOrder = null;  // the picked icon ranks first (ClearIcons)
             this.BuildSelection();
          }
          if (first)
@@ -3546,18 +3951,8 @@ package
          }
       }
 
-      private function PlaceKey() : void
-      {
-         if (this.mapKey == null)
-         {
-            return;
-         }
-         this.mapKey.x = INFO_X;
-         var maxY:Number = FRAME_BOTTOM - 6 - this.keyH;
-         this.mapKey.y = Math.max(LIST_Y, Math.min(LIST_Y + this.infoEnd + 8, maxY));
-      }
-
-      // The colour key, bottom right: each side on the map and the front.
+      // The key, over the map's lower left corner, one a row: the sides in view, each its
+      // colour and its name, then the front, ground only claimed and the roads' colours.
       private function DrawKey() : void
       {
          if (this.mapKey == null)
@@ -3577,12 +3972,11 @@ package
             r++;
          }
          rows.sort(Array.NUMERIC);
-         var drawn:String = (this.keyOpen ? "open:" : "shut:") + rows.join(",") + ":" + this.factions.join(",") + ":" +
+         var drawn:String = (this.keyOpen ? "open:" : "shut:") + (this.easy ? "easy:" : "") + rows.join(",") + ":" + this.factions.join(",") + ":" +
                             this.roadsColoured + ":" + this.borders.length;
          if (drawn == this.keyDrawn)
          {
-            this.PlaceKey();
-            return;  // the same rows: reposition/clamp only (it is drawn after every move)
+            return;  // the same rows (it is drawn after every move)
          }
          this.keyDrawn = drawn;
          while (this.mapKey.numChildren > 0)
@@ -3593,93 +3987,114 @@ package
          g.clear();
          if (rows.length == 0)
          {
-            this.keyH = 0;
-            this.PlaceKey();
             return;  // nothing coloured in view
          }
+         var w:Number;
+         var h:Number = 24;
          if (!this.keyOpen)
          {
             // shut: a small tab (K, or a click on it, opens it)
-            FillPaths(g, [[0, 0, 96, 0, 96, 24, 0, 24]], 0, 0.75, null, null);
-            var tab:TextField = this.MakeText(6, 1, 90, 22, false, 14);
-            tab.textColor = this.hud;
-            GlobalFunc.SetText(tab, "K) Key", false);
-            this.mapKey.addChild(tab);
-            this.keyH = 24;
-            this.PlaceKey();
-            return;
+            var tab:TextField = this.KeyText(6, 1, 24, "K) Key", this.easy ? 16 : 14);
+            w = Math.max(90, tab.textWidth + 18);
+            FillPaths(g, [[0, 0, w, 0, w, h, 0, h]], 0, 0.8, null, null);
          }
-         var hasFront:Boolean = false;
-         var b:int = 0;
-         while (b < this.borders.length && !hasFront)
+         else
          {
-            hasFront = this.borders[b].kind == 2;
-            b++;
+            var labels:Array = [];
+            r = 0;
+            while (r < rows.length)
+            {
+               labels.push(this.FactionName(int(rows[r])));
+               r++;
+            }
+            var front:int = -1;  // the rows after the sides, -1 when there is none
+            var pale:int = -1;
+            var roads:int = -1;
+            r = 0;
+            while (r < this.borders.length && front < 0)
+            {
+               if (this.borders[r].kind == 2)
+               {
+                  front = labels.push("The front") - 1;
+               }
+               r++;
+            }
+            r = 0;
+            while (r < this.regions.length && pale < 0)
+            {
+               if (this.regions[r].pale == true)
+               {
+                  pale = labels.push("Claimed, not held") - 1;
+               }
+               r++;
+            }
+            if (this.roadsColoured)
+            {
+               roads = labels.push("Our roads / dangerous") - 1;
+            }
+            // lower rows when there are so many that they would not fit the map
+            var lineH:Number = Math.min(this.easy ? 24 : 20, Math.floor((MAP_H - 26) / labels.length));
+            var size:Number = Math.min(this.easy ? 16 : 14, lineH - 5);
+            h = labels.length * lineH + 10;
+            w = 90;
+            r = 0;
+            while (r < labels.length)
+            {
+               var t:TextField = this.KeyText(28, 5 + r * lineH + (lineH - size * 1.2) / 2 - 2, lineH + 4, String(labels[r]), size);
+               w = Math.max(w, t.textWidth + 42);
+               r++;
+            }
+            FillPaths(g, [[0, 0, w, 0, w, h, 0, h]], 0, 0.8, null, null);
+            var side:Number = Math.min(14, lineH - 4);
+            r = 0;
+            while (r < labels.length)
+            {
+               var y:Number = 5 + r * lineH + (lineH - side) / 2;
+               var box:Array = [[8, y, 8 + side, y, 8 + side, y + side, 8, y + side]];
+               if (r == front)
+               {
+                  g.lineStyle(2.5, this.hud, 1, false, "none");
+                  g.moveTo(8, y + side / 2);
+                  g.lineTo(8 + side, y + side / 2);
+               }
+               else if (r == pale)
+               {
+                  g.lineStyle(1, this.hud, 0.5, false, "none");
+                  FillPaths(g, box, this.hud, PALE_ALPHA, null, null);
+               }
+               else if (r == roads)
+               {
+                  g.lineStyle(2.5, ROAD_OURS, 1, false, "none");
+                  g.moveTo(8, y + side * 0.25);
+                  g.lineTo(8 + side, y + side * 0.25);
+                  g.lineStyle(2.5, ROAD_DANGER, 1, false, "none");
+                  g.moveTo(8, y + side * 0.8);
+                  g.lineTo(8 + side, y + side * 0.8);
+               }
+               else
+               {
+                  var f:int = int(rows[r]);
+                  g.lineStyle(1.5, this.FactionColour(f), 1, false, "none");
+                  FillPaths(g, box, this.FactionColour(f), FILL_ALPHA + 0.2, null, null);
+               }
+               r++;
+            }
+            g.lineStyle();
          }
-         var hasPale:Boolean = false;
-         r = 0;
-         while (r < this.regions.length && !hasPale)
+         this.mapKey.x = MAP_X + 8;
+         this.mapKey.y = MAP_Y + MAP_H - 8 - h;
+      }
+
+      private function KeyText(param1:Number, param2:Number, param3:Number, param4:String, param5:Number) : TextField
+      {
+         var t:TextField = this.MakeText(param1, param2, 240, param3, false, param5);
+         if (!this.easy)
          {
-            hasPale = this.regions[r].pale == true;
-            r++;
+            t.textColor = this.hud;  // the key is not tinted as a whole (the sides' colours)
          }
-         var extra:Array = [];  // rows after the sides
-         if (hasFront) extra.push("front");
-         if (hasPale) extra.push("pale");
-         if (this.roadsColoured) extra.push("roads");
-         var lineH:Number = 18;
-         var count:int = rows.length + extra.length;
-         // two columns past six rows, in the right-hand column's width
-         var cols:int = count > 6 ? 2 : 1;
-         var colW:Number = INFO_W / cols;
-         var perCol:int = int(Math.ceil(count / cols));
-         var h:Number = perCol * lineH + 10;
-         var w:Number = colW * cols;
-         FillPaths(g, [[0, 0, w, 0, w, h, 0, h]], 0, 0.75, null, null);
-         this.keyH = h;
-         this.PlaceKey();
-         var i:int = 0;
-         while (i < count)
-         {
-            var x0:Number = int(i / perCol) * colW;
-            var y:Number = 5 + (i % perCol) * lineH;
-            var label:String;
-            if (i < rows.length)
-            {
-               var f:int = int(rows[i]);
-               g.lineStyle(1.5, this.FactionColour(f), 1, false, "none");
-               FillPaths(g, [[x0 + 8, y + 3, x0 + 22, y + 3, x0 + 22, y + 17, x0 + 8, y + 17]], this.FactionColour(f), FILL_ALPHA + 0.2, null, null);
-               label = this.FactionName(f);
-            }
-            else if (extra[i - rows.length] == "front")
-            {
-               g.lineStyle(2.5, this.hud, 1, false, "none");
-               g.moveTo(x0 + 8, y + 10);
-               g.lineTo(x0 + 22, y + 10);
-               label = "The front";
-            }
-            else if (extra[i - rows.length] == "pale")
-            {
-               g.lineStyle(1, this.hud, 0.5, false, "none");
-               FillPaths(g, [[x0 + 8, y + 3, x0 + 22, y + 3, x0 + 22, y + 17, x0 + 8, y + 17]], this.hud, PALE_ALPHA, null, null);
-               label = "Claimed, not held";
-            }
-            else
-            {
-               g.lineStyle(2.5, ROAD_OURS, 1, false, "none");
-               g.moveTo(x0 + 6, y + 6);
-               g.lineTo(x0 + 24, y + 6);
-               g.lineStyle(2.5, ROAD_DANGER, 1, false, "none");
-               g.moveTo(x0 + 6, y + 14);
-               g.lineTo(x0 + 24, y + 14);
-               label = "Our roads / dangerous";
-            }
-            var t:TextField = this.MakeText(x0 + 28, y - 1, colW - 30, 20, false, 12);
-            t.textColor = this.hud;
-            GlobalFunc.SetText(t, label, false);
-            this.mapKey.addChild(t);
-            i++;
-         }
+         GlobalFunc.SetText(t, param4, false);
+         this.mapKey.addChild(t);
+         return t;
       }
 
       // K or a click on the key: shut it to a tab, or open it again.
@@ -3687,6 +4102,7 @@ package
       {
          this.keyOpen = !this.keyOpen;
          this.DrawKey();
+         this.SendOptions();
       }
 
       // ---- markers
@@ -3700,6 +4116,7 @@ package
             this.mapIcons.removeChildAt(0);
          }
          this.marks = [];
+         this.clearOrder = null;
          this.pulse = [];
          var zones:Array = this.layers[0];
          var i:int = 0;
@@ -3707,12 +4124,23 @@ package
          {
             var z:Array = zones[i];
             var flags:int = int(z[6]);
-            var name:String = String(z[1]).toUpperCase();
+            var name:String = this.Caps(String(z[1]));
             if ((flags & 1) && Number(z[7]) >= 1)
             {
                name += "  (" + Math.round(Number(z[7])) + ")";
             }
-            this.AddLabel(0, i, Number(z[2]), Number(z[3]), name, this.selected == "0:" + i, this.sectorUnderIcon[PlainName(String(z[1]))] == true ? 14 : 0, (flags & 9) != 0 ? 2 : 4, 0);
+            // a settlement of the same name has it written already (a sector with men shows their number)
+            var named:Boolean = false;
+            var sn:int = 0;
+            while (sn < this.layers[1].length && !named)
+            {
+               named = PlainName(String(this.layers[1][sn][1])) == PlainName(String(z[1]));
+               sn++;
+            }
+            if (!named || (flags & 1) != 0 || this.selected == "0:" + i)
+            {
+               this.AddLabel(0, i, Number(z[2]), Number(z[3]), name, this.selected == "0:" + i, this.sectorUnderIcon[PlainName(String(z[1]))] == true ? 14 : 0, (flags & 9) != 0 ? 2 : 4, 0);
+            }
             if (flags & (4 | 64))  // under attack or fighting
             {
                this.AddMark(0, i, Number(z[2]), Number(z[3]), "", String(z[1]) + ((flags & 4) ? ": under attack" : ": fighting"), 0.6, true);
@@ -3759,6 +4187,15 @@ package
          }
          this.AddRestoreMarks();
          this.AddMark(-1, 0, this.playerX, this.playerY, "PlayerLocMarker", "You", 0.9, false);
+         i = 0;
+         while (this.easy && i < this.marks.length)  // the names are cream: the icons tinted one by one
+         {
+            if (!this.marks[i].label)
+            {
+               this.Paint(this.marks[i].clip as Sprite, this.Tint(1));
+            }
+            i++;
+         }
          this.PlaceMarks();
       }
 
@@ -3768,7 +4205,7 @@ package
       // clickable (layer -3: PickAt takes layers 0 and up only).
       private var restoreRows:Array = [];
       private var restoreKey:String = "";
-      private static const RESTORE_WORDS:Array = ["", "RESTORING", "NEEDS MATERIALS", "RESTORED"];
+      private static const RESTORE_WORDS:Array = ["", "Restoring", "Needs materials", "Restored"];
 
       public function SetRestoreMarks(param1:String) : void
       {
@@ -3905,6 +4342,7 @@ package
          var keepMarks:Array = this.marks;
          this.mapIcons = this.mapSiteIcons;
          this.siteMarks = [];
+         this.clearOrder = null;
          this.marks = this.siteMarks;
          var i:int = 0;
          while (i < this.sites.length)
@@ -3939,6 +4377,7 @@ package
             var tip:String = fog ? "Unknown territory" : name + ": " + (holder == "" ? "nobody holds it" : this.NiceFaction(holder)) + (role != "" && role != "none" ? " (" + role + ")" : "");
             this.AddMark(-2, i - 1, x, y, fog ? "__FOG__" : (kind >= 0 && kind < MARKER_TYPES.length ? String(MARKER_TYPES[kind]) : ""), tip, SITE_ICON, false);
             this.mapStatSites++;
+            this.marks[this.marks.length - 1].sec = plain != "" && sectorNames[plain] == true;
             if (!fog)
             {
                if (plain != "" && sectorNames[plain] == true)
@@ -4036,7 +4475,7 @@ package
 
       private var sectorUnderIcon:Object = {};
       private static const SITE_ON_SETTLEMENT:Number = 2500;
-      private static const ICON_CLEAR:Number = 16;  // pixels between two icons drawn at one spot
+      private static const ICON_CLEAR:Number = 16;  // the one step aside for a pair that never separates
       // icon size: seen in game 2026-11-14, they looked small beside the Pip-Boy's own
       private static const SITE_ICON:Number = 0.85;
       private static const SETTLEMENT_ICON:Number = 1.0;
@@ -4068,26 +4507,38 @@ package
       }
 
       // A name on the map: param7 = pixels below the point, param8 = rank when names
-      // would overlap (lower wins), param9 = the zoom it shows from.
+      // would overlap (lower wins), param9 = the zoom it shows from. Easy reading: bigger, on
+      // a dark plate of its own, a little lower so that the plate clears the icon (and the
+      // word under a place being restored clears the place's name).
       private function AddLabel(param1:int, param2:int, param3:Number, param4:Number, param5:String, param6:Boolean, param7:Number, param8:int, param9:Number) : void
       {
-         var t:TextField = this.MakeText(0, 0, 220, 22, false, param1 == 0 ? 13 : 12);
-         GlobalFunc.SetText(t, param1 == 0 ? param5 : param5.toUpperCase(), false);
-         t.alpha = param6 ? 1 : param1 == 0 ? 0.85 : 0.7;
+         var wide:Number = this.easy ? 320 : 220;
+         var high:Number = this.easy ? 22 : 18;
+         var below:Number = this.easy && param7 > 0 ? param7 + (param1 == -3 ? 15 : 6) : param7;
+         var t:TextField = this.MakeText(0, 0, wide, high + 4, false, (param1 == 0 ? 13 : 12) + (this.easy ? 2 : 0));
+         GlobalFunc.SetText(t, param1 == 0 ? param5 : this.Caps(param5), false);
+         t.alpha = param6 || this.easy ? 1 : param1 == 0 ? 0.85 : 0.7;
          var holder:Sprite = new Sprite();
-         t.x = -110;
-         t.y = -9 + param7;
+         t.x = -wide / 2;
+         t.y = -9 + below;
          var fmt:TextFormat = t.defaultTextFormat;
          fmt.align = "center";
          t.defaultTextFormat = fmt;
          t.setTextFormat(fmt);
+         var w:Number = Math.min(wide, t.textWidth + (this.easy ? 12 : 8));
+         if (this.easy)
+         {
+            var plate:Shape = new Shape();
+            FillShape(plate, [[-w / 2, below - 9, w / 2, below - 9, w / 2, below - 9 + high, -w / 2, below - 9 + high]], 0, 0.7, null, null);
+            holder.addChild(plate);
+         }
          holder.addChild(t);
          holder.mouseChildren = false;
          holder.mouseEnabled = false;
          this.mapIcons.addChild(holder);
          var at:Point = this.W2T(param3, param4);
          this.marks.push({"layer": param1, "index": param2, "tx": at.x, "ty": at.y, "clip": holder, "label": true,
-                          "w": Math.min(220, t.textWidth + 8), "dy": param7, "rank": param6 ? 0 : param8, "zoom": param6 ? 0 : param9});
+                          "w": w, "h": high, "dy": below, "rank": param6 ? 0 : param8, "zoom": param6 ? 0 : param9});
       }
 
       private function AddMark(param1:int, param2:int, param3:Number, param4:Number, param5:String, param6:String, param7:Number, param8:Boolean) : void
@@ -4201,7 +4652,7 @@ package
          clip.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { me.mapTip.visible = false; });
          this.mapIcons.addChild(clip);
          var at:Point = this.W2T(param3, param4);
-         this.marks.push({"layer": param1, "index": param2, "tx": at.x, "ty": at.y, "clip": clip, "label": false});
+         this.marks.push({"layer": param1, "index": param2, "tx": at.x, "ty": at.y, "clip": clip, "label": false, "fog": param5 == "__FOG__", "sec": false});
       }
 
       private function ShowTip(param1:String, param2:Sprite) : void
@@ -4211,6 +4662,116 @@ package
          this.mapTip.y = Math.max(0, param2.y - 26);
          this.mapTip.visible = true;
       }
+
+      // Fixed icons (settlements 1, posts 4, places -2) compete for room; moving or special
+      // marks (you -1, sectors 0, battles 2, convoys 3, restore rings -3) neither hide nor
+      // are hidden. Two fixed icons closer than ICON_HIDE_DIST pixels at this zoom: the
+      // better ranked stays, the other is hidden (its name too). Rank, lower wins: picked,
+      // settlement, post, place named like a sector, other place, unknown place; a tie
+      // goes by list order. Pair that still overlap at MAX_SCALE: from SITE_NAMES_FROM the
+      // second stands one ICON_CLEAR step to the right. The result depends on the zoom
+      // only, so it is worked out again only when the zoom or the marks change.
+      private function ClearIcons(param1:Array) : void
+      {
+         if (this.clearOrder != null && this.clearScale == this.mapScale)
+         {
+            return;
+         }
+         var s:Number = this.mapScale;
+         var i:int;
+         if (this.clearOrder == null)
+         {
+            this.clearOrder = [];
+            i = 0;
+            while (i < param1.length)
+            {
+               var c:Object = param1[i];
+               if (!c.label && (c.layer == 1 || c.layer == 4 || c.layer == -2))
+               {
+                  var rank:int = 1;
+                  if (this.selected == c.layer + ":" + c.index)
+                  {
+                     rank = 0;
+                  }
+                  else if (c.layer == 4)
+                  {
+                     rank = 2;
+                  }
+                  else if (c.layer == -2)
+                  {
+                     rank = c.fog ? 5 : c.sec ? 3 : 4;
+                  }
+                  this.clearOrder.push({"m": c, "key": rank * 10000 + i});
+               }
+               i++;
+            }
+            this.clearOrder.sortOn("key", Array.NUMERIC);
+         }
+         this.clearScale = s;
+         this.clearState = {};
+         var kept:Array = [];  // [x, y, isAside, hasAside]
+         var half:Number = ICON_HIDE_DIST * ICON_HIDE_DIST;
+         i = 0;
+         while (i < this.clearOrder.length)
+         {
+            var e:Object = this.clearOrder[i].m;
+            var px:Number = e.tx * s;
+            var py:Number = e.ty * s;
+            var hit:int = -1;
+            var j:int = 0;
+            while (j < kept.length && hit < 0)
+            {
+               var dx:Number = px - Number(kept[j][0]);
+               var dy:Number = py - Number(kept[j][1]);
+               if (dx * dx + dy * dy < half)
+               {
+                  hit = j;
+               }
+               j++;
+            }
+            var key:String = e.layer + ":" + e.index;
+            if (hit < 0)
+            {
+               kept.push([px, py, 0, 0]);
+            }
+            else
+            {
+               var ok:Boolean = false;
+               var ex:Number = px - Number(kept[hit][0]);
+               var ey:Number = py - Number(kept[hit][1]);
+               // still on top of each other at the closest zoom: one step aside, never more
+               if (s >= SITE_NAMES_FROM && kept[hit][2] == 0 && kept[hit][3] == 0
+                  && Math.sqrt(ex * ex + ey * ey) * MAX_SCALE / s < ICON_HIDE_DIST)
+               {
+                  ok = true;
+                  j = 0;
+                  while (j < kept.length && ok)
+                  {
+                     var fx:Number = px + ICON_CLEAR - Number(kept[j][0]);
+                     var fy:Number = py - Number(kept[j][1]);
+                     ok = fx * fx + fy * fy >= half;
+                     j++;
+                  }
+               }
+               if (ok)
+               {
+                  kept[hit][3] = 1;
+                  kept.push([px + ICON_CLEAR, py, 1, 0]);
+                  this.clearState[key] = 2;
+               }
+               else
+               {
+                  this.clearState[key] = 1;
+               }
+            }
+            i++;
+         }
+      }
+
+      private var clearOrder:Array = null;  // fixed icons by rank; null: marks changed
+      private var clearScale:Number = -1;
+      private var clearState:Object = {};  // "layer:index" -> 1 hidden, 2 one step aside
+      private static const ICON_HIDE_DIST:Number = 20;  // icons that only touch are fine, a pile is not
 
       // Markers follow the map and hide outside it. Names show from their zoom (a
       // picked one always); where two would overlap, the better ranked one stays
@@ -4225,40 +4786,22 @@ package
             all.push(this.siteMarks[sm]);
             sm++;
          }
-         // an icon on top of one already placed (seen 2026-12-06: a ghoul post on National Guard
-         // Training Yard's settlement icon) is moved aside until it sits clear, whatever the layers
-         var placedIcons:Array = [];
+         // an icon always stands at its own place; where two fixed icons overlap at this zoom
+         // the better ranked one is shown (see ClearIcons)
+         this.ClearIcons(all);
          var k:int = 0;
          while (k < all.length)
          {
             var m:Object = all[k];
             var clip:Sprite = m.clip as Sprite;
-            clip.x = this.offX + m.tx * this.mapScale;
+            var cst:int = int(this.clearState[m.layer + ":" + m.index]);  // 0 shown, 1 hidden, 2 one step aside
+            clip.x = this.offX + m.tx * this.mapScale + (cst == 2 ? ICON_CLEAR : 0);
             clip.y = this.offY + m.ty * this.mapScale;
-            if (!m.label)
-            {
-               var tries:int = 0;
-               var clash:Boolean = true;
-               while (clash && tries < 4)
-               {
-                  clash = false;
-                  var pi:int = 0;
-                  while (pi < placedIcons.length && !clash)
-                  {
-                     var ddx:Number = clip.x - Number(placedIcons[pi][0]);
-                     var ddy:Number = clip.y - Number(placedIcons[pi][1]);
-                     clash = ddx * ddx + ddy * ddy < ICON_CLEAR * ICON_CLEAR;
-                     pi++;
-                  }
-                  if (clash)
-                  {
-                     clip.x += ICON_CLEAR;
-                     tries++;
-                  }
-               }
-               placedIcons.push([clip.x, clip.y]);
-            }
             var inside:Boolean = clip.x >= 6 && clip.y >= 6 && clip.x <= MAP_W - 6 && clip.y <= MAP_H - 6;
+            if (cst == 1)
+            {
+               inside = false;  // the icon and its name give way
+            }
             if (m.label)
             {
                if (inside && this.mapScale >= m.zoom)
@@ -4284,17 +4827,17 @@ package
             var x0:Number = c.x - n.w / 2;
             var y0:Number = c.y - 9 + n.dy;
             // the whole name inside the view
-            var free:Boolean = x0 >= 0 && y0 >= 0 && x0 + n.w <= MAP_W && y0 + 18 <= MAP_H;
+            var free:Boolean = x0 >= 0 && y0 >= 0 && x0 + n.w <= MAP_W && y0 + n.h <= MAP_H;
             var j:int = 0;
             while (j < taken.length && free)
             {
                var r:Array = taken[j];
-               free = x0 + n.w < r[0] || x0 > r[2] || y0 + 18 < r[1] || y0 > r[3];
+               free = x0 + n.w < r[0] || x0 > r[2] || y0 + n.h < r[1] || y0 > r[3];
                j++;
             }
             if (free)
             {
-               taken.push([x0, y0, x0 + n.w, y0 + 18]);
+               taken.push([x0, y0, x0 + n.w, y0 + n.h]);
                c.visible = true;
             }
             k++;
@@ -4400,8 +4943,9 @@ package
       private function OnMapUp(param1:MouseEvent) : void
       {
          var was:Boolean = this.dragged;
+         var down:Boolean = this.dragFrom != null;  // pressed on the map, not on the key over it
          this.dragFrom = null;
-         if (was)
+         if (was || !down)
          {
             return;
          }
@@ -4457,7 +5001,7 @@ package
          while (k < this.marks.length)
          {
             var m:Object = this.marks[k];
-            if (!m.label && m.layer >= 0)
+            if (!m.label && m.layer >= 0 && m.clip.visible)  // a hidden icon cannot be picked
             {
                var mx:Number = m.clip.x - param1;  // where it is drawn (an icon moved aside included)
                var my:Number = m.clip.y - param2;
@@ -4709,13 +5253,14 @@ package
          this.planCross.graphics.lineTo(MAP_W / 2, MAP_H / 2 + 10);
          this.planCross.visible = false;
          this.planView.addChild(this.planCross);
-         this.planTip = this.MakeText(0, 0, 300, 26, false, 16);
+         this.planTip = this.Shrinks(this.MakeText(0, 0, 300, 26, false, 16));
          this.planTip.visible = false;
          this.planView.addChild(this.planTip);
          this.planView.scrollRect = new Rectangle(0, 0, MAP_W, MAP_H);  // where the game honours it
          this.planView.visible = false;
          this.addChild(this.planView);
-         this.planView.transform.colorTransform = this.Tint(1);  // white lines in the HUD colour
+         this.planView.transform.colorTransform = this.easy ? new ColorTransform() : this.Tint(1);  // white lines in the HUD colour
+         this.TintPlan();
          var me:Workshop_CaravanMenu = this;
          this.planView.addEventListener(MouseEvent.MOUSE_DOWN, function(e:MouseEvent):void { me.planDragFrom = new Point(e.stageX, e.stageY); me.planDragged = false; });
          this.planView.addEventListener(MouseEvent.MOUSE_MOVE, function(e:MouseEvent):void { me.OnPlanDrag(e); });
@@ -4746,7 +5291,7 @@ package
          }
          this.PlaceInfo(false, true);  // the card in its column beside the plan
          var title:String = param1 == null ? "" : param1;
-         GlobalFunc.SetText(this.Header_tf, title.toUpperCase(), false);
+         this.SetTitle(title);
          this.FillInfo(param2 == null ? "" : param2);
          var walls:String = param3 == null ? "" : param3;
          var streets:String = param4 == null ? "" : param4;
@@ -4956,7 +5501,7 @@ package
          g.clear();
          if (!param1)
          {
-            g.beginFill(0, 0.72);
+            g.beginFill(0, this.easy ? 0.92 : 0.72);  // easy reading: the game's picture not behind the text
             g.drawRect(0, 0, 1280, 720);
             g.endFill();
             if (this.planView != null)
@@ -5078,7 +5623,7 @@ package
             i++;
          }
          this.PlaceInfo(false, true);
-         GlobalFunc.SetText(this.Header_tf, (param1 == null ? "" : param1).toUpperCase(), false);
+         this.SetTitle(param1);
          this.FillInfo(param2 == null ? "" : param2);
          this.planWallBoxes = [];
          this.planStreetBoxes = [];
