@@ -572,7 +572,7 @@ Function ShowZoneAttackPrompt(DPLC:Controller ctl, int aiZone, float afChance, f
         return
     endif
     LocationAlias sector = ctl.GetAlias(ctl.WAR_SECTOR_ALIAS) as LocationAlias
-    Location loc = DPLC:WorldData.NodeLocation(ctl, DPLC:Plugin.ZoneLair(aiZone))
+    Location loc = DPLC:HolotapeUI.ZoneNameLocation(ctl, aiZone)  ; most sectors have no lair node
     if sector && loc
         sector.ForceLocationTo(loc)
     endif
